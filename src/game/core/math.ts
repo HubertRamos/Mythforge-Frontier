@@ -211,6 +211,45 @@ export function resolveCircleObstacles(
             x += minDist;
           }
         }
+      } else if (obs.rotationY && Math.abs(obs.rotationY) > 1e-4) {
+        // Oriented bounding box (OBB) collision in local space
+        const cos = Math.cos(obs.rotationY);
+        const sin = Math.sin(obs.rotationY);
+        const relX = x - obs.x;
+        const relZ = z - obs.z;
+        // Inverse rotation by -rotationY
+        const localX = relX * cos - relZ * sin;
+        const localZ = relX * sin + relZ * cos;
+
+        const closestX = clamp(localX, -obs.halfWidth, obs.halfWidth);
+        const closestZ = clamp(localZ, -obs.halfDepth, obs.halfDepth);
+        const dx = localX - closestX;
+        const dz = localZ - closestZ;
+        const distSq = dx * dx + dz * dz;
+
+        if (distSq < actorRadius * actorRadius) {
+          let pushLocalX = 0;
+          let pushLocalZ = 0;
+          const dist = Math.sqrt(distSq);
+          if (dist > 1e-5) {
+            const push = (actorRadius - dist) / dist;
+            pushLocalX = dx * push;
+            pushLocalZ = dz * push;
+          } else {
+            const leftPen = localX + obs.halfWidth;
+            const rightPen = obs.halfWidth - localX;
+            const topPen = localZ + obs.halfDepth;
+            const bottomPen = obs.halfDepth - localZ;
+            const minPen = Math.min(leftPen, rightPen, topPen, bottomPen);
+            if (minPen === leftPen) pushLocalX = -obs.halfWidth - actorRadius - localX;
+            else if (minPen === rightPen) pushLocalX = obs.halfWidth + actorRadius - localX;
+            else if (minPen === topPen) pushLocalZ = -obs.halfDepth - actorRadius - localZ;
+            else pushLocalZ = obs.halfDepth + actorRadius - localZ;
+          }
+          // Rotate push back to world space by +rotationY
+          x += pushLocalX * cos + pushLocalZ * sin;
+          z += -pushLocalX * sin + pushLocalZ * cos;
+        }
       } else {
         const minX = obs.x - obs.halfWidth;
         const maxX = obs.x + obs.halfWidth;

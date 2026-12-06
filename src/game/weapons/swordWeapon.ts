@@ -1,62 +1,14 @@
+import { COMBAT_BALANCE } from '../combat/balanceConfig';
 import { isPointInAttackArc, isPointInLinearThrust } from '../core/math';
 import { SwordComboStep, Vec2 } from '../core/types';
 
 /**
- * Ironbrand Sword 3-hit combo:
+ * Ironbrand Sword 3-hit combo (backed by COMBAT_BALANCE):
  * 1. Corte horizontal (rápido, lateral, menor recuperação)
  * 2. Corte diagonal (amplo, maior área, recuperação intermediária)
  * 3. Estocada (linear à frente, maior alcance, concentrado, recuperação mais longa)
  */
-export const SWORD_COMBO_STEPS: readonly SwordComboStep[] = [
-  {
-    step: 1,
-    name: 'Corte Horizontal',
-    stateName: 'attack1',
-    shape: 'arc',
-    windup: 0.085,
-    activeDuration: 0.11,
-    recovery: 0.14,
-    comboWindow: 0.44,
-    range: 2.3,
-    halfArcRad: (82 * Math.PI) / 180,
-    thrustHalfWidth: 0,
-    damage: 16,
-    knockback: 2.8,
-    lungeSpeed: 2.2,
-  },
-  {
-    step: 2,
-    name: 'Corte Diagonal',
-    stateName: 'attack2',
-    shape: 'arc',
-    windup: 0.12,
-    activeDuration: 0.13,
-    recovery: 0.2,
-    comboWindow: 0.44,
-    range: 2.65,
-    halfArcRad: (94 * Math.PI) / 180,
-    thrustHalfWidth: 0,
-    damage: 20,
-    knockback: 4.2,
-    lungeSpeed: 3.1,
-  },
-  {
-    step: 3,
-    name: 'Estocada',
-    stateName: 'attack3',
-    shape: 'thrust',
-    windup: 0.16,
-    activeDuration: 0.14,
-    recovery: 0.3,
-    comboWindow: 0.0,
-    range: 3.35,
-    halfArcRad: (26 * Math.PI) / 180,
-    thrustHalfWidth: 0.62,
-    damage: 28,
-    knockback: 6.2,
-    lungeSpeed: 5.5,
-  },
-];
+export const SWORD_COMBO_STEPS: readonly SwordComboStep[] = COMBAT_BALANCE.weapons.sword.steps;
 
 export interface SwordAttackState {
   isAttacking: boolean;
@@ -64,6 +16,8 @@ export interface SwordAttackState {
   phase: 'idle' | 'windup' | 'active' | 'recovery';
   phaseElapsed: number;
   hitAppliedThisSwing: boolean;
+  /** Per-swing target registry supporting multi-target cleaves while blocking duplicate hits per swing */
+  hitEnemyIds: Set<string>;
   comboResetTimer: number;
   nextComboStepIndex: number; // 0..2
   bufferedAttack: boolean;
@@ -78,6 +32,7 @@ export function createSwordAttackState(): SwordAttackState {
     phase: 'idle',
     phaseElapsed: 0,
     hitAppliedThisSwing: false,
+    hitEnemyIds: new Set<string>(),
     comboResetTimer: 0,
     nextComboStepIndex: 0,
     bufferedAttack: false,
@@ -99,7 +54,7 @@ export function requestSwordAttack(state: SwordAttackState, aimYaw: number): boo
   // Buffer next combo hit during active/recovery (or late windup) without allowing simultaneous swings
   if (state.phase === 'active' || state.phase === 'recovery' || state.phaseElapsed >= 0.04) {
     state.bufferedAttack = true;
-    state.bufferTimer = 0.26;
+    state.bufferTimer = 0.28;
     state.swingYaw = aimYaw;
   }
   return false;
@@ -111,6 +66,7 @@ function startSwing(state: SwordAttackState, stepIndex: number, yaw: number): vo
   state.phase = 'windup';
   state.phaseElapsed = 0;
   state.hitAppliedThisSwing = false;
+  state.hitEnemyIds.clear();
   state.bufferedAttack = false;
   state.bufferTimer = 0;
   state.swingYaw = yaw;
@@ -121,11 +77,21 @@ function startSwing(state: SwordAttackState, stepIndex: number, yaw: number): vo
   state.comboResetTimer = step.comboWindow > 0 ? step.comboWindow : 0;
 }
 
+export function markSwordHitEnemy(state: SwordAttackState, enemyId: string): void {
+  state.hitEnemyIds.add(enemyId);
+  state.hitAppliedThisSwing = true;
+}
+
+export function hasSwordHitEnemy(state: SwordAttackState, enemyId: string): boolean {
+  return state.hitEnemyIds.has(enemyId);
+}
+
 export function cancelSwordAttack(state: SwordAttackState, resetCombo = false): void {
   state.isAttacking = false;
   state.phase = 'idle';
   state.phaseElapsed = 0;
   state.hitAppliedThisSwing = false;
+  state.hitEnemyIds.clear();
   state.bufferedAttack = false;
   state.bufferTimer = 0;
   if (resetCombo) {
@@ -176,6 +142,10 @@ export function stepSwordAttack(
   state.phaseElapsed += dt;
 
   if (state.phase === 'windup') {
+    // Allow micro-tracking center aim right before blade enters active frame
+    if (latestAimYaw !== null) {
+      state.swingYaw = latestAimYaw;
+    }
     if (state.phaseElapsed >= step.windup) {
       state.phase = 'active';
       state.phaseElapsed -= step.windup;
@@ -184,7 +154,7 @@ export function stepSwordAttack(
   }
 
   if (state.phase === 'active') {
-    events.canCheckHit = !state.hitAppliedThisSwing;
+    events.canCheckHit = true;
     if (state.phaseElapsed >= step.activeDuration) {
       state.phase = 'recovery';
       state.phaseElapsed -= step.activeDuration;
@@ -192,7 +162,7 @@ export function stepSwordAttack(
   }
 
   if (state.phase === 'recovery') {
-    // Allow responsive combo chaining during late recovery while preserving attack-step feel
+    // Responsive combo chaining during late recovery while preserving attack-step weight
     const earlyCancelThreshold = step.recovery * 0.65;
     if (state.bufferedAttack && state.phaseElapsed >= earlyCancelThreshold && step.step < 3) {
       const yaw = latestAimYaw ?? state.swingYaw;

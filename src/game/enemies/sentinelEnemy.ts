@@ -1,4 +1,15 @@
 import {
+  COMBAT_BALANCE,
+  EnemyArchetypeConfig,
+  EnemyWeightClass,
+} from '../combat/balanceConfig';
+import {
+  calculateCombatDamage,
+  DamageCalculationRequest,
+  DamageResolution,
+  HitReactionKind,
+} from '../combat/damageSystem';
+import {
   angleDiff,
   clamp,
   dampAngle,
@@ -56,14 +67,19 @@ export const SENTINEL_ATTACKS: Record<EnemyAttackType, SentinelAttackSpec> = {
 
 export interface SentinelEnemy {
   id: string;
+  archetypeId: string;
   name: string;
+  weightClass: EnemyWeightClass;
   x: number;
   y: number;
   z: number;
   yaw: number;
   radius: number;
+  height: number;
   hp: number;
   maxHp: number;
+  armorMitigation: number;
+  knockbackResistance: number;
   state: EnemyState;
   stateTimer: number;
   attackType: EnemyAttackType;
@@ -78,7 +94,12 @@ export interface SentinelEnemy {
   decisionIndex: number;
   poise: number;
   maxPoise: number;
+  flinchTimer: number;
+  flinchDuration: number;
+  staggerDuration: number;
+  staggerImmunityDuration: number;
   staggerImmunityTimer: number;
+  lastHitReaction: HitReactionKind;
   evadeCooldown: number;
   attackCooldown: number;
   hitDealtThisAttack: boolean;
@@ -108,36 +129,58 @@ export interface EnemyTickResult {
   died: boolean;
 }
 
-export function createSentinelEnemy(
+export interface EnemyDamageApplyResult {
+  damaged: boolean;
+  killed: boolean;
+  staggered: boolean;
+  flinched: boolean;
+  reaction: HitReactionKind;
+  finalDamage: number;
+  isCritical: boolean;
+}
+
+export function createEnemyFromArchetype(
+  id: string,
+  archetype: EnemyArchetypeConfig,
   spawn: Vec2,
-  radius: number,
   zones: readonly TerrainZone[],
+  radiusOverride?: number,
 ): SentinelEnemy {
   return {
-    id: 'forgebane-sentinel-1',
-    name: 'Forgebane Sentinel',
+    id,
+    archetypeId: archetype.archetypeId,
+    name: archetype.name,
+    weightClass: archetype.weightClass,
     x: spawn.x,
     y: getTerrainHeightAt(spawn.x, spawn.z, zones),
     z: spawn.z,
     yaw: 0,
-    radius,
-    hp: 190,
-    maxHp: 190,
+    radius: radiusOverride ?? archetype.radius,
+    height: archetype.height,
+    hp: archetype.maxHp,
+    maxHp: archetype.maxHp,
+    armorMitigation: archetype.armorMitigation,
+    knockbackResistance: archetype.knockbackResistance,
     state: 'idle',
     stateTimer: 0,
     attackType: 'quick',
     lastAttackType: 'heavy',
     aggroActive: false,
-    detectRange: 11.5,
-    leashRange: 22.0,
+    detectRange: archetype.detectRange,
+    leashRange: archetype.leashRange,
     attackRange: SENTINEL_ATTACKS.quick.range,
     attackHalfArcRad: SENTINEL_ATTACKS.quick.halfArcRad,
-    moveSpeed: 3.85,
+    moveSpeed: archetype.moveSpeed,
     strafeDir: 1,
     decisionIndex: 0,
-    poise: 2,
-    maxPoise: 2,
+    poise: archetype.maxPoise,
+    maxPoise: archetype.maxPoise,
+    flinchTimer: 0,
+    flinchDuration: archetype.flinchDuration,
+    staggerDuration: archetype.staggerDuration,
+    staggerImmunityDuration: archetype.staggerImmunityDuration,
     staggerImmunityTimer: 0,
+    lastHitReaction: 'none',
     evadeCooldown: 0,
     attackCooldown: 0,
     hitDealtThisAttack: false,
@@ -151,53 +194,149 @@ export function createSentinelEnemy(
   };
 }
 
+export function createSentinelEnemy(
+  spawn: Vec2,
+  radius: number,
+  zones: readonly TerrainZone[],
+  id = 'forgebane-sentinel-1',
+): SentinelEnemy {
+  return createEnemyFromArchetype(
+    id,
+    COMBAT_BALANCE.enemies.sentinel_heavy,
+    spawn,
+    zones,
+    radius,
+  );
+}
+
+/**
+ * Applies structured combat damage to an enemy.
+ * Supports either a full DamageCalculationRequest (preferred) or legacy numeric arguments.
+ */
 export function applyDamageToEnemy(
   enemy: SentinelEnemy,
-  amount: number,
-  attackerPos: Vec2,
-  knockbackStrength: number,
+  amountOrRequest: number | DamageCalculationRequest,
+  attackerPos?: Vec2,
+  knockbackStrength = 2.8,
   poiseDamage = 1,
-): { damaged: boolean; killed: boolean; staggered: boolean } {
+): EnemyDamageApplyResult {
   if (enemy.state === 'death' || enemy.hp <= 0) {
-    return { damaged: false, killed: false, staggered: false };
+    return {
+      damaged: false,
+      killed: false,
+      staggered: false,
+      flinched: false,
+      reaction: 'none',
+      finalDamage: 0,
+      isCritical: false,
+    };
   }
 
-  enemy.hp = Math.max(0, enemy.hp - amount);
-  enemy.aggroActive = true;
-  enemy.hitFlashTimer = 0.14;
-
-  const dx = enemy.x - attackerPos.x;
-  const dz = enemy.z - attackerPos.z;
-  const len = Math.max(0.001, Math.hypot(dx, dz));
-  // Hyperarmor during active swing & heavy windup softens knockback
   const hasArmor =
-    enemy.state === 'attack' || (enemy.state === 'windup' && enemy.attackType === 'heavy');
-  const kbScale = hasArmor ? 0.35 : 1.0;
-  enemy.knockbackVx = (dx / len) * knockbackStrength * kbScale;
-  enemy.knockbackVz = (dz / len) * knockbackStrength * kbScale;
+    enemy.weightClass === 'heavy' &&
+    (enemy.state === 'attack' || (enemy.state === 'windup' && enemy.attackType === 'heavy'));
+
+  let resolution: DamageResolution;
+  let resolvedAttackerPos: Vec2;
+
+  if (typeof amountOrRequest === 'number') {
+    resolvedAttackerPos = attackerPos ?? { x: enemy.x, z: enemy.z + 1 };
+    resolution = calculateCombatDamage(
+      {
+        baseDamage: amountOrRequest,
+        attackMultiplier: 1.0,
+        attackKind: poiseDamage >= 2 ? 'heavy' : 'light',
+        critChance: 0,
+        critMultiplier: 1.0,
+        poiseDamage,
+        knockback: knockbackStrength,
+        attackerPos: resolvedAttackerPos,
+        suppressCrit: true,
+      },
+      {
+        armorMitigation: enemy.armorMitigation,
+        knockbackResistance: enemy.knockbackResistance,
+        isArmoredState: hasArmor,
+      },
+    );
+  } else {
+    resolvedAttackerPos = amountOrRequest.attackerPos;
+    resolution = calculateCombatDamage(amountOrRequest, {
+      armorMitigation: enemy.armorMitigation,
+      knockbackResistance: enemy.knockbackResistance,
+      isArmoredState: hasArmor,
+    });
+  }
+
+  enemy.hp = Math.max(0, enemy.hp - resolution.finalDamage);
+  enemy.aggroActive = true;
+  enemy.hitFlashTimer = resolution.isCritical ? 0.19 : 0.14;
+
+  const dx = enemy.x - resolvedAttackerPos.x;
+  const dz = enemy.z - resolvedAttackerPos.z;
+  const len = Math.max(0.001, Math.hypot(dx, dz));
+  enemy.knockbackVx = (dx / len) * resolution.effectiveKnockback;
+  enemy.knockbackVz = (dz / len) * resolution.effectiveKnockback;
 
   if (enemy.hp <= 0) {
     enemy.state = 'death';
     enemy.stateTimer = 0;
     enemy.deathProgress = 0;
-    return { damaged: true, killed: true, staggered: true };
+    enemy.lastHitReaction = 'knockdown';
+    return {
+      damaged: true,
+      killed: true,
+      staggered: true,
+      flinched: true,
+      reaction: 'knockdown',
+      finalDamage: resolution.finalDamage,
+      isCritical: resolution.isCritical,
+    };
   }
 
-  // Poise system prevents infinite LMB stunlock while rewarding well-timed Estocada/combo finishes
-  enemy.poise -= poiseDamage;
+  // Weight-class & poise reaction evaluation:
+  // - Heavy enemies with active hyperarmor only break if hit by massive poise damage (>= 3.5, e.g. heavy Special)
+  // - Normal poise break interrupts current action cleanly into 'hurt' stagger, followed by immunity window
+  // - Non-staggering hits still produce brief physical recoil ('flinch') on unarmored or light targets
+  const armorBypassed = !hasArmor || resolution.effectivePoiseDamage >= 3.5;
+  enemy.poise -= resolution.effectivePoiseDamage;
+
   let staggered = false;
-  if (!hasArmor && enemy.poise <= 0 && enemy.staggerImmunityTimer <= 0) {
+  let flinched = false;
+  let reaction: HitReactionKind = 'none';
+
+  if (armorBypassed && enemy.poise <= 0 && enemy.staggerImmunityTimer <= 0) {
     enemy.state = 'hurt';
-    enemy.stateTimer = 0.26;
+    enemy.stateTimer = enemy.staggerDuration;
     enemy.poise = enemy.maxPoise;
-    enemy.staggerImmunityTimer = 1.65;
-    enemy.yaw = yawFromDelta(attackerPos.x - enemy.x, attackerPos.z - enemy.z);
+    enemy.staggerImmunityTimer = enemy.staggerImmunityDuration;
+    enemy.flinchTimer = enemy.flinchDuration;
+    enemy.yaw = yawFromDelta(resolvedAttackerPos.x - enemy.x, resolvedAttackerPos.z - enemy.z);
     staggered = true;
-  } else if (enemy.poise <= 0) {
-    enemy.poise = enemy.maxPoise;
+    flinched = true;
+    reaction = 'stagger';
+  } else {
+    if (enemy.poise <= 0) {
+      enemy.poise = enemy.maxPoise;
+    }
+    if (!hasArmor || enemy.weightClass === 'light') {
+      enemy.flinchTimer = enemy.flinchDuration;
+      flinched = true;
+      reaction = 'flinch';
+    }
   }
 
-  return { damaged: true, killed: false, staggered };
+  enemy.lastHitReaction = reaction;
+
+  return {
+    damaged: true,
+    killed: false,
+    staggered,
+    flinched,
+    reaction,
+    finalDamage: resolution.finalDamage,
+    isCritical: resolution.isCritical,
+  };
 }
 
 function beginWindup(
@@ -315,6 +454,7 @@ export function stepSentinelEnemy(
   };
 
   if (enemy.hitFlashTimer > 0) enemy.hitFlashTimer = Math.max(0, enemy.hitFlashTimer - dt);
+  if (enemy.flinchTimer > 0) enemy.flinchTimer = Math.max(0, enemy.flinchTimer - dt);
   if (enemy.staggerImmunityTimer > 0) enemy.staggerImmunityTimer = Math.max(0, enemy.staggerImmunityTimer - dt);
   if (enemy.evadeCooldown > 0) enemy.evadeCooldown = Math.max(0, enemy.evadeCooldown - dt);
   if (enemy.attackCooldown > 0) enemy.attackCooldown = Math.max(0, enemy.attackCooldown - dt);
@@ -378,7 +518,7 @@ export function stepSentinelEnemy(
   }
 
   if (enemy.state === 'idle') {
-    if (distToPlayer <= enemy.detectRange) {
+    if (distToPlayer <= enemy.detectRange || enemy.aggroActive) {
       enemy.aggroActive = true;
       enemy.state = 'chase';
     }

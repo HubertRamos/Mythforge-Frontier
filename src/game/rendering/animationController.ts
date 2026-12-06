@@ -1,9 +1,13 @@
 import * as THREE from 'three';
+import { COMBAT_BALANCE } from '../combat/balanceConfig';
+import { ProjectileWorld } from '../combat/projectileSystem';
 import { clamp, expDamp } from '../core/math';
 import { SpecialAttackKey } from '../core/types';
 import { PlayerCharacter } from '../character/playerCharacter';
 import { SENTINEL_ATTACKS, SentinelEnemy } from '../enemies/sentinelEnemy';
+import { getEquippedWeaponDefinition } from '../equipment/equipmentSystem';
 import { SPECIAL_ATTACK_SPECS } from '../weapons/specialAttacks';
+import { getActiveComboStep } from '../weapons/swordWeapon';
 import { CharacterRig } from './characterModel';
 import { EnemyRig } from './enemyModel';
 
@@ -22,6 +26,7 @@ interface ParticleSlot {
 }
 
 const PARTICLE_POOL_SIZE = 84;
+const ARROW_POOL_SIZE = 24;
 const _dummyMatrix = new THREE.Matrix4();
 const _dummyPos = new THREE.Vector3();
 const _dummyScale = new THREE.Vector3();
@@ -57,6 +62,9 @@ export class AnimationController {
 
   private readonly particles: ParticleSlot[] = [];
   private readonly particleMesh: THREE.InstancedMesh;
+  private readonly arrowPool: THREE.Group[] = [];
+  private readonly arrowGeos: THREE.BufferGeometry[] = [];
+  private readonly arrowMats: THREE.Material[] = [];
   private particleCursor = 0;
   private playerIdleTime = 0;
   private enemyIdleTime = 0;
@@ -76,6 +84,7 @@ export class AnimationController {
     this.slashMesh = new THREE.Mesh(slashGeo, this.slashMat);
     this.slashMesh.visible = false;
     this.slashMesh.renderOrder = 6;
+    this.slashMesh.userData.cameraIgnore = true;
     scene.add(this.slashMesh);
 
     // 2. Linear Forward Thrust VFX (for Attack 3 Estocada)
@@ -97,6 +106,7 @@ export class AnimationController {
     this.thrustMesh = new THREE.Mesh(thrustGeo, this.thrustMat);
     this.thrustMesh.visible = false;
     this.thrustMesh.renderOrder = 6;
+    this.thrustMesh.userData.cameraIgnore = true;
     scene.add(this.thrustMesh);
 
     // 3. Discrete Dash Speed Streak Fins (Ground & Air Dash)
@@ -125,6 +135,7 @@ export class AnimationController {
     finC.scale.set(1.2, 1, 1.25);
     this.dashTrailGroup.add(finL, finR, finC);
     this.dashTrailGroup.visible = false;
+    this.dashTrailGroup.userData.cameraIgnore = true;
     scene.add(this.dashTrailGroup);
 
     // 4. Special Z (Corte Relâmpago): razor-sharp electric blade streak
@@ -146,6 +157,7 @@ export class AnimationController {
     this.lightningFlashMesh = new THREE.Mesh(flashGeo, this.lightningFlashMat);
     this.lightningFlashMesh.visible = false;
     this.lightningFlashMesh.renderOrder = 7;
+    this.lightningFlashMesh.userData.cameraIgnore = true;
     scene.add(this.lightningFlashMesh);
 
     // 5. Special X (Corte Devastador): wide 240-deg sweeping crescent cleave arc
@@ -162,6 +174,7 @@ export class AnimationController {
     this.cleaveArcMesh = new THREE.Mesh(cleaveGeo, this.cleaveArcMat);
     this.cleaveArcMesh.visible = false;
     this.cleaveArcMesh.renderOrder = 7;
+    this.cleaveArcMesh.userData.cameraIgnore = true;
     scene.add(this.cleaveArcMesh);
 
     // 6. Special C (Corte de Ruptura): traveling crescent pressure-wave blade
@@ -178,6 +191,7 @@ export class AnimationController {
     this.ruptureWaveMesh = new THREE.Mesh(waveGeo, this.ruptureWaveMat);
     this.ruptureWaveMesh.visible = false;
     this.ruptureWaveMesh.renderOrder = 7;
+    this.ruptureWaveMesh.userData.cameraIgnore = true;
     scene.add(this.ruptureWaveMesh);
 
     // 7. Zero-GC Pooled Particle Ring Buffer
@@ -190,6 +204,7 @@ export class AnimationController {
     this.particleMesh = new THREE.InstancedMesh(pGeo, pMat, PARTICLE_POOL_SIZE);
     this.particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.particleMesh.frustumCulled = false;
+    this.particleMesh.userData.cameraIgnore = true;
 
     for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
       this.particles.push({
@@ -212,6 +227,47 @@ export class AnimationController {
     this.particleMesh.instanceMatrix.needsUpdate = true;
     if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
     scene.add(this.particleMesh);
+
+    // 8. Pooled 3D Ranged Arrow Projectiles
+    const shaftGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.92, 6);
+    shaftGeo.rotateX(Math.PI * 0.5);
+    const tipGeo = new THREE.ConeGeometry(0.042, 0.14, 6);
+    tipGeo.rotateX(Math.PI * 0.5);
+    const fletchGeo = new THREE.BoxGeometry(0.075, 0.012, 0.16);
+    const shaftMat = new THREE.MeshStandardMaterial({ color: 0x7c4728, roughness: 0.72 });
+    const tipMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.25 });
+    const fletchMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    this.arrowGeos.push(shaftGeo, tipGeo, fletchGeo);
+    this.arrowMats.push(shaftMat, tipMat, fletchMat);
+
+    for (let i = 0; i < ARROW_POOL_SIZE; i++) {
+      const g = new THREE.Group();
+      const shaft = new THREE.Mesh(shaftGeo, shaftMat);
+      const tip = new THREE.Mesh(tipGeo, tipMat);
+      tip.position.z = 0.48;
+      const fletch = new THREE.Mesh(fletchGeo, fletchMat);
+      fletch.position.z = -0.38;
+      g.add(shaft, tip, fletch);
+      g.visible = false;
+      g.userData.cameraIgnore = true;
+      scene.add(g);
+      this.arrowPool.push(g);
+    }
+  }
+
+  public updateProjectiles(world: ProjectileWorld): void {
+    const active = world.projectiles;
+    for (let i = 0; i < this.arrowPool.length; i++) {
+      const mesh = this.arrowPool[i];
+      if (i < active.length && active[i].active) {
+        const p = active[i];
+        mesh.visible = true;
+        mesh.position.set(p.x, p.y, p.z);
+        mesh.rotation.set(p.pitch, p.yaw, 0, 'YXZ');
+      } else {
+        mesh.visible = false;
+      }
+    }
   }
 
   public triggerSpecialVfx(
@@ -475,6 +531,19 @@ export class AnimationController {
     let kneeRX = 0.08;
 
     const state = player.state;
+    const equippedWeapon = getEquippedWeaponDefinition(player.inventory);
+    const showBow = equippedWeapon?.category === 'ranged';
+    const showSword = equippedWeapon?.category === 'melee';
+    rig.swordPivot.visible = showSword;
+    rig.bowPivot.visible = showBow;
+    rig.nockedArrow.visible =
+      showBow && (state === 'bowDraw' || state === 'idle' || state === 'walk' || state === 'run');
+    const bowStringDraw =
+      state === 'bowDraw'
+        ? clamp(player.bow.chargeRatio, 0.15, 1)
+        : 0;
+    rig.bowString.position.z = state === 'bowDraw' ? -0.18 - 0.18 * bowStringDraw : -0.18;
+    rig.bowString.scale.y = state === 'bowDraw' ? 1.0 + 0.09 * bowStringDraw : 1.0;
 
     // Directional locomotion decomposition in character local space (forward & lateral strafe)
     const fwdX = Math.sin(mov.yaw);
@@ -737,12 +806,75 @@ export class AnimationController {
         elLX = -0.42;
         cloakRotX = p < 0.3 ? 0.08 : 0.72;
       }
+    } else if (state === 'bowDraw' || state === 'bowRelease' || state === 'bowRecover') {
+      const bowSpec = COMBAT_BALANCE.weapons.bow;
+      const drawP =
+        state === 'bowDraw'
+          ? clamp(player.bow.chargeRatio, 0.12, 1)
+          : state === 'bowRelease'
+            ? 1.0
+            : 1 - clamp(player.bow.phaseElapsed / bowSpec.recoveryDuration, 0, 1);
+
+      let aimPitchRad = 0;
+      const aimDir = player.bow.aimRayDir ?? player.aimRayDir;
+      if (aimDir) {
+        aimPitchRad = clamp(Math.asin(clamp(aimDir.y, -0.85, 0.85)), -0.68, 0.72);
+      } else if (player.aimTarget3D) {
+        const dx = player.aimTarget3D.x - mov.x;
+        const dy = player.aimTarget3D.y - (mov.y + 1.44);
+        const dz = player.aimTarget3D.z - mov.z;
+        const h = Math.max(0.25, Math.hypot(dx, dz));
+        aimPitchRad = clamp(Math.atan2(dy, h), -0.68, 0.72);
+      }
+
+      hipsY = 0.86;
+      spineRotY = 0.72 * drawP;
+      spineRotX = 0.04 - aimPitchRad * 0.45;
+      headRotX = -aimPitchRad * 0.35;
+      // Left arm extends forward holding the bow steady along the 3D aim pitch
+      shLX = -1.48 - aimPitchRad * 0.55;
+      shLY = 0.65 * drawP;
+      elLX = -0.15;
+      // Right arm draws bowstring back to cheek then snaps clean on release
+      if (state === 'bowRelease') {
+        shRX = -1.15 - aimPitchRad * 0.5;
+        shRY = 0.45;
+        elRX = -0.45;
+      } else {
+        shRX = -1.38 - aimPitchRad * 0.52;
+        shRY = 0.25 + drawP * 0.48;
+        shRZ = -0.32;
+        elRX = -0.42 - drawP * 1.48;
+      }
+      if (!mov.isGrounded) {
+        hipLX = -0.44;
+        kneeLX = 0.76;
+        hipRX = 0.22;
+        kneeRX = 0.34;
+      } else if (mov.speed > 0.35) {
+        const g = mov.distanceTraveled * 2.2 * gaitDir;
+        const fwdFactor = isStrafing ? 0.48 : 1.0;
+        hipLX = Math.sin(g) * 0.42 * fwdFactor;
+        kneeLX = 0.2 + Math.max(0, Math.cos(g)) * 0.38;
+        hipRX = -Math.sin(g) * 0.42 * fwdFactor;
+        kneeRX = 0.2 + Math.max(0, -Math.cos(g)) * 0.38;
+        if (Math.abs(rightRatio) > 0.22) {
+          hipLZ = -Math.sin(g) * 0.22 * Math.sign(rightRatio);
+          hipRZ = Math.sin(g) * 0.22 * Math.sign(rightRatio);
+        }
+      } else {
+        hipLX = -0.28;
+        kneeLX = 0.36;
+        hipRX = 0.26;
+        kneeRX = 0.28;
+      }
     } else if (state === 'attack1' || state === 'attack2' || state === 'attack3') {
       const sw = player.sword;
-      const step = sw.currentStepIndex + 1;
-      const windupDur = step === 1 ? 0.085 : step === 2 ? 0.12 : 0.16;
-      const activeDur = step === 1 ? 0.11 : step === 2 ? 0.13 : 0.14;
-      const recDur = step === 1 ? 0.14 : step === 2 ? 0.2 : 0.3;
+      const activeStep = getActiveComboStep(sw);
+      const step = activeStep.step;
+      const windupDur = activeStep.windup;
+      const activeDur = activeStep.activeDuration;
+      const recDur = activeStep.recovery;
       const p =
         sw.phase === 'windup'
           ? clamp(sw.phaseElapsed / windupDur, 0, 1) * 0.3
@@ -1019,6 +1151,13 @@ export class AnimationController {
       rig.contactShadow.scale.setScalar(1 + p * 0.35);
     }
 
+    // Subtle non-stagger physical recoil tilt when struck without breaking hyperarmor/poise
+    if (enemy.flinchTimer > 0 && enemy.state !== 'hurt' && enemy.state !== 'death') {
+      const flinchFrac = clamp(enemy.flinchTimer / Math.max(0.05, enemy.flinchDuration), 0, 1);
+      torsoRotX -= 0.24 * flinchFrac;
+      torsoRotY += 0.14 * flinchFrac;
+    }
+
     const blend = enemy.state === 'attack' ? 28 : 14;
     rig.bodyPivot.rotation.x = expDamp(rig.bodyPivot.rotation.x, bodyRotX, 10, dt);
     rig.hips.position.y = expDamp(rig.hips.position.y, hipsY, blend, dt);
@@ -1057,5 +1196,7 @@ export class AnimationController {
     this.ruptureWaveMat.dispose();
     this.particleMesh.geometry.dispose();
     (this.particleMesh.material as THREE.Material).dispose();
+    this.arrowGeos.forEach((g) => g.dispose());
+    this.arrowMats.forEach((m) => m.dispose());
   }
 }

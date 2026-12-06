@@ -13,13 +13,23 @@ export const DEFAULT_CAMERA_CONFIG: CameraConfig = {
   lookAheadFactor: 0.14,
 };
 
+export interface CameraAdaptationInput {
+  fpBlend: number;
+  effectiveTpDistance: number;
+}
+
+const _tpPos = new THREE.Vector3();
+const _tpLook = new THREE.Vector3();
+const _fpPos = new THREE.Vector3();
+const _fpLook = new THREE.Vector3();
+const _finalPos = new THREE.Vector3();
+const _finalLook = new THREE.Vector3();
+
 /**
- * Third-Person 360-degree Horizontal Orbit Camera System:
- * - Unbounded 360-degree horizontal rotation via mouse movement (left/right)
- * - Fixed vertical elevation (no vertical mouse pitch rotation)
- * - Smooth exponential damping without sudden snaps or jitter
- * - Configurable zoom preserved within tactical bounds
- * - Subtle forward focus offset so the center-screen crosshair rests ahead of the hero
+ * Adaptive Third-Person / First-Person 360-degree Horizontal Orbit Camera System:
+ * - Default: Unbounded 360-degree horizontal third-person orbit with fixed elevation
+ * - Adapts seamlessly to tight/enclosed interiors via smooth distance adaptation & automatic 1P fallback
+ * - Preserves horizontal orientation, center-screen aiming, WASD ground forward, and tactical zoom
  */
 export class IsometricCameraController {
   public readonly camera: THREE.PerspectiveCamera;
@@ -31,6 +41,7 @@ export class IsometricCameraController {
   private azimuthDeg: number;
   private targetAzimuthDeg: number;
   private sensitivityDegPerPx = 0.22;
+  private fpBlend = 0;
 
   private focusX = 0;
   private focusY = 0.9;
@@ -64,7 +75,31 @@ export class IsometricCameraController {
     return this.azimuthDeg;
   }
 
+  public getTargetDistance(): number {
+    return this.targetDistance;
+  }
+
+  public getCurrentDistance(): number {
+    return this.distance;
+  }
+
+  public getFpBlend(): number {
+    return this.fpBlend;
+  }
+
+  public isFirstPerson(): boolean {
+    return this.fpBlend >= 0.5;
+  }
+
   public resetOrientation(azimuthDeg = this.config.azimuthDeg): void {
+    this.azimuthDeg = azimuthDeg;
+    this.targetAzimuthDeg = azimuthDeg;
+    this.fpBlend = 0;
+    this.distance = this.targetDistance;
+    this.syncLens(0);
+  }
+
+  public setYawSmoothTarget(azimuthDeg: number): void {
     this.azimuthDeg = azimuthDeg;
     this.targetAzimuthDeg = azimuthDeg;
   }
@@ -84,7 +119,9 @@ export class IsometricCameraController {
     this.focusX = target.x + fwd.x * forwardOffset;
     this.focusY = target.y + 1.0;
     this.focusZ = target.z + fwd.z * forwardOffset;
-    this.applyCameraTransform(0);
+    this.fpBlend = 0;
+    this.syncLens(0);
+    this.applyCameraTransform(0, target);
   }
 
   public adjustZoom(deltaY: number): void {
@@ -100,6 +137,28 @@ export class IsometricCameraController {
     this.trauma = clamp(this.trauma + amount, 0, 1);
   }
 
+  /**
+   * Computes where the 3P camera would sit at `distanceOverride` (used for occlusion ray bundles).
+   */
+  public computeThirdPersonCameraPos(playerPos: Vec3, distanceOverride = this.distance): Vec3 {
+    const fwd = this.getGroundForward();
+    const forwardOffset = distanceOverride * 0.175;
+    const fx = playerPos.x + fwd.x * forwardOffset;
+    const fy = playerPos.y + 1.0;
+    const fz = playerPos.z + fwd.z * forwardOffset;
+
+    const elevRad = THREE.MathUtils.degToRad(this.elevationDeg);
+    const azimRad = THREE.MathUtils.degToRad(this.azimuthDeg);
+    const horizDist = Math.cos(elevRad) * distanceOverride;
+    const vertDist = Math.sin(elevRad) * distanceOverride;
+
+    return {
+      x: fx + Math.sin(azimRad) * horizDist,
+      y: fy + vertDist,
+      z: fz + Math.cos(azimRad) * horizDist,
+    };
+  }
+
   public updateTitlePan(dt: number, heroPos: Vec3): void {
     this.titleTime += dt;
     const swayX = Math.sin(this.titleTime * 0.28) * 1.6;
@@ -109,8 +168,10 @@ export class IsometricCameraController {
     this.focusY = expDamp(this.focusY, heroPos.y + 1.1, 3.0, dt);
     this.focusZ = expDamp(this.focusZ, heroPos.z - 3.8 + swayZ, 3.0, dt);
     this.distance = expDamp(this.distance, 18.5, 3.5, dt);
+    this.fpBlend = 0;
+    this.syncLens(0);
 
-    this.applyCameraTransform(24 + swayX * 0.8);
+    this.applyCameraTransform(24 + swayX * 0.8, heroPos);
   }
 
   public updateGameplay(
@@ -118,15 +179,24 @@ export class IsometricCameraController {
     playerPos: Vec3,
     velocityX: number,
     velocityZ: number,
+    adaptation?: CameraAdaptationInput,
   ): void {
     // Smooth horizontal orbit without jitter or artificial angle clamps
     this.azimuthDeg = expDamp(this.azimuthDeg, this.targetAzimuthDeg, 26, dt);
-    this.distance = expDamp(this.distance, this.targetDistance, 10, dt);
+
+    if (adaptation) {
+      this.distance = adaptation.effectiveTpDistance;
+      this.fpBlend = adaptation.fpBlend;
+    } else {
+      this.distance = expDamp(this.distance, this.targetDistance, 10, dt);
+      this.fpBlend = 0;
+    }
 
     const fwd = this.getGroundForward();
     const forwardOffset = this.distance * 0.175;
-    const aheadX = clamp(velocityX * this.config.lookAheadFactor, -1.1, 1.1);
-    const aheadZ = clamp(velocityZ * this.config.lookAheadFactor, -1.1, 1.1);
+    const lookAheadWeight = 1 - this.fpBlend;
+    const aheadX = clamp(velocityX * this.config.lookAheadFactor, -1.1, 1.1) * lookAheadWeight;
+    const aheadZ = clamp(velocityZ * this.config.lookAheadFactor, -1.1, 1.1) * lookAheadWeight;
 
     const desiredFocusX = playerPos.x + fwd.x * forwardOffset + aheadX;
     const desiredFocusY = playerPos.y + 1.0;
@@ -140,10 +210,29 @@ export class IsometricCameraController {
       this.trauma = Math.max(0, this.trauma - dt * 2.4);
     }
 
-    this.applyCameraTransform(0);
+    const smoothFp = this.fpBlend * this.fpBlend * (3 - 2 * this.fpBlend);
+    this.syncLens(smoothFp);
+    this.applyCameraTransform(0, playerPos, smoothFp);
   }
 
-  private applyCameraTransform(azimuthOffsetDeg: number): void {
+  private syncLens(smoothFp: number): void {
+    const targetFov = THREE.MathUtils.lerp(this.config.fovDeg, 62, smoothFp);
+    const targetNear = THREE.MathUtils.lerp(0.5, 0.12, smoothFp);
+    if (
+      Math.abs(this.camera.fov - targetFov) > 0.02 ||
+      Math.abs(this.camera.near - targetNear) > 0.005
+    ) {
+      this.camera.fov = targetFov;
+      this.camera.near = targetNear;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private applyCameraTransform(
+    azimuthOffsetDeg: number,
+    playerPos?: Vec3,
+    smoothFp = 0,
+  ): void {
     const elevRad = THREE.MathUtils.degToRad(this.elevationDeg);
     const azimRad = THREE.MathUtils.degToRad(this.azimuthDeg + azimuthOffsetDeg);
 
@@ -162,12 +251,38 @@ export class IsometricCameraController {
       shakeY = Math.cos(t * 2.3) * shakePower;
     }
 
-    this.camera.position.set(
-      this.focusX + offsetX + shakeX,
-      this.focusY + vertDist + shakeY,
-      this.focusZ + offsetZ,
+    _tpPos.set(this.focusX + offsetX + shakeX, this.focusY + vertDist + shakeY, this.focusZ + offsetZ);
+    _tpLook.set(this.focusX, this.focusY, this.focusZ);
+
+    if (smoothFp <= 0.0001 || !playerPos) {
+      this.camera.position.copy(_tpPos);
+      this.camera.lookAt(_tpLook);
+      return;
+    }
+
+    // First-person eye anchor centered safely inside player collision capsule at eye level
+    const fwdX = -Math.sin(azimRad);
+    const fwdZ = -Math.cos(azimRad);
+    const fpPitchRad = THREE.MathUtils.degToRad(8.5);
+    const cosP = Math.cos(fpPitchRad);
+    const sinP = Math.sin(fpPitchRad);
+
+    _fpPos.set(
+      playerPos.x + shakeX * 0.2,
+      playerPos.y + 1.54 + shakeY * 0.2,
+      playerPos.z,
     );
-    this.camera.lookAt(this.focusX, this.focusY, this.focusZ);
+    _fpLook.set(
+      _fpPos.x + fwdX * 8.0 * cosP,
+      _fpPos.y - 8.0 * sinP,
+      _fpPos.z + fwdZ * 8.0 * cosP,
+    );
+
+    _finalPos.lerpVectors(_tpPos, _fpPos, smoothFp);
+    _finalLook.lerpVectors(_tpLook, _fpLook, smoothFp);
+
+    this.camera.position.copy(_finalPos);
+    this.camera.lookAt(_finalLook);
   }
 
   public getGroundForward(): { x: number; z: number } {

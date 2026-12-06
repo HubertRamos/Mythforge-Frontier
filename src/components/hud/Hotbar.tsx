@@ -7,12 +7,13 @@ export const VISIBLE_HOTBAR_SLOTS = 7;
 interface HotbarProps {
   slots: readonly HotbarSlotHudView[];
   selectedIndex: number;
+  onSelectSlot?: (slotIndex: number) => void;
 }
 
 /**
  * Minimalist 7-slot equipment hotbar presentation backed by the existing inventory state.
  */
-export const Hotbar: React.FC<HotbarProps> = ({ slots, selectedIndex }) => {
+export const Hotbar: React.FC<HotbarProps> = ({ slots, selectedIndex, onSelectSlot }) => {
   const visibleSlots = slots.slice(0, VISIBLE_HOTBAR_SLOTS);
 
   return (
@@ -27,6 +28,7 @@ export const Hotbar: React.FC<HotbarProps> = ({ slots, selectedIndex }) => {
           key={slot.slotIndex}
           slot={slot}
           selected={slot.slotIndex === selectedIndex}
+          onSelect={onSelectSlot}
         />
       ))}
     </div>

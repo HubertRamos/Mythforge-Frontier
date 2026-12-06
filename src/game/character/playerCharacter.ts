@@ -1,3 +1,5 @@
+import { COMBAT_BALANCE } from '../combat/balanceConfig';
+import { GameEnvironmentConfig } from '../core/environmentConfig';
 import { dampAngle, distance2D, isAttackFromFront, resolveCircleObstacles, yawFromDelta } from '../core/math';
 import {
   ArenaBounds,
@@ -7,12 +9,13 @@ import {
   SpecialAttackKey,
   TerrainZone,
   Vec2,
+  Vec3,
 } from '../core/types';
 import {
   createInitialInventory,
   EquipmentInventoryState,
   equippedItemHasSpecial,
-  getEquippedItem,
+  getEquippedWeaponDefinition,
 } from '../equipment/equipmentSystem';
 import {
   createMovementState,
@@ -29,6 +32,15 @@ import {
   tryStartJump,
 } from '../movement/movementSystem';
 import {
+  BowAttackState,
+  BowTickEvents,
+  cancelBowAttack,
+  createBowAttackState,
+  releaseBowShot,
+  requestBowShot,
+  stepBowAttack,
+} from '../weapons/bowWeapon';
+import {
   cancelSpecialAttack,
   createSpecialAttackState,
   requestSpecialAttack,
@@ -39,6 +51,7 @@ import {
 import {
   cancelSwordAttack,
   createSwordAttackState,
+  getActiveComboStep,
   requestSwordAttack,
   stepSwordAttack,
   SwordAttackState,
@@ -58,7 +71,10 @@ export interface PlayerCharacter {
   inventory: EquipmentInventoryState;
   movement: MovementState;
   sword: SwordAttackState;
+  bow: BowAttackState;
   special: SpecialAttackState;
+  aimTarget3D: Vec3 | null;
+  aimRayDir: Vec3 | null;
   defendHeld: boolean;
   isDefending: boolean;
   blockFlashTimer: number;
@@ -75,6 +91,7 @@ export function getPlayerProgressionLevel(player: PlayerCharacter): number | nul
 
 export interface PlayerStepResult {
   swordEvents: SwordTickEvents;
+  bowEvents: BowTickEvents;
   specialEvents: SpecialTickEvents;
   justLanded: boolean;
 }
@@ -90,6 +107,7 @@ export function createPlayerCharacter(
   yaw: number,
   radius: number,
   zones: readonly TerrainZone[],
+  environment?: Pick<GameEnvironmentConfig, 'freeEquipmentTesting'>,
 ): PlayerCharacter {
   return {
     hp: 100,
@@ -97,10 +115,13 @@ export function createPlayerCharacter(
     alive: true,
     state: 'idle',
     progression: null,
-    inventory: createInitialInventory(),
+    inventory: createInitialInventory(environment),
     movement: createMovementState(spawn, yaw, radius, zones),
     sword: createSwordAttackState(),
+    bow: createBowAttackState(),
     special: createSpecialAttackState(),
+    aimTarget3D: null,
+    aimRayDir: null,
     defendHeld: false,
     isDefending: false,
     blockFlashTimer: 0,
@@ -125,33 +146,89 @@ export function commandSetAimPoint(player: PlayerCharacter, point: Vec2 | null):
   setAimPoint(player.movement, point);
 }
 
+export function commandSetAimTarget3D(player: PlayerCharacter, target: Vec3 | null): void {
+  if (!player.alive) return;
+  player.aimTarget3D = target ? { ...target } : null;
+  player.aimRayDir = null;
+  setAimPoint(player.movement, target ? { x: target.x, z: target.z } : null);
+}
+
+export function commandSetAimRay(
+  player: PlayerCharacter,
+  target: Vec3 | null,
+  rayDir: Vec3 | null,
+): void {
+  if (!player.alive) return;
+  player.aimTarget3D = target ? { ...target } : null;
+  player.aimRayDir = rayDir ? { ...rayDir } : null;
+  setAimPoint(player.movement, target ? { x: target.x, z: target.z } : null);
+}
+
+export function cancelActiveWeaponActions(player: PlayerCharacter, resetCombo = false): void {
+  cancelSwordAttack(player.sword, resetCombo);
+  cancelBowAttack(player.bow);
+}
+
 /**
- * Initiates or buffers the 3-hit sword combo toward the center-screen 3D aim orientation.
- * Blocked if dead, hurt, dodging, mid-air, defending, or executing a special attack.
+ * Initiates the primary attack of the currently equipped weapon (melee combo or ranged bow shot)
+ * toward the center-screen 3D aim orientation.
  */
 export function commandAttack(player: PlayerCharacter): boolean {
-  const equipped = getEquippedItem(player.inventory);
+  const weapon = getEquippedWeaponDefinition(player.inventory);
   if (
-    !equipped ||
-    (equipped.kind !== 'sword' && equipped.kind !== 'weapon') ||
+    !weapon ||
     !player.alive ||
     player.hurtTimer > 0 ||
     player.movement.isDodging ||
-    !player.movement.isGrounded ||
+    (weapon.category !== 'ranged' && !player.movement.isGrounded) ||
     player.defendHeld ||
     player.isDefending ||
     player.special.isExecuting
   ) {
     return false;
   }
+
   player.movement.landTimer = 0;
   player.movement.dashRecoveryTimer = 0;
   const aimYaw = player.movement.aimYaw ?? player.movement.yaw;
-  return requestSwordAttack(player.sword, aimYaw);
+
+  if (weapon.category === 'melee') {
+    cancelBowAttack(player.bow);
+    const started = requestSwordAttack(player.sword, aimYaw);
+    if (started && !player.sword.isAttacking) {
+      // Fallback safety
+    } else if (started && player.sword.phase === 'windup') {
+      player.state = getActiveComboStep(player.sword).stateName;
+    }
+    return started;
+  }
+  if (weapon.category === 'ranged') {
+    cancelSwordAttack(player.sword, true);
+    const started = requestBowShot(player.bow, aimYaw, player.aimTarget3D, player.aimRayDir);
+    if (started) {
+      player.state = 'bowDraw';
+    }
+    return started;
+  }
+  return false;
+}
+
+export function commandReleaseAttack(player: PlayerCharacter): boolean {
+  if (!player.alive) return false;
+  return releaseBowShot(player.bow);
+}
+
+export function commandCancelRangedAim(player: PlayerCharacter): boolean {
+  if (!player.bow.isAttacking) return false;
+  cancelBowAttack(player.bow);
+  if (player.state === 'bowDraw' || player.state === 'bowRelease' || player.state === 'bowRecover') {
+    player.state = player.movement.speed > 0.25 ? 'walk' : 'idle';
+  }
+  return true;
 }
 
 /**
- * Executes one of the Sword Special Attacks (Z, X, C) granted by the currently equipped item
+ * Executes one of the Special Attacks (Z, X, C) granted by the currently equipped item
  * toward center-screen aim. Respects individual cooldowns and never runs two specials simultaneously.
  */
 export function commandSpecialAttack(player: PlayerCharacter, key: SpecialAttackKey): boolean {
@@ -170,8 +247,14 @@ export function commandSpecialAttack(player: PlayerCharacter, key: SpecialAttack
   if (player.sword.isAttacking && player.sword.phase !== 'recovery') {
     return false;
   }
+  if (player.bow.isAttacking && player.bow.phase !== 'recovery') {
+    return false;
+  }
   if (player.sword.isAttacking) {
     cancelSwordAttack(player.sword, true);
+  }
+  if (player.bow.isAttacking) {
+    cancelBowAttack(player.bow);
   }
   player.movement.landTimer = 0;
   player.movement.dashRecoveryTimer = 0;
@@ -180,12 +263,11 @@ export function commandSpecialAttack(player: PlayerCharacter, key: SpecialAttack
 }
 
 /**
- * Holds or releases sword guard stance (RMB).
- * Prevents simultaneous attacking and defense; cancels active basic swing when guarding,
- * and seamlessly raises guard once any committed special attack completes.
+ * Holds or releases defensive guard stance (RMB) when the equipped weapon supports defense.
  */
 export function commandSetDefending(player: PlayerCharacter, held: boolean): void {
-  if (!player.alive) {
+  const weapon = getEquippedWeaponDefinition(player.inventory);
+  if (!player.alive || !weapon || !weapon.supportsDefense) {
     player.defendHeld = false;
     player.isDefending = false;
     return;
@@ -201,6 +283,9 @@ export function commandSetDefending(player: PlayerCharacter, held: boolean): voi
     player.movement.landTimer = 0;
     if (player.sword.isAttacking) {
       cancelSwordAttack(player.sword, true);
+    }
+    if (player.bow.isAttacking) {
+      cancelBowAttack(player.bow);
     }
     player.isDefending = true;
   } else if (!held) {
@@ -220,8 +305,14 @@ export function commandJump(player: PlayerCharacter): boolean {
   if (player.sword.isAttacking && player.sword.phase !== 'recovery') {
     return false;
   }
+  if (player.bow.isAttacking && player.bow.phase === 'active') {
+    return false;
+  }
   if (player.sword.isAttacking) {
     cancelSwordAttack(player.sword, false);
+  }
+  if (player.bow.isAttacking && player.bow.phase === 'recovery') {
+    cancelBowAttack(player.bow);
   }
   player.isDefending = false;
   return tryStartJump(player.movement, DEFAULT_JUMP_CONFIG);
@@ -229,13 +320,15 @@ export function commandJump(player: PlayerCharacter): boolean {
 
 export function commandDodge(player: PlayerCharacter, overrideDir: Vec2 | null = null): boolean {
   if (!player.alive || player.hurtTimer > 0) return false;
-  // Never interrupt committed windup/active swing frames; recovery can smoothly dash-cancel
+  // Never interrupt committed windup/active frames; recovery can smoothly dash-cancel
   if (player.sword.isAttacking && player.sword.phase !== 'recovery') return false;
+  if (player.bow.isAttacking && player.bow.phase === 'active') return false;
   if (player.special.isExecuting && player.special.phase !== 'recovery') return false;
 
   const started = tryStartDodge(player.movement, overrideDir, DEFAULT_DODGE_CONFIG);
   if (started) {
     cancelSwordAttack(player.sword, false);
+    cancelBowAttack(player.bow);
     cancelSpecialAttack(player.special);
     player.isDefending = false;
   }
@@ -306,6 +399,7 @@ export function applyDamageToPlayer(
     player.deathTimer = 0;
     player.isDefending = false;
     cancelSwordAttack(player.sword, true);
+    cancelBowAttack(player.bow);
     cancelSpecialAttack(player.special);
     setMoveDirection(player.movement, 0, 0);
     return { damaged: true, blocked: frontalBlock, finalDamage };
@@ -319,6 +413,7 @@ export function applyDamageToPlayer(
   // Unblocked hit interrupts cleanly
   player.isDefending = false;
   cancelSwordAttack(player.sword, false);
+  cancelBowAttack(player.bow);
   cancelSpecialAttack(player.special);
   player.hurtTimer = 0.22;
   return { damaged: true, blocked: false, finalDamage };
@@ -330,6 +425,7 @@ export function stepPlayerCharacter(
   obstacles: readonly ObstacleShape[],
   bounds: ArenaBounds,
   zones: readonly TerrainZone[],
+  groundHeightAt?: (x: number, z: number, currentY: number) => number,
 ): PlayerStepResult {
   if (player.hitFlashTimer > 0) {
     player.hitFlashTimer = Math.max(0, player.hitFlashTimer - dt);
@@ -345,6 +441,7 @@ export function stepPlayerCharacter(
     player.state = 'death';
     return {
       swordEvents: stepSwordAttack(player.sword, dt),
+      bowEvents: stepBowAttack(player.bow, dt),
       specialEvents: stepSpecialAttack(
         player.special,
         dt,
@@ -363,13 +460,16 @@ export function stepPlayerCharacter(
     player.hurtTimer = Math.max(0, player.hurtTimer - dt);
   }
 
+  const equippedWeapon = getEquippedWeaponDefinition(player.inventory);
   // Re-evaluate held defense once hurt/dodge/swing/landing finishes
   player.isDefending =
+    Boolean(equippedWeapon?.supportsDefense) &&
     player.defendHeld &&
     player.movement.isGrounded &&
     !player.movement.isDodging &&
     player.hurtTimer <= 0 &&
     !player.sword.isAttacking &&
+    !player.bow.isAttacking &&
     !player.special.isExecuting;
 
   // Apply knockback decay
@@ -391,6 +491,15 @@ export function stepPlayerCharacter(
   }
 
   const swordEvents = stepSwordAttack(player.sword, dt, latestAimYaw);
+  const bowSpec = equippedWeapon?.rangedSpec ?? COMBAT_BALANCE.weapons.bow;
+  const bowEvents = stepBowAttack(
+    player.bow,
+    dt,
+    latestAimYaw,
+    player.aimTarget3D,
+    bowSpec,
+    player.aimRayDir,
+  );
   const specialEvents = stepSpecialAttack(
     player.special,
     dt,
@@ -402,9 +511,11 @@ export function stepPlayerCharacter(
     zones,
   );
 
-  // Align character facing smoothly with current sword/special aim during windup/active
+  // Align character facing smoothly with current weapon/special aim during windup/active
   if (player.sword.isAttacking && (player.sword.phase === 'windup' || player.sword.phase === 'active')) {
     player.movement.yaw = dampAngle(player.movement.yaw, player.sword.swingYaw, 34, dt);
+  } else if (player.bow.isAttacking && (player.bow.phase === 'windup' || player.bow.phase === 'active')) {
+    player.movement.yaw = dampAngle(player.movement.yaw, player.bow.aimYaw, 36, dt);
   } else if (
     player.special.isExecuting &&
     (player.special.phase === 'windup' || player.special.phase === 'active')
@@ -481,6 +592,17 @@ export function stepPlayerCharacter(
       moveSpeedScale = 0.08;
       canTurn = false;
     }
+  } else if (player.bow.isAttacking) {
+    if (player.bow.phase === 'windup') {
+      moveSpeedScale = bowSpec.moveSpeedScaleDuringDraw;
+      canTurn = true;
+    } else if (player.bow.phase === 'active') {
+      moveSpeedScale = 0.28;
+      canTurn = false;
+    } else {
+      moveSpeedScale = 0.78;
+      canTurn = true;
+    }
   } else if (player.sword.isAttacking) {
     if (player.sword.phase === 'recovery') {
       moveSpeedScale = swordEvents.step.step === 3 ? 0.45 : 0.72;
@@ -494,10 +616,10 @@ export function stepPlayerCharacter(
     canTurn = true;
   }
 
-  // Face center-screen 3D aim only during combat defense or active swing windup/strike;
-  // free exploration always orients smoothly along actual WASD movement (or stays fixed when idle).
+  // Face center-screen 3D aim during combat defense, bow draw/release, or active swing windup/strike;
   const faceAim =
     player.isDefending ||
+    (player.bow.isAttacking && player.bow.phase !== 'recovery') ||
     (player.sword.isAttacking && player.sword.phase !== 'recovery') ||
     (player.special.isExecuting && player.special.phase !== 'recovery');
 
@@ -513,6 +635,7 @@ export function stepPlayerCharacter(
     DEFAULT_DODGE_CONFIG,
     DEFAULT_JUMP_CONFIG,
     DEFAULT_AIR_DODGE_CONFIG,
+    groundHeightAt,
   );
 
   // Derive authoritative CharacterState for AnimationController & HUD
@@ -520,6 +643,13 @@ export function stepPlayerCharacter(
     player.state = 'death';
   } else if (player.movement.isDodging) {
     player.state = player.movement.isAirDodging ? 'airDodge' : 'dodge';
+  } else if (player.bow.isAttacking) {
+    player.state =
+      player.bow.phase === 'windup'
+        ? 'bowDraw'
+        : player.bow.phase === 'active'
+          ? 'bowRelease'
+          : 'bowRecover';
   } else if (!player.movement.isGrounded) {
     player.state = player.movement.vy > 0.6 ? 'jump' : 'fall';
   } else if (player.hurtTimer > 0) {
@@ -547,6 +677,7 @@ export function stepPlayerCharacter(
 
   return {
     swordEvents,
+    bowEvents,
     specialEvents,
     justLanded: movRes.justLanded,
   };

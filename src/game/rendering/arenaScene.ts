@@ -10,6 +10,7 @@ import { ProceduralTextureSet } from './materials';
 
 export interface ArenaSceneHandles {
   terrainMesh: THREE.Mesh;
+  obstacleMeshes: THREE.Object3D[];
   interactableProxies: THREE.Mesh[];
   clickRippleMesh: THREE.Mesh;
   clickRippleMat: THREE.MeshBasicMaterial;
@@ -34,6 +35,7 @@ export function buildArenaScene(
 ): ArenaSceneHandles {
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
+  const obstacleMeshes: THREE.Object3D[] = [];
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
     return g;
@@ -133,6 +135,7 @@ export function buildArenaScene(
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
   terrainMesh.name = 'ArenaTerrain';
+  terrainMesh.userData.cameraNoFade = true;
   scene.add(terrainMesh);
 
   // Subtle carved stone perimeter curb markers showing clear arena bounds
@@ -163,6 +166,7 @@ export function buildArenaScene(
     curbInst.setMatrixAt(i, dummy.matrix);
   }
   curbInst.computeBoundingSphere();
+  curbInst.userData.cameraNoFade = true;
   scene.add(curbInst);
 
   // Terrace stone retaining trim (non-ramp sides)
@@ -170,6 +174,7 @@ export function buildArenaScene(
   const terraceNorthTrim = new THREE.Mesh(terraceEdgeGeo, curbMat);
   terraceNorthTrim.position.set(-7.5, 0.38, -13.4);
   terraceNorthTrim.receiveShadow = true;
+  terraceNorthTrim.userData.cameraFadeUnit = true;
   scene.add(terraceNorthTrim);
 
   // 2. Arena Obstacles (Composite Multi-Part Pillars, Parapet Walls, and Boulders)
@@ -216,6 +221,7 @@ export function buildArenaScene(
       // Composite 3-part boulder cluster
       const group = new THREE.Group();
       group.position.set(obs.x, groundY, obs.z);
+      group.userData.cameraFadeUnit = true;
       const mainRock = new THREE.Mesh(
         trackGeo(new THREE.DodecahedronGeometry(obs.radius * 0.92, 1)),
         boulderMat,
@@ -242,10 +248,12 @@ export function buildArenaScene(
       group.add(mossCap);
 
       scene.add(group);
+      obstacleMeshes.push(group);
     } else if (obs.kind === 'circle') {
       // Composite 4-part Ruined Stone Pillar (plinth + fluted shaft + moss collar + capital)
       const group = new THREE.Group();
       group.position.set(obs.x, groundY, obs.z);
+      group.userData.cameraFadeUnit = true;
 
       const plinth = new THREE.Mesh(
         trackGeo(new THREE.BoxGeometry(obs.radius * 2.05, 0.42, obs.radius * 2.05)),
@@ -282,10 +290,12 @@ export function buildArenaScene(
       group.add(ringBand);
 
       scene.add(group);
+      obstacleMeshes.push(group);
     } else {
       // Composite Carved Parapet / Sanctum Wall segment
       const group = new THREE.Group();
       group.position.set(obs.x, groundY, obs.z);
+      group.userData.cameraFadeUnit = true;
 
       const base = new THREE.Mesh(
         trackGeo(new THREE.BoxGeometry(obs.halfWidth * 2, obs.height * 0.85, obs.halfDepth * 2)),
@@ -312,6 +322,7 @@ export function buildArenaScene(
       group.add(runeInset);
 
       scene.add(group);
+      obstacleMeshes.push(group);
     }
   }
 
@@ -320,6 +331,7 @@ export function buildArenaScene(
   const wsY = getTerrainHeightAt(waystoneDef.x, waystoneDef.z, TERRAIN_ZONES);
   const wsGroup = new THREE.Group();
   wsGroup.position.set(waystoneDef.x, wsY, waystoneDef.z);
+  wsGroup.userData.cameraFadeUnit = true;
 
   const wsDais = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(1.15, 1.32, 0.26, 8)),
@@ -369,9 +381,11 @@ export function buildArenaScene(
     targetKind: 'interactable',
     interactableId: waystoneDef.id,
     label: waystoneDef.name,
+    cameraIgnore: true,
   };
   wsGroup.add(wsProxy);
   scene.add(wsGroup);
+  obstacleMeshes.push(wsDais, wsPedestal, waystoneCrystal);
 
   // 4. Outer Pine Grove Perimeter (InstancedMesh trunks + layered foliage cones with tint variation)
   const treeCount = 34;
@@ -434,12 +448,14 @@ export function buildArenaScene(
   const clickRippleMesh = new THREE.Mesh(rippleGeo, clickRippleMat);
   clickRippleMesh.visible = false;
   clickRippleMesh.renderOrder = 4;
+  clickRippleMesh.userData.cameraIgnore = true;
   scene.add(clickRippleMesh);
 
   let rippleTimer = 0;
 
   return {
     terrainMesh,
+    obstacleMeshes,
     interactableProxies: [wsProxy],
     clickRippleMesh,
     clickRippleMat,

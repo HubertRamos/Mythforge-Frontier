@@ -257,7 +257,10 @@ export function stepMovement(
   dodgeConfig: DodgeConfig = DEFAULT_DODGE_CONFIG,
   jumpConfig: JumpConfig = DEFAULT_JUMP_CONFIG,
   airDodgeConfig: AirDodgeConfig = DEFAULT_AIR_DODGE_CONFIG,
+  groundHeightAt?: (x: number, z: number, currentY: number) => number,
 ): MovementStepResult {
+  const sampleGroundY = (x: number, z: number, refY: number): number =>
+    groundHeightAt ? groundHeightAt(x, z, refY) : getTerrainHeightAt(x, z, zones);
   const result: MovementStepResult = { justLanded: false };
 
   if (state.dodgeCooldownRemaining > 0) {
@@ -331,7 +334,7 @@ export function stepMovement(
       state.vx = state.dodgeDirX * peakSpeed * dashFactor;
       state.vz = state.dodgeDirZ * peakSpeed * dashFactor;
       state.speed = Math.hypot(state.vx, state.vz);
-      state.groundY = getTerrainHeightAt(state.x, state.z, zones);
+      state.groundY = sampleGroundY(state.x, state.z, state.y);
 
       if (state.isAirDodging) {
         if (state.dodgeElapsed <= activeEnd) {
@@ -446,7 +449,7 @@ export function stepMovement(
   }
 
   // Vertical jump / gravity / terrain collision resolution
-  state.groundY = getTerrainHeightAt(state.x, state.z, zones);
+  state.groundY = sampleGroundY(state.x, state.z, state.y);
 
   if (!state.isGrounded) {
     state.vy -= jumpConfig.gravity * dt;

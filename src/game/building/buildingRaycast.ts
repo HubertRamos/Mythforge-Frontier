@@ -1,0 +1,141 @@
+import * as THREE from 'three';
+import { BUILDING_MAX_REACH } from './buildingTypes';
+import { intersectRayHorizontalPlane } from '../core/math';
+import { Vec3 } from '../core/types';
+
+export interface BuildingRayHit {
+  point: Vec3;
+  normal: Vec3;
+  hitBuildingId: string | null;
+  hitTerrain: boolean;
+  distanceToPlayer: number;
+}
+
+const _raycaster = new THREE.Raycaster();
+const _centerNdc = new THREE.Vector2(0, 0);
+const _worldNormal = new THREE.Vector3();
+const _normalMat = new THREE.Matrix3();
+
+function findBuildingIdFromObject(obj: THREE.Object3D | null): string | null {
+  let curr: THREE.Object3D | null = obj;
+  while (curr) {
+    if (typeof curr.userData?.buildingId === 'string') {
+      return curr.userData.buildingId;
+    }
+    curr = curr.parent;
+  }
+  return null;
+}
+
+function isOccludedBetweenCameraAndPlayer(
+  obj: THREE.Object3D | null,
+  hitDist: number,
+  camToPlayerDist: number,
+): boolean {
+  if (hitDist >= camToPlayerDist - 0.15) return false;
+  let curr: THREE.Object3D | null = obj;
+  while (curr) {
+    if (typeof curr.userData?._cameraOccludedAlpha === 'number' && curr.userData._cameraOccludedAlpha < 0.65) {
+      return true;
+    }
+    curr = curr.parent;
+  }
+  return false;
+}
+
+/**
+ * Raycasts from the existing center-screen aiming reticle against placed structures
+ * and arena terrain, clamping distant terrain rays along the aiming vector.
+ */
+export function raycastBuildingAim(
+  camera: THREE.Camera,
+  terrainMesh: THREE.Mesh,
+  placedMeshes: readonly THREE.Object3D[],
+  playerPos: Vec3,
+): BuildingRayHit | null {
+  camera.updateMatrixWorld();
+  _raycaster.setFromCamera(_centerNdc, camera);
+  _raycaster.far = 90;
+
+  const camToPlayerDist = camera.position.distanceTo(
+    _worldNormal.set(playerPos.x, playerPos.y + 1.0, playerPos.z),
+  );
+
+  const targets: THREE.Object3D[] = [...placedMeshes, terrainMesh];
+  const hits = _raycaster.intersectObjects(targets, true);
+
+  let first: THREE.Intersection | null = null;
+  for (let i = 0; i < hits.length; i++) {
+    const candidate = hits[i];
+    if (!candidate.object.visible) continue;
+    if (isOccludedBetweenCameraAndPlayer(candidate.object, candidate.distance, camToPlayerDist)) {
+      continue;
+    }
+    first = candidate;
+    break;
+  }
+
+  if (first) {
+    const hitBuildingId = findBuildingIdFromObject(first.object);
+    _worldNormal.set(0, 1, 0);
+    if (first.face) {
+      _normalMat.getNormalMatrix(first.object.matrixWorld);
+      _worldNormal.copy(first.face.normal).applyMatrix3(_normalMat).normalize();
+    }
+
+    const dist = Math.hypot(
+      first.point.x - playerPos.x,
+      first.point.y - playerPos.y,
+      first.point.z - playerPos.z,
+    );
+
+    return {
+      point: {
+        x: first.point.x,
+        y: first.point.y,
+        z: first.point.z,
+      },
+      normal: {
+        x: _worldNormal.x,
+        y: _worldNormal.y,
+        z: _worldNormal.z,
+      },
+      hitBuildingId,
+      hitTerrain: first.object === terrainMesh,
+      distanceToPlayer: dist,
+    };
+  }
+
+  // Fallback to horizontal plane at player ground elevation
+  const ray = _raycaster.ray;
+  const planeHit = intersectRayHorizontalPlane(
+    ray.origin.x,
+    ray.origin.y,
+    ray.origin.z,
+    ray.direction.x,
+    ray.direction.y,
+    ray.direction.z,
+    playerPos.y,
+  );
+  if (!planeHit) {
+    return null;
+  }
+
+  // Clamp far horizon fallback within build reach + margin
+  const dx = planeHit.x - playerPos.x;
+  const dz = planeHit.z - playerPos.z;
+  const dist = Math.hypot(dx, dz);
+  const clampedScale = dist > BUILDING_MAX_REACH ? BUILDING_MAX_REACH / dist : 1;
+
+  return {
+    point: {
+      x: playerPos.x + dx * clampedScale,
+      y: playerPos.y,
+      z: playerPos.z + dz * clampedScale,
+    },
+    normal: { x: 0, y: 1, z: 0 },
+    hitBuildingId: null,
+    hitTerrain: true,
+    distanceToPlayer: Math.min(dist, BUILDING_MAX_REACH),
+  };
+}

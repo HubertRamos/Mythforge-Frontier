@@ -5,27 +5,36 @@ import { EquippedWeaponIcon } from './EquippedWeaponIcon';
 interface HotbarSlotProps {
   slot: HotbarSlotHudView;
   selected: boolean;
+  onSelect?: (slotIndex: number) => void;
 }
 
 /**
  * Individual hotbar cell: highlights the active slot, shows equipped item icon centered,
  * and keeps empty slots visible yet discreet.
  */
-export const HotbarSlot: React.FC<HotbarSlotProps> = ({ slot, selected }) => {
+export const HotbarSlot: React.FC<HotbarSlotProps> = ({ slot, selected, onSelect }) => {
   const isEmpty = !slot.itemId || !slot.iconId;
+  const isBuildingBench = slot.kind === 'building_tool';
 
   return (
-    <div
+    <button
+      type="button"
       data-testid={`hotbar-slot-${slot.slotIndex}`}
       data-selected={selected ? 'true' : 'false'}
       data-empty={isEmpty ? 'true' : 'false'}
+      data-kind={slot.kind ?? 'empty'}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={() => onSelect?.(slot.slotIndex)}
+      title={slot.itemName ? `${slot.itemName} [${slot.slotIndex + 1}]` : `Espaço ${slot.slotIndex + 1}`}
       aria-label={slot.itemName ? `${slot.itemName}, Slot ${slot.slotIndex + 1}` : `Empty Slot ${slot.slotIndex + 1}`}
-      className={`relative w-[28px] h-[28px] sm:w-10 sm:h-10 md:w-11 md:h-11 flex items-center justify-center transition-colors duration-150 ${
+      className={`relative w-[28px] h-[28px] sm:w-10 sm:h-10 md:w-11 md:h-11 flex items-center justify-center transition-colors duration-150 pointer-events-auto cursor-pointer ${
         selected
           ? 'bg-[#1c2635]/92 border-2 border-[#e0b266] shadow-[inset_0_0_8px_rgba(224,178,102,0.16),0_0_10px_rgba(224,178,102,0.18)]'
           : isEmpty
             ? 'bg-[#111720]/64 border border-[#2d3848]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]'
-            : 'bg-[#16202c]/86 border border-[#4a5a6f]'
+            : isBuildingBench
+              ? 'bg-[#17212b]/90 border border-[#c79248]/70 hover:border-[#e0b266]'
+              : 'bg-[#16202c]/86 border border-[#4a5a6f] hover:border-[#94a3b8]'
       }`}
     >
       {selected && (
@@ -38,6 +47,16 @@ export const HotbarSlot: React.FC<HotbarSlotProps> = ({ slot, selected }) => {
       {slot.iconId && slot.itemName && (
         <EquippedWeaponIcon iconId={slot.iconId} name={slot.itemName} />
       )}
-    </div>
+
+      <span
+        className={`absolute bottom-0 right-0 px-1 h-[12px] sm:h-[13px] flex items-center justify-center text-[8px] sm:text-[9px] font-bold leading-none border-t border-l ${
+          selected
+            ? 'bg-[#0c1118]/95 border-[#e0b266]/75 text-[#f4d799]'
+            : 'bg-[#0b0f16]/90 border-[#2d3848] text-[#94a3b8]'
+        }`}
+      >
+        {slot.slotIndex + 1}
+      </span>
+    </button>
   );
 };

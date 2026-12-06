@@ -87,6 +87,7 @@ export function buildEnemyRig(
 
   const root = new THREE.Group();
   root.name = `Enemy_${enemyId}`;
+  root.userData.cameraIgnore = true;
 
   // Contact shadow
   const shadowGeo = trackGeo(new THREE.PlaneGeometry(1.9, 1.9));

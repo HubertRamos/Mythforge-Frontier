@@ -1,3 +1,5 @@
+import type { BuildingHudSnapshot } from '../building/buildingTypes';
+
 export type GamePhase = 'title' | 'playing' | 'paused' | 'victory' | 'gameover';
 
 export type CharacterState =
@@ -14,6 +16,9 @@ export type CharacterState =
   | 'attack1'
   | 'attack2'
   | 'attack3'
+  | 'bowDraw'
+  | 'bowRelease'
+  | 'bowRecover'
   | 'specialZ'
   | 'specialX'
   | 'specialC'
@@ -32,6 +37,9 @@ export type EnemyState =
   | 'death';
 
 export type EnemyAttackType = 'quick' | 'heavy';
+
+export type WeaponCategory = 'melee' | 'ranged' | 'special';
+export type AttackKind = 'light' | 'heavy' | 'ranged' | 'special';
 
 export interface Vec2 {
   x: number;
@@ -52,6 +60,7 @@ export type ObstacleShape =
       z: number;
       radius: number;
       height: number;
+      baseY?: number;
       label: string;
     }
   | {
@@ -62,7 +71,9 @@ export type ObstacleShape =
       halfWidth: number;
       halfDepth: number;
       height: number;
+      baseY?: number;
       label: string;
+      rotationY?: number;
     };
 
 export interface TerrainZone {
@@ -130,6 +141,9 @@ export interface SwordComboStep {
   halfArcRad: number;
   thrustHalfWidth: number;
   damage: number;
+  damageMultiplier?: number;
+  poiseDamage?: number;
+  attackKind?: AttackKind;
   knockback: number;
   lungeSpeed: number;
 }
@@ -147,14 +161,17 @@ export interface CameraConfig {
 
 export type SpecialAttackKey = 'z' | 'x' | 'c';
 
-export type WeaponIconId = 'ironbrand_sword';
+export type WeaponIconId = 'ironbrand_sword' | 'oak_longbow' | 'building_bench';
 export type AbilityIconId = 'lightning_slash' | 'devastating_cleave' | 'rupture_wave';
+export type EquipmentKind = 'sword' | 'bow' | 'weapon' | 'consumable' | 'building_tool';
 
 export interface HotbarSlotHudView {
   slotIndex: number;
   itemId: string | null;
   itemName: string | null;
   iconId: WeaponIconId | null;
+  kind: EquipmentKind | null;
+  weaponCategory?: WeaponCategory | null;
 }
 
 export interface EquippedAbilityHudView {
@@ -169,17 +186,48 @@ export interface EquippedAbilityHudView {
   isActive: boolean;
 }
 
+export interface DamagePopupHudView {
+  id: number;
+  amount: number;
+  screenX: number; // 0..1 viewport fraction
+  screenY: number; // 0..1 viewport fraction
+  isCritical: boolean;
+  isHeavy: boolean;
+  isPlayerHurt: boolean;
+  isBlocked: boolean;
+  ageRatio: number; // 0..1
+}
+
+export interface RangedAimHudState {
+  active: boolean;
+  isDrawing: boolean;
+  reticleX: number; // 0..1 normalized viewport X
+  reticleY: number; // 0..1 normalized viewport Y
+  chargeRatio: number; // 0..1 bow draw charge
+  blocked: boolean; // true when bow line-of-fire is blocked before target
+  predictedScreenX: number | null; // 0..1 projected predicted impact
+  predictedScreenY: number | null; // 0..1 projected predicted impact
+  targetDistance: number | null;
+}
+
 export interface HUDStateSnapshot {
   phase: GamePhase;
+  environmentMode: 'test_sandbox' | 'campaign';
+  environmentLabel: string;
   playerHp: number;
   playerMaxHp: number;
   playerLevel: number | null;
   hotbarSlots: readonly HotbarSlotHudView[];
   selectedHotbarIndex: number;
+  equippedWeaponName: string | null;
+  equippedWeaponCategory: WeaponCategory | null;
   equippedAbilities: readonly EquippedAbilityHudView[];
+  building: BuildingHudSnapshot;
+  rangedAim: RangedAimHudState;
   isDefending: boolean;
   comboStep: 0 | 1 | 2 | 3;
   damageDealt: number;
   damageTaken: number;
   elapsedSeconds: number;
+  damagePopups: readonly DamagePopupHudView[];
 }

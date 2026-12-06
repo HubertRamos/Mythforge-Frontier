@@ -1,5 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
+
+import { OcclusionFader } from '../camera/occlusionFader';
+import { SceneCameraEnvironment } from '../camera/cameraEnvironment';
+import { IsometricCameraController } from '../camera/isometricCamera';
+import { RangedAimCameraController } from '../camera/rangedAimCamera';
 
 import {
   cameraInputToWorldDir,
@@ -32,12 +38,15 @@ import {
   tryStartJump,
 } from '../movement/movementSystem';
 import {
+  BUILDING_BENCH_ITEM,
+  BUILDING_BENCH_SLOT_INDEX,
   buildEquippedAbilitiesHudView,
   buildHotbarHudView,
   createInitialInventory,
   equipItemInSlot,
   HOTBAR_SLOT_COUNT,
   IRONBRAND_SWORD_ITEM,
+  isBuildingToolEquipped,
   selectHotbarSlot,
 } from '../equipment/equipmentSystem';
 import {
@@ -68,10 +77,42 @@ import {
 } from '../weapons/swordWeapon';
 import {
   applyDamageToEnemy,
+  createEnemyFromArchetype,
   createSentinelEnemy,
   stepSentinelEnemy,
 } from '../enemies/sentinelEnemy';
 import { stepCombatSimulation } from '../combat/combatSystem';
+import { COMBAT_BALANCE } from '../combat/balanceConfig';
+import { calculateCombatDamage } from '../combat/damageSystem';
+import { createProjectileWorld } from '../combat/projectileSystem';
+import {
+  CAMPAIGN_STANDARD_CONFIG,
+  DEFAULT_TEST_ARENA_CONFIG,
+} from '../core/environmentConfig';
+import {
+  cancelActiveWeaponActions,
+  commandCancelRangedAim,
+  commandReleaseAttack,
+  commandSetAimRay,
+  commandSetAimTarget3D,
+} from '../character/playerCharacter';
+import {
+  buildBowArrowSpawnRequest,
+  predictBowTrajectoryImpact,
+} from '../weapons/bowWeapon';
+import { getWeaponDefinition } from '../weapons/weaponRegistry';
+import {
+  BUILDING_PIECE_LIST,
+  BUILDING_PIECES,
+  DEFAULT_BUILD_BAR_SLOTS,
+} from '../building/buildingCatalog';
+import { BuildingManager } from '../building/buildingManager';
+import {
+  buildObstaclesForProjectiles,
+  buildObstaclesForStructures,
+  getWalkableGroundHeightAt,
+} from '../building/buildingCollision';
+import { BuildingPieceId } from '../building/buildingTypes';
 
 test('terrain height and obstacle collision prevent passing through solid props and arena wall', () => {
   assert.equal(getTerrainHeightAt(0, 8, TERRAIN_ZONES), 0);
@@ -679,7 +720,10 @@ test('18. Hotbar (9 slots) and dynamic ability indicators reflect equipped item 
   assert.equal(HOTBAR_SLOT_COUNT, 9);
   assert.equal(player.inventory.selectedSlotIndex, 0);
   assert.equal(hotbar[0].itemId, IRONBRAND_SWORD_ITEM.id);
+  assert.equal(hotbar[BUILDING_BENCH_SLOT_INDEX].itemId, BUILDING_BENCH_ITEM.id);
+  assert.equal(hotbar[BUILDING_BENCH_SLOT_INDEX].kind, 'building_tool');
   for (let i = 1; i < 9; i++) {
+    if (i === BUILDING_BENCH_SLOT_INDEX) continue;
     assert.equal(hotbar[i].itemId, null, `hotbar slot ${i} starts empty`);
   }
 
@@ -771,8 +815,1236 @@ test('19. Main HUD data hooks reflect real HP damage/healing, honest progression
   const hudVisibleSlots = fullHotbar.slice(0, 7);
   assert.equal(hudVisibleSlots.length, 7);
   assert.equal(hudVisibleSlots[0].itemId, IRONBRAND_SWORD_ITEM.id);
-  for (let i = 1; i < 7; i++) {
+  assert.equal(hudVisibleSlots[6].itemId, BUILDING_BENCH_ITEM.id);
+  for (let i = 1; i < 6; i++) {
     assert.equal(hudVisibleSlots[i].itemId, null);
   }
 });
+
+function makeBuildSyncContext(playerPos = { x: 0, y: 0, z: 9.5 }) {
+  return {
+    playerPos,
+    playerRadius: PLAYER_RADIUS,
+    enemyPos: { x: ENEMY_SPAWN.x, y: 0, z: ENEMY_SPAWN.z },
+    enemyRadius: ENEMY_RADIUS,
+    cameraYaw: 0,
+    obstacles: ARENA_OBSTACLES,
+    bounds: ARENA_BOUNDS,
+    zones: TERRAIN_ZONES,
+  };
+}
+
+function makeHit(
+  x: number,
+  y: number,
+  z: number,
+  distanceToPlayer: number,
+  hitBuildingId: string | null = null,
+) {
+  return {
+    point: { x, y, z },
+    normal: { x: 0, y: 1, z: 0 },
+    distanceToPlayer,
+    hitBuildingId,
+    hitTerrain: hitBuildingId === null,
+  };
+}
+
+test('20. Mesa de Construção occupies Hotbar Slot 7, swaps HUD cleanly, and locks out combat actions while equipped', () => {
+  const player = createPlayerCharacter({ x: 0, z: 9.5 }, 0, PLAYER_RADIUS, TERRAIN_ZONES);
+  assert.equal(BUILDING_BENCH_SLOT_INDEX, 6);
+  assert.equal(isBuildingToolEquipped(player.inventory), false);
+
+  // Select Slot 7 (index 6) -> enters Building Tool state
+  assert.equal(selectHotbarSlot(player.inventory, BUILDING_BENCH_SLOT_INDEX), true);
+  assert.equal(isBuildingToolEquipped(player.inventory), true);
+  assert.equal(buildEquippedAbilitiesHudView(player.inventory, player.special).length, 0);
+
+  // While Building Bench is equipped, combat attacks, specials, and shield guard are locked out
+  assert.equal(commandAttack(player), false);
+  assert.equal(commandSpecialAttack(player, 'z'), false);
+  commandSetDefending(player, true);
+  assert.equal(player.isDefending, false);
+
+  // Mobility actions (WASD, Jump, Dash, Shift Root) remain fully operational
+  assert.equal(commandJump(player), true);
+  assert.equal(player.movement.isGrounded, false);
+
+  // Switching back to Slot 1 restores sword & specials
+  selectHotbarSlot(player.inventory, 0);
+  assert.equal(isBuildingToolEquipped(player.inventory), false);
+  assert.equal(buildEquippedAbilitiesHudView(player.inventory, player.special).length, 3);
+  player.movement.isGrounded = true;
+  player.movement.y = 0;
+  assert.equal(commandAttack(player), true);
+});
+
+test('21. Building Catalog and 9-slot Building Bar cover all 8 initial medieval modular pieces', () => {
+  const expectedPieces: BuildingPieceId[] = [
+    'foundation',
+    'pillar',
+    'wall',
+    'doorframe',
+    'door',
+    'floor',
+    'stair',
+    'roof',
+  ];
+  assert.equal(BUILDING_PIECE_LIST.length, 8);
+  for (const id of expectedPieces) {
+    const def = BUILDING_PIECES[id];
+    assert.ok(def, `piece ${id} exists`);
+    assert.ok(def.dimensions.width > 0 && def.dimensions.height > 0 && def.dimensions.depth > 0);
+  }
+  assert.equal(DEFAULT_BUILD_BAR_SLOTS.length, 9);
+
+  const mgr = new BuildingManager();
+  mgr.enterBuildMode();
+  const snap = mgr.buildHudSnapshot();
+  assert.equal(snap.active, true);
+  assert.equal(snap.barSlots.length, 9);
+  assert.equal(snap.selectedPieceId, 'foundation');
+
+  // Selecting catalog piece equips it and closes catalog
+  mgr.toggleCatalog(true);
+  assert.equal(mgr.catalogOpen, true);
+  mgr.selectPieceFromCatalog('roof');
+  assert.equal(mgr.catalogOpen, false);
+  assert.equal(mgr.getSelectedPieceId(), 'roof');
+
+  // Cancelling placement via RMB clears preview until piece or slot is reselected
+  mgr.cancelPlacement();
+  assert.equal(mgr.placementCancelled, true);
+  assert.equal(mgr.getSelectedPieceId(), null);
+  mgr.selectBarSlot(0);
+  assert.equal(mgr.placementCancelled, false);
+  assert.equal(mgr.getSelectedPieceId(), 'foundation');
+});
+
+test('22. Modular snap & placement builds a full multi-piece structure (Foundation, Pillars, Walls, Doorframe, Door, Floor, Stair, Roof)', () => {
+  const mgr = new BuildingManager();
+  mgr.enterBuildMode();
+  const ctx = makeBuildSyncContext({ x: 0, y: 0, z: 12.0 });
+
+  // 1. Place Ground Foundation at (0, 0, 5.5) in free mode
+  mgr.selectBarSlot(0); // foundation
+  mgr.updateAimAndPreview(makeHit(0, 0, 5.5, 6.5, null), ctx);
+  const f1 = mgr.confirmPlacement(ctx);
+  assert.equal(f1.placed, true, `foundation should place: ${f1.reason}`);
+  assert.ok(f1.instance);
+
+  // 2. Snap a second Foundation adjacent to North side (0, 0, 2.5)
+  mgr.updateAimAndPreview(makeHit(0, 0, 2.7, 9.3, f1.instance!.id), ctx);
+  const f2 = mgr.confirmPlacement(ctx);
+  assert.equal(f2.placed, true, `snapped foundation should place: ${f2.reason}`);
+  assert.ok(Math.abs(f2.instance!.position.z - 2.5) < 0.05);
+
+  // 3. Snap Corner Pillar onto NW corner of Foundation 1 (-1.5, 0.65, 4.0)
+  mgr.selectBarSlot(1); // pillar
+  mgr.updateAimAndPreview(makeHit(-1.45, 0.65, 4.05, 8.1, f1.instance!.id), ctx);
+  const p1 = mgr.confirmPlacement(ctx);
+  assert.equal(p1.placed, true, `snapped pillar should place: ${p1.reason}`);
+  assert.ok(Math.abs(p1.instance!.position.y - 0.65) < 0.05);
+
+  // 4. Snap Doorframe on South edge of Foundation 1 (0, 0.65, 7.0)
+  mgr.selectBarSlot(3); // doorframe
+  mgr.updateAimAndPreview(makeHit(0.1, 0.65, 6.95, 5.1, f1.instance!.id), ctx);
+  const df = mgr.confirmPlacement(ctx);
+  assert.equal(df.placed, true, `snapped doorframe should place: ${df.reason}`);
+  assert.ok(Math.abs(df.instance!.position.z - 7.0) < 0.05);
+
+  // 5. Snap Door inside the Doorframe
+  mgr.selectBarSlot(4); // door
+  mgr.updateAimAndPreview(makeHit(0, 1.4, 7.0, 5.0, df.instance!.id), ctx);
+  const door = mgr.confirmPlacement(ctx);
+  assert.equal(door.placed, true, `snapped door should place inside doorframe: ${door.reason}`);
+
+  // 6. Snap Wall on East edge of Foundation 1 (1.5, 0.65, 5.5)
+  mgr.selectBarSlot(2); // wall
+  mgr.updateAimAndPreview(makeHit(1.45, 0.65, 5.5, 6.7, f1.instance!.id), ctx);
+  const wall = mgr.confirmPlacement(ctx);
+  assert.equal(wall.placed, true, `snapped wall should place: ${wall.reason}`);
+
+  // 7. Snap Upper Floor onto top of Doorframe / Wall (0, 3.25, 5.5)
+  mgr.selectBarSlot(5); // floor
+  mgr.updateAimAndPreview(makeHit(0, 3.25, 5.6, 7.2, df.instance!.id), ctx);
+  const fl = mgr.confirmPlacement(ctx);
+  assert.equal(fl.placed, true, `snapped floor should place: ${fl.reason}`);
+  assert.ok(Math.abs(fl.instance!.position.y - 3.25) < 0.05);
+
+  // 8. Snap Stair onto top of Foundation 2 (0, 0.65, 2.5)
+  mgr.selectBarSlot(6); // stair
+  mgr.updateAimAndPreview(makeHit(0, 0.65, 2.5, 9.5, f2.instance!.id), ctx);
+  const stair = mgr.confirmPlacement(ctx);
+  assert.equal(stair.placed, true, `snapped stair should place: ${stair.reason}`);
+
+  // 9. Snap Roof onto top of Upper Floor (0, 3.47, 5.5)
+  mgr.selectBarSlot(7); // roof
+  mgr.updateAimAndPreview(makeHit(0, 3.47, 5.5, 7.4, fl.instance!.id), ctx);
+  const roof = mgr.confirmPlacement(ctx);
+  assert.equal(roof.placed, true, `snapped roof should place: ${roof.reason}`);
+
+  assert.equal(mgr.structures.length, 9);
+});
+
+test('23. Rotation, Height offset, and Placement Validation enforce rules across Snap and Free modes', () => {
+  const mgr = new BuildingManager();
+  mgr.enterBuildMode();
+  const ctx = makeBuildSyncContext({ x: 0, y: 0, z: 12.0 });
+
+  // Free rotation and reverse rotation update preview yaw before confirmation
+  mgr.toggleSnap(); // Free mode
+  mgr.selectBarSlot(0); // foundation
+  mgr.updateAimAndPreview(makeHit(0, 0, 5.5, 6.5, null), ctx);
+  const yawBefore = mgr.preview.yaw;
+  mgr.rotatePreview(false);
+  mgr.updateAimAndPreview(makeHit(0, 0, 5.5, 6.5, null), ctx);
+  assert.notEqual(mgr.preview.yaw, yawBefore);
+  mgr.rotatePreview(true);
+  mgr.updateAimAndPreview(makeHit(0, 0, 5.5, 6.5, null), ctx);
+  assert.ok(Math.abs(mgr.preview.yaw - yawBefore) < 0.001);
+
+  // Scroll adjusts preview height before confirmation; too high without support is rejected
+  mgr.adjustHeight(-120); // +0.25m (allowed foundation tolerance)
+  mgr.updateAimAndPreview(makeHit(0, 0, 5.5, 6.5, null), ctx);
+  assert.ok(Math.abs(mgr.preview.position.y - 0.25) < 0.01);
+
+  for (let i = 0; i < 6; i++) mgr.adjustHeight(-120); // way above terrain
+  mgr.updateAimAndPreview(makeHit(0, 0, 5.5, 6.5, null), ctx);
+  assert.equal(mgr.preview.validation.valid, false, 'floating foundation without support is blocked');
+
+  // Door without doorframe is blocked
+  mgr.selectBarSlot(4); // door
+  mgr.updateAimAndPreview(makeHit(0, 0, 6.0, 6.0, null), ctx);
+  assert.equal(mgr.preview.validation.valid, false);
+
+  // Roof floating on bare terrain without wall/pillar/floor support is blocked
+  mgr.selectBarSlot(7); // roof
+  mgr.updateAimAndPreview(makeHit(0, 0, 6.0, 6.0, null), ctx);
+  assert.equal(mgr.preview.validation.valid, false);
+
+  // Overlapping player position is blocked
+  mgr.selectBarSlot(0); // foundation
+  mgr.adjustHeight(120 * 10); // clamp back near ground
+  mgr.heightOffset = 0;
+  mgr.updateAimAndPreview(makeHit(0, 0, 12.0, 0.2, null), ctx);
+  assert.equal(mgr.preview.validation.valid, false, 'cannot build directly overlapping player');
+
+  // Out of reach (> 14.5m) is blocked
+  mgr.updateAimAndPreview(makeHit(0, 0, -6.0, 18.0, null), ctx);
+  assert.equal(mgr.preview.validation.valid, false, 'cannot build beyond reach distance');
+});
+
+test('24. Built structures generate real OBB collisions, openable doors, and walkable surfaces', () => {
+  const mgr = new BuildingManager();
+  mgr.enterBuildMode();
+  const ctx = makeBuildSyncContext({ x: 0, y: 0, z: 12.0 });
+
+  // Place Foundation + Doorframe + Door + Stair
+  mgr.selectBarSlot(0);
+  mgr.updateAimAndPreview(makeHit(0, 0, 5.5, 6.5, null), ctx);
+  const f1 = mgr.confirmPlacement(ctx).instance!;
+
+  mgr.selectBarSlot(3); // doorframe at south edge z = 7.0
+  mgr.updateAimAndPreview(makeHit(0, 0.65, 6.95, 5.1, f1.id), ctx);
+  const df = mgr.confirmPlacement(ctx).instance!;
+
+  mgr.selectBarSlot(4); // door inside doorframe
+  mgr.updateAimAndPreview(makeHit(0, 1.4, 7.0, 5.0, df.id), ctx);
+  const door = mgr.confirmPlacement(ctx).instance!;
+
+  mgr.selectBarSlot(6); // stair on top of foundation
+  mgr.updateAimAndPreview(makeHit(0, 0.65, 5.5, 6.5, f1.id), ctx);
+  const stair = mgr.confirmPlacement(ctx).instance!;
+
+  // Closed door blocks movement through center of doorway (z = 7.0)
+  const closedObstacles = buildObstaclesForStructures(mgr.structures, 0.65);
+  const blockedPush = resolveCircleObstacles({ x: 0, z: 7.1 }, PLAYER_RADIUS, closedObstacles, ARENA_BOUNDS);
+  assert.ok(blockedPush.z >= 7.1, 'closed door pushes player back out of doorway');
+
+  // Opening door with E lets player pass freely through the doorway
+  door.isOpen = true;
+  const openObstacles = buildObstaclesForStructures(mgr.structures, 0.65);
+  const clearPass = resolveCircleObstacles({ x: 0, z: 7.0 }, PLAYER_RADIUS, openObstacles, ARENA_BOUNDS);
+  assert.ok(Math.abs(clearPass.z - 7.0) < 0.001, 'open door leaves doorway completely passable');
+
+  // Walkable ground height rises smoothly along stair slope above foundation deck
+  const hLow = getWalkableGroundHeightAt(0, stair.position.z + 1.2, 0.7, TERRAIN_ZONES, mgr.structures);
+  const hMid = getWalkableGroundHeightAt(0, stair.position.z, 2.0, TERRAIN_ZONES, mgr.structures);
+  const hHigh = getWalkableGroundHeightAt(0, stair.position.z - 1.2, 3.2, TERRAIN_ZONES, mgr.structures);
+  assert.ok(hLow < hMid && hMid < hHigh, `stair height should ascend smoothly (${hLow} < ${hMid} < ${hHigh})`);
+});
+
+test('25. Removing a structural anchor recalculates integrity and collapses unsupported dependent pieces', () => {
+  const mgr = new BuildingManager();
+  mgr.enterBuildMode();
+  const ctx = makeBuildSyncContext({ x: 0, y: 0, z: 12.0 });
+
+  // Place Foundation -> Pillar -> Floor -> Roof
+  mgr.selectBarSlot(0);
+  mgr.updateAimAndPreview(makeHit(0, 0, 5.5, 6.5, null), ctx);
+  const foundation = mgr.confirmPlacement(ctx).instance!;
+
+  mgr.selectBarSlot(1); // pillar at center of foundation
+  mgr.updateAimAndPreview(makeHit(0, 0.65, 5.5, 6.5, foundation.id), ctx);
+  const pillar = mgr.confirmPlacement(ctx).instance!;
+
+  mgr.selectBarSlot(5); // floor on pillar top
+  mgr.updateAimAndPreview(makeHit(0, 3.25, 5.5, 7.2, pillar.id), ctx);
+  const floor = mgr.confirmPlacement(ctx).instance!;
+
+  mgr.selectBarSlot(7); // roof on floor
+  mgr.updateAimAndPreview(makeHit(0, 3.47, 5.5, 7.4, floor.id), ctx);
+  mgr.confirmPlacement(ctx);
+
+  assert.equal(mgr.structures.length, 4);
+
+  // Remove the single supporting Pillar -> Floor & Roof lose structural support and collapse!
+  const removal = mgr.removeBuildingById(pillar.id, TERRAIN_ZONES);
+  assert.equal(removal.removed?.id, pillar.id);
+  assert.equal(removal.collapsed.length, 2, 'floating floor and roof collapse when their pillar is removed');
+  assert.equal(mgr.structures.length, 1, 'only the grounded foundation remains');
+  assert.equal(mgr.structures[0].id, foundation.id);
+});
+
+test('26. OcclusionFader smoothly fades single, multi-material, shared-material units and ShaderMaterial fallback without mutating originals', () => {
+  const scene = new THREE.Scene();
+  const fader = new OcclusionFader();
+
+  // Shared material across Pillar A and Pillar B (only Pillar A should fade!)
+  const sharedMat = new THREE.MeshStandardMaterial({ color: 0x888888, opacity: 1, transparent: false });
+  const pillarA = new THREE.Mesh(new THREE.BoxGeometry(1, 3, 1), sharedMat);
+  pillarA.userData.cameraFadeUnit = true;
+  const pillarB = new THREE.Mesh(new THREE.BoxGeometry(1, 3, 1), sharedMat);
+  pillarB.userData.cameraFadeUnit = true;
+
+  // Multi-material mesh
+  const mat1 = new THREE.MeshStandardMaterial({ color: 0xaa6633, opacity: 0.9 });
+  const mat2 = new THREE.MeshStandardMaterial({ color: 0x334455, opacity: 1.0 });
+  const multiMesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 0.3), [mat1, mat2]);
+  multiMesh.userData.cameraFadeUnit = true;
+
+  // Non-transparent custom ShaderMaterial without opacity uniform -> fallback visibility hide
+  const shaderMat = new THREE.ShaderMaterial({ vertexShader: '', fragmentShader: '' });
+  const shaderMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), shaderMat);
+  shaderMesh.userData.cameraFadeUnit = true;
+
+  // Player rig tagged cameraIgnore must NEVER fade
+  const heroGroup = new THREE.Group();
+  heroGroup.userData.cameraIgnore = true;
+  const heroMesh = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.8, 0.6), sharedMat);
+  heroGroup.add(heroMesh);
+
+  scene.add(pillarA, pillarB, multiMesh, shaderMesh, heroGroup);
+
+  // Fade Pillar A, MultiMesh, ShaderMesh, and attempt to mark HeroMesh (ignored)
+  for (let i = 0; i < 20; i++) {
+    fader.beginFrame();
+    fader.markOccluding(pillarA, 0.18);
+    fader.markOccluding(multiMesh, 0.18);
+    fader.markOccluding(shaderMesh, 0.18);
+    fader.markOccluding(heroMesh, 0.18);
+    fader.step(0.03);
+  }
+
+  // Original sharedMat & mat1/mat2 untouched; Pillar B & HeroMesh retain exact original material
+  assert.equal(sharedMat.opacity, 1);
+  assert.equal(sharedMat.transparent, false);
+  assert.equal(pillarB.material, sharedMat);
+  assert.equal(heroMesh.material, sharedMat);
+
+  // Pillar A & MultiMesh switched to cloned transparent fade materials with lowered opacity
+  assert.notEqual(pillarA.material, sharedMat);
+  assert.ok((pillarA.material as THREE.MeshStandardMaterial).opacity < 0.25);
+  assert.equal((pillarA.material as THREE.MeshStandardMaterial).transparent, true);
+  assert.ok(Array.isArray(multiMesh.material));
+  assert.ok((multiMesh.material[0] as THREE.MeshStandardMaterial).opacity < 0.25);
+  assert.ok((multiMesh.material[1] as THREE.MeshStandardMaterial).opacity < 0.25);
+
+  // ShaderMesh triggered visibility hide fallback cleanly
+  assert.equal(shaderMesh.visible, false);
+
+  // Stop marking obstructions -> materials & visibility restore smoothly back to exact originals
+  for (let i = 0; i < 60; i++) {
+    fader.beginFrame();
+    fader.step(0.03);
+  }
+
+  assert.equal(pillarA.material, sharedMat);
+  assert.equal(multiMesh.material[0], mat1);
+  assert.equal(multiMesh.material[1], mat2);
+  assert.equal(shaderMesh.visible, true);
+  assert.equal(fader.getActiveFadedCount(), 0);
+  fader.dispose();
+});
+
+function stepSceneEnv(
+  scene: THREE.Scene,
+  env: SceneCameraEnvironment,
+  cam: IsometricCameraController,
+  playerPos: { x: number; y: number; z: number },
+  frames: number,
+  dt = 1 / 60,
+) {
+  for (let i = 0; i < frames; i++) {
+    const fwd = cam.getGroundForward();
+    const idealCam = cam.computeThirdPersonCameraPos(playerPos, env.state.effectiveTpDistance);
+    const adapt = env.update(scene, playerPos, fwd.x, fwd.z, idealCam, cam.getTargetDistance(), dt);
+    cam.updateGameplay(dt, playerPos, 0, 0, adapt);
+  }
+}
+
+test('27. Camera adaptation passes all 9 spatial scenarios universally in real Three.js scenes', () => {
+  const mat = new THREE.MeshStandardMaterial({ color: 0x806040 });
+  const groundMat = new THREE.MeshStandardMaterial({ color: 0x446644 });
+
+  const makeWall = (w: number, h: number, d: number, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    m.userData.cameraFadeUnit = true;
+    m.updateMatrixWorld();
+    return m;
+  };
+
+  // Scenario 1: Totally open arena -> stays 3P, default distance ~17, zero fades
+  {
+    const scene = new THREE.Scene();
+    const ground = new THREE.Mesh(new THREE.BoxGeometry(60, 0.2, 60), groundMat);
+    ground.position.y = -0.1;
+    ground.userData.cameraNoFade = true;
+    scene.add(ground);
+
+    const cam = new IsometricCameraController(16 / 9);
+    const env = new SceneCameraEnvironment(cam.getTargetDistance());
+    stepSceneEnv(scene, env, cam, { x: 0, y: 0, z: 0 }, 30);
+
+    assert.equal(cam.isFirstPerson(), false);
+    assert.equal(env.state.fpBlend, 0);
+    assert.ok(Math.abs(cam.getCurrentDistance() - 17) < 0.2);
+    assert.equal(env.fader.getActiveFadedCount(), 0);
+    env.dispose();
+  }
+
+  // Scenario 2A: Spacious house (6x6m with walls + roof) -> stays 3P and fades roof & back wall
+  {
+    const scene = new THREE.Scene();
+    const backWall = makeWall(6.2, 2.8, 0.3, 0, 1.4, 3.0);
+    const frontWall = makeWall(6.2, 2.8, 0.3, 0, 1.4, -3.0);
+    const leftWall = makeWall(0.3, 2.8, 6.2, -3.0, 1.4, 0);
+    const rightWall = makeWall(0.3, 2.8, 6.2, 3.0, 1.4, 0);
+    const roof = makeWall(6.4, 0.3, 6.4, 0, 2.95, 0);
+    scene.add(backWall, frontWall, leftWall, rightWall, roof);
+
+    const cam = new IsometricCameraController(16 / 9);
+    const env = new SceneCameraEnvironment(cam.getTargetDistance());
+    stepSceneEnv(scene, env, cam, { x: 0, y: 0, z: 0 }, 40);
+
+    assert.equal(cam.isFirstPerson(), false, '6x6m spacious house remains 3P');
+    assert.ok(env.fader.getUnitAlpha(roof) < 0.4, 'roof overhead fades cleanly in 3P');
+    assert.ok(env.fader.getUnitAlpha(backWall) < 0.4, 'rear wall between camera and hero fades');
+    assert.equal(env.fader.getUnitAlpha(frontWall), 1, 'front wall ahead of hero remains opaque');
+    env.dispose();
+  }
+
+  // Scenario 2B: Very small enclosed house (2.8x2.8m with walls + ceiling) -> switches cleanly to 1P
+  {
+    const scene = new THREE.Scene();
+    scene.add(
+      makeWall(3.0, 2.5, 0.25, 0, 1.25, 1.4),
+      makeWall(3.0, 2.5, 0.25, 0, 1.25, -1.4),
+      makeWall(0.25, 2.5, 3.0, -1.4, 1.25, 0),
+      makeWall(0.25, 2.5, 3.0, 1.4, 1.25, 0),
+      makeWall(3.2, 0.25, 3.2, 0, 2.55, 0),
+    );
+    const cam = new IsometricCameraController(16 / 9);
+    const env = new SceneCameraEnvironment(cam.getTargetDistance());
+    stepSceneEnv(scene, env, cam, { x: 0, y: 0, z: 0 }, 55);
+
+    assert.equal(cam.isFirstPerson(), true, 'tiny enclosed house activates automatic 1P');
+    assert.ok(env.state.fpBlend > 0.85);
+    env.dispose();
+  }
+
+  // Scenario 3: Narrow corridor (1.8m wide) -> triggers 1P automatically
+  {
+    const scene = new THREE.Scene();
+    scene.add(
+      makeWall(0.3, 3.0, 14.0, -0.9, 1.5, 0),
+      makeWall(0.3, 3.0, 14.0, 0.9, 1.5, 0),
+    );
+    const cam = new IsometricCameraController(16 / 9);
+    const env = new SceneCameraEnvironment(cam.getTargetDistance());
+    stepSceneEnv(scene, env, cam, { x: 0, y: 0, z: 0 }, 55);
+
+    assert.equal(cam.isFirstPerson(), true, '1.8m narrow corridor enters 1P');
+    env.dispose();
+  }
+
+  // Scenario 4: Irregular cave (non-axis-aligned rocks + low overhang) -> triggers 1P cleanly
+  {
+    const scene = new THREE.Scene();
+    const rockL = makeWall(1.2, 2.6, 4.0, -1.7, 1.2, 0);
+    rockL.rotation.y = 0.22;
+    const rockR = makeWall(1.2, 2.6, 4.0, 1.6, 1.2, 0.2);
+    rockR.rotation.y = -0.18;
+    const rockBack = makeWall(4.0, 2.6, 1.2, 0, 1.2, 2.1);
+    const caveRoof = makeWall(5.0, 0.8, 5.0, 0, 2.75, 0);
+    caveRoof.rotation.z = 0.08;
+    scene.add(rockL, rockR, rockBack, caveRoof);
+
+    const cam = new IsometricCameraController(16 / 9);
+    const env = new SceneCameraEnvironment(cam.getTargetDistance());
+    stepSceneEnv(scene, env, cam, { x: 0, y: 0, z: 0 }, 55);
+
+    assert.equal(cam.isFirstPerson(), true, 'irregular tight cave triggers 1P');
+    env.dispose();
+  }
+
+  // Scenario 5: Environment with multiple columns in open space -> stays 3P and fades blocking columns
+  {
+    const scene = new THREE.Scene();
+    const blockingCol = makeWall(0.8, 3.5, 0.8, 0, 1.75, 3.5);
+    const sideColL = makeWall(0.8, 3.5, 0.8, -3.2, 1.75, 2.2);
+    const sideColR = makeWall(0.8, 3.5, 0.8, 3.2, 1.75, 2.2);
+    scene.add(blockingCol, sideColL, sideColR);
+
+    const cam = new IsometricCameraController(16 / 9);
+    const env = new SceneCameraEnvironment(cam.getTargetDistance());
+    stepSceneEnv(scene, env, cam, { x: 0, y: 0, z: 0 }, 40);
+
+    assert.equal(cam.isFirstPerson(), false, 'column hall preserves 3P');
+    assert.ok(env.fader.getUnitAlpha(blockingCol) < 0.4, 'blocking column fades transparently');
+    assert.equal(env.fader.getUnitAlpha(sideColL), 1, 'non-blocking columns remain opaque');
+    env.dispose();
+  }
+
+  // Scenario 6: Transient doorway pass-through (< 0.2s) -> stays 3P without flickering to 1P
+  {
+    const scene = new THREE.Scene();
+    scene.add(
+      makeWall(1.2, 2.6, 0.3, -1.25, 1.3, 0),
+      makeWall(1.2, 2.6, 0.3, 1.25, 1.3, 0),
+      makeWall(1.3, 0.6, 0.3, 0, 2.3, 0),
+    );
+    const cam = new IsometricCameraController(16 / 9);
+    const env = new SceneCameraEnvironment(cam.getTargetDistance());
+    // 8 frames (~0.13s) passing right through doorway frame
+    stepSceneEnv(scene, env, cam, { x: 0, y: 0, z: 0 }, 8);
+    assert.equal(cam.isFirstPerson(), false, 'brief doorway crossing never triggers 1P flicker');
+    env.dispose();
+  }
+
+  // Scenario 7: Very low ceiling (2.15m) -> triggers 1P even without narrow side walls
+  {
+    const scene = new THREE.Scene();
+    scene.add(makeWall(12, 0.25, 12, 0, 2.15, 0));
+    const cam = new IsometricCameraController(16 / 9);
+    const env = new SceneCameraEnvironment(cam.getTargetDistance());
+    stepSceneEnv(scene, env, cam, { x: 0, y: 0, z: 0 }, 55);
+
+    assert.equal(cam.isFirstPerson(), true, 'very low ceiling switches cleanly to 1P');
+    env.dispose();
+  }
+
+  // Scenario 8: Multiple objects lined up between camera & player -> stays 3P and fades ALL blockers
+  {
+    const scene = new THREE.Scene();
+    const obj1 = makeWall(2.0, 3.5, 0.3, 0, 1.75, 2.5);
+    const obj2 = makeWall(2.2, 5.2, 0.3, 0, 2.6, 5.5);
+    const obj3 = makeWall(2.5, 7.2, 0.3, 0, 3.6, 9.0);
+    scene.add(obj1, obj2, obj3);
+
+    const cam = new IsometricCameraController(16 / 9);
+    const env = new SceneCameraEnvironment(cam.getTargetDistance());
+    stepSceneEnv(scene, env, cam, { x: 0, y: 0, z: 0 }, 40);
+
+    assert.equal(cam.isFirstPerson(), false);
+    assert.ok(env.fader.getUnitAlpha(obj1) < 0.4);
+    assert.ok(env.fader.getUnitAlpha(obj2) < 0.4);
+    assert.ok(env.fader.getUnitAlpha(obj3) < 0.4);
+    env.dispose();
+  }
+
+  // Scenario 9: Repeated entry & exit -> smooth hysteresis return to 3P without boundary oscillation
+  {
+    const scene = new THREE.Scene();
+    // Low ceiling pocket centered at z = 0..4, open outside (z = 12)
+    scene.add(makeWall(4.0, 0.3, 4.0, 0, 2.1, 0));
+    const cam = new IsometricCameraController(16 / 9);
+    const env = new SceneCameraEnvironment(cam.getTargetDistance());
+
+    // Enter cramped area -> transitions to 1P
+    stepSceneEnv(scene, env, cam, { x: 0, y: 0, z: 0 }, 50);
+    assert.equal(cam.isFirstPerson(), true);
+
+    // Step to borderline / briefly dip out for 3 frames -> hysteresis prevents immediate snap-back
+    stepSceneEnv(scene, env, cam, { x: 0, y: 0, z: 12 }, 3);
+    assert.equal(cam.isFirstPerson(), true, 'hysteresis dwell prevents single-frame snap oscillation');
+
+    // Remain outside in open area -> smoothly returns to 3P and restores ~17m distance
+    stepSceneEnv(scene, env, cam, { x: 0, y: 0, z: 12 }, 80);
+    assert.equal(cam.isFirstPerson(), false, 'returns cleanly to 3P when exiting closed space');
+    assert.ok(cam.getCurrentDistance() > 15.5, '3P distance restores smoothly');
+    env.dispose();
+  }
+});
+
+test('28. Camera preserves 360 horizontal rotation, ground forward, and smooth eye framing during 1P/3P transitions', () => {
+  const cam = new IsometricCameraController(16 / 9);
+  cam.rotateHorizontal(45 / 0.22); // target ~ -45 deg
+  cam.updateGameplay(0.25, { x: 2, y: 0, z: 3 }, 0, 0, {
+    fpBlend: 0,
+    effectiveTpDistance: 17,
+  });
+  const fwd3p = cam.getGroundForward();
+  const fov3p = cam.camera.fov;
+
+  // Transition to full 1P at same azimuth -> ground forward preserved, FOV widens smoothly for interior clarity, camera sits at eye anchor
+  cam.updateGameplay(0.016, { x: 2, y: 0, z: 3 }, 0, 0, {
+    fpBlend: 1,
+    effectiveTpDistance: 8.5,
+  });
+  const fwd1p = cam.getGroundForward();
+  assert.ok(Math.abs(fwd3p.x - fwd1p.x) < 0.02 && Math.abs(fwd3p.z - fwd1p.z) < 0.02);
+  assert.ok(cam.camera.fov > fov3p + 20, '1P expands FOV smoothly for comfortable interior navigation');
+  assert.ok(Math.abs(cam.camera.position.x - 2) < 0.01);
+  assert.ok(Math.abs(cam.camera.position.y - 1.54) < 0.01);
+  assert.ok(Math.abs(cam.camera.position.z - 3) < 0.01);
+
+  // Full 360 degree rotation continues unobstructed in 1P
+  const azBefore = cam.getAzimuthDeg();
+  cam.rotateHorizontal(-180 / 0.22);
+  for (let i = 0; i < 30; i++) {
+    cam.updateGameplay(1 / 60, { x: 2, y: 0, z: 3 }, 0, 0, {
+      fpBlend: 1,
+      effectiveTpDistance: 8.5,
+    });
+  }
+  assert.ok(Math.abs(cam.getAzimuthDeg() - (azBefore + 180)) < 2.0);
+});
+
+test('29. Test Arena environment rules enable infinite building and Bow loadout while Campaign rules enforce resource limits', () => {
+  // 1. Test Arena environment: Bow auto-populated in Slot 2, infinite building ignores 0 material stock
+  const testPlayer = createPlayerCharacter(
+    { x: 0, z: 8 },
+    PLAYER_INITIAL_YAW,
+    PLAYER_RADIUS,
+    TERRAIN_ZONES,
+    DEFAULT_TEST_ARENA_CONFIG,
+  );
+  assert.equal(testPlayer.inventory.slots[0]?.id, 'ironbrand_sword');
+  assert.equal(testPlayer.inventory.slots[1]?.id, 'oak_longbow');
+  assert.equal(testPlayer.inventory.slots[BUILDING_BENCH_SLOT_INDEX]?.id, 'building_bench');
+
+  const sandboxMgr = new BuildingManager(DEFAULT_TEST_ARENA_CONFIG);
+  sandboxMgr.setMaterialStock('wood', 0);
+  sandboxMgr.setMaterialStock('stone', 0);
+  sandboxMgr.enterBuildMode();
+  sandboxMgr.selectBarSlot(0); // foundation (stone tier)
+  const ctx = makeBuildSyncContext({ x: 0, y: 0, z: 12 });
+  sandboxMgr.updateAimAndPreview(makeHit(0, 0, 5.5, 6.5, null), ctx);
+  const sandboxPlace = sandboxMgr.confirmPlacement(ctx);
+  assert.equal(sandboxPlace.placed, true, 'Test Arena builds freely without consuming materials');
+  assert.equal(sandboxMgr.buildHudSnapshot().infiniteResources, true);
+
+  // 2. Campaign environment: Slot 2 stays empty, building consumes materials and blocks when insufficient
+  const campaignPlayer = createPlayerCharacter(
+    { x: 0, z: 8 },
+    PLAYER_INITIAL_YAW,
+    PLAYER_RADIUS,
+    TERRAIN_ZONES,
+    CAMPAIGN_STANDARD_CONFIG,
+  );
+  assert.equal(campaignPlayer.inventory.slots[1], null);
+
+  const campaignMgr = new BuildingManager(CAMPAIGN_STANDARD_CONFIG);
+  campaignMgr.setMaterialStock('wood', 1); // Foundation uses 'wood' materialTier
+  campaignMgr.enterBuildMode();
+  campaignMgr.selectBarSlot(0);
+  campaignMgr.updateAimAndPreview(makeHit(0, 0, 5.5, 6.5, null), ctx);
+  const firstCampaignPlace = campaignMgr.confirmPlacement(ctx);
+  assert.equal(firstCampaignPlace.placed, true, `Campaign allows placement when resources suffice: ${firstCampaignPlace.reason}`);
+  assert.equal(campaignMgr.getMaterialStock('wood'), 0);
+
+  // Second placement fails cleanly due to 0 remaining resources
+  campaignMgr.updateAimAndPreview(makeHit(3.0, 0, 5.5, 7.2, null), ctx);
+  const secondCampaignPlace = campaignMgr.confirmPlacement(ctx);
+  assert.equal(secondCampaignPlace.placed, false);
+  assert.match(secondCampaignPlace.reason ?? '', /Sem recursos/);
+});
+
+test('30. Camera occlusion widening fades nearby/lateral obstacles slightly earlier while keeping 1P/3P transitions stable', () => {
+  const scene = new THREE.Scene();
+  const mat = new THREE.MeshStandardMaterial({ color: 0x7a6550 });
+  const cam = new IsometricCameraController(16 / 9);
+  const env = new SceneCameraEnvironment(cam.getTargetDistance());
+  const camPos = cam.computeThirdPersonCameraPos({ x: 0, y: 0, z: 0 }, cam.getTargetDistance());
+
+  // Wall slightly off-center (x = 0.68) along camera-to-player corridor so widened volumetric envelope catches it
+  const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.4, 2.4), mat);
+  sideWall.position.set(0.68, 2.7, 3.2);
+  sideWall.userData.cameraFadeUnit = true;
+  sideWall.updateMatrixWorld();
+
+  // Pillar brushing within 1.1m laterally of the actual 3P camera lens position
+  const nearCamBlock = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.4, 0.9), mat);
+  nearCamBlock.position.set(camPos.x + 1.1, camPos.y, camPos.z);
+  nearCamBlock.userData.cameraFadeUnit = true;
+  nearCamBlock.updateMatrixWorld();
+
+  scene.add(sideWall, nearCamBlock);
+
+  stepSceneEnv(scene, env, cam, { x: 0, y: 0, z: 0 }, 35);
+
+  assert.equal(cam.isFirstPerson(), false, 'open courtyard stays in 3P');
+  assert.ok(env.fader.getUnitAlpha(sideWall) < 0.6, 'widened LOS envelope begins fading off-center blocker earlier');
+  assert.ok(env.fader.getUnitAlpha(nearCamBlock) < 0.6, 'near-camera proximity bubble fades obstacle before lens');
+
+  env.dispose();
+});
+
+test('31. Centralized damage pipeline calculates base damage, multipliers, skill hooks, criticals, and target armor resistance', () => {
+  const swordDef = getWeaponDefinition('ironbrand_sword')!;
+  const bowDef = getWeaponDefinition('oak_longbow')!;
+  assert.equal(swordDef.category, 'melee');
+  assert.equal(bowDef.category, 'ranged');
+
+  const heavyDefense = {
+    armorMitigation: COMBAT_BALANCE.enemies.sentinel_heavy.armorMitigation,
+    knockbackResistance: COMBAT_BALANCE.enemies.sentinel_heavy.knockbackResistance,
+  };
+  const lightDefense = {
+    armorMitigation: COMBAT_BALANCE.enemies.skirmisher_light.armorMitigation,
+    knockbackResistance: COMBAT_BALANCE.enemies.skirmisher_light.knockbackResistance,
+  };
+
+  // Non-crit vs heavy armor
+  const normalHit = calculateCombatDamage(
+    {
+      baseDamage: swordDef.baseDamage,
+      attackMultiplier: 1.0,
+      attackKind: 'light',
+      critChance: swordDef.critChance,
+      critMultiplier: swordDef.critMultiplier,
+      poiseDamage: 1.0,
+      knockback: 3.6,
+      attackerPos: { x: 0, z: 0 },
+      rollValue: 0.99, // no crit
+    },
+    heavyDefense,
+  );
+  assert.equal(normalHit.isCritical, false);
+  assert.ok(normalHit.finalDamage < swordDef.baseDamage, 'armor mitigates raw damage');
+
+  // Critical hit + skill modifier hook against light armor yields noticeably higher damage & knockback
+  const modCritHit = calculateCombatDamage(
+    {
+      baseDamage: swordDef.baseDamage,
+      attackMultiplier: 1.0,
+      attackKind: 'light',
+      critChance: swordDef.critChance,
+      critMultiplier: swordDef.critMultiplier,
+      poiseDamage: 1.0,
+      knockback: 3.6,
+      attackerPos: { x: 0, z: 0 },
+      modifiers: {
+        flatDamageBonus: 5,
+        damageMultiplier: 1.2,
+      },
+      forceCrit: true,
+    },
+    lightDefense,
+  );
+  assert.equal(modCritHit.isCritical, true);
+  assert.ok(modCritHit.finalDamage > normalHit.finalDamage * 1.5);
+  assert.ok(modCritHit.effectiveKnockback > normalHit.effectiveKnockback);
+});
+
+test('32. Sword preserves synchronized 3-hit combo and hits multiple enemies per swing without duplicate hits', () => {
+  const player = createPlayerCharacter(
+    { x: 0, z: 0 },
+    0, // facing +Z
+    PLAYER_RADIUS,
+    TERRAIN_ZONES,
+    DEFAULT_TEST_ARENA_CONFIG,
+  );
+  commandSetAimTarget3D(player, { x: 0, y: 1.0, z: 4 });
+
+  const enemyA = createEnemyFromArchetype(
+    'skirmisher_a',
+    COMBAT_BALANCE.enemies.skirmisher_light,
+    { x: -0.6, z: 1.8 },
+    TERRAIN_ZONES,
+    ENEMY_RADIUS,
+  );
+  const enemyB = createEnemyFromArchetype(
+    'skirmisher_b',
+    COMBAT_BALANCE.enemies.skirmisher_light,
+    { x: 0.65, z: 1.85 },
+    TERRAIN_ZONES,
+    ENEMY_RADIUS,
+  );
+  const hpBeforeA = enemyA.hp;
+  const hpBeforeB = enemyB.hp;
+
+  assert.equal(commandAttack(player), true);
+  assert.equal(player.state, 'attack1');
+
+  let hitCountA = 0;
+  let hitCountB = 0;
+  const totalStep1 =
+    SWORD_COMBO_STEPS[0].windup +
+    SWORD_COMBO_STEPS[0].activeDuration +
+    SWORD_COMBO_STEPS[0].recovery;
+
+  for (let t = 0; t < totalStep1 - 0.01; t += 0.016) {
+    const prevA = enemyA.hp;
+    const prevB = enemyB.hp;
+    stepCombatSimulation(
+      player,
+      [enemyA, enemyB],
+      0.016,
+      ARENA_OBSTACLES,
+      ARENA_BOUNDS,
+      TERRAIN_ZONES,
+      undefined,
+      { suppressCrits: true },
+    );
+    if (enemyA.hp < prevA) hitCountA++;
+    if (enemyB.hp < prevB) hitCountB++;
+  }
+
+  assert.equal(hitCountA, 1, 'enemy A should be damaged exactly once during a single swing');
+  assert.equal(hitCountB, 1, 'enemy B in the same arc should also be damaged once (multi-target)');
+  assert.ok(enemyA.hp < hpBeforeA && enemyB.hp < hpBeforeB);
+
+  // Buffer/queue step 2 & step 3 followups across swing completion
+  commandAttack(player);
+  for (let i = 0; i < 16; i++) {
+    stepCombatSimulation(player, [enemyA, enemyB], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { suppressCrits: true });
+  }
+  assert.equal(player.sword.currentStepIndex, 1, 'combo advances smoothly to attack2 (Corte Diagonal)');
+
+  commandAttack(player);
+  assert.equal(player.sword.bufferedAttack, true, 'step 3 buffers cleanly during active/recovery of step 2');
+  for (let i = 0; i < 20; i++) {
+    stepCombatSimulation(player, [enemyA, enemyB], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { suppressCrits: true });
+  }
+  assert.equal(player.sword.currentStepIndex, 2, 'combo advances smoothly to attack3 (Estocada)');
+});
+
+test('33. Enemy reactions distinguish light vs heavy poise, apply visual flinch, and recover cleanly from stagger', () => {
+  const heavy = createEnemyFromArchetype(
+    'heavy_1',
+    COMBAT_BALANCE.enemies.sentinel_heavy,
+    { x: 0, z: 0 },
+    TERRAIN_ZONES,
+    ENEMY_RADIUS,
+  );
+  const light = createEnemyFromArchetype(
+    'light_1',
+    COMBAT_BALANCE.enemies.skirmisher_light,
+    { x: 4, z: 0 },
+    TERRAIN_ZONES,
+    ENEMY_RADIUS,
+  );
+
+  // Light sword hit (poiseDamage 1): heavy resists stagger (poise 3) with micro-flinch; light (poise 1) staggers immediately
+  const resHeavy = applyDamageToEnemy(heavy, {
+    baseDamage: 20,
+    attackMultiplier: 1,
+    attackKind: 'light',
+    critChance: 0,
+    critMultiplier: 1.5,
+    poiseDamage: 1,
+    knockback: 3.6,
+    attackerPos: { x: 0, z: -2 },
+    suppressCrit: true,
+  });
+  const resLight = applyDamageToEnemy(light, {
+    baseDamage: 20,
+    attackMultiplier: 1,
+    attackKind: 'light',
+    critChance: 0,
+    critMultiplier: 1.5,
+    poiseDamage: 1,
+    knockback: 3.6,
+    attackerPos: { x: 4, z: -2 },
+    suppressCrit: true,
+  });
+
+  assert.equal(resHeavy.staggered, false);
+  assert.equal(resHeavy.flinched, true);
+  assert.ok(heavy.hitFlashTimer > 0 && heavy.flinchTimer > 0);
+
+  assert.equal(resLight.staggered, true);
+  assert.equal(light.state, 'hurt');
+  assert.ok(light.knockbackVz > heavy.knockbackVz, 'lighter enemies receive stronger knockback');
+
+  // Heavy enemy during hyperarmor windup resists normal stagger; high-poise special (>=3.5) breaks hyperarmor; recovers without AI lockup
+  heavy.state = 'windup';
+  heavy.stateTimer = 0.5;
+  heavy.attackType = 'heavy';
+  const interrupted = applyDamageToEnemy(heavy, {
+    baseDamage: 48,
+    attackMultiplier: 1.2,
+    attackKind: 'special',
+    critChance: 0,
+    critMultiplier: 1.5,
+    poiseDamage: 4.0,
+    knockback: 6.5,
+    attackerPos: { x: 0, z: -2 },
+    suppressCrit: true,
+  });
+  assert.equal(interrupted.staggered, true);
+  assert.equal(heavy.state, 'hurt');
+
+  // Step AI through hurt duration -> recovers cleanly back into active state
+  for (let i = 0; i < 45; i++) {
+    stepSentinelEnemy(
+      heavy,
+      {
+        pos: { x: 0, z: -4 },
+        radius: PLAYER_RADIUS,
+        alive: true,
+        invulnerable: false,
+        isAttacking: false,
+        attackPhase: 'idle',
+        isDefending: false,
+      },
+      0.02,
+      ARENA_OBSTACLES,
+      ARENA_BOUNDS,
+      TERRAIN_ZONES,
+    );
+  }
+  assert.notEqual(heavy.state, 'hurt', 'enemy recovers from stagger without permanent AI lockup');
+});
+
+test('34. Bow shoots 3D center-aimed projectiles without auto-aim, respects obstacle collisions, preserves specials Z/X/C, and switches safely with Slot 7', () => {
+  const player = createPlayerCharacter(
+    { x: 0, z: 10 },
+    Math.PI, // facing North (-Z)
+    PLAYER_RADIUS,
+    TERRAIN_ZONES,
+    DEFAULT_TEST_ARENA_CONFIG,
+  );
+  const projectiles = createProjectileWorld();
+
+  // Equip Slot 2 (Arco de Caça)
+  assert.equal(selectHotbarSlot(player.inventory, 1), true);
+  // Bow does not expose Sword's Z/X/C specials or Sword guard
+  assert.equal(commandSpecialAttack(player, 'z'), false);
+  commandSetDefending(player, true);
+  assert.equal(player.isDefending, false, 'bow does not enter sword guard stance');
+
+  // Enemy stands off-axis to the East (x = 3.2, z = 2), while player aims straight North at (0, 1.35, 2) -> NO auto-aim snap!
+  const enemyOffAxis = createSentinelEnemy({ x: 3.2, z: 2 }, ENEMY_RADIUS, TERRAIN_ZONES, 'off_axis');
+  const enemyOnAxis = createSentinelEnemy({ x: 0, z: 2 }, ENEMY_RADIUS, TERRAIN_ZONES, 'on_axis');
+  commandSetAimTarget3D(player, { x: 0, y: 1.35, z: 2 });
+
+  assert.equal(commandAttack(player), true);
+  assert.equal(player.state, 'bowDraw');
+
+  // Hold briefly to charge, then manually release
+  for (let i = 0; i < 10; i++) {
+    stepCombatSimulation(
+      player,
+      [enemyOffAxis, enemyOnAxis],
+      0.02,
+      ARENA_OBSTACLES,
+      ARENA_BOUNDS,
+      TERRAIN_ZONES,
+      undefined,
+      { projectiles, suppressCrits: true },
+    );
+  }
+  assert.equal(projectiles.projectiles.length, 0, 'holding draw never auto-fires before release');
+  assert.equal(commandReleaseAttack(player), true);
+
+  let offAxisHit = false;
+  let onAxisHit = false;
+  for (let i = 0; i < 45; i++) {
+    const ev = stepCombatSimulation(
+      player,
+      [enemyOffAxis, enemyOnAxis],
+      0.02,
+      ARENA_OBSTACLES,
+      ARENA_BOUNDS,
+      TERRAIN_ZONES,
+      undefined,
+      { projectiles, suppressCrits: true },
+    );
+    if (ev.playerProjectileHitEnemy?.enemyId === 'off_axis') offAxisHit = true;
+    if (ev.playerProjectileHitEnemy?.enemyId === 'on_axis') onAxisHit = true;
+  }
+  assert.equal(offAxisHit, false, 'arrows never auto-aim onto nearby off-crosshair enemies');
+  assert.equal(onAxisHit, true, 'arrows fly straight along 3D crosshair trajectory and hit target in line of fire');
+  assert.ok(enemyOnAxis.hp < enemyOnAxis.maxHp);
+
+  // Building wall placed between shooter and target intercepts arrow cleanly
+  const buildMgr = new BuildingManager(DEFAULT_TEST_ARENA_CONFIG);
+  buildMgr.enterBuildMode();
+  buildMgr.selectBarSlot(0);
+  const bCtx = makeBuildSyncContext({ x: 0, y: 0, z: 10 });
+  buildMgr.updateAimAndPreview(makeHit(0, 0, 6, 4, null), bCtx);
+  const f = buildMgr.confirmPlacement(bCtx).instance!;
+  buildMgr.selectBarSlot(2); // Wall at center z = 4.5
+  buildMgr.updateAimAndPreview(makeHit(0, 0.65, 4.55, 5.5, f.id), bCtx);
+  const wallPlaced = buildMgr.confirmPlacement(bCtx);
+  assert.equal(wallPlaced.placed, true);
+
+  const blockedTarget = createSentinelEnemy({ x: 0, z: 0 }, ENEMY_RADIUS, TERRAIN_ZONES, 'behind_wall');
+  const combinedObs = [...ARENA_OBSTACLES, ...buildObstaclesForStructures(buildMgr.structures, 0.65)];
+  commandSetAimTarget3D(player, { x: 0, y: 1.4, z: 0 });
+  for (let i = 0; i < 15; i++) {
+    stepCombatSimulation(player, [blockedTarget], 0.02, combinedObs, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  }
+  assert.equal(commandAttack(player), true);
+  for (let i = 0; i < 8; i++) {
+    stepCombatSimulation(player, [blockedTarget], 0.02, combinedObs, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  }
+  assert.equal(commandReleaseAttack(player), true);
+  let wallImpactSeen = false;
+  for (let i = 0; i < 40; i++) {
+    const ev = stepCombatSimulation(player, [blockedTarget], 0.02, combinedObs, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+    if (ev.projectileImpacts.some((imp) => imp.hitType === 'obstacle')) {
+      wallImpactSeen = true;
+    }
+  }
+  assert.equal(wallImpactSeen, true, 'built stone wall blocks arrow flight');
+  assert.equal(blockedTarget.hp, blockedTarget.maxHp, 'enemy behind solid wall takes zero projectile damage');
+
+  // Switch to Slot 7 (Mesa de Construção) cancels bow action cleanly; switching back to Slot 1 restores Z/X/C specials
+  selectHotbarSlot(player.inventory, BUILDING_BENCH_SLOT_INDEX);
+  cancelActiveWeaponActions(player, true);
+  assert.equal(isBuildingToolEquipped(player.inventory), true);
+  assert.equal(commandAttack(player), false, 'building tool does not trigger weapon attack');
+
+  selectHotbarSlot(player.inventory, 0);
+  cancelActiveWeaponActions(player, true);
+  commandSetAimTarget3D(player, { x: 0, y: 1.0, z: 8 });
+  assert.equal(commandSpecialAttack(player, 'z'), true, 'Sword Special Z works cleanly after switching back from Bow/Building');
+  assert.equal(commandSpecialAttack(player, 'x'), false, 'never runs two specials simultaneously');
+});
+
+test('35. Refined over-the-shoulder bow aim camera frames hero left of fixed center reticle, supports 360/pitch mouse look, chains shots seamlessly, and restores Sword/isometric camera', () => {
+  const isoCam = new IsometricCameraController(16 / 9);
+  const aimCam = new RangedAimCameraController();
+  const heroPos = { x: 0, y: 0, z: 10 };
+  isoCam.snapToTarget(heroPos);
+  const baseIsoDist = isoCam.camera.position.distanceTo(new THREE.Vector3(0, 1, 10));
+
+  // 1 & 2. Entering bow aim positions camera behind right shoulder, framing hero on the LEFT of center reticle (0,0) purely via camera offset
+  aimCam.enterAim(0);
+  for (let i = 0; i < 45; i++) {
+    isoCam.updateGameplay(0.02, heroPos, 0, 0);
+    aimCam.stepAndBlendCamera(isoCam.camera, heroPos, 0.02);
+  }
+  const aimDist = isoCam.camera.position.distanceTo(new THREE.Vector3(0, 1.62, 10));
+  assert.ok(aimCam.getBlend() > 0.98, 'shoulder camera blends in smoothly');
+  assert.ok(aimDist < baseIsoDist * 0.5, 'shoulder camera zooms much closer than default isometric distance');
+
+  const camDir = new THREE.Vector3();
+  isoCam.camera.getWorldDirection(camDir);
+  assert.ok(camDir.y > -0.05 && camDir.z < -0.9, 'over-the-shoulder aim camera looks forward toward horizon, not down at ground');
+
+  const heroScreenNdc = new THREE.Vector3(heroPos.x, heroPos.y + 1.25, heroPos.z).project(isoCam.camera);
+  assert.ok(
+    heroScreenNdc.x < -0.15 && heroScreenNdc.x > -0.75,
+    `hero projects cleanly onto left side of screen (ndcX=${heroScreenNdc.x.toFixed(3)}) leaving center reticle clear`,
+  );
+
+  // 3. Mouse deltas control 360° horizontal yaw and clamped vertical pitch directly while reticle stays centered
+  const yawStart = aimCam.getYawDeg();
+  aimCam.rotateAim(-2400, 0); // full > 360 deg horizontal sweep right
+  for (let i = 0; i < 35; i++) {
+    isoCam.updateGameplay(0.02, heroPos, 0, 0);
+    aimCam.stepAndBlendCamera(isoCam.camera, heroPos, 0.02);
+  }
+  assert.ok(aimCam.getYawDeg() - yawStart > 360, 'horizontal aim supports unbounded 360-degree rotation');
+
+  // Vertical mouse look up & down within pitch clamps
+  aimCam.rotateAim(0, -180); // mouse up -> look higher
+  for (let i = 0; i < 30; i++) {
+    isoCam.updateGameplay(0.02, heroPos, 0, 0);
+    aimCam.stepAndBlendCamera(isoCam.camera, heroPos, 0.02);
+  }
+  assert.ok(aimCam.getPitchDeg() > 20 && aimCam.getPitchDeg() <= aimCam.config.maxPitchDeg, 'moving mouse up pitches camera upward');
+
+  aimCam.rotateAim(0, 900); // push beyond minPitchDeg -> clamped cleanly
+  for (let i = 0; i < 30; i++) {
+    isoCam.updateGameplay(0.02, heroPos, 0, 0);
+    aimCam.stepAndBlendCamera(isoCam.camera, heroPos, 0.02);
+  }
+  assert.ok(aimCam.getPitchDeg() < -15 && aimCam.getPitchDeg() >= aimCam.config.minPitchDeg, 'downward pitch respects configured clamp');
+
+  // 4 & 5. Manual charge builds with hold time, NEVER auto-fires when full, and scales speed/damage
+  const player = createPlayerCharacter({ x: 0, z: 10 }, Math.PI, PLAYER_RADIUS, TERRAIN_ZONES, DEFAULT_TEST_ARENA_CONFIG);
+  const projectiles = createProjectileWorld();
+  assert.equal(selectHotbarSlot(player.inventory, 1), true);
+
+  commandSetAimRay(player, { x: 0, y: 1.5, z: -10 }, { x: 0, y: 0.02, z: -1 });
+  assert.equal(commandAttack(player), true);
+  assert.equal(player.bow.isDrawing, true);
+
+  // Hold far past fullChargeDuration (e.g., 1.4s): must remain drawing, zero projectiles spawned
+  for (let i = 0; i < 70; i++) {
+    stepCombatSimulation(player, [], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  }
+  assert.equal(player.state, 'bowDraw');
+  assert.equal(player.bow.chargeRatio, 1);
+  assert.equal(projectiles.projectiles.length, 0, 'bow NEVER auto-fires when held at max charge');
+
+  // Release fires full-charge fast arrow
+  assert.equal(commandReleaseAttack(player), true);
+  stepCombatSimulation(player, [], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  assert.equal(projectiles.projectiles.length, 1);
+  const fullArrowSpeed = Math.hypot(
+    projectiles.projectiles[0].vx,
+    projectiles.projectiles[0].vy,
+    projectiles.projectiles[0].vz,
+  );
+  assert.ok(fullArrowSpeed >= COMBAT_BALANCE.weapons.bow.maxArrowSpeed - 0.5);
+
+  // Consecutive shot chaining directly from bowRecover keeps aim responsive without dropping stance
+  for (let i = 0; i < 6; i++) {
+    stepCombatSimulation(player, [], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  }
+  assert.equal(player.state, 'bowRecover');
+  projectiles.projectiles.length = 0;
+  assert.equal(commandAttack(player), true, 'starting a consecutive shot during bowRecover chains seamlessly');
+  assert.equal(player.state, 'bowDraw');
+  for (let i = 0; i < 5; i++) {
+    stepCombatSimulation(player, [], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  }
+  assert.equal(commandReleaseAttack(player), true);
+  stepCombatSimulation(player, [], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  const quickArrowSpeed = Math.hypot(
+    projectiles.projectiles[0].vx,
+    projectiles.projectiles[0].vy,
+    projectiles.projectiles[0].vz,
+  );
+  assert.ok(quickArrowSpeed < fullArrowSpeed, 'charge duration increases arrow launch speed');
+  projectiles.projectiles.length = 0;
+
+  // 6, 7 & 8. Near, far, high-elevation, low-elevation targets + close ray direction fallback
+  const highReq = buildBowArrowSpawnRequest(
+    { x: 0, y: 0, z: 10 },
+    Math.PI,
+    { x: 0, y: 6.5, z: -2 },
+    COMBAT_BALANCE.weapons.bow,
+    1.0,
+    { x: 0, y: 0.4, z: -0.916 },
+  );
+  assert.ok(highReq.velocity.y > 8, 'high target launches arrow upward accurately');
+
+  const lowReq = buildBowArrowSpawnRequest(
+    { x: 0, y: 4, z: 10 },
+    Math.PI,
+    { x: 0, y: 0.5, z: 2 },
+    COMBAT_BALANCE.weapons.bow,
+    1.0,
+    { x: 0, y: -0.45, z: -0.893 },
+  );
+  assert.ok(lowReq.velocity.y < -8, 'low target below shooter launches arrow downward accurately');
+
+  const pointBlankReq = buildBowArrowSpawnRequest(
+    { x: 0, y: 0, z: 10 },
+    Math.PI,
+    { x: 0, y: 1.44, z: 9.8 }, // < 1.2m from bow origin
+    COMBAT_BALANCE.weapons.bow,
+    1.0,
+    { x: 0, y: 0.05, z: -0.998 },
+  );
+  assert.ok(pointBlankReq.velocity.z < -20, 'very close target falls back to safe camera ray direction instead of twisting sideways');
+
+  // 9. Gravity drop + elevated building collider blocks arrow & trajectory predictor flags early hit
+  const buildMgr = new BuildingManager(DEFAULT_TEST_ARENA_CONFIG);
+  buildMgr.enterBuildMode();
+  const bCtx = makeBuildSyncContext({ x: 0, y: 0, z: 10 });
+  buildMgr.selectBarSlot(0);
+  buildMgr.updateAimAndPreview(makeHit(0, 0, 5, 5, null), bCtx);
+  const baseF = buildMgr.confirmPlacement(bCtx).instance!;
+  buildMgr.selectBarSlot(2); // Wall on 1st floor
+  buildMgr.updateAimAndPreview(makeHit(0, 0.65, 3.55, 6.5, baseF.id), bCtx);
+  const wall1 = buildMgr.confirmPlacement(bCtx).instance!;
+  const projObs = [...ARENA_OBSTACLES, ...buildObstaclesForProjectiles(buildMgr.structures)];
+  const blockedSpawn = buildBowArrowSpawnRequest(
+    { x: 0, y: 0, z: 10 },
+    Math.PI,
+    { x: 0, y: 1.8, z: -4 },
+    COMBAT_BALANCE.weapons.bow,
+    1.0,
+    { x: 0, y: 0.02, z: -1 },
+  );
+  const pred = predictBowTrajectoryImpact(
+    blockedSpawn,
+    { x: 0, y: 1.8, z: -4 },
+    projObs,
+    ARENA_BOUNDS,
+    TERRAIN_ZONES,
+  );
+  assert.equal(pred.hitType, 'obstacle');
+  assert.equal(pred.blockedEarly, true, 'trajectory predictor detects obstacle in line of fire');
+  assert.ok(wall1.id.length > 0);
+
+  // 10. Locomotion (walk, strafe, backpedal) & Jump allowed during bowDraw without interrupting draw
+  for (let i = 0; i < 20; i++) {
+    stepCombatSimulation(player, [], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  }
+  commandSetAimRay(player, { x: 0, y: 1.6, z: -6 }, { x: 0, y: 0.02, z: -1 });
+  assert.equal(commandAttack(player), true);
+  commandSetMoveDirection(player, 1, 0); // strafe East while aiming North
+  const jumpedWhileDrawing = commandJump(player);
+  assert.equal(jumpedWhileDrawing, true, 'player can jump while drawing bow');
+  for (let i = 0; i < 8; i++) {
+    stepCombatSimulation(player, [], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  }
+  assert.equal(player.bow.isAttacking, true, 'jumping & strafing preserves active bow draw');
+  assert.ok(player.movement.x > 0.1, 'player physically strafed during bow draw');
+
+  // 11. RMB cancel aborts draw without spawning any projectile
+  projectiles.projectiles.length = 0;
+  assert.equal(commandCancelRangedAim(player), true);
+  assert.equal(player.bow.isAttacking, false);
+  for (let i = 0; i < 15; i++) {
+    stepCombatSimulation(player, [], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  }
+  assert.equal(projectiles.projectiles.length, 0, 'canceling bow draw never fires an arrow');
+
+  // 12 & 13. Switching slot mid-draw cancels safely and exiting aim restores isometric camera; Sword gameplay intact
+  assert.equal(commandAttack(player), true);
+  selectHotbarSlot(player.inventory, 0); // back to Sword
+  cancelActiveWeaponActions(player, true);
+  assert.equal(player.bow.isAttacking, false);
+
+  const { finalYawDeg } = aimCam.exitAim();
+  isoCam.setYawSmoothTarget(finalYawDeg);
+  for (let i = 0; i < 50; i++) {
+    isoCam.updateGameplay(0.02, heroPos, 0, 0);
+    aimCam.stepAndBlendCamera(isoCam.camera, heroPos, 0.02);
+  }
+  assert.equal(aimCam.getBlend(), 0, 'exiting aim smoothly restores primary isometric camera');
+  assert.ok(Math.abs(isoCam.camera.fov - isoCam.config.fovDeg) < 0.2, 'FOV restored to isometric default');
+
+  // Verify Sword combo + RMB guard + Z/X/C still work cleanly
+  commandSetMoveDirection(player, 0, 0);
+  for (let i = 0; i < 30; i++) {
+    stepCombatSimulation(player, [], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES);
+  }
+  assert.equal(commandAttack(player), true, 'Sword primary combo works after bow usage');
+  for (let i = 0; i < 20; i++) {
+    stepCombatSimulation(player, [], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES);
+  }
+  commandSetDefending(player, true);
+  assert.equal(player.isDefending, true, 'Sword RMB guard works cleanly after bow usage');
+  commandSetDefending(player, false);
+  assert.equal(commandSpecialAttack(player, 'x'), true, 'Sword X special works cleanly after bow usage');
+});
+
+
+
+
+
 

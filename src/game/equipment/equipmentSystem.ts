@@ -1,15 +1,25 @@
+import { GameEnvironmentConfig } from '../core/environmentConfig';
 import {
   AbilityIconId,
+  EquipmentKind,
   EquippedAbilityHudView,
   HotbarSlotHudView,
   SpecialAttackKey,
+  WeaponCategory,
   WeaponIconId,
 } from '../core/types';
 import { SPECIAL_ATTACK_SPECS, SpecialAttackState } from '../weapons/specialAttacks';
+import {
+  getWeaponDefinition,
+  HUNTER_LONGBOW_DEF,
+  IRONBRAND_SWORD_DEF,
+  WeaponDefinition,
+} from '../weapons/weaponRegistry';
 
 export const HOTBAR_SLOT_COUNT = 9;
+export const BUILDING_BENCH_SLOT_INDEX = 6; // Slot 7 (1-based)
 
-export type EquipmentKind = 'sword' | 'weapon' | 'consumable';
+export type { EquipmentKind };
 
 export interface EquipmentSpecialAbilityDef {
   id: string;
@@ -23,6 +33,7 @@ export interface EquipmentItemDef {
   id: string;
   name: string;
   kind: EquipmentKind;
+  weaponCategory?: WeaponCategory;
   iconId: WeaponIconId;
   specialAbilities: readonly EquipmentSpecialAbilityDef[];
 }
@@ -50,14 +61,14 @@ function createSwordSpecialDef(key: SpecialAttackKey): EquipmentSpecialAbilityDe
 }
 
 /**
- * Default starting weapon equipped in Hotbar Slot 1 (index 0).
- * Special ability names and cooldowns derive directly from SPECIAL_ATTACK_SPECS.
+ * Default starting melee weapon equipped in Hotbar Slot 1 (index 0).
  */
 export const IRONBRAND_SWORD_ITEM: EquipmentItemDef = {
-  id: 'ironbrand_sword',
-  name: 'Ironbrand Sword',
-  kind: 'sword',
-  iconId: 'ironbrand_sword',
+  id: IRONBRAND_SWORD_DEF.id,
+  name: IRONBRAND_SWORD_DEF.name,
+  kind: IRONBRAND_SWORD_DEF.equipmentKind,
+  weaponCategory: IRONBRAND_SWORD_DEF.category,
+  iconId: IRONBRAND_SWORD_DEF.iconId,
   specialAbilities: [
     createSwordSpecialDef('z'),
     createSwordSpecialDef('x'),
@@ -65,11 +76,46 @@ export const IRONBRAND_SWORD_ITEM: EquipmentItemDef = {
   ],
 };
 
-export function createInitialInventory(): EquipmentInventoryState {
+/**
+ * Ranged test & gameplay weapon validating the projectile combat architecture.
+ * Automatically populated in Slot 2 in Test Sandbox environments.
+ */
+export const HUNTER_BOW_ITEM: EquipmentItemDef = {
+  id: HUNTER_LONGBOW_DEF.id,
+  name: HUNTER_LONGBOW_DEF.name,
+  kind: HUNTER_LONGBOW_DEF.equipmentKind,
+  weaponCategory: HUNTER_LONGBOW_DEF.category,
+  iconId: HUNTER_LONGBOW_DEF.iconId,
+  specialAbilities: [],
+};
+
+/**
+ * Modular 3D Construction Tool permanently reserved in Hotbar Slot 7 (index 6).
+ */
+export const BUILDING_BENCH_ITEM: EquipmentItemDef = {
+  id: 'building_bench',
+  name: 'Mesa de Construção',
+  kind: 'building_tool',
+  iconId: 'building_bench',
+  specialAbilities: [],
+};
+
+/**
+ * Builds the starting hotbar inventory.
+ * When `environment?.freeEquipmentTesting` is true (Test Arena), Slot 2 also carries the Bow
+ * so combat archetypes can be tested side-by-side without normal progression unlocks.
+ */
+export function createInitialInventory(
+  environment?: Pick<GameEnvironmentConfig, 'freeEquipmentTesting'>,
+): EquipmentInventoryState {
   const slots: (EquipmentItemDef | null)[] = new Array<EquipmentItemDef | null>(
     HOTBAR_SLOT_COUNT,
   ).fill(null);
   slots[0] = IRONBRAND_SWORD_ITEM;
+  if (environment?.freeEquipmentTesting) {
+    slots[1] = HUNTER_BOW_ITEM;
+  }
+  slots[BUILDING_BENCH_SLOT_INDEX] = BUILDING_BENCH_ITEM;
   return {
     slots,
     selectedSlotIndex: 0,
@@ -78,6 +124,26 @@ export function createInitialInventory(): EquipmentInventoryState {
 
 export function getEquippedItem(inventory: EquipmentInventoryState): EquipmentItemDef | null {
   return inventory.slots[inventory.selectedSlotIndex] ?? null;
+}
+
+export function getEquippedWeaponDefinition(
+  inventory: EquipmentInventoryState,
+): WeaponDefinition | null {
+  const item = getEquippedItem(inventory);
+  if (!item) return null;
+  const fromRegistry = getWeaponDefinition(item.id);
+  if (fromRegistry) return fromRegistry;
+  if (item.kind === 'sword' || item.kind === 'weapon') {
+    return IRONBRAND_SWORD_DEF;
+  }
+  if (item.kind === 'bow') {
+    return HUNTER_LONGBOW_DEF;
+  }
+  return null;
+}
+
+export function isBuildingToolEquipped(inventory: EquipmentInventoryState): boolean {
+  return getEquippedItem(inventory)?.kind === 'building_tool';
 }
 
 export function selectHotbarSlot(inventory: EquipmentInventoryState, slotIndex: number): boolean {
@@ -115,6 +181,8 @@ export function buildHotbarHudView(inventory: EquipmentInventoryState): HotbarSl
     itemId: item?.id ?? null,
     itemName: item?.name ?? null,
     iconId: item?.iconId ?? null,
+    kind: item?.kind ?? null,
+    weaponCategory: item?.weaponCategory ?? null,
   }));
 }
 

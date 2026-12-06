@@ -1,0 +1,697 @@
+import * as THREE from 'three';
+import {
+  BUILDING_PIECES,
+  buildBarHudView,
+  DEFAULT_BUILD_BAR_SLOTS,
+} from './buildingCatalog';
+import {
+  buildObstaclesForProjectiles,
+  buildObstaclesForStructures,
+  getWalkableGroundHeightAt,
+} from './buildingCollision';
+import { BuildingModelLibrary } from './buildingModels';
+import { BuildingRayHit } from './buildingRaycast';
+import { findBestSnapCandidate } from './buildingSnap';
+import {
+  BUILDING_MAX_REACH,
+  BuildingHudSnapshot,
+  BuildingInstance,
+  BuildingPieceId,
+  BuildingPreviewState,
+  BuildingTargetInfo,
+  PlacementMode,
+} from './buildingTypes';
+import { validatePlacement, ValidationContext } from './buildingValidation';
+import { recomputeStructuralIntegrity } from './structuralIntegrity';
+import {
+  DEFAULT_TEST_ARENA_CONFIG,
+  GameEnvironmentConfig,
+} from '../core/environmentConfig';
+import { clamp, normalizeAngle } from '../core/math';
+import { ArenaBounds, ObstacleShape, TerrainZone, Vec3 } from '../core/types';
+
+export interface PlaceResult {
+  placed: boolean;
+  instance: BuildingInstance | null;
+  reason: string | null;
+}
+
+export interface RemoveResult {
+  removed: BuildingInstance | null;
+  collapsed: BuildingInstance[];
+}
+
+export interface BuildingManagerSyncContext {
+  playerPos: Vec3;
+  playerRadius: number;
+  enemyPos: Vec3 | null;
+  enemyRadius: number;
+  cameraYaw: number;
+  obstacles: readonly ObstacleShape[];
+  bounds: ArenaBounds;
+  zones: readonly TerrainZone[];
+}
+
+const EMPTY_VALIDATION = {
+  valid: false,
+  reason: null,
+  hasSurface: false,
+  hasSupport: false,
+  stability: 0,
+  supportDepth: 99,
+  connectedIds: [],
+};
+
+export function createInitialBuildingHudSnapshot(): BuildingHudSnapshot {
+  const firstPiece = DEFAULT_BUILD_BAR_SLOTS[0];
+  const def = firstPiece ? BUILDING_PIECES[firstPiece] : null;
+  return {
+    active: false,
+    catalogOpen: false,
+    snapEnabled: true,
+    placementCancelled: false,
+    placementMode: 'snap',
+    selectedBarIndex: 0,
+    selectedPieceId: firstPiece,
+    selectedPieceName: def?.name ?? null,
+    selectedPieceCategory: def?.categoryLabel ?? null,
+    heightOffset: 0,
+    rotationDeg: 0,
+    isValidPlacement: false,
+    invalidReason: null,
+    snappedToName: null,
+    placedCount: 0,
+    infiniteResources: DEFAULT_TEST_ARENA_CONFIG.infiniteBuildingResources,
+    environmentLabel: DEFAULT_TEST_ARENA_CONFIG.label,
+    barSlots: buildBarHudView(DEFAULT_BUILD_BAR_SLOTS),
+    targetBuilding: null,
+    statusBanner: null,
+  };
+}
+
+/**
+ * Core Building System Manager.
+ * Runs pure modular placement/snap/validation/structural-integrity logic and
+ * optionally syncs 3D meshes & ghost previews when bound to a Three.js Scene.
+ */
+export class BuildingManager {
+  public active = false;
+  public catalogOpen = false;
+  public snapEnabled = true;
+  public placementCancelled = false;
+  public selectedBarIndex = 0;
+  public barSlots: (BuildingPieceId | null)[] = [...DEFAULT_BUILD_BAR_SLOTS];
+
+  public quarterSteps = 0;
+  public freeAngleRad = 0;
+  public heightOffset = 0;
+
+  public readonly structures: BuildingInstance[] = [];
+  public preview: BuildingPreviewState = {
+    visible: false,
+    pieceId: null,
+    mode: 'snap',
+    position: { x: 0, y: 0, z: 0 },
+    yaw: 0,
+    heightOffset: 0,
+    snapCandidate: null,
+    validation: { ...EMPTY_VALIDATION },
+  };
+  public targetBuilding: BuildingTargetInfo | null = null;
+  public statusBanner: string | null = null;
+  private statusBannerTimer = 0;
+
+  private nextIdCounter = 1;
+  private lastSnapKey: string | null = null;
+  private environment: GameEnvironmentConfig;
+  private materialPool: Record<'wood' | 'stone' | 'metal' | 'arcane', number> = {
+    wood: 0,
+    stone: 0,
+    metal: 0,
+    arcane: 0,
+  };
+
+  // Optional Three.js rendering attachments
+  private scene: THREE.Scene | null = null;
+  private modelLib: BuildingModelLibrary | null = null;
+  private readonly placedMeshes = new Map<string, THREE.Group>();
+  private previewMesh: THREE.Group | null = null;
+  private previewMeshPieceId: BuildingPieceId | null = null;
+  private highlightedBuildingId: string | null = null;
+
+  constructor(environment: GameEnvironmentConfig = DEFAULT_TEST_ARENA_CONFIG) {
+    this.environment = { ...environment };
+  }
+
+  public setEnvironmentConfig(environment: GameEnvironmentConfig): void {
+    this.environment = { ...environment };
+  }
+
+  public getEnvironmentConfig(): GameEnvironmentConfig {
+    return this.environment;
+  }
+
+  public setMaterialStock(tier: 'wood' | 'stone' | 'metal' | 'arcane', amount: number): void {
+    this.materialPool[tier] = Math.max(0, Math.floor(amount));
+  }
+
+  public getMaterialStock(tier: 'wood' | 'stone' | 'metal' | 'arcane'): number {
+    return this.environment.infiniteBuildingResources ? Infinity : this.materialPool[tier];
+  }
+
+  public hasResourcesForPiece(pieceId: BuildingPieceId): boolean {
+    if (this.environment.infiniteBuildingResources || !this.environment.consumeBuildingMaterials) {
+      return true;
+    }
+    const pieceDef = BUILDING_PIECES[pieceId];
+    return this.materialPool[pieceDef.materialTier] >= 1;
+  }
+
+  public attachScene(scene: THREE.Scene, modelLib: BuildingModelLibrary): void {
+    this.scene = scene;
+    this.modelLib = modelLib;
+  }
+
+  public getPlacedMeshObjects(): THREE.Object3D[] {
+    return Array.from(this.placedMeshes.values());
+  }
+
+  public setStatusBanner(message: string, duration = 2.6): void {
+    this.statusBanner = message;
+    this.statusBannerTimer = duration;
+  }
+
+  public stepTimers(dt: number): void {
+    if (this.statusBannerTimer > 0) {
+      this.statusBannerTimer = Math.max(0, this.statusBannerTimer - dt);
+      if (this.statusBannerTimer <= 0) {
+        this.statusBanner = null;
+      }
+    }
+    if (this.modelLib) {
+      for (const inst of this.structures) {
+        if (inst.pieceId === 'door') {
+          const mesh = this.placedMeshes.get(inst.id);
+          if (mesh) {
+            this.modelLib.setDoorOpenVisual(mesh, Boolean(inst.isOpen), dt);
+          }
+        }
+      }
+    }
+  }
+
+  public enterBuildMode(): void {
+    this.active = true;
+    this.catalogOpen = false;
+    this.placementCancelled = false;
+    if (!this.barSlots[this.selectedBarIndex]) {
+      const firstValid = this.barSlots.findIndex((p) => p !== null);
+      if (firstValid >= 0) this.selectedBarIndex = firstValid;
+    }
+  }
+
+  public exitBuildMode(): void {
+    this.active = false;
+    this.catalogOpen = false;
+    this.preview.visible = false;
+    this.targetBuilding = null;
+    this.syncPreviewVisibility(false);
+    this.updateHighlightMesh(null);
+  }
+
+  public toggleCatalog(force?: boolean): boolean {
+    if (!this.active) return false;
+    this.catalogOpen = force !== undefined ? force : !this.catalogOpen;
+    return this.catalogOpen;
+  }
+
+  public selectBarSlot(slotIndex: number): boolean {
+    if (slotIndex < 0 || slotIndex >= this.barSlots.length) return false;
+    this.selectedBarIndex = slotIndex;
+    this.placementCancelled = false;
+    this.heightOffset = 0;
+    return true;
+  }
+
+  public selectPieceFromCatalog(pieceId: BuildingPieceId): void {
+    const existingIdx = this.barSlots.indexOf(pieceId);
+    if (existingIdx >= 0) {
+      this.selectedBarIndex = existingIdx;
+    } else {
+      this.barSlots[this.selectedBarIndex] = pieceId;
+    }
+    this.placementCancelled = false;
+    this.catalogOpen = false;
+    this.heightOffset = 0;
+  }
+
+  public cancelPlacement(): void {
+    if (!this.active) return;
+    this.placementCancelled = true;
+    this.preview.visible = false;
+    this.syncPreviewVisibility(false);
+  }
+
+  public toggleSnap(): boolean {
+    this.snapEnabled = !this.snapEnabled;
+    this.setStatusBanner(
+      this.snapEnabled ? 'Encaixe automático ativado' : 'Posicionamento livre ativado',
+      1.8,
+    );
+    return this.snapEnabled;
+  }
+
+  public rotatePreview(reverse = false): void {
+    if (!this.active || this.placementCancelled) return;
+    const step = reverse ? -1 : 1;
+    this.quarterSteps += step;
+    this.freeAngleRad = normalizeAngle(this.freeAngleRad + step * (Math.PI / 8));
+  }
+
+  public adjustHeight(wheelDeltaY: number): void {
+    if (!this.active || this.placementCancelled) return;
+    const dir = -Math.sign(wheelDeltaY);
+    if (dir === 0) return;
+    this.heightOffset = Number(clamp(this.heightOffset + dir * 0.25, -1.25, 6.0).toFixed(2));
+  }
+
+  public getSelectedPieceId(): BuildingPieceId | null {
+    if (!this.active || this.placementCancelled) return null;
+    return this.barSlots[this.selectedBarIndex] ?? null;
+  }
+
+  /**
+   * Updates the current target highlight and 3D preview transform/validation based on aim hit.
+   * Returns true if a new snap connection was just locked onto (for subtle audio feedback).
+   */
+  public updateAimAndPreview(
+    hit: BuildingRayHit | null,
+    ctx: BuildingManagerSyncContext,
+  ): { snapChanged: boolean } {
+    let snapChanged = false;
+
+    if (!this.active) {
+      this.preview.visible = false;
+      this.targetBuilding = null;
+      this.syncPreviewVisibility(false);
+      this.updateHighlightMesh(null);
+      return { snapChanged: false };
+    }
+
+    // Update targeted existing building (for removal or door interaction)
+    if (hit?.hitBuildingId && hit.distanceToPlayer <= BUILDING_MAX_REACH) {
+      const target = this.structures.find((s) => s.id === hit.hitBuildingId) ?? null;
+      if (target) {
+        const def = BUILDING_PIECES[target.pieceId];
+        this.targetBuilding = {
+          id: target.id,
+          pieceId: target.pieceId,
+          name: def.name,
+          stability: target.stability,
+          isDoor: target.pieceId === 'door',
+          isDoorOpen: Boolean(target.isOpen),
+        };
+      } else {
+        this.targetBuilding = null;
+      }
+    } else {
+      this.targetBuilding = null;
+    }
+
+    const pieceId = this.getSelectedPieceId();
+    if (!pieceId || !hit || this.catalogOpen) {
+      this.preview.visible = false;
+      this.syncPreviewVisibility(false);
+      this.updateHighlightMesh(this.placementCancelled ? this.targetBuilding?.id ?? null : null);
+      this.lastSnapKey = null;
+      return { snapChanged: false };
+    }
+
+    const pieceDef = BUILDING_PIECES[pieceId];
+    const snapCandidate = this.snapEnabled
+      ? findBestSnapCandidate(
+          hit.point,
+          hit.hitBuildingId,
+          pieceDef,
+          this.quarterSteps,
+          this.structures,
+        )
+      : null;
+
+    let mode: PlacementMode = 'free';
+    let pos: Vec3;
+    let yaw: number;
+
+    if (snapCandidate) {
+      mode = 'snap';
+      pos = { ...snapCandidate.position };
+      yaw = snapCandidate.yaw;
+      const snapKey = `${snapCandidate.hostId}:${snapCandidate.socketId}`;
+      if (snapKey !== this.lastSnapKey) {
+        this.lastSnapKey = snapKey;
+        snapChanged = true;
+      }
+    } else {
+      this.lastSnapKey = null;
+      mode = 'free';
+      pos = {
+        x: hit.point.x,
+        y: hit.point.y + this.heightOffset,
+        z: hit.point.z,
+      };
+      yaw = normalizeAngle(ctx.cameraYaw + this.freeAngleRad);
+    }
+
+    const valCtx: ValidationContext = {
+      playerPos: ctx.playerPos,
+      playerRadius: ctx.playerRadius,
+      enemyPos: ctx.enemyPos,
+      enemyRadius: ctx.enemyRadius,
+      obstacles: ctx.obstacles,
+      bounds: ctx.bounds,
+      zones: ctx.zones,
+      structures: this.structures,
+    };
+
+    const validation = validatePlacement(pieceDef, pos, yaw, mode, snapCandidate, valCtx);
+
+    this.preview = {
+      visible: true,
+      pieceId,
+      mode,
+      position: pos,
+      yaw,
+      heightOffset: this.heightOffset,
+      snapCandidate,
+      validation,
+    };
+
+    this.syncPreviewMesh(pieceId, pos, yaw, validation.valid, mode === 'snap');
+    this.updateHighlightMesh(this.targetBuilding?.id ?? null);
+
+    return { snapChanged };
+  }
+
+  public confirmPlacement(ctx: BuildingManagerSyncContext): PlaceResult {
+    if (!this.active || this.catalogOpen || this.placementCancelled || !this.preview.visible || !this.preview.pieceId) {
+      return { placed: false, instance: null, reason: 'Nenhuma peça ativa' };
+    }
+
+    const pieceDef = BUILDING_PIECES[this.preview.pieceId];
+    const valCtx: ValidationContext = {
+      playerPos: ctx.playerPos,
+      playerRadius: ctx.playerRadius,
+      enemyPos: ctx.enemyPos,
+      enemyRadius: ctx.enemyRadius,
+      obstacles: ctx.obstacles,
+      bounds: ctx.bounds,
+      zones: ctx.zones,
+      structures: this.structures,
+    };
+
+    const recheck = validatePlacement(
+      pieceDef,
+      this.preview.position,
+      this.preview.yaw,
+      this.preview.mode,
+      this.preview.snapCandidate,
+      valCtx,
+    );
+    this.preview.validation = recheck;
+
+    if (!recheck.valid) {
+      if (recheck.reason) {
+        this.setStatusBanner(`Posição inválida: ${recheck.reason}`, 1.8);
+      }
+      return { placed: false, instance: null, reason: recheck.reason };
+    }
+
+    if (!this.hasResourcesForPiece(pieceDef.id)) {
+      const reason = `Sem recursos (${pieceDef.materialTier})`;
+      this.setStatusBanner(reason, 1.8);
+      return { placed: false, instance: null, reason };
+    }
+
+    if (this.environment.consumeBuildingMaterials && !this.environment.infiniteBuildingResources) {
+      this.materialPool[pieceDef.materialTier] = Math.max(
+        0,
+        this.materialPool[pieceDef.materialTier] - 1,
+      );
+    }
+
+    const instance: BuildingInstance = {
+      id: `build_${this.nextIdCounter++}`,
+      pieceId: pieceDef.id,
+      materialTier: pieceDef.materialTier,
+      position: { ...this.preview.position },
+      yaw: this.preview.yaw,
+      connections: [...recheck.connectedIds],
+      supported: true,
+      supportDepth: recheck.supportDepth,
+      stability: recheck.stability,
+      isOpen: pieceDef.id === 'door' ? false : undefined,
+    };
+
+    this.structures.push(instance);
+    recomputeStructuralIntegrity(this.structures, ctx.zones);
+    this.spawnPlacedMesh(instance);
+
+    return { placed: true, instance, reason: null };
+  }
+
+  public removeBuildingById(id: string, zones: readonly TerrainZone[]): RemoveResult {
+    const idx = this.structures.findIndex((s) => s.id === id);
+    if (idx < 0) {
+      return { removed: null, collapsed: [] };
+    }
+
+    const [removed] = this.structures.splice(idx, 1);
+    this.despawnPlacedMesh(removed.id);
+
+    const integrity = recomputeStructuralIntegrity(this.structures, zones);
+    const collapsed: BuildingInstance[] = [];
+
+    if (integrity.unsupportedIds.length > 0) {
+      const dropSet = new Set(integrity.unsupportedIds);
+      for (let i = this.structures.length - 1; i >= 0; i--) {
+        if (dropSet.has(this.structures[i].id)) {
+          const [lost] = this.structures.splice(i, 1);
+          this.despawnPlacedMesh(lost.id);
+          collapsed.push(lost);
+        }
+      }
+      recomputeStructuralIntegrity(this.structures, zones);
+      this.setStatusBanner(
+        `${collapsed.length} estrutura(s) perderam sustentação e colapsaram`,
+        2.6,
+      );
+    }
+
+    if (this.targetBuilding?.id === id) {
+      this.targetBuilding = null;
+    }
+
+    return { removed, collapsed };
+  }
+
+  public removeTargetedBuilding(zones: readonly TerrainZone[]): RemoveResult {
+    if (!this.active || !this.targetBuilding) {
+      return { removed: null, collapsed: [] };
+    }
+    return this.removeBuildingById(this.targetBuilding.id, zones);
+  }
+
+  public toggleDoorNearOrTargeted(playerPos: Vec3): BuildingInstance | null {
+    let targetDoor: BuildingInstance | null = null;
+    if (this.targetBuilding?.isDoor) {
+      targetDoor = this.structures.find((s) => s.id === this.targetBuilding!.id) ?? null;
+    }
+    if (!targetDoor) {
+      let bestDist = 3.2;
+      for (const s of this.structures) {
+        if (s.pieceId !== 'door') continue;
+        const d = Math.hypot(
+          s.position.x - playerPos.x,
+          s.position.y - playerPos.y,
+          s.position.z - playerPos.z,
+        );
+        if (d < bestDist) {
+          bestDist = d;
+          targetDoor = s;
+        }
+      }
+    }
+    if (!targetDoor) return null;
+
+    targetDoor.isOpen = !targetDoor.isOpen;
+    if (this.targetBuilding?.id === targetDoor.id) {
+      this.targetBuilding = {
+        ...this.targetBuilding,
+        isDoorOpen: Boolean(targetDoor.isOpen),
+      };
+    }
+    return targetDoor;
+  }
+
+  public getObstaclesForActor(actorY: number, actorHeight = 1.75): ObstacleShape[] {
+    return buildObstaclesForStructures(this.structures, actorY, actorHeight);
+  }
+
+  public getObstaclesForProjectiles(): ObstacleShape[] {
+    return buildObstaclesForProjectiles(this.structures);
+  }
+
+  public getWalkableHeightAt(
+    x: number,
+    z: number,
+    actorY: number,
+    zones: readonly TerrainZone[],
+  ): number {
+    return getWalkableGroundHeightAt(x, z, actorY, zones, this.structures);
+  }
+
+  public resetAll(): void {
+    for (const id of Array.from(this.placedMeshes.keys())) {
+      this.despawnPlacedMesh(id);
+    }
+    this.structures.length = 0;
+    this.nextIdCounter = 1;
+    this.active = false;
+    this.catalogOpen = false;
+    this.placementCancelled = false;
+    this.selectedBarIndex = 0;
+    this.quarterSteps = 0;
+    this.freeAngleRad = 0;
+    this.heightOffset = 0;
+    this.targetBuilding = null;
+    this.statusBanner = null;
+    this.statusBannerTimer = 0;
+    this.lastSnapKey = null;
+    this.preview.visible = false;
+    this.syncPreviewVisibility(false);
+  }
+
+  public buildHudSnapshot(): BuildingHudSnapshot {
+    const pieceId = this.barSlots[this.selectedBarIndex] ?? null;
+    const pieceDef = pieceId ? BUILDING_PIECES[pieceId] : null;
+    const activeAngle = this.preview.visible
+      ? this.preview.yaw
+      : this.snapEnabled
+        ? this.quarterSteps * Math.PI * 0.5
+        : this.freeAngleRad;
+    const deg = ((Math.round((activeAngle * 180) / Math.PI) % 360) + 360) % 360;
+
+    return {
+      active: this.active,
+      catalogOpen: this.catalogOpen,
+      snapEnabled: this.snapEnabled,
+      placementCancelled: this.placementCancelled,
+      placementMode: this.preview.visible
+        ? this.preview.mode
+        : this.snapEnabled
+          ? 'snap'
+          : 'free',
+      selectedBarIndex: this.selectedBarIndex,
+      selectedPieceId: pieceId,
+      selectedPieceName: pieceDef?.name ?? null,
+      selectedPieceCategory: pieceDef?.categoryLabel ?? null,
+      heightOffset: this.heightOffset,
+      rotationDeg: deg,
+      isValidPlacement: this.preview.visible ? this.preview.validation.valid : false,
+      invalidReason: this.preview.visible ? this.preview.validation.reason : null,
+      snappedToName:
+        this.preview.visible && this.preview.snapCandidate
+          ? BUILDING_PIECES[this.preview.snapCandidate.hostPieceId].shortName
+          : null,
+      placedCount: this.structures.length,
+      infiniteResources: this.environment.infiniteBuildingResources,
+      environmentLabel: this.environment.label,
+      barSlots: buildBarHudView(this.barSlots),
+      targetBuilding: this.targetBuilding,
+      statusBanner: this.statusBanner,
+    };
+  }
+
+  private spawnPlacedMesh(inst: BuildingInstance): void {
+    if (!this.scene || !this.modelLib) return;
+    const group = this.modelLib.createPieceMesh(inst.pieceId, inst.materialTier, false);
+    group.position.set(inst.position.x, inst.position.y, inst.position.z);
+    group.rotation.set(0, inst.yaw, 0);
+    group.userData.buildingId = inst.id;
+    group.userData.pieceId = inst.pieceId;
+    group.userData.cameraFadeUnit = true;
+    if (inst.pieceId === 'door') {
+      this.modelLib.setDoorOpenVisual(group, Boolean(inst.isOpen), 1);
+    }
+    this.scene.add(group);
+    this.placedMeshes.set(inst.id, group);
+  }
+
+  private despawnPlacedMesh(id: string): void {
+    const group = this.placedMeshes.get(id);
+    if (group && this.scene) {
+      this.scene.remove(group);
+    }
+    this.placedMeshes.delete(id);
+    if (this.highlightedBuildingId === id) {
+      this.highlightedBuildingId = null;
+    }
+  }
+
+  private syncPreviewMesh(
+    pieceId: BuildingPieceId,
+    pos: Vec3,
+    yaw: number,
+    valid: boolean,
+    snapped: boolean,
+  ): void {
+    if (!this.scene || !this.modelLib) return;
+
+    if (!this.previewMesh || this.previewMeshPieceId !== pieceId) {
+      if (this.previewMesh) {
+        this.scene.remove(this.previewMesh);
+      }
+      this.previewMesh = this.modelLib.createPieceMesh(pieceId, 'wood', true);
+      this.previewMesh.renderOrder = 5;
+      this.previewMesh.userData.cameraIgnore = true;
+      this.previewMeshPieceId = pieceId;
+      this.scene.add(this.previewMesh);
+    }
+
+    this.previewMesh.visible = true;
+    this.previewMesh.position.set(pos.x, pos.y, pos.z);
+    this.previewMesh.rotation.set(0, yaw, 0);
+    this.modelLib.setPreviewVisualState(this.previewMesh, valid, snapped);
+  }
+
+  private syncPreviewVisibility(visible: boolean): void {
+    if (this.previewMesh) {
+      this.previewMesh.visible = visible;
+    }
+  }
+
+  private updateHighlightMesh(targetId: string | null): void {
+    if (!this.modelLib || this.highlightedBuildingId === targetId) return;
+    if (this.highlightedBuildingId) {
+      const prev = this.placedMeshes.get(this.highlightedBuildingId);
+      if (prev) this.modelLib.setTargetHighlight(prev, false);
+    }
+    this.highlightedBuildingId = targetId;
+    if (targetId) {
+      const next = this.placedMeshes.get(targetId);
+      if (next) this.modelLib.setTargetHighlight(next, true);
+    }
+  }
+
+  public dispose(): void {
+    this.resetAll();
+    if (this.previewMesh && this.scene) {
+      this.scene.remove(this.previewMesh);
+    }
+    this.previewMesh = null;
+    this.previewMeshPieceId = null;
+    this.modelLib?.dispose();
+    this.modelLib = null;
+    this.scene = null;
+  }
+}

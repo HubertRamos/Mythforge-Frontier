@@ -13,6 +13,9 @@ export interface CharacterRig {
   elbowR: THREE.Group;
   swordPivot: THREE.Group;
   swordBladeMat: THREE.MeshStandardMaterial;
+  bowPivot: THREE.Group;
+  bowString: THREE.Mesh;
+  nockedArrow: THREE.Group;
   hipL: THREE.Group;
   kneeL: THREE.Group;
   hipR: THREE.Group;
@@ -104,6 +107,7 @@ export function buildCharacterRig(
 
   const root = new THREE.Group();
   root.name = 'HeroRoot';
+  root.userData.cameraIgnore = true;
 
   // Soft radial contact shadow flush at y = 0.02
   const shadowGeo = trackGeo(new THREE.PlaneGeometry(1.35, 1.35));
@@ -373,6 +377,71 @@ export function buildCharacterRig(
   runeStrip.position.set(0, 0.56, 0);
   swordPivot.add(runeStrip);
 
+  // Build Curved Oak & Bronze Longbow attached to Left Hand
+  const bowPivot = new THREE.Group();
+  bowPivot.position.set(0, -0.27, 0.04);
+  bowPivot.rotation.set(Math.PI * 0.5, 0, 0);
+  bowPivot.visible = false;
+  leftArm.elbow.add(bowPivot);
+
+  const bowGrip = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.24, 8)),
+    leatherMat,
+  );
+  bowPivot.add(bowGrip);
+
+  const bowCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -0.66, -0.18),
+    new THREE.Vector3(0, -0.44, -0.02),
+    new THREE.Vector3(0, -0.14, 0.05),
+    new THREE.Vector3(0, 0.14, 0.05),
+    new THREE.Vector3(0, 0.44, -0.02),
+    new THREE.Vector3(0, 0.66, -0.18),
+  ]);
+  const bowStaveGeo = trackGeo(new THREE.TubeGeometry(bowCurve, 18, 0.022, 8, false));
+  const bowStave = new THREE.Mesh(bowStaveGeo, leatherMat);
+  bowStave.castShadow = true;
+  bowPivot.add(bowStave);
+
+  for (const tipY of [-0.66, 0.66]) {
+    const tipCap = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.03, 0.09, 6)), bronzeMat);
+    tipCap.position.set(0, tipY, -0.18);
+    tipCap.rotation.x = tipY > 0 ? -0.45 : Math.PI + 0.45;
+    bowPivot.add(tipCap);
+  }
+
+  const stringMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xe2e8f0,
+    }),
+  );
+  const bowString = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.006, 0.006, 1.32, 6)),
+    stringMat,
+  );
+  bowString.position.set(0, 0, -0.18);
+  bowPivot.add(bowString);
+
+  const nockedArrow = new THREE.Group();
+  nockedArrow.position.set(0, 0.04, 0.06);
+  bowPivot.add(nockedArrow);
+
+  const arrowShaft = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.011, 0.011, 0.88, 6)),
+    leatherMat,
+  );
+  arrowShaft.rotation.x = Math.PI * 0.5;
+  nockedArrow.add(arrowShaft);
+
+  const arrowTip = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.032, 0.11, 6)), steelMat);
+  arrowTip.rotation.x = Math.PI * 0.5;
+  arrowTip.position.z = 0.46;
+  nockedArrow.add(arrowTip);
+
+  const arrowFletch = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.01, 0.12)), runeGlowMat);
+  arrowFletch.position.z = -0.38;
+  nockedArrow.add(arrowFletch);
+
   // Helper to build articulated legs
   const buildLeg = (side: -1 | 1) => {
     const hip = new THREE.Group();
@@ -430,6 +499,9 @@ export function buildCharacterRig(
     elbowR: rightArm.elbow,
     swordPivot,
     swordBladeMat,
+    bowPivot,
+    bowString,
+    nockedArrow,
     hipL: leftLeg.hip,
     kneeL: leftLeg.knee,
     hipR: rightLeg.hip,

@@ -8,6 +8,9 @@ export interface MoveInputAxes {
 export interface InputCallbacks {
   onCameraRotate: (deltaX: number) => void;
   onAttackPressed: () => void;
+  onAttackReleased?: () => void;
+  onRangedCancelPressed?: () => void;
+  onRangedAimDelta?: (deltaX: number, deltaY: number) => void;
   onSpecialPressed: (key: SpecialAttackKey) => void;
   onDefendChanged: (held: boolean) => void;
   onDashPressed: () => void;
@@ -19,6 +22,16 @@ export interface InputCallbacks {
   onZoom: (deltaY: number) => void;
   onTitleStartKey: () => void;
   onPointerLockChanged?: (locked: boolean) => void;
+  // Contextual hotbar & building mode callbacks
+  onDigitPressed?: (slotIndex: number) => void; // 0..8
+  onCatalogToggle?: () => void;
+  onBuildConfirmPressed?: () => void;
+  onBuildCancelPressed?: () => void;
+  onBuildRotatePressed?: (reverse: boolean) => void;
+  onBuildHeightWheel?: (deltaY: number) => void;
+  onBuildSnapToggle?: () => void;
+  onBuildRemovePressed?: () => void;
+  onBuildExitToggle?: () => void;
 }
 
 const MAX_MOUSE_DELTA_PX = 140;
@@ -26,10 +39,9 @@ const MAX_MOUSE_DELTA_PX = 140;
 /**
  * Unified Input & Cursor Capture Manager:
  * - Locks and hides cursor at center of viewport during gameplay (`requestPointerLock`)
- * - Releases cursor cleanly on pause, title, or end screens (`exitPointerLock`)
+ * - Releases cursor cleanly on pause, catalog overlay, title, or end screens (`exitPointerLock`)
  * - Prevents initial capture/focus delta spikes on camera rotation
- * - Routes horizontal mouse delta strictly to camera 360-deg orbit
- * - Keeps WASD, LMB, RMB, Q, Space, Shift, Z/X/C cleanly separated
+ * - Routes contextual inputs cleanly between Combat Mode and Building Mode without conflicts
  */
 export class InputManager {
   private readonly domElement: HTMLElement;
@@ -43,9 +55,15 @@ export class InputManager {
   private gameActive = false;
   private titleActive = true;
 
+  private buildingActive = false;
+  private catalogOpen = false;
+  private placementCancelled = false;
+  private rangedAimActive = false;
+
   private pointerLocked = false;
   private skipDeltaEvents = 0;
   private lastClientX: number | null = null;
+  private lastClientY: number | null = null;
   private ignoreNextUnlockPause = false;
   private lastUnlockPauseMs = 0;
 
@@ -75,15 +93,18 @@ export class InputManager {
     this.boundBlur = () => {
       this.clearHeldInputs();
       this.lastClientX = null;
+      this.lastClientY = null;
     };
     this.boundFocus = () => {
       this.skipDeltaEvents = 2;
       this.lastClientX = null;
+      this.lastClientY = null;
     };
     this.boundVisibility = () => {
       if (document.hidden) {
         this.clearHeldInputs();
         this.lastClientX = null;
+        this.lastClientY = null;
       } else {
         this.skipDeltaEvents = 2;
       }
@@ -112,11 +133,55 @@ export class InputManager {
     return this.pointerLocked;
   }
 
+  public isRangedAimActive(): boolean {
+    return this.rangedAimActive;
+  }
+
+  public setRangedAimActive(active: boolean): void {
+    if (this.rangedAimActive === active) return;
+    this.rangedAimActive = active;
+    if (this.gameActive && !this.catalogOpen) {
+      this.domElement.style.cursor = 'none';
+      if (!this.pointerLocked) {
+        this.requestPointerLock();
+      }
+    }
+  }
+
+  public setBuildingState(active: boolean, catalogOpen: boolean, placementCancelled: boolean): void {
+    const prevCatalog = this.catalogOpen;
+    this.buildingActive = active;
+    this.catalogOpen = catalogOpen;
+    this.placementCancelled = placementCancelled;
+
+    if (active) {
+      // Never carry held combat attack/guard state into building mode
+      this.setRangedAimActive(false);
+      this.isLeftMouseHeld = false;
+      this.holdAttackTimer = 0;
+      if (this.isRightMouseHeld) {
+        this.isRightMouseHeld = false;
+        this.callbacks.onDefendChanged(false);
+      }
+    }
+
+    if (this.gameActive) {
+      if (catalogOpen && !prevCatalog) {
+        this.exitPointerLock();
+        this.domElement.style.cursor = 'default';
+      } else if (!catalogOpen && prevCatalog) {
+        this.domElement.style.cursor = 'none';
+        this.requestPointerLock();
+      }
+    }
+  }
+
   public requestPointerLock(): void {
-    if (!this.gameActive) return;
+    if (!this.gameActive || this.catalogOpen) return;
     if (document.pointerLockElement === this.domElement) return;
     this.skipDeltaEvents = 2;
     this.lastClientX = null;
+    this.lastClientY = null;
     try {
       const maybePromise = this.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
       if (maybePromise && typeof maybePromise.catch === 'function') {
@@ -144,12 +209,14 @@ export class InputManager {
     this.titleActive = titleActive;
     this.gameActive = gameActive;
     if (!gameActive) {
+      this.rangedAimActive = false;
       this.clearHeldInputs();
       this.exitPointerLock();
     } else {
-      this.domElement.style.cursor = 'none';
+      this.domElement.style.cursor = this.catalogOpen ? 'default' : 'none';
       this.skipDeltaEvents = 2;
       this.lastClientX = null;
+      this.lastClientY = null;
     }
   }
 
@@ -189,17 +256,19 @@ export class InputManager {
     if (nowLocked) {
       this.skipDeltaEvents = 2;
       this.lastClientX = null;
+      this.lastClientY = null;
       this.domElement.style.cursor = 'none';
       this.callbacks.onPointerLockChanged?.(true);
       return;
     }
 
-    this.domElement.style.cursor = this.gameActive ? 'none' : 'default';
+    this.domElement.style.cursor = this.gameActive && !this.catalogOpen ? 'none' : 'default';
     this.lastClientX = null;
+    this.lastClientY = null;
     this.callbacks.onPointerLockChanged?.(false);
 
-    // If Esc released PointerLock while playing in a focused window, open Pause menu cleanly
-    if (wasLocked && this.gameActive) {
+    // If Esc released PointerLock while playing in a focused window (and not catalog open), open Pause cleanly
+    if (wasLocked && this.gameActive && !this.catalogOpen) {
       if (this.ignoreNextUnlockPause) {
         this.ignoreNextUnlockPause = false;
       } else if (document.visibilityState === 'visible' && document.hasFocus()) {
@@ -211,34 +280,57 @@ export class InputManager {
   }
 
   private handlePointerMove(e: PointerEvent): void {
-    if (!this.gameActive) return;
+    if (!this.gameActive || this.catalogOpen) return;
 
     if (this.skipDeltaEvents > 0) {
       this.skipDeltaEvents--;
       this.lastClientX = e.clientX;
+      this.lastClientY = e.clientY;
       return;
     }
 
     let dx = 0;
-    if (this.pointerLocked || e.movementX !== 0) {
+    let dy = 0;
+    if (this.pointerLocked || e.movementX !== 0 || e.movementY !== 0) {
       dx = e.movementX;
-    } else if (this.lastClientX !== null) {
+      dy = e.movementY;
+    } else if (this.lastClientX !== null && this.lastClientY !== null) {
       dx = e.clientX - this.lastClientX;
+      dy = e.clientY - this.lastClientY;
     }
     this.lastClientX = e.clientX;
+    this.lastClientY = e.clientY;
 
-    if (dx !== 0) {
-      // Clamp sudden synthetic browser delta jumps
-      const clampedDx = Math.max(-MAX_MOUSE_DELTA_PX, Math.min(MAX_MOUSE_DELTA_PX, dx));
+    const clampedDx = Math.max(-MAX_MOUSE_DELTA_PX, Math.min(MAX_MOUSE_DELTA_PX, dx));
+    const clampedDy = Math.max(-MAX_MOUSE_DELTA_PX, Math.min(MAX_MOUSE_DELTA_PX, dy));
+
+    if (this.rangedAimActive) {
+      if (clampedDx !== 0 || clampedDy !== 0) {
+        this.callbacks.onRangedAimDelta?.(clampedDx, clampedDy);
+      }
+      return;
+    }
+
+    if (clampedDx !== 0) {
       this.callbacks.onCameraRotate(clampedDx);
     }
   }
 
   private handlePointerDown(e: PointerEvent): void {
-    if (!this.gameActive) return;
+    if (!this.gameActive || this.catalogOpen) return;
 
     if (!this.pointerLocked) {
       this.requestPointerLock();
+    }
+
+    if (this.buildingActive) {
+      if (e.button === 0) {
+        this.callbacks.onBuildConfirmPressed?.();
+      } else if (e.button === 2) {
+        e.preventDefault();
+        this.callbacks.onBuildCancelPressed?.();
+      }
+      return;
     }
 
     if (e.button === 0) {
@@ -247,6 +339,10 @@ export class InputManager {
       this.callbacks.onAttackPressed();
     } else if (e.button === 2) {
       e.preventDefault();
+      if (this.rangedAimActive) {
+        this.callbacks.onRangedCancelPressed?.();
+        return;
+      }
       if (!this.isRightMouseHeld) {
         this.isRightMouseHeld = true;
         this.callbacks.onDefendChanged(true);
@@ -256,7 +352,10 @@ export class InputManager {
 
   private handlePointerUp(e: PointerEvent): void {
     if (e.button === 0) {
-      this.isLeftMouseHeld = false;
+      if (this.isLeftMouseHeld) {
+        this.isLeftMouseHeld = false;
+        this.callbacks.onAttackReleased?.();
+      }
     } else if (e.button === 2) {
       if (this.isRightMouseHeld) {
         this.isRightMouseHeld = false;
@@ -266,8 +365,12 @@ export class InputManager {
   }
 
   private handleWheel(e: WheelEvent): void {
-    if (!this.gameActive) return;
+    if (!this.gameActive || this.catalogOpen) return;
     e.preventDefault();
+    if (this.buildingActive && !this.placementCancelled && !e.ctrlKey) {
+      this.callbacks.onBuildHeightWheel?.(e.deltaY);
+      return;
+    }
     this.callbacks.onZoom(e.deltaY);
   }
 
@@ -280,6 +383,12 @@ export class InputManager {
 
     if (e.code === 'KeyM' && !e.repeat) {
       this.callbacks.onMuteToggle();
+      return;
+    }
+
+    if (e.code === 'Escape' && !e.repeat && this.gameActive && this.catalogOpen) {
+      e.preventDefault();
+      this.callbacks.onCatalogToggle?.();
       return;
     }
 
@@ -300,17 +409,61 @@ export class InputManager {
       e.code === 'ArrowDown' ||
       e.code === 'ArrowLeft' ||
       e.code === 'ArrowRight' ||
-      e.code === 'Space'
+      e.code === 'Space' ||
+      e.code === 'Tab'
     ) {
       e.preventDefault();
     }
 
     this.keysHeld.add(e.code);
 
+    // Contextual Tab -> open/close Building Catalog (only active when Building Bench is equipped)
+    if (e.code === 'Tab' && !e.repeat) {
+      if (this.buildingActive) {
+        this.callbacks.onCatalogToggle?.();
+      }
+      return;
+    }
+
+    // Contextual 1..9 -> selects building slot in Building Mode OR hotbar slot in Combat Mode
+    if (e.code.startsWith('Digit') && !e.repeat) {
+      const digit = Number(e.code.slice(5));
+      if (digit >= 1 && digit <= 9) {
+        this.callbacks.onDigitPressed?.(digit - 1);
+        return;
+      }
+    }
+
+    // Building-only shortcuts (never conflict with WASD, Q, Space, Shift, E)
+    if (this.buildingActive) {
+      if (e.code === 'KeyR' && !e.repeat) {
+        this.callbacks.onBuildRotatePressed?.(e.shiftKey);
+        return;
+      }
+      if (e.code === 'KeyG' && !e.repeat) {
+        this.callbacks.onBuildSnapToggle?.();
+        return;
+      }
+      if ((e.code === 'KeyF' || e.code === 'Delete' || e.code === 'Backspace') && !e.repeat) {
+        this.callbacks.onBuildRemovePressed?.();
+        return;
+      }
+      if (e.code === 'KeyB' && !e.repeat) {
+        this.callbacks.onBuildExitToggle?.();
+        return;
+      }
+    } else if (e.code === 'KeyB' && !e.repeat) {
+      this.callbacks.onBuildExitToggle?.();
+      return;
+    }
+
+    // Combat specials Z, X, C — strictly disabled while Building Mode is active
     if ((e.code === 'KeyZ' || e.code === 'KeyX' || e.code === 'KeyC') && !e.repeat) {
-      const key: SpecialAttackKey =
-        e.code === 'KeyZ' ? 'z' : e.code === 'KeyX' ? 'x' : 'c';
-      this.callbacks.onSpecialPressed(key);
+      if (!this.buildingActive) {
+        const key: SpecialAttackKey =
+          e.code === 'KeyZ' ? 'z' : e.code === 'KeyX' ? 'x' : 'c';
+        this.callbacks.onSpecialPressed(key);
+      }
       return;
     }
 
@@ -351,7 +504,16 @@ export class InputManager {
   }
 
   public tickHeldMouse(dt: number): void {
-    if (!this.gameActive || !this.isLeftMouseHeld || this.isRightMouseHeld) return;
+    if (
+      !this.gameActive ||
+      this.buildingActive ||
+      this.catalogOpen ||
+      this.rangedAimActive ||
+      !this.isLeftMouseHeld ||
+      this.isRightMouseHeld
+    ) {
+      return;
+    }
     this.holdAttackTimer -= dt;
     if (this.holdAttackTimer <= 0) {
       this.holdAttackTimer = 0.16;
