@@ -1,0 +1,332 @@
+/**
+ * 100% Procedural Web Audio API Synthesizer (zero external audio files).
+ * Provides weight-scaled feedback for footsteps, sword swings, impacts, dodge, enemy telegraphs, and chimes.
+ */
+export class SoundEngine {
+  private ctx: AudioContext | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  public muted = false;
+
+  public unlock(): void {
+    if (this.muted) return;
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      this.ctx = new AudioCtx();
+      this.buildNoiseBuffer();
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+  }
+
+  private buildNoiseBuffer(): void {
+    if (!this.ctx) return;
+    const len = this.ctx.sampleRate * 0.5;
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buf;
+  }
+
+  private ready(): AudioContext | null {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') return null;
+    return this.ctx;
+  }
+
+  public playFootstep(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    const pitch = 90 + (Math.random() - 0.5) * 16;
+    osc.frequency.setValueAtTime(pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.06);
+
+    gain.gain.setValueAtTime(0.05, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
+  public playDodge(isAir = false): void {
+    const ctx = this.ready();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(isAir ? 680 : 420, now);
+    filter.frequency.exponentialRampToValueAtTime(isAir ? 2100 : 1380, now + 0.14);
+    filter.Q.value = isAir ? 1.8 : 1.4;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(isAir ? 0.16 : 0.14, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+    src.connect(filter).connect(gain).connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.23);
+  }
+
+  public playSpecialCast(key: 'z' | 'x' | 'c'): void {
+    const ctx = this.ready();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    const noiseGain = ctx.createGain();
+
+    if (key === 'z') {
+      // Corte Relâmpago: razor-sharp high-speed whip snap
+      filter.frequency.setValueAtTime(2200, now);
+      filter.frequency.exponentialRampToValueAtTime(640, now + 0.13);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1480, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.12);
+      oscGain.gain.setValueAtTime(0.11, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+      noiseGain.gain.setValueAtTime(0.2, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    } else if (key === 'x') {
+      // Corte Devastador: wide resonant crescent whoosh
+      filter.frequency.setValueAtTime(980, now);
+      filter.frequency.exponentialRampToValueAtTime(260, now + 0.24);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.22);
+      oscGain.gain.setValueAtTime(0.14, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      noiseGain.gain.setValueAtTime(0.24, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+    } else {
+      // Corte de Ruptura: deep pressurized shockwave roar + steel ring
+      filter.frequency.setValueAtTime(760, now);
+      filter.frequency.exponentialRampToValueAtTime(160, now + 0.34);
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(210, now);
+      osc.frequency.exponentialRampToValueAtTime(52, now + 0.32);
+      oscGain.gain.setValueAtTime(0.18, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      noiseGain.gain.setValueAtTime(0.26, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    }
+
+    filter.Q.value = 1.6;
+    src.connect(filter).connect(noiseGain).connect(ctx.destination);
+    osc.connect(oscGain).connect(ctx.destination);
+    src.start(now);
+    osc.start(now);
+    src.stop(now + 0.36);
+    osc.stop(now + 0.36);
+  }
+
+  public playSwordSwing(comboStep: number): void {
+    const ctx = this.ready();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    const baseFreq = comboStep === 3 ? 620 : comboStep === 2 ? 980 : 840;
+    filter.frequency.setValueAtTime(baseFreq * 1.4, now);
+    filter.frequency.exponentialRampToValueAtTime(baseFreq * 0.45, now + 0.17);
+    filter.Q.value = 2.0;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(comboStep === 3 ? 0.22 : 0.16, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+
+    src.connect(filter).connect(gain).connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.2);
+  }
+
+  public playSwordImpact(heavy: boolean): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(heavy ? 185 : 230, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + (heavy ? 0.16 : 0.11));
+
+    gain.gain.setValueAtTime(heavy ? 0.24 : 0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.17 : 0.12));
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.18);
+
+    // Metallic ring overtone
+    const ring = ctx.createOscillator();
+    const ringGain = ctx.createGain();
+    ring.type = 'sine';
+    ring.frequency.setValueAtTime(heavy ? 880 : 1120, now);
+    ring.frequency.exponentialRampToValueAtTime(520, now + 0.14);
+    ringGain.gain.setValueAtTime(0.07, now);
+    ringGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    ring.connect(ringGain).connect(ctx.destination);
+    ring.start(now);
+    ring.stop(now + 0.16);
+  }
+
+  public playJump(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(175, now);
+    osc.frequency.exponentialRampToValueAtTime(340, now + 0.11);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  public playLand(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.08);
+    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
+  public playGuardBlock(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const ring = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(540, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.14);
+
+    ring.type = 'sine';
+    ring.frequency.setValueAtTime(1320, now);
+    ring.frequency.exponentialRampToValueAtTime(860, now + 0.16);
+
+    gain.gain.setValueAtTime(0.2, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    ring.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    ring.start(now);
+    osc.stop(now + 0.19);
+    ring.stop(now + 0.19);
+  }
+
+  public playEnemyWindup(heavy = false): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(heavy ? 88 : 135, now);
+    osc.frequency.exponentialRampToValueAtTime(heavy ? 240 : 210, now + (heavy ? 0.52 : 0.25));
+
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(heavy ? 0.12 : 0.08, now + (heavy ? 0.34 : 0.14));
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.56 : 0.28));
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + (heavy ? 0.58 : 0.29));
+  }
+
+  public playPlayerHurt(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(155, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.18);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.2);
+  }
+
+  public playWaystoneChime(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.06);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.06);
+      gain.gain.linearRampToValueAtTime(0.1, now + idx * 0.06 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.42);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now + idx * 0.06);
+      osc.stop(now + idx * 0.06 + 0.45);
+    });
+  }
+
+  public playVictoryFanfare(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [392.0, 493.88, 587.33, 783.99].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + idx * 0.09;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.13, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.52);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.55);
+    });
+  }
+
+  public dispose(): void {
+    if (this.ctx) {
+      void this.ctx.close();
+      this.ctx = null;
+    }
+  }
+}

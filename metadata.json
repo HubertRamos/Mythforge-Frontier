@@ -1,0 +1,6 @@
+{
+  "name": "Mythforge Frontier",
+  "description": "Isometric 3D Action RPG combat prototype inspired by Minecraft Dungeons, featuring click-to-move navigation, Shift rooting, directional dodge roll, 3-hit sword combo, and sentinel combat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
