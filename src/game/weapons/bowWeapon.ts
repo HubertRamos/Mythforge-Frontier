@@ -6,6 +6,7 @@ import {
 } from '../combat/projectileSystem';
 import { clamp, getTerrainHeightAt } from '../core/math';
 import { ArenaBounds, BowComboStep, ObstacleShape, TerrainZone, Vec3 } from '../core/types';
+import { raycastVoxelCollider, VoxelColliderQuery } from '../world/chunkSystem';
 
 export interface BowAttackState {
   isAttacking: boolean;
@@ -520,6 +521,7 @@ export function predictBowTrajectoryImpact(
   bounds: ArenaBounds,
   zones: readonly TerrainZone[],
   groundHeightAt?: (x: number, z: number, currentY: number) => number,
+  voxelCollider?: VoxelColliderQuery,
 ): PredictedTrajectoryResult {
   let x = spawnReq.origin.x;
   let y = spawnReq.origin.y;
@@ -548,7 +550,10 @@ export function predictBowTrajectoryImpact(
     const nextX = x + vx * dt;
     const nextY = y + vy * dt;
     const nextZ = z + vz * dt;
+    const segDist = Math.hypot(nextX - prevX, nextY - prevY, nextZ - prevZ);
 
+    let bestObsT = 2;
+    let bestObsResult: PredictedTrajectoryResult | null = null;
     for (let o = 0; o < obstacles.length; o++) {
       const obs = obstacles[o];
       const t =
@@ -566,14 +571,15 @@ export function predictBowTrajectoryImpact(
               obs.rotationY ?? 0,
               spawnReq.radius * 0.5,
             );
-      if (t !== null) {
+      if (t !== null && t < bestObsT) {
         const hitY = prevY + (nextY - prevY) * t;
         const obsBaseY = obs.baseY !== undefined ? obs.baseY : getTerrainHeightAt(obs.x, obs.z, zones);
         if (hitY >= obsBaseY - 0.1 && hitY <= obsBaseY + obs.height + 0.1) {
+          bestObsT = t;
           const ix = prevX + (nextX - prevX) * t;
           const iz = prevZ + (nextZ - prevZ) * t;
           const d = Math.hypot(ix - spawnReq.origin.x, hitY - spawnReq.origin.y, iz - spawnReq.origin.z);
-          return {
+          bestObsResult = {
             impactPoint: { x: ix, y: hitY, z: iz },
             hitType: 'obstacle',
             blockedEarly: d + 0.9 < targetDist,
@@ -583,7 +589,40 @@ export function predictBowTrajectoryImpact(
       }
     }
 
-    traveled += Math.hypot(nextX - x, nextY - y, nextZ - z);
+    if (voxelCollider && segDist > 1e-6) {
+      const voxelHit = raycastVoxelCollider(
+        prevX,
+        prevY,
+        prevZ,
+        nextX - prevX,
+        nextY - prevY,
+        nextZ - prevZ,
+        segDist,
+        voxelCollider,
+      );
+      if (voxelHit) {
+        const vt = Math.max(0, Math.min(1, voxelHit.distance / segDist));
+        if (vt < bestObsT) {
+          const d = Math.hypot(
+            voxelHit.x - spawnReq.origin.x,
+            voxelHit.y - spawnReq.origin.y,
+            voxelHit.z - spawnReq.origin.z,
+          );
+          return {
+            impactPoint: { x: voxelHit.x, y: voxelHit.y, z: voxelHit.z },
+            hitType: 'terrain',
+            blockedEarly: d + 1.25 < targetDist,
+            distance: d,
+          };
+        }
+      }
+    }
+
+    if (bestObsResult) {
+      return bestObsResult;
+    }
+
+    traveled += segDist;
     x = nextX;
     y = nextY;
     z = nextZ;

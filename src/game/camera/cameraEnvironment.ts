@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, expDamp, raycastTerrainHeight } from '../core/math';
 import { TerrainZone, Vec3 } from '../core/types';
+import { raycastVoxelCollider, VoxelColliderQuery } from '../world/chunkSystem';
 import { isCameraIgnoredObject, OcclusionFader } from './occlusionFader';
 
 export interface CameraSpatialProbes {
@@ -278,9 +279,15 @@ export class SceneCameraEnvironment {
     desiredTpDistance: number,
     dt: number,
     zones?: readonly TerrainZone[],
+    voxelCollider?: VoxelColliderQuery,
   ): CameraAdaptationState {
     const useAnalyticalTerrain = Boolean(zones && zones.length > 0);
-    this.collectWorldRoots(scene, playerPos, desiredTpCamPos, useAnalyticalTerrain);
+    this.collectWorldRoots(
+      scene,
+      playerPos,
+      desiredTpCamPos,
+      useAnalyticalTerrain || Boolean(voxelCollider),
+    );
     this.fader.beginFrame();
     _seenOccluders.clear();
 
@@ -291,37 +298,51 @@ export class SceneCameraEnvironment {
 
     // 1. Five radial clearance probes around character
     const maxRadial = 5.0;
-    this.lastProbes.upDist = this.castFirstSolidDistance(_probeOrigin, _up, maxRadial, zones);
+    this.lastProbes.upDist = this.castFirstSolidDistance(_probeOrigin, _up, maxRadial, zones, voxelCollider);
     _probeDir.copy(_right).negate();
-    this.lastProbes.leftDist = this.castFirstSolidDistance(_probeOrigin, _probeDir, maxRadial, zones);
-    this.lastProbes.rightDist = this.castFirstSolidDistance(_probeOrigin, _right, maxRadial, zones);
-    this.lastProbes.frontDist = this.castFirstSolidDistance(_probeOrigin, _fwd, maxRadial, zones);
+    this.lastProbes.leftDist = this.castFirstSolidDistance(_probeOrigin, _probeDir, maxRadial, zones, voxelCollider);
+    this.lastProbes.rightDist = this.castFirstSolidDistance(_probeOrigin, _right, maxRadial, zones, voxelCollider);
+    this.lastProbes.frontDist = this.castFirstSolidDistance(_probeOrigin, _fwd, maxRadial, zones, voxelCollider);
     _probeDir.copy(_fwd).negate();
-    this.lastProbes.backDist = this.castFirstSolidDistance(_probeOrigin, _probeDir, maxRadial, zones);
+    this.lastProbes.backDist = this.castFirstSolidDistance(_probeOrigin, _probeDir, maxRadial, zones, voxelCollider);
 
     // 2. Multi-ray occlusion bundle from player to ideal 3P camera position (plus moderate camera-side envelope)
     _rayEnd.set(desiredTpCamPos.x, desiredTpCamPos.y, desiredTpCamPos.z);
     let minBackUpDist = desiredTpDistance;
     let minBackTerrainDist = desiredTpDistance;
 
-    // Central ray vs analytical terrain heightfield (replaces 41k-triangle mesh raycast!)
-    if (useAnalyticalTerrain && zones) {
+    // Central ray vs analytical heightfield or 3D voxel collider (replaces scanning thousands of terrain triangles!)
+    if ((useAnalyticalTerrain && zones) || voxelCollider) {
       _probeDir.subVectors(_rayEnd, _probeOrigin);
       const centerSegLen = _probeDir.length();
       if (centerSegLen > 0.25) {
         _probeDir.divideScalar(centerSegLen);
-        const terrainHit = raycastTerrainHeight(
-          _probeOrigin.x,
-          _probeOrigin.y,
-          _probeOrigin.z,
-          _probeDir.x,
-          _probeDir.y,
-          _probeDir.z,
-          centerSegLen,
-          zones,
-          1.25,
-        );
-        if (terrainHit && terrainHit.distance <= centerSegLen - 0.05) {
+        const terrainHit =
+          useAnalyticalTerrain && zones
+            ? raycastTerrainHeight(
+                _probeOrigin.x,
+                _probeOrigin.y,
+                _probeOrigin.z,
+                _probeDir.x,
+                _probeDir.y,
+                _probeDir.z,
+                centerSegLen,
+                zones,
+                1.25,
+              )
+            : voxelCollider
+              ? raycastVoxelCollider(
+                  _probeOrigin.x,
+                  _probeOrigin.y,
+                  _probeOrigin.z,
+                  _probeDir.x,
+                  _probeDir.y,
+                  _probeDir.z,
+                  centerSegLen,
+                  voxelCollider,
+                )
+              : null;
+        if (terrainHit && terrainHit.distance > 0.15 && terrainHit.distance <= centerSegLen - 0.05) {
           if (terrainHit.distance < minBackTerrainDist) minBackTerrainDist = terrainHit.distance;
           if (terrainHit.distance < minBackUpDist) minBackUpDist = terrainHit.distance;
         }
@@ -358,7 +379,8 @@ export class SceneCameraEnvironment {
           if (!hit.object.visible || isCameraIgnoredObject(hit.object)) continue;
 
           const isTerrainOrNoFade = this.isNoFadeObject(hit.object);
-          if (i === 0 && hit.distance <= segLen - 0.05) {
+          const isNoConfinement = this.isNoConfinementObject(hit.object);
+          if (i === 0 && hit.distance <= segLen - 0.05 && !isNoConfinement) {
             if (hit.distance < minBackUpDist) minBackUpDist = hit.distance;
             if (isTerrainOrNoFade && hit.distance < minBackTerrainDist) {
               minBackTerrainDist = hit.distance;
@@ -446,6 +468,22 @@ export class SceneCameraEnvironment {
       if (skipTerrainMesh && child.name === 'ArenaTerrain') continue;
       if ((child as THREE.Light).isLight) continue;
 
+      // Support dedicated fadeable sub-containers (e.g. NearVegetationOccluders) without recursing into distant chunk trees
+      if (child.userData?.cameraFadeContainer === true) {
+        const subChildren = child.children;
+        for (let j = 0; j < subChildren.length; j++) {
+          const sub = subChildren[j];
+          if (!sub.visible) continue;
+          if (sub.userData?.cameraIgnore === true || sub.userData?.cameraEnvIgnore === true) continue;
+          const dx = sub.position.x - midX;
+          const dz = sub.position.z - midZ;
+          if (dx * dx + dz * dz <= maxDistSq) {
+            _worldRoots.push(sub);
+          }
+        }
+        continue;
+      }
+
       // Bounding distance cull against distant zone props/buildings outside camera/player envelope
       if (
         child.userData?.cameraFadeUnit === true ||
@@ -467,6 +505,7 @@ export class SceneCameraEnvironment {
     dir: THREE.Vector3,
     maxDist: number,
     zones?: readonly TerrainZone[],
+    voxelCollider?: VoxelColliderQuery,
   ): number {
     let best = maxDist;
     if (_worldRoots.length > 0) {
@@ -478,7 +517,13 @@ export class SceneCameraEnvironment {
 
       for (let i = 0; i < _hits.length; i++) {
         const hit = _hits[i];
-        if (!hit.object.visible || isCameraIgnoredObject(hit.object)) continue;
+        if (
+          !hit.object.visible ||
+          isCameraIgnoredObject(hit.object) ||
+          this.isNoConfinementObject(hit.object)
+        ) {
+          continue;
+        }
         best = hit.distance;
         break;
       }
@@ -499,6 +544,20 @@ export class SceneCameraEnvironment {
       if (terrainHit && terrainHit.distance < best) {
         best = terrainHit.distance;
       }
+    } else if (voxelCollider) {
+      const voxelHit = raycastVoxelCollider(
+        origin.x,
+        origin.y,
+        origin.z,
+        dir.x,
+        dir.y,
+        dir.z,
+        best,
+        voxelCollider,
+      );
+      if (voxelHit && voxelHit.distance > 0.05 && voxelHit.distance < best) {
+        best = voxelHit.distance;
+      }
     }
 
     return best;
@@ -508,6 +567,15 @@ export class SceneCameraEnvironment {
     let curr: THREE.Object3D | null = obj;
     while (curr) {
       if (curr.userData?.cameraNoFade === true) return true;
+      curr = curr.parent;
+    }
+    return false;
+  }
+
+  private isNoConfinementObject(obj: THREE.Object3D): boolean {
+    let curr: THREE.Object3D | null = obj;
+    while (curr) {
+      if (curr.userData?.cameraNoConfinement === true) return true;
       curr = curr.parent;
     }
     return false;

@@ -82,6 +82,8 @@ const INITIAL_WORLD_SNAPSHOT: WorldExplorerHudSnapshot = {
   terrainElevationBelow: 0,
   activeContinentName: null,
   activeLandform: 'abyssal_plain',
+  activeEcosystem: 'temperate_forest',
+  activeEcosystemLabel: 'Oceano Aberto',
   playerX: null,
   playerY: null,
   playerZ: null,
@@ -103,6 +105,15 @@ const INITIAL_WORLD_SNAPSHOT: WorldExplorerHudSnapshot = {
     renderedOceanMeshes: 0,
     frustumCulledNodes: 0,
     pendingTileBuilds: 0,
+  },
+  vegetationStats: {
+    loadedSuperChunks: 0,
+    pendingSuperChunks: 0,
+    activeTrees: 0,
+    activeUnderstory: 0,
+    activeProps: 0,
+    activeInstancedMeshes: 0,
+    lastBuildMs: 0,
   },
   fps: 60,
 };
@@ -136,6 +147,7 @@ export default function App() {
   const worldSeedRef = useRef<string>(initial.seed);
   const experienceRef = useRef<ActiveExperience>(initial.experience);
   const [hud, setHud] = useState<HUDStateSnapshot>(INITIAL_HUD);
+  const [worldHud, setWorldHud] = useState<HUDStateSnapshot>(INITIAL_HUD);
   const [worldSnapshot, setWorldSnapshot] = useState<WorldExplorerHudSnapshot>({
     ...INITIAL_WORLD_SNAPSHOT,
     seed: initial.seed,
@@ -162,9 +174,17 @@ export default function App() {
       };
     } else {
       const orbitMode = experienceRef.current === 'title';
-      const engine = new WorldEngine(mountEl, worldSeedRef.current, orbitMode, (snap) => {
-        setWorldSnapshot(snap);
-      });
+      const engine = new WorldEngine(
+        mountEl,
+        worldSeedRef.current,
+        orbitMode,
+        (snap) => {
+          setWorldSnapshot(snap);
+        },
+        (hudSnap) => {
+          setWorldHud(hudSnap);
+        },
+      );
       worldEngineRef.current = engine;
 
       return () => {
@@ -219,57 +239,84 @@ export default function App() {
     worldEngineRef.current?.toggleExploreMode();
   }, []);
 
-  const handleSelectHotbarSlot = useCallback((slotIndex: number) => {
-    arenaEngineRef.current?.selectHotbarSlotIndex(slotIndex);
+  const getActiveGameplayEngine = useCallback(() => {
+    return experienceRef.current === 'arena' ? arenaEngineRef.current : worldEngineRef.current;
   }, []);
-  const handleSelectBuildingBarSlot = useCallback((slotIndex: number) => {
-    arenaEngineRef.current?.selectBuildingBarSlot(slotIndex);
-  }, []);
-  const handleSelectBuildingPiece = useCallback((pieceId: BuildingPieceId) => {
-    arenaEngineRef.current?.selectBuildingPiece(pieceId);
-  }, []);
+
+  const handleSelectHotbarSlot = useCallback(
+    (slotIndex: number) => {
+      getActiveGameplayEngine()?.selectHotbarSlotIndex(slotIndex);
+    },
+    [getActiveGameplayEngine],
+  );
+  const handleSelectBuildingBarSlot = useCallback(
+    (slotIndex: number) => {
+      getActiveGameplayEngine()?.selectBuildingBarSlot(slotIndex);
+    },
+    [getActiveGameplayEngine],
+  );
+  const handleSelectBuildingPiece = useCallback(
+    (pieceId: BuildingPieceId) => {
+      getActiveGameplayEngine()?.selectBuildingPiece(pieceId);
+    },
+    [getActiveGameplayEngine],
+  );
   const handleToggleCatalog = useCallback(() => {
-    arenaEngineRef.current?.toggleBuildingCatalog();
-  }, []);
+    getActiveGameplayEngine()?.toggleBuildingCatalog();
+  }, [getActiveGameplayEngine]);
   const handleCloseCatalog = useCallback(() => {
-    arenaEngineRef.current?.closeBuildingCatalog();
-  }, []);
+    getActiveGameplayEngine()?.closeBuildingCatalog();
+  }, [getActiveGameplayEngine]);
   const handleToggleSnap = useCallback(() => {
-    arenaEngineRef.current?.toggleBuildingSnap();
-  }, []);
+    getActiveGameplayEngine()?.toggleBuildingSnap();
+  }, [getActiveGameplayEngine]);
   const handleExitBuildMode = useCallback(() => {
-    arenaEngineRef.current?.selectHotbarSlotIndex(0);
-  }, []);
+    getActiveGameplayEngine()?.selectHotbarSlotIndex(0);
+  }, [getActiveGameplayEngine]);
   const handleToggleInventory = useCallback(() => {
-    arenaEngineRef.current?.toggleInventory();
-  }, []);
+    getActiveGameplayEngine()?.toggleInventory();
+  }, [getActiveGameplayEngine]);
   const handleCloseInventory = useCallback(() => {
-    arenaEngineRef.current?.closeInventory();
-  }, []);
+    getActiveGameplayEngine()?.closeInventory();
+  }, [getActiveGameplayEngine]);
   const handleMoveInventorySlot = useCallback(
     (from: InventorySlotLocation, to: InventorySlotLocation) => {
-      arenaEngineRef.current?.moveInventorySlot(from, to);
+      getActiveGameplayEngine()?.moveInventorySlot(from, to);
     },
-    [],
+    [getActiveGameplayEngine],
   );
   const handleSplitInventoryStack = useCallback(
     (from: InventorySlotLocation, to?: InventorySlotLocation) => {
-      arenaEngineRef.current?.splitInventoryStack(from, to);
+      getActiveGameplayEngine()?.splitInventoryStack(from, to);
     },
-    [],
+    [getActiveGameplayEngine],
   );
-  const handleQuickTransferInventorySlot = useCallback((from: InventorySlotLocation) => {
-    arenaEngineRef.current?.quickTransferInventorySlot(from);
-  }, []);
-  const handleUseOrEquipInventorySlot = useCallback((loc: InventorySlotLocation) => {
-    arenaEngineRef.current?.useOrEquipInventorySlot(loc);
-  }, []);
-  const handleCraftInventoryRecipe = useCallback((recipeId: string) => {
-    arenaEngineRef.current?.craftInventoryRecipe(recipeId);
-  }, []);
+  const handleQuickTransferInventorySlot = useCallback(
+    (from: InventorySlotLocation) => {
+      getActiveGameplayEngine()?.quickTransferInventorySlot(from);
+    },
+    [getActiveGameplayEngine],
+  );
+  const handleUseOrEquipInventorySlot = useCallback(
+    (loc: InventorySlotLocation) => {
+      getActiveGameplayEngine()?.useOrEquipInventorySlot(loc);
+    },
+    [getActiveGameplayEngine],
+  );
+  const handleCraftInventoryRecipe = useCallback(
+    (recipeId: string) => {
+      getActiveGameplayEngine()?.craftInventoryRecipe(recipeId);
+    },
+    [getActiveGameplayEngine],
+  );
   const handleOpenBuildingFromInventory = useCallback(() => {
-    arenaEngineRef.current?.openBuildingFromInventory();
-  }, []);
+    getActiveGameplayEngine()?.openBuildingFromInventory();
+  }, [getActiveGameplayEngine]);
+
+  const showWorldGameplayHud =
+    experience === 'world' &&
+    worldSnapshot.exploreMode === 'character' &&
+    (worldHud.phase === 'playing' || worldHud.phase === 'paused');
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#161e27]">
@@ -300,9 +347,10 @@ export default function App() {
         />
       )}
 
-      {experience === 'arena' && (hud.phase === 'playing' || hud.phase === 'paused') && (
+      {((experience === 'arena' && (hud.phase === 'playing' || hud.phase === 'paused')) ||
+        showWorldGameplayHud) && (
         <HUDRoot
-          hud={hud}
+          hud={experience === 'arena' ? hud : worldHud}
           onSelectHotbarSlot={handleSelectHotbarSlot}
           onSelectBuildingBarSlot={handleSelectBuildingBarSlot}
           onSelectBuildingPiece={handleSelectBuildingPiece}
@@ -326,6 +374,15 @@ export default function App() {
           hud={hud}
           onResume={() => arenaEngineRef.current?.togglePause()}
           onRestart={() => arenaEngineRef.current?.startGame()}
+          onTitle={handleReturnTitle}
+        />
+      )}
+
+      {experience === 'world' && worldSnapshot.exploreMode === 'character' && (
+        <StatusModal
+          hud={worldHud}
+          onResume={() => worldEngineRef.current?.togglePause()}
+          onRestart={() => worldEngineRef.current?.restartCharacter()}
           onTitle={handleReturnTitle}
         />
       )}

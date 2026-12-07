@@ -21,6 +21,7 @@ import {
   getEquippedWeaponDefinition,
 } from '../equipment/equipmentSystem';
 import { getItemDefinition } from '../inventory/itemRegistry';
+import { VoxelColliderQuery } from '../world/chunkSystem';
 import {
   createMovementState,
   DEFAULT_AIR_DODGE_CONFIG,
@@ -28,6 +29,7 @@ import {
   DEFAULT_JUMP_CONFIG,
   isDodgeInvulnerable,
   MovementState,
+  resolveHorizontalWorldStep,
   setAimPoint,
   setMoveDirection,
   setRooted,
@@ -121,6 +123,7 @@ export function createPlayerCharacter(
   radius: number,
   zones: readonly TerrainZone[],
   environment?: Pick<GameEnvironmentConfig, 'freeEquipmentTesting' | 'infiniteBuildingResources'>,
+  voxelCollider?: VoxelColliderQuery,
 ): PlayerCharacter {
   const player: PlayerCharacter = {
     hp: BASE_PLAYER_MAX_HP,
@@ -129,7 +132,7 @@ export function createPlayerCharacter(
     state: 'idle',
     progression: null,
     inventory: createInitialInventory(environment),
-    movement: createMovementState(spawn, yaw, radius, zones),
+    movement: createMovementState(spawn, yaw, radius, zones, voxelCollider),
     sword: createSwordAttackState(),
     bow: createBowAttackState(),
     special: createSpecialAttackState(),
@@ -579,6 +582,7 @@ export function stepPlayerCharacter(
   bounds: ArenaBounds,
   zones: readonly TerrainZone[],
   groundHeightAt?: (x: number, z: number, currentY: number) => number,
+  voxelCollider?: VoxelColliderQuery,
 ): PlayerStepResult {
   if (player.hitFlashTimer > 0) {
     player.hitFlashTimer = Math.max(0, player.hitFlashTimer - dt);
@@ -604,6 +608,10 @@ export function stepPlayerCharacter(
         obstacles,
         bounds,
         zones,
+        null,
+        null,
+        groundHeightAt,
+        voxelCollider,
       ),
       justLanded: false,
     };
@@ -634,17 +642,23 @@ export function stepPlayerCharacter(
 
   // Apply knockback decay
   if (Math.abs(player.knockbackVx) > 0.05 || Math.abs(player.knockbackVz) > 0.05) {
-    const pushed = resolveCircleObstacles(
-      {
-        x: player.movement.x + player.knockbackVx * dt,
-        z: player.movement.z + player.knockbackVz * dt,
-      },
+    const pushed = resolveHorizontalWorldStep(
+      player.movement.x,
+      player.movement.z,
+      player.movement.x + player.knockbackVx * dt,
+      player.movement.z + player.knockbackVz * dt,
+      player.movement.y,
       player.movement.radius,
       obstacles,
       bounds,
+      voxelCollider,
+      player.movement.isGrounded || player.movement.vy <= 2.2,
     );
     player.movement.x = pushed.x;
     player.movement.z = pushed.z;
+    if (pushed.stepY > player.movement.y) {
+      player.movement.y = pushed.stepY;
+    }
     const damp = Math.exp(-12 * dt);
     player.knockbackVx *= damp;
     player.knockbackVz *= damp;
@@ -671,6 +685,8 @@ export function stepPlayerCharacter(
     zones,
     player.aimTarget3D,
     player.aimRayDir,
+    groundHeightAt,
+    voxelCollider,
   );
 
   // Align character facing smoothly with current weapon/special aim during windup/active
@@ -685,7 +701,7 @@ export function stepPlayerCharacter(
     player.movement.yaw = dampAngle(player.movement.yaw, player.special.swingYaw, 38, dt);
   }
 
-  // Forward sword lunge along swing direction (disabled if Shift-rooted, using obstacle substeps)
+  // Forward sword lunge along swing direction (disabled if Shift-rooted, using obstacle/voxel substeps)
   if (
     player.sword.isAttacking &&
     player.sword.phase === 'active' &&
@@ -695,17 +711,23 @@ export function stepPlayerCharacter(
     const step = swordEvents.step;
     const fx = Math.sin(player.sword.swingYaw);
     const fz = Math.cos(player.sword.swingYaw);
-    const lunged = resolveCircleObstacles(
-      {
-        x: player.movement.x + fx * step.lungeSpeed * dt,
-        z: player.movement.z + fz * step.lungeSpeed * dt,
-      },
+    const lunged = resolveHorizontalWorldStep(
+      player.movement.x,
+      player.movement.z,
+      player.movement.x + fx * step.lungeSpeed * dt,
+      player.movement.z + fz * step.lungeSpeed * dt,
+      player.movement.y,
       player.movement.radius,
       obstacles,
       bounds,
+      voxelCollider,
+      player.movement.isGrounded || player.movement.vy <= 2.2,
     );
     player.movement.x = lunged.x;
     player.movement.z = lunged.z;
+    if (lunged.stepY > player.movement.y) {
+      player.movement.y = lunged.stepY;
+    }
   } else if (
     player.special.isExecuting &&
     player.special.phase === 'active' &&
@@ -717,21 +739,41 @@ export function stepPlayerCharacter(
     const moveDist = specialEvents.timing.lungeSpeed * dt;
     const fx = Math.sin(player.special.swingYaw);
     const fz = Math.cos(player.special.swingYaw);
-    const substeps = Math.max(1, Math.ceil(moveDist / 0.22));
-    let pos: Vec2 = { x: player.movement.x, z: player.movement.z };
-    for (let s = 0; s < substeps; s++) {
-      pos = resolveCircleObstacles(
-        {
-          x: pos.x + (fx * moveDist) / substeps,
-          z: pos.z + (fz * moveDist) / substeps,
-        },
+    if (voxelCollider) {
+      const lunged = resolveHorizontalWorldStep(
+        player.movement.x,
+        player.movement.z,
+        player.movement.x + fx * moveDist,
+        player.movement.z + fz * moveDist,
+        player.movement.y,
         player.movement.radius,
         obstacles,
         bounds,
+        voxelCollider,
+        player.movement.isGrounded || player.movement.vy <= 2.2,
       );
+      player.movement.x = lunged.x;
+      player.movement.z = lunged.z;
+      if (lunged.stepY > player.movement.y) {
+        player.movement.y = lunged.stepY;
+      }
+    } else {
+      const substeps = Math.max(1, Math.ceil(moveDist / 0.22));
+      let pos: Vec2 = { x: player.movement.x, z: player.movement.z };
+      for (let s = 0; s < substeps; s++) {
+        pos = resolveCircleObstacles(
+          {
+            x: pos.x + (fx * moveDist) / substeps,
+            z: pos.z + (fz * moveDist) / substeps,
+          },
+          player.movement.radius,
+          obstacles,
+          bounds,
+        );
+      }
+      player.movement.x = pos.x;
+      player.movement.z = pos.z;
     }
-    player.movement.x = pos.x;
-    player.movement.z = pos.z;
   }
 
   // Movement & turning permission by state
@@ -806,6 +848,7 @@ export function stepPlayerCharacter(
     DEFAULT_JUMP_CONFIG,
     DEFAULT_AIR_DODGE_CONFIG,
     groundHeightAt,
+    voxelCollider,
   );
 
   // Derive authoritative CharacterState for AnimationController & HUD

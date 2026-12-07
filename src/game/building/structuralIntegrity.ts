@@ -30,8 +30,11 @@ export function isPieceGroundedOnTerrain(
   pieceId: BuildingPieceId,
   pos: Vec3,
   zones: readonly TerrainZone[],
+  terrainHeightAt?: (x: number, z: number, refY: number) => number,
 ): boolean {
-  const terrainY = getTerrainHeightAt(pos.x, pos.z, zones);
+  const terrainY = terrainHeightAt
+    ? terrainHeightAt(pos.x, pos.z, pos.y)
+    : getTerrainHeightAt(pos.x, pos.z, zones);
   if (pieceId === 'foundation') {
     // Foundation has stone footings extending ~0.75m down and can rest on terrain within tolerance
     return pos.y >= terrainY - 0.55 && pos.y <= terrainY + 0.85;
@@ -136,6 +139,7 @@ function getSupportPenalty(from: BuildingInstance, to: BuildingInstance): number
 export function recomputeStructuralIntegrity(
   structures: BuildingInstance[],
   zones: readonly TerrainZone[],
+  terrainHeightAt?: (x: number, z: number, refY: number) => number,
 ): IntegrityEvalResult {
   const byId = new Map<string, BuildingInstance>();
   const connectionsById = new Map<string, string[]>();
@@ -163,7 +167,7 @@ export function recomputeStructuralIntegrity(
   const queue: BuildingInstance[] = [];
   for (const s of structures) {
     s.connections = connectionsById.get(s.id)!;
-    if (isPieceGroundedOnTerrain(s.pieceId, s.position, zones)) {
+    if (isPieceGroundedOnTerrain(s.pieceId, s.position, zones, terrainHeightAt)) {
       s.supported = true;
       s.supportDepth = 0;
       s.stability = 1.0;
@@ -221,6 +225,7 @@ export function evaluateCandidateSupport(
   yaw: number,
   structures: readonly BuildingInstance[],
   zones: readonly TerrainZone[],
+  terrainHeightAt?: (x: number, z: number, refY: number) => number,
 ): { hasSupport: boolean; stability: number; supportDepth: number; connectedIds: string[] } {
   const temp: BuildingInstance = {
     id: '__candidate__',
@@ -238,7 +243,7 @@ export function evaluateCandidateSupport(
   let bestStability = 0;
   let bestDepth = 99;
 
-  if (isPieceGroundedOnTerrain(pieceId, pos, zones)) {
+  if (isPieceGroundedOnTerrain(pieceId, pos, zones, terrainHeightAt)) {
     bestStability = 1.0;
     bestDepth = 0;
   }

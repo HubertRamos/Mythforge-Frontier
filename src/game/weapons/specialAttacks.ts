@@ -18,6 +18,7 @@ import {
   Vec2,
   Vec3,
 } from '../core/types';
+import { raycastVoxelCollider, VoxelColliderQuery } from '../world/chunkSystem';
 import { computeBowOrigin } from './bowWeapon';
 
 export type WeaponSpecialSet = 'sword' | 'bow';
@@ -352,6 +353,7 @@ export function resolveArrowRainTargetPoint(
   bounds: ArenaBounds,
   zones: readonly TerrainZone[],
   maxCastRange = COMBAT_BALANCE.bowSpecials.x.maxCastRange,
+  groundHeightAt?: (x: number, z: number, currentY: number) => number,
 ): Vec3 {
   let tx = originPos.x + Math.sin(aimYaw) * 12;
   let tz = originPos.z + Math.cos(aimYaw) * 12;
@@ -374,7 +376,9 @@ export function resolveArrowRainTargetPoint(
     tz = (tz / rFromCenter) * maxArenaR;
   }
 
-  const ty = getTerrainHeightAt(tx, tz, zones);
+  const ty = groundHeightAt
+    ? groundHeightAt(tx, tz, aimTarget3D?.y ?? originGroundY + 12)
+    : getTerrainHeightAt(tx, tz, zones);
   return {
     x: tx,
     y: Number.isFinite(ty) ? ty : originGroundY,
@@ -646,6 +650,8 @@ export function stepSpecialAttack(
   zones: readonly TerrainZone[],
   latestAimTarget3D: Vec3 | null = null,
   latestAimRayDir: Vec3 | null = null,
+  groundHeightAt?: (x: number, z: number, currentY: number) => number,
+  voxelCollider?: VoxelColliderQuery,
 ): SpecialTickEvents {
   tickSpecialCooldowns(state, dt);
 
@@ -664,12 +670,27 @@ export function stepSpecialAttack(
       bounds,
     );
     const blockedByObstacle = Math.hypot(resolved.x - nextX, resolved.z - nextZ) > 0.08;
+    const blockedByVoxelWall =
+      voxelCollider &&
+      raycastVoxelCollider(
+        w.x,
+        w.y + 0.15,
+        w.z,
+        w.dirX,
+        0,
+        w.dirZ,
+        stepDist + 0.32,
+        voxelCollider,
+      ) !== null;
     w.x = resolved.x;
     w.z = resolved.z;
-    w.y = getTerrainHeightAt(w.x, w.z, zones) + 0.95;
+    w.y =
+      (groundHeightAt
+        ? groundHeightAt(w.x, w.z, w.y + 1.2)
+        : getTerrainHeightAt(w.x, w.z, zones)) + 0.95;
     w.distanceTraveled += stepDist;
 
-    if (blockedByObstacle || w.distanceTraveled >= w.maxDistance) {
+    if (blockedByObstacle || blockedByVoxelWall || w.distanceTraveled >= w.maxDistance) {
       w.active = false;
     }
   }
@@ -844,6 +865,7 @@ export function stepSpecialAttack(
             bounds,
             zones,
             xSpec.maxCastRange * scaled.rangeScale,
+            groundHeightAt,
           );
           const totalArrows = Math.max(
             xSpec.arrowCount,

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BUILDING_MAX_REACH } from './buildingTypes';
 import { intersectRayHorizontalPlane, raycastTerrainHeight } from '../core/math';
 import { TerrainZone, Vec3 } from '../core/types';
+import { raycastVoxelCollider, VoxelColliderQuery } from '../world/chunkSystem';
 
 export interface BuildingRayHit {
   point: Vec3;
@@ -50,10 +51,11 @@ function isOccludedBetweenCameraAndPlayer(
  */
 export function raycastBuildingAim(
   camera: THREE.Camera,
-  terrainMesh: THREE.Mesh,
+  terrainMesh: THREE.Mesh | null,
   placedMeshes: readonly THREE.Object3D[],
   playerPos: Vec3,
   zones?: readonly TerrainZone[],
+  voxelCollider?: VoxelColliderQuery,
 ): BuildingRayHit | null {
   camera.updateMatrixWorld();
   _raycaster.setFromCamera(_centerNdc, camera);
@@ -67,7 +69,7 @@ export function raycastBuildingAim(
   for (let i = 0; i < placedMeshes.length; i++) {
     _targets.push(placedMeshes[i]);
   }
-  if (!zones) {
+  if (!zones && !voxelCollider && terrainMesh) {
     _targets.push(terrainMesh);
   }
 
@@ -86,18 +88,30 @@ export function raycastBuildingAim(
   }
 
   const ray = _raycaster.ray;
-  const analyticalTerrain = zones
-    ? raycastTerrainHeight(
-        ray.origin.x,
-        ray.origin.y,
-        ray.origin.z,
-        ray.direction.x,
-        ray.direction.y,
-        ray.direction.z,
-        90,
-        zones,
-      )
-    : null;
+  const analyticalTerrain =
+    zones && zones.length > 0
+      ? raycastTerrainHeight(
+          ray.origin.x,
+          ray.origin.y,
+          ray.origin.z,
+          ray.direction.x,
+          ray.direction.y,
+          ray.direction.z,
+          90,
+          zones,
+        )
+      : voxelCollider
+        ? raycastVoxelCollider(
+            ray.origin.x,
+            ray.origin.y,
+            ray.origin.z,
+            ray.direction.x,
+            ray.direction.y,
+            ray.direction.z,
+            90,
+            voxelCollider,
+          )
+        : null;
 
   if (analyticalTerrain && (!first || analyticalTerrain.distance < first.distance)) {
     const dist = Math.hypot(
@@ -148,7 +162,7 @@ export function raycastBuildingAim(
         z: _worldNormal.z,
       },
       hitBuildingId,
-      hitTerrain: first.object === terrainMesh,
+      hitTerrain: terrainMesh !== null && first.object === terrainMesh,
       distanceToPlayer: dist,
     };
   }

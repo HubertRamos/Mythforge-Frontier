@@ -4,7 +4,9 @@ import {
   ContinentDescriptor,
   MacroTectonicModel,
 } from './continentGenerator';
+import { EcosystemSample, evaluateEcosystem } from './ecosystemGenerator';
 import { GeoSample, sampleElevationAt, sampleGeography } from './geologyGenerator';
+import { VegetationModificationStore } from './vegetationPlacement';
 import {
   CHUNK_SIZE_X,
   CHUNK_SIZE_Z,
@@ -93,6 +95,7 @@ export class WorldGeographicModel {
   public readonly config: WorldConfig;
   public readonly tectonics: MacroTectonicModel;
   public readonly modifications = new WorldModificationStore();
+  public readonly vegetationModifications = new VegetationModificationStore();
 
   constructor(seed: string = DEFAULT_WORLD_SEED) {
     this.config = createWorldConfig(seed);
@@ -113,6 +116,10 @@ export class WorldGeographicModel {
 
   public sampleAt(worldX: number, worldZ: number): GeoSample {
     return sampleGeography(worldX, worldZ, this.tectonics);
+  }
+
+  public sampleEcosystemAt(worldX: number, worldZ: number): EcosystemSample {
+    return evaluateEcosystem(worldX, worldZ, this.tectonics);
   }
 
   public getElevationAt(worldX: number, worldZ: number): number {

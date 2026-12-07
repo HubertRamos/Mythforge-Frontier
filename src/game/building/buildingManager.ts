@@ -50,6 +50,7 @@ export interface BuildingManagerSyncContext {
   obstacles: readonly ObstacleShape[];
   bounds: ArenaBounds;
   zones: readonly TerrainZone[];
+  terrainHeightAt?: (x: number, z: number, refY: number) => number;
 }
 
 const EMPTY_VALIDATION = {
@@ -395,6 +396,7 @@ export class BuildingManager {
       bounds: ctx.bounds,
       zones: ctx.zones,
       structures: this.structures,
+      terrainHeightAt: ctx.terrainHeightAt,
     };
 
     const validation = validatePlacement(pieceDef, pos, yaw, mode, snapCandidate, valCtx);
@@ -431,6 +433,7 @@ export class BuildingManager {
       bounds: ctx.bounds,
       zones: ctx.zones,
       structures: this.structures,
+      terrainHeightAt: ctx.terrainHeightAt,
     };
 
     const recheck = validatePlacement(
@@ -477,14 +480,18 @@ export class BuildingManager {
     };
 
     this.structures.push(instance);
-    recomputeStructuralIntegrity(this.structures, ctx.zones);
+    recomputeStructuralIntegrity(this.structures, ctx.zones, ctx.terrainHeightAt);
     this.structureVersion++;
     this.spawnPlacedMesh(instance);
 
     return { placed: true, instance, reason: null };
   }
 
-  public removeBuildingById(id: string, zones: readonly TerrainZone[]): RemoveResult {
+  public removeBuildingById(
+    id: string,
+    zones: readonly TerrainZone[],
+    terrainHeightAt?: (x: number, z: number, refY: number) => number,
+  ): RemoveResult {
     const idx = this.structures.findIndex((s) => s.id === id);
     if (idx < 0) {
       return { removed: null, collapsed: [] };
@@ -493,7 +500,7 @@ export class BuildingManager {
     const [removed] = this.structures.splice(idx, 1);
     this.despawnPlacedMesh(removed.id);
 
-    const integrity = recomputeStructuralIntegrity(this.structures, zones);
+    const integrity = recomputeStructuralIntegrity(this.structures, zones, terrainHeightAt);
     const collapsed: BuildingInstance[] = [];
 
     if (integrity.unsupportedIds.length > 0) {
@@ -505,7 +512,7 @@ export class BuildingManager {
           collapsed.push(lost);
         }
       }
-      recomputeStructuralIntegrity(this.structures, zones);
+      recomputeStructuralIntegrity(this.structures, zones, terrainHeightAt);
       this.setStatusBanner(
         `${collapsed.length} estrutura(s) perderam sustentação e colapsaram`,
         2.6,
@@ -521,11 +528,14 @@ export class BuildingManager {
     return { removed, collapsed };
   }
 
-  public removeTargetedBuilding(zones: readonly TerrainZone[]): RemoveResult {
+  public removeTargetedBuilding(
+    zones: readonly TerrainZone[],
+    terrainHeightAt?: (x: number, z: number, refY: number) => number,
+  ): RemoveResult {
     if (!this.active || !this.targetBuilding) {
       return { removed: null, collapsed: [] };
     }
-    return this.removeBuildingById(this.targetBuilding.id, zones);
+    return this.removeBuildingById(this.targetBuilding.id, zones, terrainHeightAt);
   }
 
   public toggleDoorNearOrTargeted(playerPos: Vec3): BuildingInstance | null {
@@ -599,8 +609,9 @@ export class BuildingManager {
     z: number,
     actorY: number,
     zones: readonly TerrainZone[],
+    terrainHeightAt?: (x: number, z: number, refY: number) => number,
   ): number {
-    return getWalkableGroundHeightAt(x, z, actorY, zones, this.structures);
+    return getWalkableGroundHeightAt(x, z, actorY, zones, this.structures, terrainHeightAt);
   }
 
   public resetAll(): void {

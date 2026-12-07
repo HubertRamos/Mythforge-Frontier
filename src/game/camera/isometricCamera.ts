@@ -49,14 +49,14 @@ export class IsometricCameraController {
   private trauma = 0;
   private titleTime = 0;
 
-  constructor(aspect: number, config: CameraConfig = DEFAULT_CAMERA_CONFIG) {
+  constructor(aspect: number, config: CameraConfig = DEFAULT_CAMERA_CONFIG, farPlane = 140) {
     this.config = config;
     this.distance = config.defaultDistance;
     this.targetDistance = config.defaultDistance;
     this.elevationDeg = clamp(config.elevationDeg, 10, 80);
     this.azimuthDeg = config.azimuthDeg;
     this.targetAzimuthDeg = config.azimuthDeg;
-    this.camera = new THREE.PerspectiveCamera(config.fovDeg, aspect, 0.5, 140);
+    this.camera = new THREE.PerspectiveCamera(config.fovDeg, aspect, 0.5, farPlane);
   }
 
   public setSensitivity(degPerPx: number): void {

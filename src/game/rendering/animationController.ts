@@ -707,8 +707,9 @@ export class AnimationController {
   public updatePlayerRig(rig: CharacterRig, player: PlayerCharacter, dt: number): void {
     this.playerIdleTime += dt;
     const mov = player.movement;
+    const visualY = mov.visualY ?? mov.y;
 
-    rig.root.position.set(mov.x, mov.y, mov.z);
+    rig.root.position.set(mov.x, visualY, mov.z);
     rig.root.rotation.set(0, mov.yaw, 0);
 
     // Sync dash speed-streak visual directly with Ground/Air Dash movement
@@ -716,7 +717,7 @@ export class AnimationController {
       const dur = player.state === 'airDodge' ? 0.28 : 0.31;
       const p = clamp(mov.dodgeElapsed / dur, 0, 1);
       this.dashTrailGroup.visible = true;
-      this.dashTrailGroup.position.set(mov.x, mov.y, mov.z);
+      this.dashTrailGroup.position.set(mov.x, visualY, mov.z);
       this.dashTrailGroup.rotation.set(0, mov.yaw, 0);
       this.dashTrailMat.color.setHex(player.state === 'airDodge' ? 0x38bdf8 : 0xe2e8f0);
       this.dashTrailMat.opacity = (1 - p) * 0.72;
@@ -739,7 +740,7 @@ export class AnimationController {
     }
 
     // Contact shadow stays planted on the terrain groundY and scales slightly softer while airborne
-    const heightAboveGround = Math.max(0, mov.y - mov.groundY);
+    const heightAboveGround = Math.max(0, visualY - mov.groundY);
     rig.contactShadow.position.y = 0.02 - heightAboveGround;
     const shadowScale = clamp(1 - heightAboveGround * 0.22, 0.55, 1.0);
     rig.contactShadow.scale.setScalar(

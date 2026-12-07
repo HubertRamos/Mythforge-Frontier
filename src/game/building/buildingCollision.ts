@@ -159,8 +159,11 @@ export function getWalkableGroundHeightAt(
   actorY: number,
   zones: readonly TerrainZone[],
   structures: readonly BuildingInstance[],
+  terrainHeightAt?: (x: number, z: number, refY: number) => number,
 ): number {
-  let highestY = getTerrainHeightAt(x, z, zones);
+  let highestY = terrainHeightAt
+    ? terrainHeightAt(x, z, actorY)
+    : getTerrainHeightAt(x, z, zones);
   const halfCell = BUILDING_CELL_SIZE * 0.5;
 
   for (const s of structures) {

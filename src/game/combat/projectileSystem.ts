@@ -7,6 +7,7 @@ import {
   Vec2,
   Vec3,
 } from '../core/types';
+import { raycastVoxelCollider, VoxelColliderQuery } from '../world/chunkSystem';
 import { DamageModifierSet } from './damageSystem';
 
 export type ProjectileOwner = 'player' | 'enemy';
@@ -243,6 +244,7 @@ export function stepProjectiles(
   bounds: ArenaBounds,
   zones: readonly TerrainZone[],
   groundHeightAt?: (x: number, z: number, currentY: number) => number,
+  voxelCollider?: VoxelColliderQuery,
 ): ProjectileImpactEvent[] {
   const impacts: ProjectileImpactEvent[] = [];
 
@@ -267,7 +269,7 @@ export function stepProjectiles(
     p.yaw = Math.atan2(p.vx, p.vz);
     p.pitch = Math.atan2(-p.vy, Math.max(0.001, horizSpeed));
 
-    // Evaluate hits along swept segment in t-order (aligned piercing actors before earliest obstacle)
+    // Evaluate hits along swept segment in t-order (aligned piercing actors before earliest obstacle/voxel wall)
     const dirLen = Math.max(0.001, Math.hypot(p.vx, p.vz));
     const dirX = p.vx / dirLen;
     const dirZ = p.vz / dirLen;
@@ -323,7 +325,7 @@ export function stepProjectiles(
       actorHits.sort((a, b) => a.t - b.t);
     }
 
-    // 2. Find earliest solid obstacle hit (pillars, walls, boulders, placed structures)
+    // 2. Find earliest solid obstacle or 3D voxel cliff hit (pillars, walls, boulders, placed structures, voxel faces)
     let bestObsT = 2;
     let bestObsHit: ProjectileImpactEvent | null = null;
     for (let o = 0; o < obstacles.length; o++) {
@@ -370,6 +372,40 @@ export function stepProjectiles(
             x: p.prevX + (nextX - p.prevX) * t,
             y: hitY,
             z: p.prevZ + (nextZ - p.prevZ) * t,
+            dirX,
+            dirZ,
+            damagePayload: p.damage,
+          };
+        }
+      }
+    }
+
+    if (voxelCollider && segDist > 1e-6) {
+      const voxelHit = raycastVoxelCollider(
+        p.prevX,
+        p.prevY,
+        p.prevZ,
+        nextX - p.prevX,
+        nextY - p.prevY,
+        nextZ - p.prevZ,
+        segDist,
+        voxelCollider,
+      );
+      if (voxelHit) {
+        const vt = Math.max(0, Math.min(1, voxelHit.distance / segDist));
+        if (vt < bestObsT) {
+          bestObsT = vt;
+          bestObsHit = {
+            projectileId: p.id,
+            kind: p.kind,
+            behavior: p.behavior,
+            explosion: p.explosion,
+            owner: p.owner,
+            hitType: 'terrain',
+            targetId: null,
+            x: voxelHit.x,
+            y: voxelHit.y,
+            z: voxelHit.z,
             dirX,
             dirZ,
             damagePayload: p.damage,

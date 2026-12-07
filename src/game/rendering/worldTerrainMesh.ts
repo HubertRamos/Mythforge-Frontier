@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ChunkStreamingManager } from '../world/chunkSystem';
+import { evaluateEcosystem } from '../world/ecosystemGenerator';
 import { GeoSample } from '../world/geologyGenerator';
 import {
   QUADTREE_GRID_RES,
@@ -53,7 +54,14 @@ const C_TRENCH = new THREE.Color(0x0f1a26);
 const C_HYDROTHERMAL = new THREE.Color(0x9e7430);
 const _tmpCol = new THREE.Color();
 
-function computeGeologicalVertexColor(sample: GeoSample, slopeNy: number, out: THREE.Color): void {
+const C_ECO_TMP = new THREE.Color();
+
+function computeGeologicalVertexColor(
+  sample: GeoSample,
+  slopeNy: number,
+  world: WorldGeographicModel,
+  out: THREE.Color,
+): void {
   const steepness = 1 - Math.max(0, Math.min(1, slopeNy)); // 0 = flat, 1 = vertical cliff
   const elev = sample.elevation;
 
@@ -96,21 +104,26 @@ function computeGeologicalVertexColor(sample: GeoSample, slopeNy: number, out: T
     return;
   }
 
-  // Coastal beach & lowland vs highlands
+  const slopeGrad = Math.sqrt(Math.max(0, 1 - slopeNy * slopeNy)) / Math.max(0.15, slopeNy);
+  const eco = evaluateEcosystem(sample.worldX, sample.worldZ, world.tectonics, sample, slopeGrad);
+  C_ECO_TMP.setRGB(eco.groundTint[0], eco.groundTint[1], eco.groundTint[2]);
+
+  // Coastal beach & lowland vs highlands harmonized with organic ecosystem tint
   if (elev < 3.6 && steepness < 0.28) {
-    out.copy(C_SAND).lerp(C_GRASS_LOW, Math.max(0, (elev - 1.0) / 2.6) * 0.65);
-  } else if (sample.landform === 'valley' || sample.landform === 'depression') {
-    out.copy(C_VALLEY_LUSH).lerp(C_GRASS_LOW, 0.35);
-  } else if (sample.landform === 'plateau') {
-    out.copy(C_GRASS_HIGH).lerp(C_PLATEAU_STONE, steepness > 0.18 ? 0.82 : 0.36);
-  } else if (elev < 64) {
-    out.copy(C_GRASS_LOW).lerp(C_GRASS_HIGH, Math.min(1, elev / 64));
-  } else if (elev < 158) {
-    const t = (elev - 64) / 94;
-    out.copy(C_GRASS_HIGH).lerp(C_GRANITE, Math.min(1, t * 1.15));
+    out.copy(C_SAND).lerp(C_ECO_TMP, Math.max(0, (elev - 0.9) / 2.7) * 0.72);
+  } else if (elev < 146) {
+    const heightRockT = elev > 92 ? Math.min(0.65, (elev - 92) / 68) : 0;
+    out.copy(C_ECO_TMP).lerp(C_ALPINE_ROCK, heightRockT);
   } else {
-    const snowT = Math.min(1, (elev - 158) / 42);
+    const snowT = Math.min(1, (elev - 148) / 42);
     out.copy(C_ALPINE_ROCK).lerp(C_SNOW, snowT * (1 - steepness * 1.35));
+  }
+
+  // Keep subtle geological valley/plateau character
+  if (sample.landform === 'valley' || sample.landform === 'depression') {
+    out.lerp(C_VALLEY_LUSH, 0.18);
+  } else if (sample.landform === 'plateau' && steepness > 0.16) {
+    out.lerp(C_PLATEAU_STONE, 0.52);
   }
 
   // Expose rock strata on steep cliffs & escarpments regardless of elevation
@@ -199,7 +212,7 @@ function buildTileGeometries(
       normals[idx * 3 + 1] = normY;
       normals[idx * 3 + 2] = normZ;
 
-      computeGeologicalVertexColor(samples[idx], normY, _tmpCol);
+      computeGeologicalVertexColor(samples[idx], normY, world, _tmpCol);
       colors[idx * 3] = _tmpCol.r;
       colors[idx * 3 + 1] = _tmpCol.g;
       colors[idx * 3 + 2] = _tmpCol.b;
@@ -347,6 +360,7 @@ function buildTileGeometries(
       oceanMesh = new THREE.Mesh(oceanGeo, oceanMatHandle.material);
       oceanMesh.renderOrder = 2;
       oceanMesh.frustumCulled = true;
+      oceanMesh.userData.cameraIgnore = true;
       oceanMesh.name = `OceanTile_${Math.round(x0)}_${Math.round(z0)}_${Math.round(size)}`;
     }
   }
@@ -396,6 +410,8 @@ export class WorldQuadtreeTerrain {
     this.oceanMatHandle = oceanMatHandle;
     this.chunkStreamer = chunkStreamer;
     this.rootGroup.name = 'WorldQuadtreeTerrain';
+    this.rootGroup.userData.cameraNoFade = true;
+    this.rootGroup.userData.cameraEnvIgnore = true;
 
     this.terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -490,6 +506,7 @@ export class WorldQuadtreeTerrain {
     const horizonOceanMesh = new THREE.Mesh(horizonOceanGeo, oceanMatHandle.material);
     horizonOceanMesh.renderOrder = 2;
     horizonOceanMesh.frustumCulled = false;
+    horizonOceanMesh.userData.cameraIgnore = true;
     horizonOceanMesh.name = 'HorizonOceanMesh';
     this.rootGroup.add(horizonOceanMesh);
     this.horizonMeshes.push(horizonOceanMesh);

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { TerrainRayHit } from '../core/math';
+import { evaluateEcosystem } from './ecosystemGenerator';
 import { hash3i } from './prng';
 import {
   CHUNK_SIZE_X,
@@ -32,6 +34,7 @@ export interface VoxelChunk {
   surfaceHeights: Int16Array; // 16 * 16
   surfaceMaterials: Uint8Array; // 16 * 16
   subsurfaceMaterials: Uint8Array; // 16 * 16
+  surfaceTintRgb: Float32Array; // 16 * 16 * 3 ecosystem surface ground tint
   sections: Map<number, VoxelSection>;
   group: THREE.Group;
   ready: boolean;
@@ -85,6 +88,108 @@ export function createGeographicVoxelQuery(world: WorldGeographicModel): VoxelCo
   };
 }
 
+/**
+ * Fast 3D Amanatides-Woo DDA voxel raymarch against `VoxelColliderQuery`.
+ * Returns exact entry surface point, distance, and face normal without scanning chunk meshes.
+ */
+export function raycastVoxelCollider(
+  originX: number,
+  originY: number,
+  originZ: number,
+  dirX: number,
+  dirY: number,
+  dirZ: number,
+  maxDist: number,
+  collider: VoxelColliderQuery,
+): TerrainRayHit | null {
+  if (maxDist <= 0) return null;
+  const dirLen = Math.hypot(dirX, dirY, dirZ);
+  if (dirLen < 1e-6) return null;
+
+  const dx = dirX / dirLen;
+  const dy = dirY / dirLen;
+  const dz = dirZ / dirLen;
+
+  let ix = Math.floor(originX);
+  let iy = Math.floor(originY);
+  let iz = Math.floor(originZ);
+
+  if (collider.isSolidVoxel(ix, iy, iz)) {
+    return {
+      distance: 0,
+      x: originX,
+      y: originY,
+      z: originZ,
+      normalX: -dx,
+      normalY: -dy,
+      normalZ: -dz,
+    };
+  }
+
+  const stepX = dx > 1e-8 ? 1 : dx < -1e-8 ? -1 : 0;
+  const stepY = dy > 1e-8 ? 1 : dy < -1e-8 ? -1 : 0;
+  const stepZ = dz > 1e-8 ? 1 : dz < -1e-8 ? -1 : 0;
+
+  const tDeltaX = stepX !== 0 ? Math.abs(1 / dx) : Infinity;
+  const tDeltaY = stepY !== 0 ? Math.abs(1 / dy) : Infinity;
+  const tDeltaZ = stepZ !== 0 ? Math.abs(1 / dz) : Infinity;
+
+  let tMaxX =
+    stepX > 0 ? (ix + 1 - originX) * tDeltaX : stepX < 0 ? (originX - ix) * tDeltaX : Infinity;
+  let tMaxY =
+    stepY > 0 ? (iy + 1 - originY) * tDeltaY : stepY < 0 ? (originY - iy) * tDeltaY : Infinity;
+  let tMaxZ =
+    stepZ > 0 ? (iz + 1 - originZ) * tDeltaZ : stepZ < 0 ? (originZ - iz) * tDeltaZ : Infinity;
+
+  let t = 0;
+  let normalX = 0;
+  let normalY = 1;
+  let normalZ = 0;
+  const maxSteps = Math.ceil(maxDist * 3) + 16;
+
+  for (let s = 0; s < maxSteps; s++) {
+    if (tMaxX <= tMaxY && tMaxX <= tMaxZ) {
+      if (tMaxX > maxDist) return null;
+      ix += stepX;
+      t = tMaxX;
+      tMaxX += tDeltaX;
+      normalX = -stepX;
+      normalY = 0;
+      normalZ = 0;
+    } else if (tMaxY <= tMaxZ) {
+      if (tMaxY > maxDist) return null;
+      iy += stepY;
+      t = tMaxY;
+      tMaxY += tDeltaY;
+      normalX = 0;
+      normalY = -stepY;
+      normalZ = 0;
+    } else {
+      if (tMaxZ > maxDist) return null;
+      iz += stepZ;
+      t = tMaxZ;
+      tMaxZ += tDeltaZ;
+      normalX = 0;
+      normalY = 0;
+      normalZ = -stepZ;
+    }
+
+    if (collider.isSolidVoxel(ix, iy, iz)) {
+      return {
+        distance: t,
+        x: originX + dx * t,
+        y: originY + dy * t,
+        z: originZ + dz * t,
+        normalX,
+        normalY,
+        normalZ,
+      };
+    }
+  }
+
+  return null;
+}
+
 const MATERIAL_BASE_RGB: Record<number, [number, number, number]> = {
   2: [0.33, 0.51, 0.27], // Highland grass / turf
   3: [0.76, 0.71, 0.54], // Coastal / shelf sand
@@ -121,13 +226,41 @@ export function generateVoxelChunkData(
   const surfaceHeights = new Int16Array(CHUNK_SIZE_X * CHUNK_SIZE_Z);
   const surfaceMaterials = new Uint8Array(CHUNK_SIZE_X * CHUNK_SIZE_Z);
   const subsurfaceMaterials = new Uint8Array(CHUNK_SIZE_X * CHUNK_SIZE_Z);
+  const surfaceTintRgb = new Float32Array(CHUNK_SIZE_X * CHUNK_SIZE_Z * 3);
+
+  // Sample ecosystem tint on 5x5 coarse grid across [0..16]x[0..16] and bilinearly interpolate for 0.06ms speed & border continuity
+  const gridTint: [number, number, number][] = new Array(25);
+  for (let gz = 0; gz < 5; gz++) {
+    for (let gx = 0; gx < 5; gx++) {
+      const eco = evaluateEcosystem(worldX0 + gx * 4, worldZ0 + gz * 4, world.tectonics);
+      gridTint[gz * 5 + gx] = [eco.groundTint[0], eco.groundTint[1], eco.groundTint[2]];
+    }
+  }
 
   let minSurfaceY = Infinity;
   let maxSurfaceY = -Infinity;
 
   for (let lz = 0; lz < CHUNK_SIZE_Z; lz++) {
+    const fz = (lz + 0.5) / 4;
+    const iz0 = Math.min(3, Math.floor(fz));
+    const tz = fz - iz0;
     for (let lx = 0; lx < CHUNK_SIZE_X; lx++) {
+      const fx = (lx + 0.5) / 4;
+      const ix0 = Math.min(3, Math.floor(fx));
+      const tx = fx - ix0;
+
+      const c00 = gridTint[iz0 * 5 + ix0];
+      const c10 = gridTint[iz0 * 5 + ix0 + 1];
+      const c01 = gridTint[(iz0 + 1) * 5 + ix0];
+      const c11 = gridTint[(iz0 + 1) * 5 + ix0 + 1];
+
       const idx = lz * CHUNK_SIZE_X + lx;
+      for (let k = 0; k < 3; k++) {
+        const top = c00[k] * (1 - tx) + c10[k] * tx;
+        const bot = c01[k] * (1 - tx) + c11[k] * tx;
+        surfaceTintRgb[idx * 3 + k] = top * (1 - tz) + bot * tz;
+      }
+
       const sample = world.sampleAt(worldX0 + lx + 0.5, worldZ0 + lz + 0.5);
       const sy = Math.round(sample.elevation);
       surfaceHeights[idx] = sy;
@@ -216,6 +349,7 @@ export function generateVoxelChunkData(
     surfaceHeights,
     surfaceMaterials,
     subsurfaceMaterials,
+    surfaceTintRgb,
     sections,
     group,
     ready: false,
@@ -350,7 +484,12 @@ export function buildSectionMeshGeometry(
         const mat = section.voxels[voxelIndex(lx, ly, lz)];
         if (mat <= 1) continue; // Skip air & logical water
 
-        const rgb = MATERIAL_BASE_RGB[mat] ?? MATERIAL_BASE_RGB[5];
+        const colIdx = lz * CHUNK_SIZE_X + lx;
+        const baseRgb = MATERIAL_BASE_RGB[mat] ?? MATERIAL_BASE_RGB[5];
+        const useEcoTint = (mat === 2 || mat === 4) && wy >= chunk.surfaceHeights[colIdx] - 1;
+        const rBase = useEcoTint ? chunk.surfaceTintRgb[colIdx * 3] : baseRgb[0];
+        const gBase = useEcoTint ? chunk.surfaceTintRgb[colIdx * 3 + 1] : baseRgb[1];
+        const bBase = useEcoTint ? chunk.surfaceTintRgb[colIdx * 3 + 2] : baseRgb[2];
         const microTint = (hash3i(wx0 + lx, wy, wz, seedNum) - 0.5) * 0.065;
 
         for (let f = 0; f < 6; f++) {
@@ -360,9 +499,9 @@ export function buildSectionMeshGeometry(
           }
 
           const quad = FACE_VERTS[f];
-          const r = Math.max(0, Math.min(1, (rgb[0] + microTint) * shade));
-          const g = Math.max(0, Math.min(1, (rgb[1] + microTint) * shade));
-          const b = Math.max(0, Math.min(1, (rgb[2] + microTint) * shade));
+          const r = Math.max(0, Math.min(1, (rBase + microTint) * shade));
+          const g = Math.max(0, Math.min(1, (gBase + microTint) * shade));
+          const b = Math.max(0, Math.min(1, (bBase + microTint) * shade));
 
           for (let v = 0; v < 4; v++) {
             const [vx, vy, vz] = quad[v];
@@ -428,6 +567,8 @@ export class ChunkStreamingManager {
   constructor(world: WorldGeographicModel, scene: THREE.Scene) {
     this.world = world;
     this.rootGroup.name = 'VoxelChunksRoot';
+    this.rootGroup.userData.cameraNoFade = true;
+    this.rootGroup.userData.cameraEnvIgnore = true;
     this.material = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.88,

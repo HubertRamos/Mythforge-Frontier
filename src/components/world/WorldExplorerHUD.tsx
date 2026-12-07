@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { WorldCameraScalePreset } from '../../game/camera/freeWorldCamera';
-import { LandformType } from '../../game/world/worldConfig';
+import { LANDFORM_LABELS } from '../../game/world/worldConfig';
 import { WorldExplorerHudSnapshot } from '../../game/world/worldEngine';
 
 interface WorldExplorerHUDProps {
@@ -12,24 +12,6 @@ interface WorldExplorerHUDProps {
   onEnterArena: () => void;
   onReturnTitle: () => void;
 }
-
-const LANDFORM_LABELS: Record<LandformType, string> = {
-  ocean_trench: 'Fossa Oceânica',
-  abyssal_plain: 'Planície Abissal',
-  mid_ocean_ridge: 'Dorsal Submarina',
-  hydrothermal_field: 'Região Hidrotermal',
-  seamount: 'Vulcão Submarino',
-  continental_shelf: 'Plataforma Continental',
-  submarine_canyon: 'Cânion Submarino',
-  coastline: 'Costa Litorânea',
-  plains: 'Planície Extensa',
-  valley: 'Vale Continental',
-  depression: 'Depressão Tectônica',
-  plateau: 'Planalto Elevado',
-  mountain_range: 'Cordilheira',
-  isolated_peak: 'Montanha Isolada',
-  volcanic_region: 'Região Vulcânica',
-};
 
 const SCALE_PRESETS: { id: WorldCameraScalePreset; label: string }[] = [
   { id: 'global', label: 'Global (5 Continentes)' },
@@ -50,6 +32,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [seedInput, setSeedInput] = useState(snapshot.seed);
+  const isCharacterMode = snapshot.exploreMode === 'character';
 
   useEffect(() => {
     setSeedInput(snapshot.seed);
@@ -57,6 +40,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isCharacterMode) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       if (e.code === 'KeyH' && !e.repeat) {
@@ -65,7 +49,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [isCharacterMode]);
 
   const handleSeedSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,7 +64,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
   };
 
   const regionLabel = snapshot.activeContinentName
-    ? `${snapshot.activeContinentName} · ${LANDFORM_LABELS[snapshot.activeLandform]}`
+    ? `${snapshot.activeContinentName} · ${snapshot.activeEcosystemLabel} · ${LANDFORM_LABELS[snapshot.activeLandform]}`
     : `Oceano Aberto · ${LANDFORM_LABELS[snapshot.activeLandform]}`;
 
   return (
@@ -88,54 +72,51 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
       data-testid="world-explorer-hud"
       className="fixed inset-0 z-10 pointer-events-none select-none"
     >
-      {/* Top-Left Minimal Geographic Telemetry Badge */}
-      <div className="fixed top-3 left-3 flex flex-wrap items-center gap-2 pointer-events-auto">
-        <div
-          data-testid="world-region-badge"
-          className="px-3 py-1.5 bg-[#0b1119]/92 border border-[#3a4a5e] text-xs font-semibold text-[#f1f5f9] shadow-lg"
-        >
-          <span className="text-[#d4a054] font-bold">{regionLabel}</span>
-          <span className="mx-2 text-[#475569]">|</span>
-          {snapshot.exploreMode === 'character' && snapshot.playerX !== null ? (
+      {/* Top Controls: Top-Right compact bar in Character Mode (keeps HUDRoot top-left clear), Top-Left in Aerial Mode */}
+      <div
+        className={`fixed top-3 flex flex-wrap items-center gap-2 pointer-events-auto ${
+          isCharacterMode ? 'right-3' : 'left-3'
+        }`}
+      >
+        {!isCharacterMode && (
+          <div
+            data-testid="world-region-badge"
+            className="px-3 py-1.5 bg-[#0b1119]/92 border border-[#3a4a5e] text-xs font-semibold text-[#f1f5f9] shadow-lg"
+          >
+            <span className="text-[#d4a054] font-bold">{regionLabel}</span>
+            <span className="mx-2 text-[#475569]">|</span>
             <span className="tabular-nums text-[#cbd5e1]">
-              Personagem Y {snapshot.playerY}m · Solo {snapshot.terrainElevationBelow}m
-              <span className="hidden md:inline text-[#7dd3fc] ml-2">
-                ({snapshot.playerX}, {snapshot.playerZ}) · {snapshot.playerAnimState ?? 'idle'}
-              </span>
+              Alt {snapshot.cameraY}m · Solo {snapshot.terrainElevationBelow}m
             </span>
-          ) : (
-            <>
-              <span className="tabular-nums text-[#cbd5e1]">
-                Alt {snapshot.cameraY}m · Solo {snapshot.terrainElevationBelow}m
-              </span>
-              <span className="hidden md:inline text-[#64748b] ml-2 tabular-nums">
-                ({snapshot.cameraX}, {snapshot.cameraZ})
-              </span>
-            </>
-          )}
-          {snapshot.isUnderwater && (
-            <span className="ml-2 px-1.5 py-0.5 bg-[#0e7490]/80 text-[#cffafe] text-[10px] font-bold uppercase tracking-wider">
-              Submerso
+            <span className="hidden md:inline text-[#64748b] ml-2 tabular-nums">
+              ({snapshot.cameraX}, {snapshot.cameraZ})
             </span>
-          )}
-        </div>
+            {snapshot.isUnderwater && (
+              <span className="ml-2 px-1.5 py-0.5 bg-[#0e7490]/80 text-[#cffafe] text-[10px] font-bold uppercase tracking-wider">
+                Submerso
+              </span>
+            )}
+          </div>
+        )}
 
         <button
           type="button"
           data-testid="world-mode-toggle"
+          onMouseDown={(e) => e.stopPropagation()}
           onClick={onToggleExploreMode}
           className={`px-3 py-1.5 border text-xs font-bold cursor-pointer ${
-            snapshot.exploreMode === 'character'
+            isCharacterMode
               ? 'bg-[#0e3a52]/95 hover:bg-[#134e6f] border-[#38bdf8] text-[#e0f2fe]'
               : 'bg-[#2a2112]/95 hover:bg-[#3d2f18] border-[#d4a054] text-[#fde68a]'
           }`}
         >
-          {snapshot.exploreMode === 'character' ? 'Visão Aérea [V]' : 'Explorar Personagem [V]'}
+          {isCharacterMode ? 'Visão Aérea [V]' : 'Explorar Personagem [V]'}
         </button>
 
         <button
           type="button"
           data-testid="world-to-arena-btn"
+          onMouseDown={(e) => e.stopPropagation()}
           onClick={onEnterArena}
           className="px-2.5 py-1.5 bg-[#151e2a]/92 hover:bg-[#1e2b3c] border border-[#c79248]/75 text-xs font-bold text-[#f4d799] cursor-pointer"
         >
@@ -144,6 +125,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
 
         <button
           type="button"
+          onMouseDown={(e) => e.stopPropagation()}
           onClick={onReturnTitle}
           className="px-2.5 py-1.5 bg-[#111822]/92 hover:bg-[#1a2433] border border-[#3a4a5e] text-xs font-semibold text-[#cbd5e1] cursor-pointer"
         >
@@ -151,7 +133,8 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
         </button>
       </div>
 
-      {/* Collapsible Unified Bottom Control Dock */}
+      {/* Collapsible Unified Bottom Control Dock (Aerial Mode only — Character Mode uses the full gameplay HUDRoot) */}
+      {!isCharacterMode && (
       <div
         className="fixed bottom-4 left-1/2 w-[min(940px,95vw)] flex flex-col items-center pointer-events-auto transition-transform duration-200"
         style={{
@@ -256,12 +239,11 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
           </div>
 
           <div className="text-[10px] text-[#94a3b8] tracking-wide">
-            {snapshot.exploreMode === 'character'
-              ? 'WASD Mover · Shift Correr · Espaço Pular · Mouse/Clique Girar Câmera (360°) · Scroll Zoom · V Modo Aéreo · ESC Liberar Cursor'
-              : 'WASD Mover · Arrastar Mouse Olhar (360° / Inclinação) · Scroll Zoom Progressivo · Space/E Subir · C/Q Descer · Shift Acelerar · V Explorar Personagem'}
+            WASD Mover · Arrastar Mouse Olhar (360° / Inclinação) · Scroll Zoom Progressivo · Space/E Subir · C/Q Descer · Shift Acelerar · V Explorar Personagem
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 };

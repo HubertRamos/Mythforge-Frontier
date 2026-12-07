@@ -28,7 +28,9 @@ export const StatusModal: React.FC<StatusModalProps> = ({
       : 'Fallen in the Frontier';
 
   const subtitle = isPaused
-    ? 'Arena simulation halted'
+    ? hud.environmentLabel === 'Mundo 3D'
+      ? 'Exploração do Mundo 3D pausada'
+      : 'Arena simulation halted'
     : isVictory
       ? 'The Forgebane Sentinel has been defeated.'
       : 'Your adventurer fell before the Sentinel.';

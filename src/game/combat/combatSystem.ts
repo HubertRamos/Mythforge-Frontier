@@ -43,6 +43,7 @@ import {
   spawnProjectile,
   stepProjectiles,
 } from './projectileSystem';
+import { VoxelColliderQuery } from '../world/chunkSystem';
 
 export interface CombatDamagePopupTrigger {
   worldX: number;
@@ -127,6 +128,7 @@ export interface CombatFrameEvents {
 export interface CombatSimulationOptions {
   projectiles?: ProjectileWorld;
   projectileObstacles?: readonly ObstacleShape[];
+  voxelCollider?: VoxelColliderQuery;
   playerModifiers?: DamageModifierSet;
   suppressCrits?: boolean;
 }
@@ -193,7 +195,15 @@ export function stepCombatSimulation(
   const prevSwingActive = player.sword.isAttacking;
   const prevStep = player.sword.currentStepIndex;
 
-  const playerStep = stepPlayerCharacter(player, dt, obstacles, bounds, zones, groundHeightAt);
+  const playerStep = stepPlayerCharacter(
+    player,
+    dt,
+    obstacles,
+    bounds,
+    zones,
+    groundHeightAt,
+    options?.voxelCollider,
+  );
   const swordTick = playerStep.swordEvents;
   const bowTick = playerStep.bowEvents;
   const specialTick = playerStep.specialEvents;
@@ -363,6 +373,7 @@ export function stepCombatSimulation(
       bounds,
       zones,
       groundHeightAt,
+      options.voxelCollider,
     );
     events.projectileImpacts.push(...impacts);
 

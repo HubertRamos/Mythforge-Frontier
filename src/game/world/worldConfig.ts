@@ -79,3 +79,21 @@ export function createWorldConfig(seed: string = DEFAULT_WORLD_SEED): WorldConfi
     seaLevel: SEA_LEVEL,
   };
 }
+
+export const LANDFORM_LABELS: Record<LandformType, string> = {
+  ocean_trench: 'Fossa Oceânica',
+  abyssal_plain: 'Planície Abissal',
+  mid_ocean_ridge: 'Dorsal Submarina',
+  hydrothermal_field: 'Região Hidrotermal',
+  seamount: 'Vulcão Submarino',
+  continental_shelf: 'Plataforma Continental',
+  submarine_canyon: 'Cânion Submarino',
+  coastline: 'Costa Litorânea',
+  plains: 'Planície Extensa',
+  valley: 'Vale Continental',
+  depression: 'Depressão Tectônica',
+  plateau: 'Planalto Elevado',
+  mountain_range: 'Cordilheira',
+  isolated_peak: 'Montanha Isolada',
+  volcanic_region: 'Região Vulcânica',
+};

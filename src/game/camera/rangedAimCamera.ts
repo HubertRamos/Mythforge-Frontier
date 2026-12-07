@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, expDamp } from '../core/math';
 import { Vec3 } from '../core/types';
+import { raycastVoxelCollider, VoxelColliderQuery } from '../world/chunkSystem';
 import { isCameraIgnoredObject } from './occlusionFader';
 
 /**
@@ -247,6 +248,7 @@ export class RangedAimCameraController {
     playerPos: Vec3,
     dt: number,
     collisionRoots: readonly THREE.Object3D[] = [],
+    voxelCollider?: VoxelColliderQuery,
   ): number {
     const targetBlend = this.active ? 1 : 0;
     this.blend = expDamp(this.blend, targetBlend, this.config.blendSpeed, dt);
@@ -275,40 +277,69 @@ export class RangedAimCameraController {
     _aimPos.set(pose.position.x, pose.position.y, pose.position.z);
     _aimLook.set(pose.lookAt.x, pose.lookAt.y, pose.lookAt.z);
 
-    // Pull shoulder camera smoothly forward if a nearby wall/obstacle sits behind the shoulder
-    if (collisionRoots.length > 0) {
-      _nearbyRoots.length = 0;
-      const maxNearSq = 11 * 11;
-      for (let r = 0; r < collisionRoots.length; r++) {
-        const root = collisionRoots[r];
-        if (!root.visible || isCameraIgnoredObject(root)) continue;
-        if (root.position.lengthSq() > 0.001) {
-          const dx = root.position.x - playerPos.x;
-          const dz = root.position.z - playerPos.z;
-          if (dx * dx + dz * dz > maxNearSq) continue;
-        }
-        _nearbyRoots.push(root);
-      }
+    // Pull shoulder camera smoothly forward if a nearby wall/obstacle or voxel cliff sits behind the shoulder
+    if (collisionRoots.length > 0 || voxelCollider) {
+      _aimDir.subVectors(_aimPos, _aimPivot);
+      const maxDist = _aimDir.length();
+      if (maxDist > 0.2) {
+        _aimDir.divideScalar(maxDist);
+        let closestDist = maxDist;
 
-      if (_nearbyRoots.length > 0) {
-        _aimDir.subVectors(_aimPos, _aimPivot);
-        const maxDist = _aimDir.length();
-        if (maxDist > 0.2) {
-          _aimDir.divideScalar(maxDist);
-          _wallRaycaster.set(_aimPivot, _aimDir);
-          _wallRaycaster.near = 0.15;
-          _wallRaycaster.far = maxDist + 0.2;
-          _wallHits.length = 0;
-          _wallRaycaster.intersectObjects(_nearbyRoots, true, _wallHits);
-          for (let i = 0; i < _wallHits.length; i++) {
-            const hit = _wallHits[i];
-            if (!hit.object.visible || isCameraIgnoredObject(hit.object)) continue;
-            const clampedDist = Math.max(1.05, hit.distance - 0.35);
-            if (clampedDist < maxDist) {
-              _aimPos.copy(_aimPivot).addScaledVector(_aimDir, clampedDist);
+        if (collisionRoots.length > 0) {
+          _nearbyRoots.length = 0;
+          const maxNearSq = 11 * 11;
+          for (let r = 0; r < collisionRoots.length; r++) {
+            const root = collisionRoots[r];
+            if (!root.visible || isCameraIgnoredObject(root) || root.userData?.cameraAimIgnore === true) {
+              continue;
             }
-            break;
+            if (root.position.lengthSq() > 0.001) {
+              const dx = root.position.x - playerPos.x;
+              const dz = root.position.z - playerPos.z;
+              if (dx * dx + dz * dz > maxNearSq) continue;
+            }
+            _nearbyRoots.push(root);
           }
+
+          if (_nearbyRoots.length > 0) {
+            _wallRaycaster.set(_aimPivot, _aimDir);
+            _wallRaycaster.near = 0.15;
+            _wallRaycaster.far = maxDist + 0.2;
+            _wallHits.length = 0;
+            _wallRaycaster.intersectObjects(_nearbyRoots, true, _wallHits);
+            for (let i = 0; i < _wallHits.length; i++) {
+              const hit = _wallHits[i];
+              if (
+                !hit.object.visible ||
+                isCameraIgnoredObject(hit.object) ||
+                hit.object.userData?.cameraAimIgnore === true
+              ) {
+                continue;
+              }
+              closestDist = Math.min(closestDist, Math.max(1.05, hit.distance - 0.35));
+              break;
+            }
+          }
+        }
+
+        if (voxelCollider) {
+          const voxelHit = raycastVoxelCollider(
+            _aimPivot.x,
+            _aimPivot.y,
+            _aimPivot.z,
+            _aimDir.x,
+            _aimDir.y,
+            _aimDir.z,
+            maxDist + 0.2,
+            voxelCollider,
+          );
+          if (voxelHit && voxelHit.distance > 0.15) {
+            closestDist = Math.min(closestDist, Math.max(1.05, voxelHit.distance - 0.35));
+          }
+        }
+
+        if (closestDist < maxDist) {
+          _aimPos.copy(_aimPivot).addScaledVector(_aimDir, closestDist);
         }
       }
     }

@@ -64,7 +64,8 @@ function overlapsArenaObstacles(
   const maxY = pos.y + pieceDef.dimensions.height;
 
   for (const obs of obstacles) {
-    if (minY >= obs.height - 0.15 || maxY <= 0.05) continue;
+    const obsBaseY = obs.baseY ?? 0;
+    if (minY >= obsBaseY + obs.height - 0.15 || maxY <= obsBaseY + 0.05) continue;
 
     if (obs.kind === 'circle') {
       const local = toLocalXZ(obs.x, obs.z, pos.x, pos.z, yaw);
@@ -164,6 +165,7 @@ export interface ValidationContext {
   bounds: ArenaBounds;
   zones: readonly TerrainZone[];
   structures: readonly BuildingInstance[];
+  terrainHeightAt?: (x: number, z: number, refY: number) => number;
 }
 
 /**
@@ -209,7 +211,9 @@ export function validatePlacement(
     };
   }
 
-  const terrainY = getTerrainHeightAt(pos.x, pos.z, ctx.zones);
+  const terrainY = ctx.terrainHeightAt
+    ? ctx.terrainHeightAt(pos.x, pos.z, pos.y)
+    : getTerrainHeightAt(pos.x, pos.z, ctx.zones);
   if (pos.y < terrainY - 0.7) {
     return {
       valid: false,
@@ -302,6 +306,7 @@ export function validatePlacement(
     yaw,
     ctx.structures,
     ctx.zones,
+    ctx.terrainHeightAt,
   );
 
   // Check if free-mode surface requirement is met

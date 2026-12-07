@@ -132,9 +132,35 @@ export function findVoxelGroundHeight(
   return bestGroundY;
 }
 
-interface CollisionProbeResult {
+export interface VoxelCollisionProbeResult {
   blocked: boolean;
   stepY: number;
+}
+
+export function probeVoxelBodyCollision(
+  nx: number,
+  nz: number,
+  curY: number,
+  radius: number,
+  height: number,
+  stepHeight: number,
+  allowStepUp: boolean,
+  collider: VoxelColliderQuery,
+  minWalkableY: number,
+  curGroundY: number,
+): VoxelCollisionProbeResult {
+  return probeBodyCollisionAt(
+    nx,
+    nz,
+    curY,
+    radius,
+    height,
+    stepHeight,
+    allowStepUp,
+    collider,
+    minWalkableY,
+    curGroundY,
+  );
 }
 
 function probeBodyCollisionAt(
@@ -148,7 +174,7 @@ function probeBodyCollisionAt(
   collider: VoxelColliderQuery,
   minWalkableY: number,
   curGroundY: number,
-): CollisionProbeResult {
+): VoxelCollisionProbeResult {
   const minIx = Math.floor(nx - radius);
   const maxIx = Math.floor(nx + radius);
   const minIz = Math.floor(nz - radius);
@@ -202,7 +228,7 @@ function probeBodyCollisionAt(
   return { blocked: false, stepY: stepTargetY };
 }
 
-function pushOutBlockingVoxels(
+export function pushOutBlockingVoxels(
   x: number,
   z: number,
   y: number,

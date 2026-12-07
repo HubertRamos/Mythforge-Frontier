@@ -59,6 +59,13 @@ function createMaterialBackup(mat: THREE.Material): MaterialBackup {
 function getOrCloneFadeMaterial(backup: MaterialBackup): THREE.Material {
   if (backup.fadeClone) return backup.fadeClone;
   const clone = backup.original.clone();
+  if (backup.original.onBeforeCompile) {
+    clone.onBeforeCompile = backup.original.onBeforeCompile;
+  }
+  if (backup.original.customProgramCacheKey) {
+    const origKeyFn = backup.original.customProgramCacheKey;
+    clone.customProgramCacheKey = () => `${origKeyFn.call(backup.original)}_fade`;
+  }
   clone.userData = { ...backup.original.userData, isCameraFadeClone: true };
   backup.fadeClone = clone;
   return clone;
