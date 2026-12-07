@@ -11,11 +11,12 @@ import {
 } from '../enemies/sentinelEnemy';
 import { getEquippedWeaponDefinition } from '../equipment/equipmentSystem';
 import { DEFAULT_DODGE_CONFIG, isDodgeInvulnerable } from '../movement/movementSystem';
-import { buildBowArrowSpawnRequest } from '../weapons/bowWeapon';
+import { buildBowComboSpawnRequests } from '../weapons/bowWeapon';
 import {
   checkSpecialMeleeContact,
   checkSpecialWaveContact,
   SPECIAL_ATTACK_SPECS,
+  WeaponSpecialSet,
 } from '../weapons/specialAttacks';
 import {
   checkSwordContact,
@@ -50,6 +51,18 @@ export interface CombatDamagePopupTrigger {
   isBlocked: boolean;
 }
 
+export interface ProjectileEnemyHitSummary {
+  enemyId: string;
+  damage: number;
+  killed: boolean;
+  staggered: boolean;
+  isCritical: boolean;
+  hitX: number;
+  hitY: number;
+  hitZ: number;
+  behavior: 'standard' | 'explosive' | 'piercing' | 'rain';
+}
+
 export interface CombatFrameEvents {
   playerSwordSwingStarted: number | null; // combo step 1..3
   playerSwordHitEnemy: {
@@ -62,19 +75,29 @@ export interface CombatFrameEvents {
     hitX: number;
     hitZ: number;
   } | null;
-  playerBowShotFired: { x: number; y: number; z: number; yaw: number } | null;
-  playerProjectileHitEnemy: {
-    enemyId: string;
-    damage: number;
-    killed: boolean;
-    staggered: boolean;
-    isCritical: boolean;
-    hitX: number;
-    hitY: number;
-    hitZ: number;
+  playerBowStartedDrawStep: 1 | 2 | 3 | null;
+  bowJustReachedFullCharge: boolean;
+  playerBowShotFired: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    step: 1 | 2 | 3;
+    count: number;
+    chargeRatio: number;
   } | null;
+  playerProjectileHitEnemy: ProjectileEnemyHitSummary | null;
+  playerProjectileHits: ProjectileEnemyHitSummary[];
+  projectileExplosions: {
+    x: number;
+    y: number;
+    z: number;
+    radius: number;
+    hitCount: number;
+  }[];
   projectileImpacts: ProjectileImpactEvent[];
   playerSpecialEnteredActive: SpecialAttackKey | null;
+  playerSpecialEnteredActiveWeaponSet: WeaponSpecialSet | null;
   playerSpecialHitEnemy: {
     enemyId: string;
     key: SpecialAttackKey;
@@ -126,10 +149,15 @@ export function stepCombatSimulation(
   const events: CombatFrameEvents = {
     playerSwordSwingStarted: null,
     playerSwordHitEnemy: null,
+    playerBowStartedDrawStep: null,
+    bowJustReachedFullCharge: false,
     playerBowShotFired: null,
     playerProjectileHitEnemy: null,
+    playerProjectileHits: [],
+    projectileExplosions: [],
     projectileImpacts: [],
     playerSpecialEnteredActive: null,
+    playerSpecialEnteredActiveWeaponSet: null,
     playerSpecialHitEnemy: null,
     playerJustLanded: false,
     playerBlocked: null,
@@ -151,6 +179,11 @@ export function stepCombatSimulation(
   const specialTick = playerStep.specialEvents;
   events.playerJustLanded = playerStep.justLanded;
   events.playerSpecialEnteredActive = specialTick.enteredActive;
+  events.playerSpecialEnteredActiveWeaponSet = specialTick.enteredActiveWeaponSet;
+  events.bowJustReachedFullCharge = bowTick.justReachedFullCharge;
+  if (bowTick.startedDraw) {
+    events.playerBowStartedDrawStep = bowTick.activeStep.step;
+  }
 
   if (
     (!prevSwingActive && player.sword.isAttacking) ||
@@ -234,35 +267,56 @@ export function stepCombatSimulation(
     }
   }
 
-  // 2. Ranged Bow Projectile Spawn & Swept Projectile Simulation
+  // 2. Ranged Bow Combo / Special Projectile Spawn & Swept Projectile Simulation
   if (bowTick.shouldFireProjectile && options?.projectiles) {
     const bowSpec = equippedWeapon?.rangedSpec ?? COMBAT_BALANCE.weapons.bow;
-    const spawnReq = buildBowArrowSpawnRequest(
+    const spawnReqs = buildBowComboSpawnRequests(
       { x: player.movement.x, y: player.movement.y, z: player.movement.z },
       player.bow.aimYaw,
       player.bow.aimTarget3D ?? player.aimTarget3D,
       bowSpec,
+      player.bow.lastShotStepIndex,
       player.bow.lastChargeRatio,
       player.bow.aimRayDir ?? player.aimRayDir,
     );
-    if (equippedWeapon) {
-      spawnReq.damage.baseDamage = equippedWeapon.baseDamage;
-      spawnReq.damage.critChance = equippedWeapon.critChance;
-      spawnReq.damage.critMultiplier = equippedWeapon.critMultiplier;
+    for (let s = 0; s < spawnReqs.length; s++) {
+      const req = spawnReqs[s];
+      if (equippedWeapon) {
+        req.damage.baseDamage = equippedWeapon.baseDamage;
+        req.damage.critChance = equippedWeapon.critChance;
+        req.damage.critMultiplier = equippedWeapon.critMultiplier;
+      }
+      if (options.playerModifiers) {
+        req.damage.modifiers = options.playerModifiers;
+      }
+      if (options.suppressCrits) {
+        req.damage.suppressCrit = true;
+      }
+      spawnProjectile(options.projectiles, req);
     }
-    if (options.playerModifiers) {
-      spawnReq.damage.modifiers = options.playerModifiers;
-    }
-    if (options.suppressCrits) {
-      spawnReq.damage.suppressCrit = true;
-    }
-    spawnProjectile(options.projectiles, spawnReq);
+    const first = spawnReqs[0];
     events.playerBowShotFired = {
-      x: spawnReq.origin.x,
-      y: spawnReq.origin.y,
-      z: spawnReq.origin.z,
+      x: first.origin.x,
+      y: first.origin.y,
+      z: first.origin.z,
       yaw: player.bow.aimYaw,
+      step: bowTick.shotStep.step,
+      count: spawnReqs.length,
+      chargeRatio: player.bow.lastChargeRatio,
     };
+  }
+
+  if (specialTick.spawnedProjectiles.length > 0 && options?.projectiles) {
+    for (let s = 0; s < specialTick.spawnedProjectiles.length; s++) {
+      const req = specialTick.spawnedProjectiles[s];
+      if (options.playerModifiers) {
+        req.damage.modifiers = options.playerModifiers;
+      }
+      if (options.suppressCrits) {
+        req.damage.suppressCrit = true;
+      }
+      spawnProjectile(options.projectiles, req);
+    }
   }
 
   if (options?.projectiles && options.projectiles.projectiles.length > 0) {
@@ -293,56 +347,120 @@ export function stepCombatSimulation(
 
     for (let i = 0; i < impacts.length; i++) {
       const imp = impacts[i];
-      if (imp.hitType !== 'actor' || !imp.targetId) continue;
-      const targetEnemy = enemies.find((e) => e.id === imp.targetId);
-      if (!targetEnemy) continue;
+      if (imp.hitType === 'actor' && imp.targetId) {
+        const targetEnemy = enemies.find((e) => e.id === imp.targetId);
+        if (targetEnemy) {
+          const dmgRes = applyDamageToEnemy(targetEnemy, {
+            baseDamage: imp.damagePayload.baseDamage,
+            attackMultiplier: imp.damagePayload.attackMultiplier,
+            attackKind: imp.damagePayload.attackKind,
+            critChance: imp.damagePayload.critChance,
+            critMultiplier: imp.damagePayload.critMultiplier,
+            poiseDamage: imp.damagePayload.poiseDamage,
+            knockback: imp.damagePayload.knockback,
+            attackerPos: {
+              x: imp.x - imp.dirX * 3.0,
+              z: imp.z - imp.dirZ * 3.0,
+            },
+            modifiers: imp.damagePayload.modifiers,
+            forceCrit: imp.damagePayload.forceCrit,
+            suppressCrit: imp.damagePayload.suppressCrit,
+          });
 
-      const dmgRes = applyDamageToEnemy(targetEnemy, {
-        baseDamage: imp.damagePayload.baseDamage,
-        attackMultiplier: imp.damagePayload.attackMultiplier,
-        attackKind: imp.damagePayload.attackKind,
-        critChance: imp.damagePayload.critChance,
-        critMultiplier: imp.damagePayload.critMultiplier,
-        poiseDamage: imp.damagePayload.poiseDamage,
-        knockback: imp.damagePayload.knockback,
-        attackerPos: {
-          x: imp.x - imp.dirX * 3.0,
-          z: imp.z - imp.dirZ * 3.0,
-        },
-        modifiers: imp.damagePayload.modifiers,
-        forceCrit: imp.damagePayload.forceCrit,
-        suppressCrit: imp.damagePayload.suppressCrit,
-      });
+          if (dmgRes.damaged) {
+            const hitSummary: ProjectileEnemyHitSummary = {
+              enemyId: targetEnemy.id,
+              damage: dmgRes.finalDamage,
+              killed: dmgRes.killed,
+              staggered: dmgRes.staggered,
+              isCritical: dmgRes.isCritical,
+              hitX: imp.x,
+              hitY: imp.y,
+              hitZ: imp.z,
+              behavior: imp.behavior,
+            };
+            events.playerProjectileHitEnemy = hitSummary;
+            events.playerProjectileHits.push(hitSummary);
+            events.damagePopups.push({
+              worldX: targetEnemy.x,
+              worldY: targetEnemy.y + targetEnemy.height * 0.9,
+              worldZ: targetEnemy.z,
+              amount: dmgRes.finalDamage,
+              isCritical: dmgRes.isCritical,
+              isHeavy: dmgRes.isCritical || imp.behavior === 'piercing',
+              isPlayerHurt: false,
+              isBlocked: false,
+            });
+            events.recommendedHitstop = Math.max(
+              events.recommendedHitstop,
+              dmgRes.killed ? 0.06 : imp.behavior === 'piercing' ? 0.042 : dmgRes.isCritical ? 0.04 : 0.022,
+            );
+            events.recommendedShake = Math.max(
+              events.recommendedShake,
+              dmgRes.killed ? 0.5 : imp.behavior === 'piercing' ? 0.36 : dmgRes.isCritical ? 0.34 : 0.16,
+            );
+          }
+        }
+      }
 
-      if (dmgRes.damaged) {
-        events.playerProjectileHitEnemy = {
-          enemyId: targetEnemy.id,
-          damage: dmgRes.finalDamage,
-          killed: dmgRes.killed,
-          staggered: dmgRes.staggered,
-          isCritical: dmgRes.isCritical,
-          hitX: imp.x,
-          hitY: imp.y,
-          hitZ: imp.z,
-        };
-        events.damagePopups.push({
-          worldX: targetEnemy.x,
-          worldY: targetEnemy.y + targetEnemy.height * 0.9,
-          worldZ: targetEnemy.z,
-          amount: dmgRes.finalDamage,
-          isCritical: dmgRes.isCritical,
-          isHeavy: dmgRes.isCritical,
-          isPlayerHurt: false,
-          isBlocked: false,
+      // Explosive Arrow (Z) AoE detonation on impact with enemy, obstacle, or terrain
+      if (imp.behavior === 'explosive' && imp.explosion && imp.hitType !== 'bounds') {
+        const exp = imp.explosion;
+        let blastHits = 0;
+        for (let eIdx = 0; eIdx < enemies.length; eIdx++) {
+          const enemy = enemies[eIdx];
+          if (enemy.state === 'death' || enemy.hp <= 0) continue;
+          const distXZ = Math.hypot(enemy.x - imp.x, enemy.z - imp.z);
+          if (distXZ > exp.radius + enemy.radius) continue;
+
+          const dmgRes = applyDamageToEnemy(enemy, {
+            baseDamage: exp.damage,
+            attackMultiplier: 1.0,
+            attackKind: 'special',
+            critChance: exp.critChance,
+            critMultiplier: exp.critMultiplier,
+            poiseDamage: exp.poiseDamage,
+            knockback: exp.knockback,
+            attackerPos: { x: imp.x, z: imp.z },
+            modifiers: imp.damagePayload.modifiers,
+            suppressCrit: imp.damagePayload.suppressCrit,
+          });
+          if (dmgRes.damaged) {
+            blastHits++;
+            const hitSummary: ProjectileEnemyHitSummary = {
+              enemyId: enemy.id,
+              damage: dmgRes.finalDamage,
+              killed: dmgRes.killed,
+              staggered: dmgRes.staggered,
+              isCritical: dmgRes.isCritical,
+              hitX: enemy.x,
+              hitY: enemy.y + enemy.height * 0.65,
+              hitZ: enemy.z,
+              behavior: 'explosive',
+            };
+            events.playerProjectileHitEnemy = hitSummary;
+            events.playerProjectileHits.push(hitSummary);
+            events.damagePopups.push({
+              worldX: enemy.x,
+              worldY: enemy.y + enemy.height * 1.05,
+              worldZ: enemy.z,
+              amount: dmgRes.finalDamage,
+              isCritical: dmgRes.isCritical,
+              isHeavy: true,
+              isPlayerHurt: false,
+              isBlocked: false,
+            });
+            events.recommendedHitstop = Math.max(events.recommendedHitstop, dmgRes.killed ? 0.075 : 0.05);
+          }
+        }
+        events.projectileExplosions.push({
+          x: imp.x,
+          y: imp.y,
+          z: imp.z,
+          radius: exp.radius,
+          hitCount: blastHits,
         });
-        events.recommendedHitstop = Math.max(
-          events.recommendedHitstop,
-          dmgRes.killed ? 0.06 : dmgRes.isCritical ? 0.04 : 0.022,
-        );
-        events.recommendedShake = Math.max(
-          events.recommendedShake,
-          dmgRes.killed ? 0.5 : dmgRes.isCritical ? 0.34 : 0.16,
-        );
+        events.recommendedShake = Math.max(events.recommendedShake, 0.56);
       }
     }
   }

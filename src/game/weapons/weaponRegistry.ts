@@ -22,6 +22,7 @@ export interface WeaponDefinition {
   critChance: number;
   critMultiplier: number;
   supportsDefense: boolean;
+  specialSet?: 'sword' | 'bow';
   meleeCombo?: readonly SwordComboStep[];
   rangedSpec?: RangedWeaponBalance;
   specialKeys: readonly SpecialAttackKey[];
@@ -37,6 +38,7 @@ export const IRONBRAND_SWORD_DEF: WeaponDefinition = {
   critChance: COMBAT_BALANCE.weapons.sword.critChance,
   critMultiplier: COMBAT_BALANCE.weapons.sword.critMultiplier,
   supportsDefense: true,
+  specialSet: 'sword',
   meleeCombo: COMBAT_BALANCE.weapons.sword.steps,
   specialKeys: ['z', 'x', 'c'],
 };
@@ -51,8 +53,9 @@ export const HUNTER_LONGBOW_DEF: WeaponDefinition = {
   critChance: COMBAT_BALANCE.weapons.bow.critChance,
   critMultiplier: COMBAT_BALANCE.weapons.bow.critMultiplier,
   supportsDefense: false,
+  specialSet: 'bow',
   rangedSpec: COMBAT_BALANCE.weapons.bow,
-  specialKeys: [],
+  specialKeys: ['z', 'x', 'c'],
 };
 
 export const WEAPON_REGISTRY: Record<string, WeaponDefinition> = {

@@ -1,12 +1,18 @@
 import * as THREE from 'three';
-import { COMBAT_BALANCE } from '../combat/balanceConfig';
 import { ProjectileWorld } from '../combat/projectileSystem';
 import { clamp, expDamp } from '../core/math';
 import { SpecialAttackKey } from '../core/types';
 import { PlayerCharacter } from '../character/playerCharacter';
 import { SENTINEL_ATTACKS, SentinelEnemy } from '../enemies/sentinelEnemy';
 import { getEquippedWeaponDefinition } from '../equipment/equipmentSystem';
-import { SPECIAL_ATTACK_SPECS } from '../weapons/specialAttacks';
+import {
+  getActiveBowComboStep,
+  getBowComboStepByIndex,
+} from '../weapons/bowWeapon';
+import {
+  getActiveSpecialTiming,
+  SPECIAL_ATTACK_SPECS,
+} from '../weapons/specialAttacks';
 import { getActiveComboStep } from '../weapons/swordWeapon';
 import { CharacterRig } from './characterModel';
 import { EnemyRig } from './enemyModel';
@@ -25,8 +31,8 @@ interface ParticleSlot {
   color: THREE.Color;
 }
 
-const PARTICLE_POOL_SIZE = 84;
-const ARROW_POOL_SIZE = 24;
+const PARTICLE_POOL_SIZE = 96;
+const ARROW_POOL_SIZE = 44;
 const _dummyMatrix = new THREE.Matrix4();
 const _dummyPos = new THREE.Vector3();
 const _dummyScale = new THREE.Vector3();
@@ -50,6 +56,21 @@ export class AnimationController {
   private readonly ruptureWaveMesh: THREE.Mesh;
   private readonly ruptureWaveMat: THREE.MeshBasicMaterial;
 
+  // Bow Special 3D VFX
+  private readonly explosionSphereMesh: THREE.Mesh;
+  private readonly explosionSphereMat: THREE.MeshBasicMaterial;
+  private readonly explosionRingMesh: THREE.Mesh;
+  private readonly explosionRingMat: THREE.MeshBasicMaterial;
+  private readonly piercingStreakMesh: THREE.Mesh;
+  private readonly piercingStreakMat: THREE.MeshBasicMaterial;
+  private readonly rainZonePool: {
+    group: THREE.Group;
+    outerRing: THREE.Mesh;
+    innerDisc: THREE.Mesh;
+    outerMat: THREE.MeshBasicMaterial;
+    innerMat: THREE.MeshBasicMaterial;
+  }[] = [];
+
   private slashTimer = 0;
   private slashDuration = 0.2;
   private slashDir = 1;
@@ -59,12 +80,27 @@ export class AnimationController {
   private lightningDuration = 0.16;
   private cleaveTimer = 0;
   private cleaveDuration = 0.24;
+  private explosionTimer = 0;
+  private explosionDuration = 0.42;
+  private explosionTargetRadius = 3.2;
+  private piercingTimer = 0;
+  private piercingDuration = 0.28;
 
   private readonly particles: ParticleSlot[] = [];
   private readonly particleMesh: THREE.InstancedMesh;
   private readonly arrowPool: THREE.Group[] = [];
+  private readonly arrowTips: THREE.Mesh[] = [];
+  private readonly arrowFletches: THREE.Mesh[] = [];
   private readonly arrowGeos: THREE.BufferGeometry[] = [];
   private readonly arrowMats: THREE.Material[] = [];
+  private readonly tipStandardMat: THREE.MeshStandardMaterial;
+  private readonly tipExplosiveMat: THREE.MeshStandardMaterial;
+  private readonly tipPiercingMat: THREE.MeshStandardMaterial;
+  private readonly tipRainMat: THREE.MeshStandardMaterial;
+  private readonly fletchStandardMat: THREE.MeshBasicMaterial;
+  private readonly fletchExplosiveMat: THREE.MeshBasicMaterial;
+  private readonly fletchPiercingMat: THREE.MeshBasicMaterial;
+  private readonly fletchRainMat: THREE.MeshBasicMaterial;
   private particleCursor = 0;
   private playerIdleTime = 0;
   private enemyIdleTime = 0;
@@ -194,6 +230,86 @@ export class AnimationController {
     this.ruptureWaveMesh.userData.cameraIgnore = true;
     scene.add(this.ruptureWaveMesh);
 
+    // 6B. Bow Special Z Explosive Arrow Detonation VFX
+    this.explosionSphereMat = new THREE.MeshBasicMaterial({
+      color: 0xf97316,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.explosionSphereMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 18, 14),
+      this.explosionSphereMat,
+    );
+    this.explosionSphereMesh.visible = false;
+    this.explosionSphereMesh.renderOrder = 7;
+    this.explosionSphereMesh.userData.cameraIgnore = true;
+    scene.add(this.explosionSphereMesh);
+
+    const expRingGeo = new THREE.RingGeometry(0.72, 1.0, 32);
+    expRingGeo.rotateX(-Math.PI / 2);
+    this.explosionRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.explosionRingMesh = new THREE.Mesh(expRingGeo, this.explosionRingMat);
+    this.explosionRingMesh.visible = false;
+    this.explosionRingMesh.renderOrder = 7;
+    this.explosionRingMesh.userData.cameraIgnore = true;
+    scene.add(this.explosionRingMesh);
+
+    // 6C. Bow Special C Piercing Lance Streak VFX
+    const streakGeo = new THREE.ConeGeometry(0.28, 7.2, 10, 1, true);
+    streakGeo.rotateX(Math.PI * 0.5);
+    streakGeo.translate(0, 0, 3.6);
+    this.piercingStreakMat = new THREE.MeshBasicMaterial({
+      color: 0x67e8f9,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.piercingStreakMesh = new THREE.Mesh(streakGeo, this.piercingStreakMat);
+    this.piercingStreakMesh.visible = false;
+    this.piercingStreakMesh.renderOrder = 7;
+    this.piercingStreakMesh.userData.cameraIgnore = true;
+    scene.add(this.piercingStreakMesh);
+
+    // 6D. Bow Special X Arrow Rain Ground Target Zone Indicators
+    const rainOuterGeo = new THREE.RingGeometry(0.88, 1.0, 36);
+    rainOuterGeo.rotateX(-Math.PI / 2);
+    const rainInnerGeo = new THREE.CircleGeometry(0.88, 32);
+    rainInnerGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 3; i++) {
+      const group = new THREE.Group();
+      const outerMat = new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const innerMat = new THREE.MeshBasicMaterial({
+        color: 0xf97316,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const outerRing = new THREE.Mesh(rainOuterGeo, outerMat);
+      outerRing.renderOrder = 5;
+      const innerDisc = new THREE.Mesh(rainInnerGeo, innerMat);
+      innerDisc.renderOrder = 4;
+      group.add(outerRing, innerDisc);
+      group.visible = false;
+      group.userData.cameraIgnore = true;
+      scene.add(group);
+      this.rainZonePool.push({ group, outerRing, innerDisc, outerMat, innerMat });
+    }
+
     // 7. Zero-GC Pooled Particle Ring Buffer
     const pGeo = new THREE.OctahedronGeometry(0.11, 0);
     const pMat = new THREE.MeshBasicMaterial({
@@ -228,30 +344,67 @@ export class AnimationController {
     if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
     scene.add(this.particleMesh);
 
-    // 8. Pooled 3D Ranged Arrow Projectiles
+    // 8. Pooled 3D Ranged Arrow Projectiles (distinct visuals per behavior)
     const shaftGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.92, 6);
     shaftGeo.rotateX(Math.PI * 0.5);
     const tipGeo = new THREE.ConeGeometry(0.042, 0.14, 6);
     tipGeo.rotateX(Math.PI * 0.5);
     const fletchGeo = new THREE.BoxGeometry(0.075, 0.012, 0.16);
     const shaftMat = new THREE.MeshStandardMaterial({ color: 0x7c4728, roughness: 0.72 });
-    const tipMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.25 });
-    const fletchMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    this.tipStandardMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.25 });
+    this.tipExplosiveMat = new THREE.MeshStandardMaterial({
+      color: 0xfb923c,
+      emissive: 0xf97316,
+      emissiveIntensity: 1.8,
+      roughness: 0.25,
+    });
+    this.tipPiercingMat = new THREE.MeshStandardMaterial({
+      color: 0xa5f3fc,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 2.0,
+      metalness: 0.5,
+      roughness: 0.18,
+    });
+    this.tipRainMat = new THREE.MeshStandardMaterial({
+      color: 0xfde047,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.9,
+      metalness: 0.65,
+      roughness: 0.28,
+    });
+
+    this.fletchStandardMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    this.fletchExplosiveMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+    this.fletchPiercingMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+    this.fletchRainMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+
     this.arrowGeos.push(shaftGeo, tipGeo, fletchGeo);
-    this.arrowMats.push(shaftMat, tipMat, fletchMat);
+    this.arrowMats.push(
+      shaftMat,
+      this.tipStandardMat,
+      this.tipExplosiveMat,
+      this.tipPiercingMat,
+      this.tipRainMat,
+      this.fletchStandardMat,
+      this.fletchExplosiveMat,
+      this.fletchPiercingMat,
+      this.fletchRainMat,
+    );
 
     for (let i = 0; i < ARROW_POOL_SIZE; i++) {
       const g = new THREE.Group();
       const shaft = new THREE.Mesh(shaftGeo, shaftMat);
-      const tip = new THREE.Mesh(tipGeo, tipMat);
+      const tip = new THREE.Mesh(tipGeo, this.tipStandardMat);
       tip.position.z = 0.48;
-      const fletch = new THREE.Mesh(fletchGeo, fletchMat);
+      const fletch = new THREE.Mesh(fletchGeo, this.fletchStandardMat);
       fletch.position.z = -0.38;
       g.add(shaft, tip, fletch);
       g.visible = false;
       g.userData.cameraIgnore = true;
       scene.add(g);
       this.arrowPool.push(g);
+      this.arrowTips.push(tip);
+      this.arrowFletches.push(fletch);
     }
   }
 
@@ -264,8 +417,85 @@ export class AnimationController {
         mesh.visible = true;
         mesh.position.set(p.x, p.y, p.z);
         mesh.rotation.set(p.pitch, p.yaw, 0, 'YXZ');
+
+        const tip = this.arrowTips[i];
+        const fletch = this.arrowFletches[i];
+        if (p.behavior === 'explosive') {
+          tip.material = this.tipExplosiveMat;
+          fletch.material = this.fletchExplosiveMat;
+          mesh.scale.set(1.22, 1.22, 1.12);
+        } else if (p.behavior === 'piercing') {
+          tip.material = this.tipPiercingMat;
+          fletch.material = this.fletchPiercingMat;
+          mesh.scale.set(1.28, 1.28, 1.52);
+        } else if (p.behavior === 'rain') {
+          tip.material = this.tipRainMat;
+          fletch.material = this.fletchRainMat;
+          mesh.scale.set(0.95, 0.95, 1.05);
+        } else {
+          tip.material = this.tipStandardMat;
+          fletch.material = this.fletchStandardMat;
+          mesh.scale.set(1, 1, 1);
+        }
       } else {
         mesh.visible = false;
+      }
+    }
+  }
+
+  public triggerExplosionVfx(x: number, y: number, z: number, radius: number): void {
+    this.explosionTargetRadius = Math.max(1.5, radius);
+    this.explosionDuration = 0.42;
+    this.explosionTimer = this.explosionDuration;
+    this.explosionSphereMesh.position.set(x, Math.max(0.3, y), z);
+    this.explosionSphereMesh.scale.setScalar(0.35);
+    this.explosionSphereMesh.visible = true;
+
+    this.explosionRingMesh.position.set(x, Math.max(0.08, y * 0.25 + 0.08), z);
+    this.explosionRingMesh.scale.setScalar(0.4);
+    this.explosionRingMesh.visible = true;
+
+    this.spawnBurst(x, Math.max(0.4, y), z, 24, 0xf97316, 7.2);
+    this.spawnBurst(x, Math.max(0.5, y), z, 12, 0xfde047, 5.4);
+  }
+
+  public triggerPiercingStreakVfx(
+    x: number,
+    y: number,
+    z: number,
+    dirX: number,
+    dirY: number,
+    dirZ: number,
+  ): void {
+    const yaw = Math.atan2(dirX, dirZ);
+    const horiz = Math.max(0.001, Math.hypot(dirX, dirZ));
+    const pitch = -Math.atan2(dirY, horiz);
+    this.piercingStreakMesh.position.set(x, y, z);
+    this.piercingStreakMesh.rotation.set(pitch, yaw, 0, 'YXZ');
+    this.piercingStreakMesh.scale.set(1, 1, 1);
+    this.piercingDuration = 0.28;
+    this.piercingTimer = this.piercingDuration;
+    this.piercingStreakMesh.visible = true;
+    this.spawnBurst(x, y, z, 12, 0x67e8f9, 5.2);
+  }
+
+  public updateRainZones(
+    zones: ReadonlyArray<{ x: number; y: number; z: number; radius: number; alpha?: number }>,
+  ): void {
+    const pulse = 0.85 + 0.15 * Math.sin(this.playerIdleTime * 10);
+    for (let i = 0; i < this.rainZonePool.length; i++) {
+      const slot = this.rainZonePool[i];
+      if (i < zones.length) {
+        const z = zones[i];
+        const alpha = z.alpha ?? 1;
+        slot.group.visible = true;
+        slot.group.position.set(z.x, z.y + 0.06, z.z);
+        slot.group.scale.setScalar(z.radius);
+        slot.innerDisc.scale.setScalar(0.86 + 0.14 * Math.sin(this.playerIdleTime * 7 + i));
+        slot.outerMat.opacity = 0.78 * alpha * pulse;
+        slot.innerMat.opacity = 0.2 * alpha;
+      } else {
+        slot.group.visible = false;
       }
     }
   }
@@ -415,6 +645,32 @@ export class AnimationController {
       }
     }
 
+    if (this.explosionTimer > 0) {
+      this.explosionTimer = Math.max(0, this.explosionTimer - dt);
+      const t = 1 - this.explosionTimer / this.explosionDuration;
+      const easeOut = 1 - Math.pow(1 - t, 3);
+      const sphereScale = 0.35 + easeOut * (this.explosionTargetRadius * 0.72);
+      this.explosionSphereMesh.scale.setScalar(sphereScale);
+      this.explosionSphereMat.opacity = (1 - t) * 0.65;
+      const ringScale = 0.45 + easeOut * this.explosionTargetRadius;
+      this.explosionRingMesh.scale.setScalar(ringScale);
+      this.explosionRingMat.opacity = (1 - t) * 0.9;
+      if (this.explosionTimer <= 0) {
+        this.explosionSphereMesh.visible = false;
+        this.explosionRingMesh.visible = false;
+      }
+    }
+
+    if (this.piercingTimer > 0) {
+      this.piercingTimer = Math.max(0, this.piercingTimer - dt);
+      const t = 1 - this.piercingTimer / this.piercingDuration;
+      this.piercingStreakMat.opacity = (1 - t) * 0.85;
+      this.piercingStreakMesh.scale.set(1 - t * 0.45, 1 - t * 0.45, 1 + t * 0.65);
+      if (this.piercingTimer <= 0) {
+        this.piercingStreakMesh.visible = false;
+      }
+    }
+
     let anyUpdated = false;
     for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
       const p = this.particles[i];
@@ -534,16 +790,59 @@ export class AnimationController {
     const equippedWeapon = getEquippedWeaponDefinition(player.inventory);
     const showBow = equippedWeapon?.category === 'ranged';
     const showSword = equippedWeapon?.category === 'melee';
+    const isBowSpecialActive =
+      showBow &&
+      player.special.isExecuting &&
+      player.special.weaponSet === 'bow' &&
+      (state === 'specialZ' || state === 'specialX' || state === 'specialC');
+    const bowStepIdx =
+      state === 'bowDraw' ? player.bow.currentStepIndex : player.bow.lastShotStepIndex;
+    const isMultiDraw = showBow && state === 'bowDraw' && bowStepIdx === 2;
+
     rig.swordPivot.visible = showSword;
     rig.bowPivot.visible = showBow;
     rig.nockedArrow.visible =
-      showBow && (state === 'bowDraw' || state === 'idle' || state === 'walk' || state === 'run');
+      showBow &&
+      (state === 'bowDraw' ||
+        (isBowSpecialActive && player.special.phase === 'windup') ||
+        state === 'idle' ||
+        state === 'walk' ||
+        state === 'run');
+    rig.nockedArrowLeft.visible = isMultiDraw;
+    rig.nockedArrowRight.visible = isMultiDraw;
+
+    const specialBowDraw =
+      isBowSpecialActive && player.special.phase === 'windup' ? 0.95 : 0;
     const bowStringDraw =
       state === 'bowDraw'
-        ? clamp(player.bow.chargeRatio, 0.15, 1)
-        : 0;
-    rig.bowString.position.z = state === 'bowDraw' ? -0.18 - 0.18 * bowStringDraw : -0.18;
-    rig.bowString.scale.y = state === 'bowDraw' ? 1.0 + 0.09 * bowStringDraw : 1.0;
+        ? clamp(player.bow.chargeRatio, 0.18, 1)
+        : specialBowDraw;
+    rig.bowString.position.z = bowStringDraw > 0 ? -0.18 - 0.18 * bowStringDraw : -0.18;
+    rig.bowString.scale.y = bowStringDraw > 0 ? 1.0 + 0.09 * bowStringDraw : 1.0;
+
+    let bowRollZ = 0;
+    if (showBow && ((state === 'bowDraw' && bowStepIdx === 2) || (state === 'bowRelease' && bowStepIdx === 2))) {
+      bowRollZ = -0.68;
+    }
+    rig.bowPivot.rotation.z = expDamp(rig.bowPivot.rotation.z, bowRollZ, 22, dt);
+
+    if (showBow && state === 'bowDraw' && player.bow.currentStepIndex === 1) {
+      const c = clamp(player.bow.chargeRatio, 0, 1);
+      rig.bowChargeGlowMat.emissive.setHex(c >= 0.96 ? 0xfde047 : 0x38bdf8);
+      rig.bowChargeGlowMat.emissiveIntensity = 0.35 + c * 2.4;
+    } else if (isBowSpecialActive && player.special.phase !== 'recovery') {
+      rig.bowChargeGlowMat.emissive.setHex(
+        state === 'specialZ' ? 0xf97316 : state === 'specialX' ? 0xfbbf24 : 0x67e8f9,
+      );
+      rig.bowChargeGlowMat.emissiveIntensity = 2.6;
+    } else {
+      rig.bowChargeGlowMat.emissiveIntensity = expDamp(
+        rig.bowChargeGlowMat.emissiveIntensity,
+        0,
+        12,
+        dt,
+      );
+    }
 
     // Directional locomotion decomposition in character local space (forward & lateral strafe)
     const fwdX = Math.sin(mov.yaw);
@@ -737,15 +1036,86 @@ export class AnimationController {
       cloakRotX = 0.42;
     } else if (state === 'specialZ' || state === 'specialX' || state === 'specialC') {
       const sp = player.special;
-      const spec = sp.activeKey ? SPECIAL_ATTACK_SPECS[sp.activeKey] : SPECIAL_ATTACK_SPECS.z;
+      const timing = getActiveSpecialTiming(sp);
+      const wDur = timing?.windup ?? 0.2;
+      const aDur = timing?.activeDuration ?? 0.15;
+      const rDur = timing?.recovery ?? 0.25;
       const p =
         sp.phase === 'windup'
-          ? clamp(sp.phaseElapsed / spec.windup, 0, 1) * 0.3
+          ? clamp(sp.phaseElapsed / wDur, 0, 1) * 0.3
           : sp.phase === 'active'
-            ? 0.3 + clamp(sp.phaseElapsed / spec.activeDuration, 0, 1) * 0.42
-            : 0.72 + clamp(sp.phaseElapsed / spec.recovery, 0, 1) * 0.28;
+            ? 0.3 + clamp(sp.phaseElapsed / aDur, 0, 1) * 0.42
+            : 0.72 + clamp(sp.phaseElapsed / rDur, 0, 1) * 0.28;
 
-      if (state === 'specialZ') {
+      if (sp.weaponSet === 'bow') {
+        let aimPitchRad = 0;
+        const aimDir = sp.aimRayDir ?? player.aimRayDir;
+        if (aimDir) {
+          aimPitchRad = clamp(Math.asin(clamp(aimDir.y, -0.85, 0.85)), -0.68, 0.72);
+        } else if (sp.aimTarget3D) {
+          const dx = sp.aimTarget3D.x - mov.x;
+          const dy = sp.aimTarget3D.y - (mov.y + 1.44);
+          const dz = sp.aimTarget3D.z - mov.z;
+          aimPitchRad = clamp(Math.atan2(dy, Math.max(0.25, Math.hypot(dx, dz))), -0.68, 0.72);
+        }
+
+        if (state === 'specialZ') {
+          // Bow Z — Flecha Explosiva: focused crouching ember draw -> snappy blast release
+          const release = sp.phase === 'active' || sp.phase === 'recovery';
+          hipsY = 0.82;
+          spineRotY = release ? 0.58 : 0.86;
+          spineRotX = 0.08 - aimPitchRad * 0.45;
+          shLX = -1.48 - aimPitchRad * 0.55;
+          shLY = release ? 0.55 : 0.72;
+          elLX = -0.14;
+          shRX = release ? -1.12 - aimPitchRad * 0.48 : -1.4 - aimPitchRad * 0.52;
+          shRY = release ? 0.42 : 0.74;
+          shRZ = -0.3;
+          elRX = release ? -0.35 : -1.92;
+        } else if (state === 'specialX') {
+          // Bow X — Chuva de Flechas: skyward arc draw pitching bow steeply upward to loose volley
+          const wind = sp.phase === 'windup' ? clamp(sp.phaseElapsed / wDur, 0, 1) : 1;
+          const release = sp.phase === 'active' || sp.phase === 'recovery';
+          hipsY = 0.88;
+          spineRotX = -0.24 * wind;
+          spineRotY = 0.68;
+          headRotX = -0.38 * wind;
+          shLX = -2.25;
+          shLY = 0.58;
+          elLX = -0.12;
+          shRX = release ? -1.88 : -2.18;
+          shRY = 0.52;
+          shRZ = -0.25;
+          elRX = release ? -0.45 : -1.85;
+        } else {
+          // Bow C — Flecha Perfurante: wide heavy overdraw torsion -> high-power lance recoil
+          const drawF = sp.phase === 'windup' ? clamp(sp.phaseElapsed / wDur, 0, 1) : 1;
+          const release = sp.phase === 'active' || sp.phase === 'recovery';
+          hipsY = 0.78;
+          spineRotY = release ? 0.48 : 0.96 * drawF;
+          spineRotX = release ? -0.06 : 0.08 - aimPitchRad * 0.45;
+          shLX = -1.52 - aimPitchRad * 0.55;
+          shLY = 0.76;
+          elLX = -0.1;
+          shRX = release ? -0.96 - aimPitchRad * 0.45 : -1.42 - aimPitchRad * 0.52;
+          shRY = release ? 0.3 : 0.82;
+          shRZ = -0.34;
+          elRX = release ? -0.24 : -2.08;
+        }
+
+        if (mov.speed > 0.35 && mov.isGrounded) {
+          const g = mov.distanceTraveled * 2.1 * gaitDir;
+          hipLX = Math.sin(g) * 0.36;
+          kneeLX = 0.22 + Math.max(0, Math.cos(g)) * 0.35;
+          hipRX = -Math.sin(g) * 0.36;
+          kneeRX = 0.22 + Math.max(0, -Math.cos(g)) * 0.35;
+        } else {
+          hipLX = -0.34;
+          kneeLX = 0.46;
+          hipRX = 0.3;
+          kneeRX = 0.32;
+        }
+      } else if (state === 'specialZ') {
         // Z — Corte Relâmpago: explosive crouched iai blitz slash
         const strike = p < 0.3 ? 0 : clamp((p - 0.3) / 0.35, 0, 1);
         hipsY = p < 0.3 ? 0.68 : 0.76 + strike * 0.08;
@@ -807,13 +1177,16 @@ export class AnimationController {
         cloakRotX = p < 0.3 ? 0.08 : 0.72;
       }
     } else if (state === 'bowDraw' || state === 'bowRelease' || state === 'bowRecover') {
-      const bowSpec = COMBAT_BALANCE.weapons.bow;
+      const stepSpec =
+        state === 'bowDraw'
+          ? getActiveBowComboStep(player.bow)
+          : getBowComboStepByIndex(player.bow.lastShotStepIndex);
       const drawP =
         state === 'bowDraw'
-          ? clamp(player.bow.chargeRatio, 0.12, 1)
+          ? clamp(player.bow.chargeRatio, 0.16, 1)
           : state === 'bowRelease'
             ? 1.0
-            : 1 - clamp(player.bow.phaseElapsed / bowSpec.recoveryDuration, 0, 1);
+            : 1 - clamp(player.bow.phaseElapsed / Math.max(0.05, stepSpec.recoveryDuration), 0, 1);
 
       let aimPitchRad = 0;
       const aimDir = player.bow.aimRayDir ?? player.aimRayDir;
@@ -827,25 +1200,73 @@ export class AnimationController {
         aimPitchRad = clamp(Math.atan2(dy, h), -0.68, 0.72);
       }
 
-      hipsY = 0.86;
-      spineRotY = 0.72 * drawP;
-      spineRotX = 0.04 - aimPitchRad * 0.45;
-      headRotX = -aimPitchRad * 0.35;
-      // Left arm extends forward holding the bow steady along the 3D aim pitch
-      shLX = -1.48 - aimPitchRad * 0.55;
-      shLY = 0.65 * drawP;
-      elLX = -0.15;
-      // Right arm draws bowstring back to cheek then snaps clean on release
-      if (state === 'bowRelease') {
-        shRX = -1.15 - aimPitchRad * 0.5;
-        shRY = 0.45;
-        elRX = -0.45;
+      const stepKind = stepSpec.kind;
+      const tremble =
+        stepKind === 'charged' && state === 'bowDraw' && player.bow.chargeRatio >= 0.88
+          ? Math.sin(this.playerIdleTime * 46) * 0.015
+          : 0;
+
+      if (stepKind === 'charged') {
+        // Attack 2 — Disparo Carregado: low braced stance, deep draw torsion, heavy recoil
+        hipsY = 0.8;
+        spineRotY = 0.88 * drawP;
+        spineRotX = (state === 'bowRelease' ? -0.06 : 0.08) - aimPitchRad * 0.45;
+        headRotX = -aimPitchRad * 0.35;
+        shLX = -1.48 - aimPitchRad * 0.55 + tremble;
+        shLY = 0.72 * drawP;
+        elLX = -0.12;
+        if (state === 'bowRelease') {
+          shRX = -0.98 - aimPitchRad * 0.46;
+          shRY = 0.34;
+          elRX = -0.28;
+        } else {
+          shRX = -1.4 - aimPitchRad * 0.52;
+          shRY = 0.28 + drawP * 0.54;
+          shRZ = -0.34;
+          elRX = -0.45 - drawP * 1.62 + tremble;
+        }
+      } else if (stepKind === 'multi') {
+        // Attack 3 — Disparo Múltiplo: wide canted fan stance with 3 nocked arrows
+        hipsY = 0.84;
+        spineRotY = 0.64 * drawP;
+        spineRotZ = -0.08 * drawP;
+        spineRotX = 0.04 - aimPitchRad * 0.45;
+        headRotX = -aimPitchRad * 0.35;
+        shLX = -1.44 - aimPitchRad * 0.55;
+        shLY = 0.58 * drawP;
+        shLZ = 0.26;
+        elLX = -0.18;
+        if (state === 'bowRelease') {
+          shRX = -1.12 - aimPitchRad * 0.48;
+          shRY = 0.52;
+          elRX = -0.38;
+        } else {
+          shRX = -1.36 - aimPitchRad * 0.52;
+          shRY = 0.24 + drawP * 0.46;
+          shRZ = -0.38;
+          elRX = -0.42 - drawP * 1.44;
+        }
       } else {
-        shRX = -1.38 - aimPitchRad * 0.52;
-        shRY = 0.25 + drawP * 0.48;
-        shRZ = -0.32;
-        elRX = -0.42 - drawP * 1.48;
+        // Attack 1 — Disparo Rápido: upright agile pull and crisp release
+        hipsY = 0.88;
+        spineRotY = 0.62 * drawP;
+        spineRotX = 0.03 - aimPitchRad * 0.45;
+        headRotX = -aimPitchRad * 0.35;
+        shLX = -1.46 - aimPitchRad * 0.55;
+        shLY = 0.56 * drawP;
+        elLX = -0.15;
+        if (state === 'bowRelease') {
+          shRX = -1.18 - aimPitchRad * 0.5;
+          shRY = 0.45;
+          elRX = -0.46;
+        } else {
+          shRX = -1.38 - aimPitchRad * 0.52;
+          shRY = 0.22 + drawP * 0.42;
+          shRZ = -0.3;
+          elRX = -0.4 - drawP * 1.32;
+        }
       }
+
       if (!mov.isGrounded) {
         hipLX = -0.44;
         kneeLX = 0.76;
@@ -863,10 +1284,10 @@ export class AnimationController {
           hipRZ = Math.sin(g) * 0.22 * Math.sign(rightRatio);
         }
       } else {
-        hipLX = -0.28;
-        kneeLX = 0.36;
-        hipRX = 0.26;
-        kneeRX = 0.28;
+        hipLX = stepKind === 'charged' ? -0.34 : -0.28;
+        kneeLX = stepKind === 'charged' ? 0.44 : 0.36;
+        hipRX = stepKind === 'charged' ? 0.3 : 0.26;
+        kneeRX = stepKind === 'charged' ? 0.34 : 0.28;
       }
     } else if (state === 'attack1' || state === 'attack2' || state === 'attack3') {
       const sw = player.sword;
@@ -1194,6 +1615,18 @@ export class AnimationController {
     this.cleaveArcMat.dispose();
     this.ruptureWaveMesh.geometry.dispose();
     this.ruptureWaveMat.dispose();
+    this.explosionSphereMesh.geometry.dispose();
+    this.explosionSphereMat.dispose();
+    this.explosionRingMesh.geometry.dispose();
+    this.explosionRingMat.dispose();
+    this.piercingStreakMesh.geometry.dispose();
+    this.piercingStreakMat.dispose();
+    this.rainZonePool.forEach((slot) => {
+      slot.outerRing.geometry.dispose();
+      slot.innerDisc.geometry.dispose();
+      slot.outerMat.dispose();
+      slot.innerMat.dispose();
+    });
     this.particleMesh.geometry.dispose();
     (this.particleMesh.material as THREE.Material).dispose();
     this.arrowGeos.forEach((g) => g.dispose());

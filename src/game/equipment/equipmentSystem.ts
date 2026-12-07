@@ -1,3 +1,4 @@
+import { COMBAT_BALANCE } from '../combat/balanceConfig';
 import { GameEnvironmentConfig } from '../core/environmentConfig';
 import {
   AbilityIconId,
@@ -8,7 +9,11 @@ import {
   WeaponCategory,
   WeaponIconId,
 } from '../core/types';
-import { SPECIAL_ATTACK_SPECS, SpecialAttackState } from '../weapons/specialAttacks';
+import {
+  SPECIAL_ATTACK_SPECS,
+  SpecialAttackState,
+  WeaponSpecialSet,
+} from '../weapons/specialAttacks';
 import {
   getWeaponDefinition,
   HUNTER_LONGBOW_DEF,
@@ -60,6 +65,17 @@ function createSwordSpecialDef(key: SpecialAttackKey): EquipmentSpecialAbilityDe
   };
 }
 
+function createBowSpecialDef(key: SpecialAttackKey): EquipmentSpecialAbilityDef {
+  const spec = COMBAT_BALANCE.bowSpecials[key];
+  return {
+    id: spec.id,
+    key: spec.key,
+    name: spec.name,
+    iconId: spec.iconId,
+    cooldown: spec.cooldown,
+  };
+}
+
 /**
  * Default starting melee weapon equipped in Hotbar Slot 1 (index 0).
  */
@@ -77,7 +93,7 @@ export const IRONBRAND_SWORD_ITEM: EquipmentItemDef = {
 };
 
 /**
- * Ranged test & gameplay weapon validating the projectile combat architecture.
+ * Ranged Bow weapon with 3-step combo and 3 specialized abilities (Z/X/C).
  * Automatically populated in Slot 2 in Test Sandbox environments.
  */
 export const HUNTER_BOW_ITEM: EquipmentItemDef = {
@@ -86,7 +102,11 @@ export const HUNTER_BOW_ITEM: EquipmentItemDef = {
   kind: HUNTER_LONGBOW_DEF.equipmentKind,
   weaponCategory: HUNTER_LONGBOW_DEF.category,
   iconId: HUNTER_LONGBOW_DEF.iconId,
-  specialAbilities: [],
+  specialAbilities: [
+    createBowSpecialDef('z'),
+    createBowSpecialDef('x'),
+    createBowSpecialDef('c'),
+  ],
 };
 
 /**
@@ -187,7 +207,7 @@ export function buildHotbarHudView(inventory: EquipmentInventoryState): HotbarSl
 }
 
 /**
- * Projects the currently equipped item's special abilities combined with live cooldowns
+ * Projects the currently equipped item's special abilities combined with live per-weapon cooldowns
  * into HUD view models. Returns [] if the equipped slot is empty or has no specials.
  */
 export function buildEquippedAbilitiesHudView(
@@ -199,8 +219,12 @@ export function buildEquippedAbilitiesHudView(
     return [];
   }
 
+  const weaponDef = getEquippedWeaponDefinition(inventory);
+  const weaponSet: WeaponSpecialSet = weaponDef?.category === 'ranged' ? 'bow' : 'sword';
+  const cooldownMap = specialState.cooldownsByWeapon[weaponSet] ?? specialState.cooldowns;
+
   return item.specialAbilities.map((ability) => {
-    const rawRemaining = specialState.cooldowns[ability.key] ?? 0;
+    const rawRemaining = cooldownMap[ability.key] ?? 0;
     const cooldownRemaining = Math.max(0, Number(rawRemaining.toFixed(1)));
     const maxCooldown = Math.max(0.1, ability.cooldown);
     const cooldownRatio = Math.min(1, Math.max(0, rawRemaining / maxCooldown));
@@ -214,7 +238,7 @@ export function buildEquippedAbilitiesHudView(
       maxCooldown,
       cooldownRatio,
       isReady: rawRemaining <= 0.04,
-      isActive: specialState.activeKey === ability.key,
+      isActive: specialState.isExecuting && specialState.weaponSet === weaponSet && specialState.activeKey === ability.key,
     };
   });
 }

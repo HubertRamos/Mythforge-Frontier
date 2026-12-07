@@ -1,4 +1,4 @@
-import { SpecialAttackKey, SwordComboStep } from '../core/types';
+import { AbilityIconId, BowComboStep, SpecialAttackKey, SwordComboStep } from '../core/types';
 
 export type EnemyWeightClass = 'light' | 'medium' | 'heavy';
 
@@ -46,6 +46,60 @@ export interface RangedWeaponBalance {
   knockback: number;
   poiseDamage: number;
   moveSpeedScaleDuringDraw: number;
+  comboSteps: readonly BowComboStep[];
+}
+
+export interface BowSpecialBalanceBase {
+  key: SpecialAttackKey;
+  id: string;
+  name: string;
+  iconId: AbilityIconId;
+  windup: number;
+  activeDuration: number;
+  recovery: number;
+  cooldown: number;
+  windupMoveScale: number;
+  recoveryMoveScale: number;
+}
+
+export interface BowExplosiveSpecialBalance extends BowSpecialBalanceBase {
+  key: 'z';
+  arrowSpeed: number;
+  arrowGravity: number;
+  projectileRadius: number;
+  maxRange: number;
+  directDamage: number;
+  explosionDamage: number;
+  explosionRadius: number;
+  knockback: number;
+  poiseDamage: number;
+}
+
+export interface BowArrowRainSpecialBalance extends BowSpecialBalanceBase {
+  key: 'x';
+  maxCastRange: number;
+  zoneRadius: number;
+  arrowCount: number;
+  volleyDuration: number;
+  spawnHeight: number;
+  arrowSpeed: number;
+  arrowGravity: number;
+  projectileRadius: number;
+  arrowDamage: number;
+  knockback: number;
+  poiseDamage: number;
+}
+
+export interface BowPiercingSpecialBalance extends BowSpecialBalanceBase {
+  key: 'c';
+  arrowSpeed: number;
+  arrowGravity: number;
+  projectileRadius: number;
+  maxRange: number;
+  damage: number;
+  pierceCount: number;
+  knockback: number;
+  poiseDamage: number;
 }
 
 export interface SwordWeaponBalance {
@@ -126,22 +180,153 @@ export const COMBAT_BALANCE = {
       critChance: 0.16,
       critMultiplier: 1.65,
       drawDuration: 0.2,
-      minDrawDuration: 0.08,
-      fullChargeDuration: 0.65,
-      releaseDuration: 0.07,
-      recoveryDuration: 0.18,
+      minDrawDuration: 0.06,
+      fullChargeDuration: 0.26,
+      releaseDuration: 0.06,
+      recoveryDuration: 0.22,
       arrowSpeed: 36.0,
-      minArrowSpeed: 24.0,
+      minArrowSpeed: 28.0,
       maxArrowSpeed: 44.0,
       minDamageScale: 0.65,
-      maxDamageScale: 1.3,
+      maxDamageScale: 0.9,
       arrowGravity: 3.4,
       maxRange: 48.0,
       projectileRadius: 0.22,
-      knockback: 2.8,
-      poiseDamage: 1.0,
-      moveSpeedScaleDuringDraw: 0.68,
+      knockback: 2.4,
+      poiseDamage: 0.9,
+      moveSpeedScaleDuringDraw: 0.74,
+      comboSteps: [
+        {
+          step: 1,
+          kind: 'quick',
+          name: 'Disparo Rápido',
+          minDrawDuration: 0.06,
+          fullChargeDuration: 0.26,
+          releaseDuration: 0.06,
+          recoveryDuration: 0.22,
+          comboWindow: 0.58,
+          minArrowSpeed: 28.0,
+          maxArrowSpeed: 44.0,
+          minDamageScale: 0.65,
+          maxDamageScale: 0.9,
+          arrowCount: 1,
+          fanSpreadDeg: 0,
+          arrowGravity: 3.4,
+          projectileRadius: 0.22,
+          knockback: 2.3,
+          poiseDamage: 0.85,
+          moveSpeedScaleDuringDraw: 0.8,
+        },
+        {
+          step: 2,
+          kind: 'charged',
+          name: 'Disparo Carregado',
+          minDrawDuration: 0.09,
+          fullChargeDuration: 0.88,
+          releaseDuration: 0.08,
+          recoveryDuration: 0.24,
+          comboWindow: 0.58,
+          minArrowSpeed: 22.0,
+          maxArrowSpeed: 54.0,
+          minDamageScale: 0.78,
+          maxDamageScale: 1.68,
+          arrowCount: 1,
+          fanSpreadDeg: 0,
+          arrowGravity: 2.15,
+          projectileRadius: 0.24,
+          knockback: 5.4,
+          poiseDamage: 2.25,
+          moveSpeedScaleDuringDraw: 0.62,
+        },
+        {
+          step: 3,
+          kind: 'multi',
+          name: 'Disparo Múltiplo',
+          minDrawDuration: 0.08,
+          fullChargeDuration: 0.42,
+          releaseDuration: 0.08,
+          recoveryDuration: 0.3,
+          comboWindow: 0.0,
+          minArrowSpeed: 30.0,
+          maxArrowSpeed: 40.0,
+          minDamageScale: 0.48,
+          maxDamageScale: 0.68,
+          arrowCount: 3,
+          fanSpreadDeg: 10.5,
+          arrowGravity: 3.6,
+          projectileRadius: 0.21,
+          knockback: 2.6,
+          poiseDamage: 0.95,
+          moveSpeedScaleDuringDraw: 0.72,
+        },
+      ],
     } satisfies RangedWeaponBalance,
+  },
+  bowSpecials: {
+    z: {
+      key: 'z',
+      id: 'bow_special_z',
+      name: 'Flecha Explosiva',
+      iconId: 'explosive_arrow',
+      windup: 0.22,
+      activeDuration: 0.08,
+      recovery: 0.24,
+      cooldown: 4.5,
+      windupMoveScale: 0.68,
+      recoveryMoveScale: 0.76,
+      arrowSpeed: 40.0,
+      arrowGravity: 3.0,
+      projectileRadius: 0.26,
+      maxRange: 48.0,
+      directDamage: 14,
+      explosionDamage: 36,
+      explosionRadius: 3.8,
+      knockback: 7.4,
+      poiseDamage: 2.8,
+    } satisfies BowExplosiveSpecialBalance,
+    x: {
+      key: 'x',
+      id: 'bow_special_x',
+      name: 'Chuva de Flechas',
+      iconId: 'arrow_rain',
+      windup: 0.28,
+      activeDuration: 0.14,
+      recovery: 0.28,
+      cooldown: 7.5,
+      windupMoveScale: 0.62,
+      recoveryMoveScale: 0.74,
+      maxCastRange: 34.0,
+      zoneRadius: 4.1,
+      arrowCount: 14,
+      volleyDuration: 1.55,
+      spawnHeight: 15.5,
+      arrowSpeed: 28.0,
+      arrowGravity: 14.0,
+      projectileRadius: 0.24,
+      arrowDamage: 11,
+      knockback: 1.6,
+      poiseDamage: 0.55,
+    } satisfies BowArrowRainSpecialBalance,
+    c: {
+      key: 'c',
+      id: 'bow_special_c',
+      name: 'Flecha Perfurante',
+      iconId: 'piercing_arrow',
+      windup: 0.34,
+      activeDuration: 0.12,
+      recovery: 0.32,
+      cooldown: 9.0,
+      windupMoveScale: 0.55,
+      recoveryMoveScale: 0.72,
+      arrowSpeed: 62.0,
+      arrowGravity: 0.85,
+      projectileRadius: 0.32,
+      maxRange: 56.0,
+      damage: 54,
+      pierceCount: 8,
+      knockback: 8.6,
+      poiseDamage: 3.5,
+    } satisfies BowPiercingSpecialBalance,
   },
   specialMultipliers: {
     z: { damageMultiplier: 1.0, critChance: 0.18, critMultiplier: 1.55 },

@@ -36,8 +36,11 @@ import { createProjectileWorld, ProjectileWorld } from '../combat/projectileSyst
 import {
   buildBowArrowSpawnRequest,
   computeBowOrigin,
+  getActiveBowComboStep,
+  getBowComboStepByIndex,
   predictBowTrajectoryImpact,
 } from '../weapons/bowWeapon';
+import { resolveArrowRainTargetPoint } from '../weapons/specialAttacks';
 import {
   DEFAULT_TEST_ARENA_CONFIG,
   GameEnvironmentConfig,
@@ -157,6 +160,7 @@ export class GameEngine {
   private rangedPredictedScreenX: number | null = null;
   private rangedPredictedScreenY: number | null = null;
   private rangedTargetDistance: number | null = null;
+  private bowChargeMidPlayed = false;
 
   constructor(
     container: HTMLElement,
@@ -340,7 +344,12 @@ export class GameEngine {
     document.body.dataset.cameraFpBlend = this.cameraController.getFpBlend().toFixed(2);
     document.body.dataset.cameraOccluded = String(this.cameraEnv.fader.getActiveFadedCount());
     document.body.dataset.rangedAim = String(this.rangedAimCam.isActive());
+    document.body.dataset.cameraAimBlend = this.rangedAimCam.getBlend().toFixed(2);
     document.body.dataset.bowCharge = this.player.bow.chargeRatio.toFixed(2);
+    document.body.dataset.bowComboStep = String(
+      this.player.bow.isAttacking ? this.player.bow.currentStepIndex + 1 : 0,
+    );
+    document.body.dataset.bowRainActive = String(this.player.special.rainZones.length);
   }
 
   private handleResize(): void {
@@ -800,6 +809,7 @@ export class GameEngine {
     this.animController.updatePlayerRig(this.heroRig, this.player, 0.05);
     this.animController.updateEnemyRig(this.enemyRig, this.enemy, 0.05);
     this.animController.updateProjectiles(this.projectileWorld);
+    this.animController.updateRainZones([]);
     this.cameraController.snapToTarget({
       x: this.player.movement.x,
       y: this.player.movement.y,
@@ -818,24 +828,24 @@ export class GameEngine {
     if (this.phase !== 'playing' || this.buildingManager.active) return;
     this.sound.unlock();
     const rangedEquipped = this.isRangedWeaponEquipped();
+    this.updateCenterAim();
     if (rangedEquipped && !this.rangedAimCam.isActive()) {
-      this.rangedAimCam.enterAim(this.cameraController.getAzimuthDeg());
-      this.input.setRangedAimActive(true);
-      this.rangedAimCam.stepAndBlendCamera(
-        this.cameraController.camera,
+      this.rangedAimCam.enterAim(
+        this.cameraController.getAzimuthDeg(),
+        this.player.aimTarget3D,
         {
           x: this.player.movement.x,
           y: this.player.movement.y,
           z: this.player.movement.z,
         },
-        0.016,
       );
+      this.input.setRangedAimActive(true);
     }
-    this.updateCenterAim();
     const started = commandAttack(this.player);
     if (started) {
       if (rangedEquipped) {
-        this.sound.playBowDraw();
+        this.bowChargeMidPlayed = false;
+        this.sound.playBowDraw((this.player.bow.currentStepIndex + 1) as 1 | 2 | 3);
       } else {
         const step = this.player.sword.currentStepIndex + 1;
         this.sound.playSwordSwing(step);
@@ -876,6 +886,18 @@ export class GameEngine {
     this.sound.unlock();
     this.updateCenterAim();
     if (commandSpecialAttack(this.player, key)) {
+      if (this.isRangedWeaponEquipped() && !this.rangedAimCam.isActive()) {
+        this.rangedAimCam.enterAim(
+          this.cameraController.getAzimuthDeg(),
+          this.player.aimTarget3D,
+          {
+            x: this.player.movement.x,
+            y: this.player.movement.y,
+            z: this.player.movement.z,
+          },
+        );
+        this.input.setRangedAimActive(true);
+      }
       this.syncBodyDataset();
       this.emitHud(true);
     }
@@ -974,14 +996,16 @@ export class GameEngine {
       });
     } else if (this.phase === 'playing') {
       this.elapsedSeconds += dt;
-      // Safety guard: never leave free cursor active if bow is not actively drawing
-      if (
-        this.rangedAimCam.isActive() &&
-        (!this.isRangedWeaponEquipped() ||
-          !this.player.bow.isAttacking ||
-          this.buildingManager.active ||
-          !this.player.alive)
-      ) {
+      // Keep aim camera engaged while drawing/preparing bow basic or bow special, and blend smoothly out once released/cancelled/unequipped
+      const keepBowAim =
+        this.isRangedWeaponEquipped() &&
+        !this.buildingManager.active &&
+        this.player.alive &&
+        ((this.player.bow.isAttacking && this.player.bow.phase !== 'recovery') ||
+          (this.player.special.isExecuting &&
+            this.player.special.weaponSet === 'bow' &&
+            this.player.special.phase !== 'recovery'));
+      if (this.rangedAimCam.isActive() && !keepBowAim) {
         this.exitRangedAimMode(true);
       }
 
@@ -1070,28 +1094,66 @@ export class GameEngine {
           }
         }
 
+        if (
+          this.player.bow.isDrawing &&
+          this.player.bow.currentStepIndex === 1 &&
+          !this.bowChargeMidPlayed &&
+          this.player.bow.chargeRatio >= 0.5
+        ) {
+          this.bowChargeMidPlayed = true;
+          this.sound.playBowChargePulse(this.player.bow.chargeRatio, false);
+        }
+
+        if (events.bowJustReachedFullCharge) {
+          this.sound.playBowChargePulse(1.0, true);
+        }
+
+        if (events.playerBowStartedDrawStep) {
+          this.bowChargeMidPlayed = false;
+          this.sound.playBowDraw(events.playerBowStartedDrawStep);
+        }
+
         if (events.playerBowShotFired) {
-          this.sound.playBowRelease();
+          this.sound.playBowRelease(
+            events.playerBowShotFired.step,
+            events.playerBowShotFired.chargeRatio,
+          );
         }
 
         for (let i = 0; i < events.projectileImpacts.length; i++) {
           const imp = events.projectileImpacts[i];
-          if (imp.hitType !== 'actor') {
+          if (imp.hitType !== 'actor' && imp.behavior !== 'explosive') {
             this.sound.playArrowImpact(false);
-            this.animController.spawnBurst(imp.x, imp.y, imp.z, 6, 0xcbd5e1, 2.8);
+            this.animController.spawnBurst(
+              imp.x,
+              imp.y,
+              imp.z,
+              imp.behavior === 'rain' ? 4 : 6,
+              imp.behavior === 'rain' ? 0xfbbf24 : 0xcbd5e1,
+              2.8,
+            );
           }
         }
 
-        if (events.playerProjectileHitEnemy) {
-          const hit = events.playerProjectileHitEnemy;
+        for (let i = 0; i < events.playerProjectileHits.length; i++) {
+          const hit = events.playerProjectileHits[i];
           this.damageDealt += hit.damage;
           this.sound.playArrowImpact(true, hit.isCritical);
+          if (hit.behavior === 'piercing') {
+            this.sound.playPiercingImpact();
+          }
           this.animController.spawnBurst(
             hit.hitX,
             hit.hitY,
             hit.hitZ,
             hit.killed ? 22 : hit.isCritical ? 16 : 10,
-            hit.killed ? 0xf97316 : hit.isCritical ? 0xfde047 : 0x7dd3fc,
+            hit.killed
+              ? 0xf97316
+              : hit.behavior === 'piercing'
+                ? 0x67e8f9
+                : hit.isCritical
+                  ? 0xfde047
+                  : 0x7dd3fc,
             hit.killed ? 5.8 : hit.isCritical ? 4.8 : 3.8,
           );
           if (hit.killed) {
@@ -1099,16 +1161,49 @@ export class GameEngine {
           }
         }
 
+        for (let i = 0; i < events.projectileExplosions.length; i++) {
+          const exp = events.projectileExplosions[i];
+          this.sound.playExplosiveArrowImpact();
+          this.animController.triggerExplosionVfx(exp.x, exp.y, exp.z, exp.radius);
+        }
+
         if (events.playerSpecialEnteredActive) {
           const key = events.playerSpecialEnteredActive;
-          this.sound.playSpecialCast(key);
-          this.animController.triggerSpecialVfx(
-            key,
-            this.player.movement.x,
-            this.player.movement.y,
-            this.player.movement.z,
-            this.player.special.swingYaw,
-          );
+          if (events.playerSpecialEnteredActiveWeaponSet === 'bow') {
+            this.sound.playBowSpecialCast(key);
+            if (key === 'c') {
+              const origin = computeBowOrigin(
+                {
+                  x: this.player.movement.x,
+                  y: this.player.movement.groundY,
+                  z: this.player.movement.z,
+                },
+                this.player.special.swingYaw,
+              );
+              const dir = this.player.special.aimRayDir ?? {
+                x: Math.sin(this.player.special.swingYaw),
+                y: 0.02,
+                z: Math.cos(this.player.special.swingYaw),
+              };
+              this.animController.triggerPiercingStreakVfx(
+                origin.x,
+                origin.y,
+                origin.z,
+                dir.x,
+                dir.y,
+                dir.z,
+              );
+            }
+          } else {
+            this.sound.playSpecialCast(key);
+            this.animController.triggerSpecialVfx(
+              key,
+              this.player.movement.x,
+              this.player.movement.y,
+              this.player.movement.z,
+              this.player.special.swingYaw,
+            );
+          }
         }
 
         if (events.playerSpecialHitEnemy) {
@@ -1205,6 +1300,42 @@ export class GameEngine {
           this.activeDamagePopups.splice(i, 1);
         }
       }
+
+      const rainZoneViews: { x: number; y: number; z: number; radius: number; alpha?: number }[] = [];
+      for (let i = 0; i < this.player.special.rainZones.length; i++) {
+        const rz = this.player.special.rainZones[i];
+        rainZoneViews.push({
+          x: rz.targetX,
+          y: rz.targetY,
+          z: rz.targetZ,
+          radius: rz.zoneRadius,
+          alpha: 1,
+        });
+      }
+      if (
+        this.player.special.isExecuting &&
+        this.player.special.weaponSet === 'bow' &&
+        this.player.special.activeKey === 'x' &&
+        this.player.special.phase === 'windup'
+      ) {
+        const previewPt = resolveArrowRainTargetPoint(
+          { x: this.player.movement.x, z: this.player.movement.z },
+          this.player.movement.groundY,
+          this.player.special.swingYaw,
+          this.player.aimTarget3D ?? this.player.special.aimTarget3D,
+          ARENA_BOUNDS,
+          TERRAIN_ZONES,
+          COMBAT_BALANCE.bowSpecials.x.maxCastRange,
+        );
+        rainZoneViews.push({
+          x: previewPt.x,
+          y: previewPt.y,
+          z: previewPt.z,
+          radius: COMBAT_BALANCE.bowSpecials.x.zoneRadius,
+          alpha: 0.72,
+        });
+      }
+      this.animController.updateRainZones(rainZoneViews);
 
       this.animController.updatePlayerRig(this.heroRig, this.player, dt);
       this.animController.updateEnemyRig(this.enemyRig, this.enemy, dt);
@@ -1380,6 +1511,16 @@ export class GameEngine {
         reticleX: 0.5,
         reticleY: 0.5,
         chargeRatio: this.player.bow.chargeRatio,
+        comboStep: this.player.bow.isAttacking
+          ? getActiveBowComboStep(this.player.bow).step
+          : this.player.bow.comboResetTimer > 0
+            ? getBowComboStepByIndex(this.player.bow.nextComboStepIndex).step
+            : 0,
+        comboStepKind: this.player.bow.isAttacking
+          ? getActiveBowComboStep(this.player.bow).kind
+          : this.player.bow.comboResetTimer > 0
+            ? getBowComboStepByIndex(this.player.bow.nextComboStepIndex).kind
+            : null,
         blocked: this.rangedAimBlocked,
         predictedScreenX: this.rangedPredictedScreenX,
         predictedScreenY: this.rangedPredictedScreenY,
@@ -1388,7 +1529,9 @@ export class GameEngine {
       isDefending: this.player.isDefending,
       comboStep: this.player.sword.isAttacking
         ? ((this.player.sword.currentStepIndex + 1) as 1 | 2 | 3)
-        : 0,
+        : this.player.bow.isAttacking
+          ? getActiveBowComboStep(this.player.bow).step
+          : 0,
       damageDealt: Math.round(this.damageDealt),
       damageTaken: Math.round(this.damageTaken),
       elapsedSeconds: Math.round(this.elapsedSeconds),

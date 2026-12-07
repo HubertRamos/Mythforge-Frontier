@@ -49,28 +49,30 @@ export const DEFAULT_RANGED_AIM_CAMERA_CONFIG: RangedAimCameraConfig = {
   defaultPitchDeg: 2.5,
   aimFovDeg: 47,
   aimNear: 0.18,
-  blendSpeed: 12.0,
-  aimDamping: 32.0,
+  blendSpeed: 9.5,
+  aimDamping: 30.0,
 };
 
 const _isoPos = new THREE.Vector3();
-const _isoForward = new THREE.Vector3();
-const _isoLook = new THREE.Vector3();
+const _isoQuat = new THREE.Quaternion();
 const _aimPivot = new THREE.Vector3();
 const _aimDir = new THREE.Vector3();
 const _aimPos = new THREE.Vector3();
 const _aimLook = new THREE.Vector3();
+const _aimQuat = new THREE.Quaternion();
+const _aimLookMat = new THREE.Matrix4();
+const _upVec = new THREE.Vector3(0, 1, 0);
 const _blendedPos = new THREE.Vector3();
-const _blendedLook = new THREE.Vector3();
+const _blendedQuat = new THREE.Quaternion();
 const _wallRaycaster = new THREE.Raycaster();
 const _wallHits: THREE.Intersection[] = [];
 
 /**
  * Contextual Over-the-Shoulder Aiming Camera Controller for Ranged Weapons.
- * - Activates exclusively during ranged bow aiming/drawing.
+ * - Activates exclusively during ranged bow aiming/drawing/specials.
  * - Positions camera behind the right shoulder so the hero sits on the left of the fixed center reticle.
  * - Supports unbounded 360-degree horizontal rotation and clamped vertical pitch via mouse deltas.
- * - Smoothly blends to/from the primary isometric camera without altering normal camera rules.
+ * - Smoothly blends position, orientation (via quaternion slerp), and FOV to/from the primary isometric camera.
  */
 export class RangedAimCameraController {
   public readonly config: RangedAimCameraConfig;
@@ -118,14 +120,41 @@ export class RangedAimCameraController {
   }
 
   /**
-   * Enters contextual over-the-shoulder aim mode aligned seamlessly with current isometric azimuth.
+   * Enters contextual over-the-shoulder aim mode aligned seamlessly with current isometric azimuth
+   * and optional initial world target so the reticle never jumps abruptly on entry or re-entry.
    */
-  public enterAim(currentIsoAzimuthDeg: number): void {
+  public enterAim(
+    currentIsoAzimuthDeg: number,
+    initialAimTarget3D?: Vec3 | null,
+    playerPos?: Vec3 | null,
+  ): void {
     if (!this.active) {
-      this.targetYawDeg = currentIsoAzimuthDeg;
-      this.currentYawDeg = currentIsoAzimuthDeg;
-      this.targetPitchDeg = this.config.defaultPitchDeg;
-      this.currentPitchDeg = this.config.defaultPitchDeg;
+      // If re-entering mid-blend-out, preserve current aim orientation for zero jump
+      if (this.blend <= 0.02) {
+        this.targetYawDeg = currentIsoAzimuthDeg;
+        this.currentYawDeg = currentIsoAzimuthDeg;
+
+        let entryPitch = this.config.defaultPitchDeg;
+        if (initialAimTarget3D && playerPos) {
+          const azimRad = THREE.MathUtils.degToRad(currentIsoAzimuthDeg);
+          const rightX = Math.cos(azimRad);
+          const rightZ = -Math.sin(azimRad);
+          const pivotX = playerPos.x + rightX * this.config.shoulderOffset;
+          const pivotY = playerPos.y + this.config.height;
+          const pivotZ = playerPos.z + rightZ * this.config.shoulderOffset;
+          const dx = initialAimTarget3D.x - pivotX;
+          const dy = initialAimTarget3D.y - pivotY;
+          const dz = initialAimTarget3D.z - pivotZ;
+          const horizDist = Math.hypot(dx, dz);
+          if (horizDist > 1.2) {
+            const rawPitchDeg = THREE.MathUtils.radToDeg(Math.atan2(dy, horizDist));
+            // Gently align toward targeted elevation without dipping steeply at close isometric ground
+            entryPitch = clamp(rawPitchDeg, -7, 22);
+          }
+        }
+        this.targetPitchDeg = entryPitch;
+        this.currentPitchDeg = entryPitch;
+      }
     }
     this.active = true;
   }
@@ -270,16 +299,19 @@ export class RangedAimCameraController {
 
     // Read the normal isometric camera pose just computed by IsometricCameraController
     _isoPos.copy(camera.position);
-    camera.getWorldDirection(_isoForward);
-    _isoLook.copy(_isoPos).addScaledVector(_isoForward, 18.0);
+    _isoQuat.copy(camera.quaternion);
     const isoFov = camera.fov;
     const isoNear = camera.near;
 
+    // Build exact target shoulder orientation quaternion so angular interpolation has zero wobble
+    _aimLookMat.lookAt(_aimPos, _aimLook, _upVec);
+    _aimQuat.setFromRotationMatrix(_aimLookMat);
+
     _blendedPos.lerpVectors(_isoPos, _aimPos, smoothBlend);
-    _blendedLook.lerpVectors(_isoLook, _aimLook, smoothBlend);
+    _blendedQuat.copy(_isoQuat).slerp(_aimQuat, smoothBlend);
 
     camera.position.copy(_blendedPos);
-    camera.lookAt(_blendedLook);
+    camera.quaternion.copy(_blendedQuat);
 
     const targetFov = THREE.MathUtils.lerp(isoFov, this.config.aimFovDeg, smoothBlend);
     const targetNear = THREE.MathUtils.lerp(isoNear, this.config.aimNear, smoothBlend);

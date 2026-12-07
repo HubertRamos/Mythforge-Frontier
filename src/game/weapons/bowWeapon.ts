@@ -5,7 +5,7 @@ import {
   segmentCircleHitT,
 } from '../combat/projectileSystem';
 import { clamp, getTerrainHeightAt } from '../core/math';
-import { ArenaBounds, ObstacleShape, TerrainZone, Vec3 } from '../core/types';
+import { ArenaBounds, BowComboStep, ObstacleShape, TerrainZone, Vec3 } from '../core/types';
 
 export interface BowAttackState {
   isAttacking: boolean;
@@ -15,6 +15,14 @@ export interface BowAttackState {
   drawElapsed: number;
   chargeRatio: number;
   lastChargeRatio: number;
+  currentStepIndex: 0 | 1 | 2;
+  nextComboStepIndex: 0 | 1 | 2;
+  lastShotStepIndex: 0 | 1 | 2;
+  comboResetTimer: number;
+  bufferedAttack: boolean;
+  bufferedRelease: boolean;
+  bufferTimer: number;
+  fullChargeSignaled: boolean;
   releaseQueued: boolean;
   aimYaw: number;
   aimTarget3D: Vec3 | null;
@@ -31,6 +39,14 @@ export function createBowAttackState(): BowAttackState {
     drawElapsed: 0,
     chargeRatio: 0,
     lastChargeRatio: 0,
+    currentStepIndex: 0,
+    nextComboStepIndex: 0,
+    lastShotStepIndex: 0,
+    comboResetTimer: 0,
+    bufferedAttack: false,
+    bufferedRelease: false,
+    bufferTimer: 0,
+    fullChargeSignaled: false,
     releaseQueued: false,
     aimYaw: 0,
     aimTarget3D: null,
@@ -39,8 +55,57 @@ export function createBowAttackState(): BowAttackState {
   };
 }
 
+export function getBowComboStepByIndex(
+  index: number,
+  spec: RangedWeaponBalance = COMBAT_BALANCE.weapons.bow,
+): BowComboStep {
+  const steps = spec.comboSteps?.length
+    ? spec.comboSteps
+    : COMBAT_BALANCE.weapons.bow.comboSteps;
+  const clamped = clamp(Math.floor(index), 0, steps.length - 1);
+  return steps[clamped];
+}
+
+export function getActiveBowComboStep(
+  state: BowAttackState,
+  spec: RangedWeaponBalance = COMBAT_BALANCE.weapons.bow,
+): BowComboStep {
+  return getBowComboStepByIndex(state.currentStepIndex, spec);
+}
+
+function beginBowDrawStep(
+  state: BowAttackState,
+  stepIndex: 0 | 1 | 2,
+  aimYaw: number,
+  aimTarget3D: Vec3 | null,
+  aimRayDir: Vec3 | null,
+): void {
+  state.isAttacking = true;
+  state.isDrawing = true;
+  state.phase = 'windup';
+  state.phaseElapsed = 0;
+  state.drawElapsed = 0;
+  state.chargeRatio = 0;
+  state.currentStepIndex = stepIndex;
+  state.comboResetTimer = 0;
+  state.bufferedAttack = false;
+  state.bufferedRelease = false;
+  state.bufferTimer = 0;
+  state.fullChargeSignaled = false;
+  state.releaseQueued = false;
+  state.aimYaw = aimYaw;
+  if (aimTarget3D) {
+    state.aimTarget3D = { ...aimTarget3D };
+  }
+  if (aimRayDir) {
+    state.aimRayDir = { ...aimRayDir };
+  }
+  state.shotFiredThisAction = false;
+}
+
 /**
- * Enters manual bow draw preparation while the player holds the attack button.
+ * Enters manual bow draw preparation while the player holds the attack button,
+ * advancing cleanly through the 3-step bow combo (Disparo Rápido -> Disparo Carregado -> Disparo Múltiplo).
  * Does NOT auto-fire when fully charged; waits for `releaseBowShot`.
  */
 export function requestBowShot(
@@ -49,48 +114,73 @@ export function requestBowShot(
   aimTarget3D: Vec3 | null = null,
   aimRayDir: Vec3 | null = null,
 ): boolean {
-  if (state.isAttacking && state.phase !== 'recovery') return false;
-  state.isAttacking = true;
-  state.isDrawing = true;
-  state.phase = 'windup';
-  state.phaseElapsed = 0;
-  state.drawElapsed = 0;
-  state.chargeRatio = 0;
-  state.releaseQueued = false;
-  state.aimYaw = aimYaw;
-  state.aimTarget3D = aimTarget3D ? { ...aimTarget3D } : null;
-  state.aimRayDir = aimRayDir ? { ...aimRayDir } : null;
-  state.shotFiredThisAction = false;
-  return true;
+  if (!state.isAttacking) {
+    const stepIdx = state.comboResetTimer > 0 ? state.nextComboStepIndex : 0;
+    beginBowDrawStep(state, stepIdx, aimYaw, aimTarget3D, aimRayDir);
+    return true;
+  }
+
+  if (state.phase === 'recovery') {
+    beginBowDrawStep(state, state.nextComboStepIndex, aimYaw, aimTarget3D, aimRayDir);
+    return true;
+  }
+
+  if (state.phase === 'active') {
+    state.bufferedAttack = true;
+    state.bufferedRelease = false;
+    state.bufferTimer = 0.28;
+    state.aimYaw = aimYaw;
+    if (aimTarget3D) state.aimTarget3D = { ...aimTarget3D };
+    if (aimRayDir) state.aimRayDir = { ...aimRayDir };
+    return true;
+  }
+
+  return false;
 }
 
 /**
- * Releases a held bow draw so the arrow fires along the current 3D reticle aim.
+ * Releases a held bow draw so the arrow(s) fire along the current 3D reticle aim.
  */
 export function releaseBowShot(state: BowAttackState): boolean {
-  if (!state.isAttacking || state.phase !== 'windup') {
-    return false;
+  if (state.isAttacking && state.phase === 'windup') {
+    state.isDrawing = false;
+    state.releaseQueued = true;
+    return true;
   }
-  state.isDrawing = false;
-  state.releaseQueued = true;
-  return true;
+  if (state.bufferedAttack) {
+    state.bufferedRelease = true;
+    return true;
+  }
+  return false;
 }
 
-export function cancelBowAttack(state: BowAttackState): void {
+export function cancelBowAttack(state: BowAttackState, resetCombo = true): void {
   state.isAttacking = false;
   state.isDrawing = false;
   state.phase = 'idle';
   state.phaseElapsed = 0;
   state.drawElapsed = 0;
   state.chargeRatio = 0;
+  state.bufferedAttack = false;
+  state.bufferedRelease = false;
+  state.bufferTimer = 0;
+  state.fullChargeSignaled = false;
   state.releaseQueued = false;
   state.shotFiredThisAction = false;
+  if (resetCombo) {
+    state.currentStepIndex = 0;
+    state.nextComboStepIndex = 0;
+    state.comboResetTimer = 0;
+  }
 }
 
 export interface BowTickEvents {
   startedDraw: boolean;
   shouldFireProjectile: boolean;
+  justReachedFullCharge: boolean;
   finishedAction: boolean;
+  activeStep: BowComboStep;
+  shotStep: BowComboStep;
 }
 
 export function stepBowAttack(
@@ -101,11 +191,31 @@ export function stepBowAttack(
   spec: RangedWeaponBalance = COMBAT_BALANCE.weapons.bow,
   latestAimRayDir: Vec3 | null = null,
 ): BowTickEvents {
+  const activeStep = getActiveBowComboStep(state, spec);
   const events: BowTickEvents = {
     startedDraw: false,
     shouldFireProjectile: false,
+    justReachedFullCharge: false,
     finishedAction: false,
+    activeStep,
+    shotStep: getBowComboStepByIndex(state.lastShotStepIndex, spec),
   };
+
+  if (state.comboResetTimer > 0 && !state.isAttacking) {
+    state.comboResetTimer = Math.max(0, state.comboResetTimer - dt);
+    if (state.comboResetTimer <= 0) {
+      state.currentStepIndex = 0;
+      state.nextComboStepIndex = 0;
+    }
+  }
+
+  if (state.bufferedAttack) {
+    state.bufferTimer = Math.max(0, state.bufferTimer - dt);
+    if (state.bufferTimer <= 0) {
+      state.bufferedAttack = false;
+      state.bufferedRelease = false;
+    }
+  }
 
   if (!state.isAttacking) {
     return events;
@@ -125,15 +235,23 @@ export function stepBowAttack(
     }
 
     state.drawElapsed += dt;
-    const fullDur = Math.max(0.05, spec.fullChargeDuration);
+    const fullDur = Math.max(0.05, activeStep.fullChargeDuration);
     state.chargeRatio = clamp(state.drawElapsed / fullDur, 0, 1);
+    if (!state.fullChargeSignaled && state.chargeRatio >= 1) {
+      state.fullChargeSignaled = true;
+      events.justReachedFullCharge = true;
+    }
 
     // Hold draw indefinitely until player releases (never auto-fires at max charge)
-    if (state.releaseQueued && state.drawElapsed >= spec.minDrawDuration) {
+    if (state.releaseQueued && state.drawElapsed >= activeStep.minDrawDuration) {
       state.phase = 'active';
       state.phaseElapsed = 0;
       state.isDrawing = false;
       state.lastChargeRatio = state.chargeRatio;
+      state.lastShotStepIndex = state.currentStepIndex;
+      events.shotStep = activeStep;
+      state.nextComboStepIndex =
+        activeStep.step < 3 ? ((state.currentStepIndex + 1) as 0 | 1 | 2) : 0;
       if (!state.shotFiredThisAction) {
         state.shotFiredThisAction = true;
         events.shouldFireProjectile = true;
@@ -142,14 +260,49 @@ export function stepBowAttack(
   }
 
   if (state.phase === 'active') {
-    if (state.phaseElapsed >= spec.releaseDuration) {
+    if (state.phaseElapsed >= activeStep.releaseDuration) {
+      if (state.bufferedAttack && state.bufferTimer > 0) {
+        const shouldReleaseImmediately = state.bufferedRelease;
+        beginBowDrawStep(
+          state,
+          state.nextComboStepIndex,
+          latestAimYaw ?? state.aimYaw,
+          latestAimTarget3D ?? state.aimTarget3D,
+          latestAimRayDir ?? state.aimRayDir,
+        );
+        if (shouldReleaseImmediately) {
+          state.isDrawing = false;
+          state.releaseQueued = true;
+        }
+        events.startedDraw = true;
+        events.activeStep = getActiveBowComboStep(state, spec);
+        return events;
+      }
       state.phase = 'recovery';
-      state.phaseElapsed -= spec.releaseDuration;
+      state.phaseElapsed -= activeStep.releaseDuration;
     }
   }
 
   if (state.phase === 'recovery') {
-    if (state.phaseElapsed >= spec.recoveryDuration) {
+    if (state.bufferedAttack && state.bufferTimer > 0) {
+      const shouldReleaseImmediately = state.bufferedRelease;
+      beginBowDrawStep(
+        state,
+        state.nextComboStepIndex,
+        latestAimYaw ?? state.aimYaw,
+        latestAimTarget3D ?? state.aimTarget3D,
+        latestAimRayDir ?? state.aimRayDir,
+      );
+      if (shouldReleaseImmediately) {
+        state.isDrawing = false;
+        state.releaseQueued = true;
+      }
+      events.startedDraw = true;
+      events.activeStep = getActiveBowComboStep(state, spec);
+      return events;
+    }
+
+    if (state.phaseElapsed >= activeStep.recoveryDuration) {
       state.isAttacking = false;
       state.isDrawing = false;
       state.phase = 'idle';
@@ -157,6 +310,12 @@ export function stepBowAttack(
       state.drawElapsed = 0;
       state.chargeRatio = 0;
       state.releaseQueued = false;
+      state.fullChargeSignaled = false;
+      state.comboResetTimer = activeStep.comboWindow;
+      if (activeStep.comboWindow <= 0) {
+        state.currentStepIndex = 0;
+        state.nextComboStepIndex = 0;
+      }
       events.finishedAction = true;
     }
   }
@@ -184,7 +343,10 @@ export function computeBowOrigin(shooterPos: Vec3, aimYaw: number): Vec3 {
  */
 export function computeChargedBowStats(
   chargeRatio: number,
-  spec: RangedWeaponBalance = COMBAT_BALANCE.weapons.bow,
+  spec: Pick<
+    RangedWeaponBalance,
+    'minArrowSpeed' | 'maxArrowSpeed' | 'minDamageScale' | 'maxDamageScale'
+  > = COMBAT_BALANCE.weapons.bow,
 ): { speed: number; damageMultiplier: number } {
   const c = clamp(chargeRatio, 0, 1);
   // Smooth ease-out curve for crisp responsiveness even on quick shots
@@ -240,7 +402,8 @@ export function buildBowArrowSpawnRequest(
       const horizDist = Math.hypot(dx, dz);
       const flightTime = clamp(totalDist / speed, 0.02, 1.25);
       // Small ballistic gravity compensation so crosshair points accurately at medium ranges
-      const gravityComp = 0.5 * spec.arrowGravity * flightTime * flightTime * clamp(horizDist / 14, 0.35, 1.0);
+      const gravityComp =
+        0.5 * spec.arrowGravity * flightTime * flightTime * clamp(horizDist / 14, 0.35, 1.0);
       const aimDirLen = Math.max(0.001, Math.hypot(dx, dy + gravityComp, dz));
       vx = (dx / aimDirLen) * speed;
       vy = ((dy + gravityComp) / aimDirLen) * speed;
@@ -251,6 +414,7 @@ export function buildBowArrowSpawnRequest(
   return {
     owner: 'player',
     kind: 'arrow',
+    behavior: 'standard',
     origin,
     velocity: { x: vx, y: vy, z: vz },
     gravity: spec.arrowGravity,
@@ -267,6 +431,75 @@ export function buildBowArrowSpawnRequest(
       knockback: spec.knockback * (0.85 + 0.35 * clamp(chargeRatio, 0, 1)),
     },
   };
+}
+
+/**
+ * Builds 1 or more projectile spawn requests for the active bow combo step:
+ * - Step 1 (Disparo Rápido): agile direct single shot
+ * - Step 2 (Disparo Carregado): high-velocity heavy charged shot with lower drop & strong poise/knockback
+ * - Step 3 (Disparo Múltiplo): 3 independent arrows fanned symmetrically around the aim vector
+ */
+export function buildBowComboSpawnRequests(
+  shooterPos: Vec3,
+  aimYaw: number,
+  aimTarget3D: Vec3 | null,
+  spec: RangedWeaponBalance = COMBAT_BALANCE.weapons.bow,
+  stepIndex: number = 0,
+  chargeRatio = 1,
+  aimRayDir: Vec3 | null = null,
+): ProjectileSpawnRequest[] {
+  const step = getBowComboStepByIndex(stepIndex, spec);
+  const stepSpec: RangedWeaponBalance = {
+    ...spec,
+    minArrowSpeed: step.minArrowSpeed,
+    maxArrowSpeed: step.maxArrowSpeed,
+    minDamageScale: step.minDamageScale,
+    maxDamageScale: step.maxDamageScale,
+    arrowGravity: step.arrowGravity,
+    projectileRadius: step.projectileRadius,
+    knockback: step.knockback,
+    poiseDamage: step.poiseDamage,
+  };
+
+  const baseReq = buildBowArrowSpawnRequest(
+    shooterPos,
+    aimYaw,
+    aimTarget3D,
+    stepSpec,
+    chargeRatio,
+    aimRayDir,
+  );
+
+  const count = Math.max(1, step.arrowCount);
+  if (count === 1 || step.fanSpreadDeg <= 0) {
+    return [baseReq];
+  }
+
+  const spreadRad = (step.fanSpreadDeg * Math.PI) / 180;
+  const mid = (count - 1) * 0.5;
+  const requests: ProjectileSpawnRequest[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const yawOffset = (i - mid) * spreadRad;
+    const cosA = Math.cos(yawOffset);
+    const sinA = Math.sin(yawOffset);
+    const rotVx = baseReq.velocity.x * cosA + baseReq.velocity.z * sinA;
+    const rotVz = -baseReq.velocity.x * sinA + baseReq.velocity.z * cosA;
+    requests.push({
+      ...baseReq,
+      origin: { ...baseReq.origin },
+      velocity: {
+        x: rotVx,
+        y: baseReq.velocity.y,
+        z: rotVz,
+      },
+      damage: {
+        ...baseReq.damage,
+      },
+    });
+  }
+
+  return requests;
 }
 
 export interface PredictedTrajectoryResult {

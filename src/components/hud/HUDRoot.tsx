@@ -73,10 +73,12 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
           {hud.rangedAim.active ? (
             (() => {
               const charge = Math.max(0, Math.min(1, hud.rangedAim.chargeRatio));
-              const radius = 13.5;
+              const isMulti = hud.rangedAim.comboStep === 3;
+              const isChargedStep = hud.rangedAim.comboStep === 2;
+              const radius = isChargedStep ? 14.5 : 13.5;
               const circumference = 2 * Math.PI * radius;
               const dashOffset = circumference * (1 - charge);
-              const spread = 7.5 - charge * 3.2;
+              const spread = isMulti ? 9.5 : 7.5 - charge * (isChargedStep ? 4.0 : 2.8);
               const strokeColor = hud.rangedAim.blocked
                 ? '#fca5a5'
                 : charge >= 0.95
@@ -84,10 +86,10 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
                   : '#f4efe6';
 
               return (
-                <svg viewBox="0 0 40 40" className="w-9 h-9">
+                <svg viewBox="0 0 44 44" className="w-10 h-10">
                   <circle
-                    cx="20"
-                    cy="20"
+                    cx="22"
+                    cy="22"
                     r={radius}
                     fill="none"
                     stroke="#0b1118"
@@ -96,33 +98,39 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
                   />
                   {charge > 0.02 && (
                     <circle
-                      cx="20"
-                      cy="20"
+                      cx="22"
+                      cy="22"
                       r={radius}
                       fill="none"
-                      stroke={charge >= 0.95 ? '#fde047' : '#38bdf8'}
-                      strokeWidth="2.0"
+                      stroke={charge >= 0.95 ? '#fde047' : isChargedStep ? '#fbbf24' : '#38bdf8'}
+                      strokeWidth={isChargedStep ? '2.4' : '2.0'}
                       strokeLinecap="round"
                       strokeDasharray={circumference}
                       strokeDashoffset={dashOffset}
-                      transform="rotate(-90 20 20)"
+                      transform="rotate(-90 22 22)"
                     />
                   )}
                   <g stroke="#0b1118" strokeWidth="2.8" strokeLinecap="round" opacity="0.72">
-                    <line x1="20" y1={20 - spread - 5} x2="20" y2={20 - spread} />
-                    <line x1="20" y1={20 + spread} x2="20" y2={20 + spread + 5} />
-                    <line x1={20 - spread - 5} y1="20" x2={20 - spread} y2="20" />
-                    <line x1={20 + spread} y1="20" x2={20 + spread + 5} y2="20" />
+                    <line x1="22" y1={22 - spread - 5} x2="22" y2={22 - spread} />
+                    <line x1="22" y1={22 + spread} x2="22" y2={22 + spread + 5} />
+                    <line x1={22 - spread - 5} y1="22" x2={22 - spread} y2="22" />
+                    <line x1={22 + spread} y1="22" x2={22 + spread + 5} y2="22" />
                   </g>
                   <g stroke={strokeColor} strokeWidth="1.5" strokeLinecap="round">
-                    <line x1="20" y1={20 - spread - 5} x2="20" y2={20 - spread} />
-                    <line x1="20" y1={20 + spread} x2="20" y2={20 + spread + 5} />
-                    <line x1={20 - spread - 5} y1="20" x2={20 - spread} y2="20" />
-                    <line x1={20 + spread} y1="20" x2={20 + spread + 5} y2="20" />
+                    <line x1="22" y1={22 - spread - 5} x2="22" y2={22 - spread} />
+                    <line x1="22" y1={22 + spread} x2="22" y2={22 + spread + 5} />
+                    <line x1={22 - spread - 5} y1="22" x2={22 - spread} y2="22" />
+                    <line x1={22 + spread} y1="22" x2={22 + spread + 5} y2="22" />
                   </g>
+                  {isMulti && (
+                    <g fill="#7dd3fc" stroke="#0b1118" strokeWidth="0.7">
+                      <circle cx="9.5" cy="22" r="1.5" />
+                      <circle cx="34.5" cy="22" r="1.5" />
+                    </g>
+                  )}
                   <circle
-                    cx="20"
-                    cy="20"
+                    cx="22"
+                    cy="22"
                     r="1.7"
                     fill={strokeColor}
                     stroke="#0b1118"

@@ -11,6 +11,16 @@ import { DamageModifierSet } from './damageSystem';
 
 export type ProjectileOwner = 'player' | 'enemy';
 export type ProjectileKind = 'arrow' | 'bolt' | 'arcane';
+export type ProjectileBehavior = 'standard' | 'explosive' | 'piercing' | 'rain';
+
+export interface ProjectileExplosionConfig {
+  radius: number;
+  damage: number;
+  knockback: number;
+  poiseDamage: number;
+  critChance: number;
+  critMultiplier: number;
+}
 
 export interface ProjectileDamagePayload {
   baseDamage: number;
@@ -28,6 +38,8 @@ export interface ProjectileDamagePayload {
 export interface ProjectileSpawnRequest {
   owner: ProjectileOwner;
   kind: ProjectileKind;
+  behavior?: ProjectileBehavior;
+  explosion?: ProjectileExplosionConfig;
   origin: Vec3;
   velocity: Vec3;
   gravity: number;
@@ -42,6 +54,8 @@ export interface ProjectileInstance {
   active: boolean;
   owner: ProjectileOwner;
   kind: ProjectileKind;
+  behavior: ProjectileBehavior;
+  explosion?: ProjectileExplosionConfig;
   x: number;
   y: number;
   z: number;
@@ -75,6 +89,8 @@ export interface ProjectileTargetActor {
 export interface ProjectileImpactEvent {
   projectileId: number;
   kind: ProjectileKind;
+  behavior: ProjectileBehavior;
+  explosion?: ProjectileExplosionConfig;
   owner: ProjectileOwner;
   hitType: 'actor' | 'obstacle' | 'terrain' | 'bounds';
   targetId: string | null;
@@ -111,6 +127,8 @@ export function spawnProjectile(
     active: true,
     owner: req.owner,
     kind: req.kind,
+    behavior: req.behavior ?? 'standard',
+    explosion: req.explosion,
     x: req.origin.x,
     y: req.origin.y,
     z: req.origin.z,
@@ -249,14 +267,14 @@ export function stepProjectiles(
     p.yaw = Math.atan2(p.vx, p.vz);
     p.pitch = Math.atan2(-p.vy, Math.max(0.001, horizSpeed));
 
-    // Evaluate earliest hit along swept segment (actor vs obstacle vs terrain/bounds)
-    let bestT = 2;
-    let bestHit: ProjectileImpactEvent | null = null;
+    // Evaluate hits along swept segment in t-order (aligned piercing actors before earliest obstacle)
     const dirLen = Math.max(0.001, Math.hypot(p.vx, p.vz));
     const dirX = p.vx / dirLen;
     const dirZ = p.vz / dirLen;
 
-    // 1. Check target actors
+    const actorHits: { t: number; event: ProjectileImpactEvent }[] = [];
+
+    // 1. Collect all target actors intersected along (prev -> next)
     for (let a = 0; a < actors.length; a++) {
       const actor = actors[a];
       if (!actor.alive || p.hitTargetIds.has(actor.id)) continue;
@@ -269,28 +287,45 @@ export function stepProjectiles(
         actor.z,
         actor.radius + p.radius,
       );
-      if (t !== null && t < bestT) {
+      if (t !== null) {
         const hitY = p.prevY + (nextY - p.prevY) * t;
-        if (hitY >= actor.y - 0.15 && hitY <= actor.y + actor.height + 0.15) {
-          bestT = t;
-          bestHit = {
-            projectileId: p.id,
-            kind: p.kind,
-            owner: p.owner,
-            hitType: 'actor',
-            targetId: actor.id,
-            x: p.prevX + (nextX - p.prevX) * t,
-            y: hitY,
-            z: p.prevZ + (nextZ - p.prevZ) * t,
-            dirX,
-            dirZ,
-            damagePayload: p.damage,
-          };
+        const actorMinY = actor.y - 0.15;
+        const actorMaxY = actor.y + actor.height + 0.15;
+        const horizSeg = Math.hypot(nextX - p.prevX, nextZ - p.prevZ);
+        const yOverlaps =
+          horizSeg < 0.25
+            ? Math.max(p.prevY, nextY) >= actorMinY && Math.min(p.prevY, nextY) <= actorMaxY
+            : hitY >= actorMinY && hitY <= actorMaxY;
+        if (yOverlaps) {
+          const clampedHitY = Math.max(actorMinY, Math.min(actorMaxY, hitY));
+          actorHits.push({
+            t,
+            event: {
+              projectileId: p.id,
+              kind: p.kind,
+              behavior: p.behavior,
+              explosion: p.explosion,
+              owner: p.owner,
+              hitType: 'actor',
+              targetId: actor.id,
+              x: p.prevX + (nextX - p.prevX) * t,
+              y: clampedHitY,
+              z: p.prevZ + (nextZ - p.prevZ) * t,
+              dirX,
+              dirZ,
+              damagePayload: p.damage,
+            },
+          });
         }
       }
     }
+    if (actorHits.length > 1) {
+      actorHits.sort((a, b) => a.t - b.t);
+    }
 
-    // 2. Check solid obstacles (pillars, walls, boulders, placed structures)
+    // 2. Find earliest solid obstacle hit (pillars, walls, boulders, placed structures)
+    let bestObsT = 2;
+    let bestObsHit: ProjectileImpactEvent | null = null;
     for (let o = 0; o < obstacles.length; o++) {
       const obs = obstacles[o];
       let t: number | null = null;
@@ -319,14 +354,16 @@ export function stepProjectiles(
         );
       }
 
-      if (t !== null && t < bestT) {
+      if (t !== null && t < bestObsT) {
         const hitY = p.prevY + (nextY - p.prevY) * t;
         const obsBaseY = obs.baseY !== undefined ? obs.baseY : getTerrainHeightAt(obs.x, obs.z, zones);
         if (hitY >= obsBaseY - 0.1 && hitY <= obsBaseY + obs.height + 0.1) {
-          bestT = t;
-          bestHit = {
+          bestObsT = t;
+          bestObsHit = {
             projectileId: p.id,
             kind: p.kind,
+            behavior: p.behavior,
+            explosion: p.explosion,
             owner: p.owner,
             hitType: 'obstacle',
             targetId: obs.id,
@@ -341,20 +378,41 @@ export function stepProjectiles(
       }
     }
 
-    if (bestHit) {
-      p.x = bestHit.x;
-      p.y = bestHit.y;
-      p.z = bestHit.z;
-      impacts.push(bestHit);
-
-      if (bestHit.hitType === 'actor' && bestHit.targetId && p.pierceRemaining > 0) {
-        p.hitTargetIds.add(bestHit.targetId);
+    let stopped = false;
+    for (let ah = 0; ah < actorHits.length; ah++) {
+      const entry = actorHits[ah];
+      if (entry.t > bestObsT) {
+        break;
+      }
+      const ev = entry.event;
+      impacts.push(ev);
+      if (ev.targetId) {
+        p.hitTargetIds.add(ev.targetId);
+      }
+      if (p.pierceRemaining > 0) {
         p.pierceRemaining--;
       } else {
+        p.x = ev.x;
+        p.y = ev.y;
+        p.z = ev.z;
         p.active = false;
         world.projectiles.splice(i, 1);
-        continue;
+        stopped = true;
+        break;
       }
+    }
+    if (stopped) {
+      continue;
+    }
+
+    if (bestObsHit) {
+      p.x = bestObsHit.x;
+      p.y = bestObsHit.y;
+      p.z = bestObsHit.z;
+      impacts.push(bestObsHit);
+      p.active = false;
+      world.projectiles.splice(i, 1);
+      continue;
     }
 
     p.x = nextX;
@@ -372,6 +430,8 @@ export function stepProjectiles(
       impacts.push({
         projectileId: p.id,
         kind: p.kind,
+        behavior: p.behavior,
+        explosion: p.explosion,
         owner: p.owner,
         hitType: outOfBounds ? 'bounds' : 'terrain',
         targetId: null,

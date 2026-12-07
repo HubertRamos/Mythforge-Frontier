@@ -1,4 +1,7 @@
+import { COMBAT_BALANCE } from '../combat/balanceConfig';
+import { ProjectileSpawnRequest } from '../combat/projectileSystem';
 import {
+  clamp,
   distance2D,
   getTerrainHeightAt,
   isPointInAttackArc,
@@ -11,7 +14,11 @@ import {
   SpecialAttackKey,
   TerrainZone,
   Vec2,
+  Vec3,
 } from '../core/types';
+import { computeBowOrigin } from './bowWeapon';
+
+export type WeaponSpecialSet = 'sword' | 'bow';
 
 export interface SpecialAttackSpec {
   key: SpecialAttackKey;
@@ -97,6 +104,18 @@ export const SPECIAL_ATTACK_SPECS: Record<SpecialAttackKey, SpecialAttackSpec> =
   },
 };
 
+export interface ActiveSpecialTiming {
+  key: SpecialAttackKey;
+  weaponSet: WeaponSpecialSet;
+  stateName: 'specialZ' | 'specialX' | 'specialC';
+  windup: number;
+  activeDuration: number;
+  recovery: number;
+  windupMoveScale: number;
+  recoveryMoveScale: number;
+  lungeSpeed: number;
+}
+
 export interface SpecialWaveProjectile {
   active: boolean;
   x: number;
@@ -114,57 +133,199 @@ export interface SpecialWaveProjectile {
   poiseDamage: number;
 }
 
+export interface BowRainZoneState {
+  active: boolean;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  zoneRadius: number;
+  spawnHeight: number;
+  arrowSpeed: number;
+  arrowGravity: number;
+  projectileRadius: number;
+  arrowDamage: number;
+  knockback: number;
+  poiseDamage: number;
+  critChance: number;
+  critMultiplier: number;
+  totalArrows: number;
+  arrowsSpawned: number;
+  spawnInterval: number;
+  spawnTimer: number;
+  elapsed: number;
+  totalDuration: number;
+}
+
 export interface SpecialAttackState {
   isExecuting: boolean;
+  weaponSet: WeaponSpecialSet;
   activeKey: SpecialAttackKey | null;
   phase: 'idle' | 'windup' | 'active' | 'recovery';
   phaseElapsed: number;
   swingYaw: number;
+  aimTarget3D: Vec3 | null;
+  aimRayDir: Vec3 | null;
   hitEnemyIds: Set<string>;
   cooldowns: Record<SpecialAttackKey, number>;
+  cooldownsByWeapon: Record<WeaponSpecialSet, Record<SpecialAttackKey, number>>;
   wave: SpecialWaveProjectile | null;
+  rainZones: BowRainZoneState[];
 }
 
 export function createSpecialAttackState(): SpecialAttackState {
+  const swordCds: Record<SpecialAttackKey, number> = { z: 0, x: 0, c: 0 };
+  const bowCds: Record<SpecialAttackKey, number> = { z: 0, x: 0, c: 0 };
   return {
     isExecuting: false,
+    weaponSet: 'sword',
     activeKey: null,
     phase: 'idle',
     phaseElapsed: 0,
     swingYaw: 0,
+    aimTarget3D: null,
+    aimRayDir: null,
     hitEnemyIds: new Set<string>(),
-    cooldowns: { z: 0, x: 0, c: 0 },
+    cooldowns: swordCds,
+    cooldownsByWeapon: {
+      sword: swordCds,
+      bow: bowCds,
+    },
     wave: null,
+    rainZones: [],
   };
 }
 
+export function syncSpecialWeaponSet(
+  state: SpecialAttackState,
+  weaponSet: WeaponSpecialSet,
+): void {
+  if (!state.isExecuting) {
+    state.weaponSet = weaponSet;
+  }
+  state.cooldowns = state.cooldownsByWeapon[weaponSet];
+}
+
 export function getActiveSpecialSpec(state: SpecialAttackState): SpecialAttackSpec | null {
-  return state.activeKey ? SPECIAL_ATTACK_SPECS[state.activeKey] : null;
+  if (!state.activeKey || state.weaponSet !== 'sword') return null;
+  return SPECIAL_ATTACK_SPECS[state.activeKey];
+}
+
+export function getActiveSpecialTiming(state: SpecialAttackState): ActiveSpecialTiming | null {
+  if (!state.activeKey) return null;
+  if (state.weaponSet === 'bow') {
+    const bowSpec = COMBAT_BALANCE.bowSpecials[state.activeKey];
+    return {
+      key: state.activeKey,
+      weaponSet: 'bow',
+      stateName:
+        state.activeKey === 'z'
+          ? 'specialZ'
+          : state.activeKey === 'x'
+            ? 'specialX'
+            : 'specialC',
+      windup: bowSpec.windup,
+      activeDuration: bowSpec.activeDuration,
+      recovery: bowSpec.recovery,
+      windupMoveScale: bowSpec.windupMoveScale,
+      recoveryMoveScale: bowSpec.recoveryMoveScale,
+      lungeSpeed: 0,
+    };
+  }
+  const swordSpec = SPECIAL_ATTACK_SPECS[state.activeKey];
+  return {
+    key: swordSpec.key,
+    weaponSet: 'sword',
+    stateName: swordSpec.stateName,
+    windup: swordSpec.windup,
+    activeDuration: swordSpec.activeDuration,
+    recovery: swordSpec.recovery,
+    windupMoveScale: swordSpec.windupMoveScale,
+    recoveryMoveScale: swordSpec.recoveryMoveScale,
+    lungeSpeed: swordSpec.lungeSpeed,
+  };
+}
+
+export function resolveArrowRainTargetPoint(
+  originPos: Vec2,
+  originGroundY: number,
+  aimYaw: number,
+  aimTarget3D: Vec3 | null,
+  bounds: ArenaBounds,
+  zones: readonly TerrainZone[],
+  maxCastRange = COMBAT_BALANCE.bowSpecials.x.maxCastRange,
+): Vec3 {
+  let tx = originPos.x + Math.sin(aimYaw) * 12;
+  let tz = originPos.z + Math.cos(aimYaw) * 12;
+
+  if (aimTarget3D) {
+    const dx = aimTarget3D.x - originPos.x;
+    const dz = aimTarget3D.z - originPos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 0.2) {
+      const clampedDist = Math.min(dist, maxCastRange);
+      tx = originPos.x + (dx / dist) * clampedDist;
+      tz = originPos.z + (dz / dist) * clampedDist;
+    }
+  }
+
+  const maxArenaR = Math.max(2, bounds.radius - 1.5);
+  const rFromCenter = Math.hypot(tx, tz);
+  if (rFromCenter > maxArenaR) {
+    tx = (tx / rFromCenter) * maxArenaR;
+    tz = (tz / rFromCenter) * maxArenaR;
+  }
+
+  const ty = getTerrainHeightAt(tx, tz, zones);
+  return {
+    x: tx,
+    y: Number.isFinite(ty) ? ty : originGroundY,
+    z: tz,
+  };
 }
 
 export function tickSpecialCooldowns(state: SpecialAttackState, dt: number): void {
-  if (state.cooldowns.z > 0) state.cooldowns.z = Math.max(0, state.cooldowns.z - dt);
-  if (state.cooldowns.x > 0) state.cooldowns.x = Math.max(0, state.cooldowns.x - dt);
-  if (state.cooldowns.c > 0) state.cooldowns.c = Math.max(0, state.cooldowns.c - dt);
+  const sets: readonly WeaponSpecialSet[] = ['sword', 'bow'];
+  const keys: readonly SpecialAttackKey[] = ['z', 'x', 'c'];
+  for (let s = 0; s < sets.length; s++) {
+    const cds = state.cooldownsByWeapon[sets[s]];
+    for (let k = 0; k < keys.length; k++) {
+      const key = keys[k];
+      if (cds[key] > 0) {
+        cds[key] = Math.max(0, cds[key] - dt);
+      }
+    }
+  }
 }
 
 export function requestSpecialAttack(
   state: SpecialAttackState,
   key: SpecialAttackKey,
   aimYaw: number,
+  weaponSet: WeaponSpecialSet = 'sword',
+  aimTarget3D: Vec3 | null = null,
+  aimRayDir: Vec3 | null = null,
 ): boolean {
-  if (state.isExecuting || state.cooldowns[key] > 0) {
+  const cds = state.cooldownsByWeapon[weaponSet];
+  if (state.isExecuting || cds[key] > 0) {
     return false;
   }
 
-  const spec = SPECIAL_ATTACK_SPECS[key];
+  const cdDuration =
+    weaponSet === 'bow'
+      ? COMBAT_BALANCE.bowSpecials[key].cooldown
+      : SPECIAL_ATTACK_SPECS[key].cooldown;
+
+  state.weaponSet = weaponSet;
+  state.cooldowns = cds;
   state.isExecuting = true;
   state.activeKey = key;
   state.phase = 'windup';
   state.phaseElapsed = 0;
   state.swingYaw = aimYaw;
+  state.aimTarget3D = aimTarget3D ? { ...aimTarget3D } : null;
+  state.aimRayDir = aimRayDir ? { ...aimRayDir } : null;
   state.hitEnemyIds.clear();
-  state.cooldowns[key] = spec.cooldown;
+  cds[key] = cdDuration;
   return true;
 }
 
@@ -178,10 +339,95 @@ export function cancelSpecialAttack(state: SpecialAttackState): void {
 
 export interface SpecialTickEvents {
   enteredActive: SpecialAttackKey | null;
+  enteredActiveWeaponSet: WeaponSpecialSet | null;
   canCheckMeleeHit: boolean;
   spawnedWave: boolean;
+  spawnedProjectiles: ProjectileSpawnRequest[];
   finishedSpecial: boolean;
   spec: SpecialAttackSpec | null;
+  timing: ActiveSpecialTiming | null;
+}
+
+function buildBowSpecialDirection(
+  origin: Vec3,
+  aimYaw: number,
+  aimTarget3D: Vec3 | null,
+  aimRayDir: Vec3 | null,
+  speed: number,
+  gravity: number,
+): Vec3 {
+  let dirX = Math.sin(aimYaw);
+  let dirY = 0.03;
+  let dirZ = Math.cos(aimYaw);
+
+  if (aimRayDir) {
+    const rLen = Math.hypot(aimRayDir.x, aimRayDir.y, aimRayDir.z);
+    if (rLen > 0.001) {
+      dirX = aimRayDir.x / rLen;
+      dirY = aimRayDir.y / rLen;
+      dirZ = aimRayDir.z / rLen;
+    }
+  }
+
+  let vx = dirX * speed;
+  let vy = dirY * speed;
+  let vz = dirZ * speed;
+
+  if (aimTarget3D) {
+    const dx = aimTarget3D.x - origin.x;
+    const dy = aimTarget3D.y - origin.y;
+    const dz = aimTarget3D.z - origin.z;
+    const totalDist = Math.hypot(dx, dy, dz);
+    if (totalDist >= 1.2) {
+      const horizDist = Math.hypot(dx, dz);
+      const flightTime = clamp(totalDist / speed, 0.02, 1.2);
+      const gravityComp =
+        0.5 * gravity * flightTime * flightTime * clamp(horizDist / 16, 0.3, 1.0);
+      const aimDirLen = Math.max(0.001, Math.hypot(dx, dy + gravityComp, dz));
+      vx = (dx / aimDirLen) * speed;
+      vy = ((dy + gravityComp) / aimDirLen) * speed;
+      vz = (dz / aimDirLen) * speed;
+    }
+  }
+
+  return { x: vx, y: vy, z: vz };
+}
+
+function createArrowRainProjectile(zone: BowRainZoneState, index: number): ProjectileSpawnRequest {
+  const frac = (index + 0.5) / Math.max(1, zone.totalArrows);
+  const angle = index * 2.399963229728653; // golden angle for uniform radial coverage
+  const radial = Math.sqrt(frac) * zone.zoneRadius * 0.92;
+  const offX = Math.cos(angle) * radial;
+  const offZ = Math.sin(angle) * radial;
+
+  return {
+    owner: 'player',
+    kind: 'arrow',
+    behavior: 'rain',
+    origin: {
+      x: zone.targetX + offX * 0.86,
+      y: zone.targetY + zone.spawnHeight + (index % 3) * 0.65,
+      z: zone.targetZ + offZ * 0.86,
+    },
+    velocity: {
+      x: offX * 0.14,
+      y: -zone.arrowSpeed,
+      z: offZ * 0.14,
+    },
+    gravity: zone.arrowGravity,
+    radius: zone.projectileRadius,
+    maxRange: zone.spawnHeight + 18,
+    pierceCount: 0,
+    damage: {
+      baseDamage: zone.arrowDamage,
+      attackMultiplier: 1.0,
+      attackKind: 'special',
+      critChance: zone.critChance,
+      critMultiplier: zone.critMultiplier,
+      poiseDamage: zone.poiseDamage,
+      knockback: zone.knockback,
+    },
+  };
 }
 
 export function stepSpecialAttack(
@@ -193,10 +439,14 @@ export function stepSpecialAttack(
   obstacles: readonly ObstacleShape[],
   bounds: ArenaBounds,
   zones: readonly TerrainZone[],
+  latestAimTarget3D: Vec3 | null = null,
+  latestAimRayDir: Vec3 | null = null,
 ): SpecialTickEvents {
   tickSpecialCooldowns(state, dt);
 
-  // Advance active traveling rupture pressure wave even after character finishes recovery
+  const spawnedProjectiles: ProjectileSpawnRequest[] = [];
+
+  // Advance active Sword C traveling rupture pressure wave even after character finishes recovery
   if (state.wave && state.wave.active) {
     const w = state.wave;
     const stepDist = w.speed * dt;
@@ -219,65 +469,220 @@ export function stepSpecialAttack(
     }
   }
 
+  // Advance active Bow X Arrow Rain volley zones and emit timed falling arrows
+  for (let i = state.rainZones.length - 1; i >= 0; i--) {
+    const zone = state.rainZones[i];
+    if (!zone.active) {
+      state.rainZones.splice(i, 1);
+      continue;
+    }
+    zone.elapsed += dt;
+    zone.spawnTimer -= dt;
+    while (zone.arrowsSpawned < zone.totalArrows && zone.spawnTimer <= 0) {
+      spawnedProjectiles.push(createArrowRainProjectile(zone, zone.arrowsSpawned));
+      zone.arrowsSpawned++;
+      zone.spawnTimer += zone.spawnInterval;
+    }
+    if (zone.arrowsSpawned >= zone.totalArrows && zone.elapsed >= zone.totalDuration + 0.55) {
+      zone.active = false;
+      state.rainZones.splice(i, 1);
+    }
+  }
+
   const spec = getActiveSpecialSpec(state);
+  const timing = getActiveSpecialTiming(state);
   const events: SpecialTickEvents = {
     enteredActive: null,
+    enteredActiveWeaponSet: null,
     canCheckMeleeHit: false,
     spawnedWave: false,
+    spawnedProjectiles,
     finishedSpecial: false,
     spec,
+    timing,
   };
 
-  if (!state.isExecuting || !spec) {
+  if (!state.isExecuting || !timing) {
     return events;
   }
 
   state.phaseElapsed += dt;
 
   if (state.phase === 'windup') {
-    // Allow steering aim toward center crosshair up until active slash unleashes
+    // Allow steering aim toward center crosshair up until active frame unleashes
     if (latestAimYaw !== null) {
       state.swingYaw = latestAimYaw;
     }
-    if (state.phaseElapsed >= spec.windup) {
-      state.phase = 'active';
-      state.phaseElapsed -= spec.windup;
-      events.enteredActive = spec.key;
+    if (latestAimTarget3D) {
+      state.aimTarget3D = { ...latestAimTarget3D };
+    }
+    if (latestAimRayDir) {
+      state.aimRayDir = { ...latestAimRayDir };
+    }
 
-      if (spec.spawnsWave) {
-        const dirX = Math.sin(state.swingYaw);
-        const dirZ = Math.cos(state.swingYaw);
-        state.wave = {
-          active: true,
-          x: originPos.x + dirX * 1.15,
-          y: originGroundY + 0.95,
-          z: originPos.z + dirZ * 1.15,
-          yaw: state.swingYaw,
-          dirX,
-          dirZ,
-          speed: 19.5,
-          distanceTraveled: 0,
-          maxDistance: 8.6,
-          radius: 1.1,
-          damage: spec.damage,
-          knockback: spec.knockback,
-          poiseDamage: spec.poiseDamage,
-        };
-        events.spawnedWave = true;
+    if (state.phaseElapsed >= timing.windup) {
+      state.phase = 'active';
+      state.phaseElapsed -= timing.windup;
+      events.enteredActive = timing.key;
+      events.enteredActiveWeaponSet = timing.weaponSet;
+
+      if (timing.weaponSet === 'sword' && spec) {
+        if (spec.spawnsWave) {
+          const dirX = Math.sin(state.swingYaw);
+          const dirZ = Math.cos(state.swingYaw);
+          state.wave = {
+            active: true,
+            x: originPos.x + dirX * 1.15,
+            y: originGroundY + 0.95,
+            z: originPos.z + dirZ * 1.15,
+            yaw: state.swingYaw,
+            dirX,
+            dirZ,
+            speed: 19.5,
+            distanceTraveled: 0,
+            maxDistance: 8.6,
+            radius: 1.1,
+            damage: spec.damage,
+            knockback: spec.knockback,
+            poiseDamage: spec.poiseDamage,
+          };
+          events.spawnedWave = true;
+        }
+      } else if (timing.weaponSet === 'bow') {
+        const shooterOrigin = computeBowOrigin(
+          { x: originPos.x, y: originGroundY, z: originPos.z },
+          state.swingYaw,
+        );
+        const bowCritChance = COMBAT_BALANCE.weapons.bow.critChance;
+        const bowCritMult = COMBAT_BALANCE.weapons.bow.critMultiplier;
+
+        if (timing.key === 'z') {
+          // Z — Flecha Explosiva
+          const zSpec = COMBAT_BALANCE.bowSpecials.z;
+          const vel = buildBowSpecialDirection(
+            shooterOrigin,
+            state.swingYaw,
+            state.aimTarget3D,
+            state.aimRayDir,
+            zSpec.arrowSpeed,
+            zSpec.arrowGravity,
+          );
+          spawnedProjectiles.push({
+            owner: 'player',
+            kind: 'arrow',
+            behavior: 'explosive',
+            explosion: {
+              radius: zSpec.explosionRadius,
+              damage: zSpec.explosionDamage,
+              knockback: zSpec.knockback,
+              poiseDamage: zSpec.poiseDamage,
+              critChance: bowCritChance,
+              critMultiplier: bowCritMult,
+            },
+            origin: shooterOrigin,
+            velocity: vel,
+            gravity: zSpec.arrowGravity,
+            radius: zSpec.projectileRadius,
+            maxRange: zSpec.maxRange,
+            pierceCount: 0,
+            damage: {
+              baseDamage: zSpec.directDamage,
+              attackMultiplier: 1.0,
+              attackKind: 'special',
+              critChance: bowCritChance,
+              critMultiplier: bowCritMult,
+              poiseDamage: 1.2,
+              knockback: 2.0,
+            },
+          });
+        } else if (timing.key === 'x') {
+          // X — Chuva de Flechas
+          const xSpec = COMBAT_BALANCE.bowSpecials.x;
+          const targetPt = resolveArrowRainTargetPoint(
+            originPos,
+            originGroundY,
+            state.swingYaw,
+            state.aimTarget3D,
+            bounds,
+            zones,
+            xSpec.maxCastRange,
+          );
+          const interval = xSpec.volleyDuration / Math.max(1, xSpec.arrowCount);
+          const zone: BowRainZoneState = {
+            active: true,
+            targetX: targetPt.x,
+            targetY: targetPt.y,
+            targetZ: targetPt.z,
+            zoneRadius: xSpec.zoneRadius,
+            spawnHeight: xSpec.spawnHeight,
+            arrowSpeed: xSpec.arrowSpeed,
+            arrowGravity: xSpec.arrowGravity,
+            projectileRadius: xSpec.projectileRadius,
+            arrowDamage: xSpec.arrowDamage,
+            knockback: xSpec.knockback,
+            poiseDamage: xSpec.poiseDamage,
+            critChance: bowCritChance,
+            critMultiplier: bowCritMult,
+            totalArrows: xSpec.arrowCount,
+            arrowsSpawned: 0,
+            spawnInterval: interval,
+            spawnTimer: 0.04,
+            elapsed: 0,
+            totalDuration: xSpec.volleyDuration,
+          };
+          // Immediately emit the first wave arrow so feedback is instantaneous
+          spawnedProjectiles.push(createArrowRainProjectile(zone, zone.arrowsSpawned));
+          zone.arrowsSpawned++;
+          zone.spawnTimer = interval;
+          state.rainZones.push(zone);
+        } else {
+          // C — Flecha Perfurante
+          const cSpec = COMBAT_BALANCE.bowSpecials.c;
+          const vel = buildBowSpecialDirection(
+            shooterOrigin,
+            state.swingYaw,
+            state.aimTarget3D,
+            state.aimRayDir,
+            cSpec.arrowSpeed,
+            cSpec.arrowGravity,
+          );
+          spawnedProjectiles.push({
+            owner: 'player',
+            kind: 'arrow',
+            behavior: 'piercing',
+            origin: shooterOrigin,
+            velocity: vel,
+            gravity: cSpec.arrowGravity,
+            radius: cSpec.projectileRadius,
+            maxRange: cSpec.maxRange,
+            pierceCount: cSpec.pierceCount,
+            damage: {
+              baseDamage: cSpec.damage,
+              attackMultiplier: 1.0,
+              attackKind: 'special',
+              critChance: bowCritChance + 0.06,
+              critMultiplier: bowCritMult,
+              poiseDamage: cSpec.poiseDamage,
+              knockback: cSpec.knockback,
+            },
+          });
+        }
       }
     }
   }
 
   if (state.phase === 'active') {
-    events.canCheckMeleeHit = true;
-    if (state.phaseElapsed >= spec.activeDuration) {
+    if (timing.weaponSet === 'sword') {
+      events.canCheckMeleeHit = true;
+    }
+    if (state.phaseElapsed >= timing.activeDuration) {
       state.phase = 'recovery';
-      state.phaseElapsed -= spec.activeDuration;
+      state.phaseElapsed -= timing.activeDuration;
     }
   }
 
   if (state.phase === 'recovery') {
-    if (state.phaseElapsed >= spec.recovery) {
+    if (state.phaseElapsed >= timing.recovery) {
       state.isExecuting = false;
       state.activeKey = null;
       state.phase = 'idle';

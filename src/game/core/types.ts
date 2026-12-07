@@ -128,6 +128,30 @@ export interface JumpConfig {
 
 export type SwordHitboxShape = 'arc' | 'thrust';
 
+export type BowComboStepKind = 'quick' | 'charged' | 'multi';
+
+export interface BowComboStep {
+  step: 1 | 2 | 3;
+  kind: BowComboStepKind;
+  name: string;
+  minDrawDuration: number;
+  fullChargeDuration: number;
+  releaseDuration: number;
+  recoveryDuration: number;
+  comboWindow: number;
+  minArrowSpeed: number;
+  maxArrowSpeed: number;
+  minDamageScale: number;
+  maxDamageScale: number;
+  arrowCount: number;
+  fanSpreadDeg: number;
+  arrowGravity: number;
+  projectileRadius: number;
+  knockback: number;
+  poiseDamage: number;
+  moveSpeedScaleDuringDraw: number;
+}
+
 export interface SwordComboStep {
   step: 1 | 2 | 3;
   name: string;
@@ -162,7 +186,13 @@ export interface CameraConfig {
 export type SpecialAttackKey = 'z' | 'x' | 'c';
 
 export type WeaponIconId = 'ironbrand_sword' | 'oak_longbow' | 'building_bench';
-export type AbilityIconId = 'lightning_slash' | 'devastating_cleave' | 'rupture_wave';
+export type AbilityIconId =
+  | 'lightning_slash'
+  | 'devastating_cleave'
+  | 'rupture_wave'
+  | 'explosive_arrow'
+  | 'arrow_rain'
+  | 'piercing_arrow';
 export type EquipmentKind = 'sword' | 'bow' | 'weapon' | 'consumable' | 'building_tool';
 
 export interface HotbarSlotHudView {
@@ -204,6 +234,8 @@ export interface RangedAimHudState {
   reticleX: number; // 0..1 normalized viewport X
   reticleY: number; // 0..1 normalized viewport Y
   chargeRatio: number; // 0..1 bow draw charge
+  comboStep: 0 | 1 | 2 | 3;
+  comboStepKind: BowComboStepKind | null;
   blocked: boolean; // true when bow line-of-fire is blocked before target
   predictedScreenX: number | null; // 0..1 projected predicted impact
   predictedScreenY: number | null; // 0..1 projected predicted impact

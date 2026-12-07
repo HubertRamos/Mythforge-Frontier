@@ -49,6 +49,85 @@ const AbilityIconSvg: React.FC<{ iconId: AbilityIconId; ready: boolean }> = ({ i
     );
   }
 
+  if (iconId === 'explosive_arrow') {
+    return (
+      <svg
+        viewBox="0 0 32 32"
+        className={`w-[70%] h-[70%] pointer-events-none ${opacityClass}`}
+        aria-hidden="true"
+      >
+        <path
+          d="M21 5 L23 10 L28 9 L24 14 L28 18 L22 18 L21 23 L17 18 L12 18 L16 14 L13 9 L18 11 Z"
+          fill="#f97316"
+          stroke="#0a0f16"
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+        />
+        <circle cx="21" cy="14" r="2.4" fill="#fde047" />
+        <path d="M5 27 L17 15" stroke="#f4efe6" strokeWidth="2.2" strokeLinecap="round" />
+        <path d="M4 23 L7 25 L9 28" stroke="#fb923c" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (iconId === 'arrow_rain') {
+    return (
+      <svg
+        viewBox="0 0 32 32"
+        className={`w-[70%] h-[70%] pointer-events-none ${opacityClass}`}
+        aria-hidden="true"
+      >
+        <ellipse
+          cx="16"
+          cy="25"
+          rx="10"
+          ry="3"
+          fill="#fbbf24"
+          fillOpacity="0.22"
+          stroke="#fbbf24"
+          strokeWidth="1.4"
+        />
+        <path d="M9 5 L12 17 M16 4 L16 20 M23 6 L20 18" stroke="#e2e8f0" strokeWidth="2" strokeLinecap="round" />
+        <path d="M10.5 15.5 L12.3 18.5 L13.8 15" fill="#fbbf24" />
+        <path d="M14.2 18.5 L16 22 L17.8 18.5" fill="#fde047" />
+        <path d="M18.2 16 L19.8 19.5 L21.7 16.5" fill="#fbbf24" />
+      </svg>
+    );
+  }
+
+  if (iconId === 'piercing_arrow') {
+    return (
+      <svg
+        viewBox="0 0 32 32"
+        className={`w-[70%] h-[70%] pointer-events-none ${opacityClass}`}
+        aria-hidden="true"
+      >
+        <ellipse
+          cx="13"
+          cy="19"
+          rx="3"
+          ry="6"
+          transform="rotate(-45 13 19)"
+          fill="none"
+          stroke="#38bdf8"
+          strokeWidth="1.6"
+        />
+        <ellipse
+          cx="19"
+          cy="13"
+          rx="2.6"
+          ry="5.2"
+          transform="rotate(-45 19 13)"
+          fill="none"
+          stroke="#a5f3fc"
+          strokeWidth="1.5"
+        />
+        <path d="M5 27 L25 7" stroke="#f8fafc" strokeWidth="2.4" strokeLinecap="round" />
+        <path d="M20 7 L27 5 L25 12 Z" fill="#fde047" stroke="#0a0f16" strokeWidth="1" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
   return (
     <svg
       viewBox="0 0 32 32"

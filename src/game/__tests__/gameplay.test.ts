@@ -1733,8 +1733,10 @@ test('34. Bow shoots 3D center-aimed projectiles without auto-aim, respects obst
 
   // Equip Slot 2 (Arco de Caça)
   assert.equal(selectHotbarSlot(player.inventory, 1), true);
-  // Bow does not expose Sword's Z/X/C specials or Sword guard
-  assert.equal(commandSpecialAttack(player, 'z'), false);
+  // Bow exposes its own Z/X/C abilities (not Sword guard) and keeps Sword cooldowns separate
+  const bowAbilities = buildEquippedAbilitiesHudView(player.inventory, player.special);
+  assert.equal(bowAbilities.length, 3);
+  assert.equal(bowAbilities[0].name, 'Flecha Explosiva');
   commandSetDefending(player, true);
   assert.equal(player.isDefending, false, 'bow does not enter sword guard stance');
 
@@ -2042,6 +2044,299 @@ test('35. Refined over-the-shoulder bow aim camera frames hero left of fixed cen
   commandSetDefending(player, false);
   assert.equal(commandSpecialAttack(player, 'x'), true, 'Sword X special works cleanly after bow usage');
 });
+
+test('36. Bow 3-attack basic combo executes Disparo Rápido -> Disparo Carregado -> Disparo Múltiplo with charge limits, fan spread, and unrestricted movement', () => {
+  const player = createPlayerCharacter(
+    { x: 0, z: 12 },
+    Math.PI,
+    PLAYER_RADIUS,
+    TERRAIN_ZONES,
+    DEFAULT_TEST_ARENA_CONFIG,
+  );
+  const projectiles = createProjectileWorld();
+  assert.equal(selectHotbarSlot(player.inventory, 1), true);
+
+  const enemyCenter = createSentinelEnemy({ x: 0, z: 0 }, ENEMY_RADIUS, TERRAIN_ZONES, 'c_target');
+  const enemyLeft = createSentinelEnemy({ x: -2.25, z: 0 }, ENEMY_RADIUS, TERRAIN_ZONES, 'l_target');
+  const enemyRight = createSentinelEnemy({ x: 2.25, z: 0 }, ENEMY_RADIUS, TERRAIN_ZONES, 'r_target');
+  commandSetAimRay(player, { x: 0, y: 1.4, z: 0 }, { x: 0, y: 0.01, z: -1 });
+  commandSetMoveDirection(player, 1, 0); // Strafe East continuously throughout combo
+
+  // --- Attack 1: Disparo Rápido ---
+  assert.equal(commandAttack(player), true);
+  assert.equal(player.bow.currentStepIndex, 0);
+  for (let i = 0; i < 6; i++) {
+    stepCombatSimulation(player, [enemyCenter], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  }
+  assert.equal(commandReleaseAttack(player), true);
+  const ev1 = stepCombatSimulation(player, [enemyCenter], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  assert.equal(ev1.playerBowShotFired?.step, 1);
+  assert.equal(ev1.playerBowShotFired?.count, 1);
+  assert.equal(projectiles.projectiles.length, 1);
+  const step1XAfterMove = player.movement.x;
+  assert.ok(step1XAfterMove > 0.1, 'player moves freely during Step 1 bow draw');
+
+  let quickDmg = 0;
+  for (let i = 0; i < 30; i++) {
+    const prevHp = enemyCenter.hp;
+    stepCombatSimulation(player, [enemyCenter], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+    if (enemyCenter.hp < prevHp) quickDmg += prevHp - enemyCenter.hp;
+  }
+  assert.ok(quickDmg > 0, 'Disparo Rápido hits target cleanly');
+
+  // --- Attack 2: Disparo Carregado (chains during combo window, scales up to hard cap) ---
+  // Strafe back West along unobstructed central lane while charging Step 2
+  commandSetMoveDirection(player, -1, 0);
+  commandSetAimRay(player, { x: enemyCenter.x, y: 1.4, z: enemyCenter.z }, { x: 0, y: 0.01, z: -1 });
+  assert.equal(commandAttack(player), true);
+  assert.equal(player.bow.currentStepIndex, 1, 'combo advances to Step 2 (Disparo Carregado)');
+
+  // Hold far beyond fullChargeDuration -> caps at 1.0, never charges infinitely or auto-fires
+  for (let i = 0; i < 70; i++) {
+    stepCombatSimulation(player, [enemyCenter], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  }
+  assert.equal(player.state, 'bowDraw');
+  assert.equal(player.bow.chargeRatio, 1, 'charge caps cleanly at 1.0 without infinite charge');
+  assert.equal(projectiles.projectiles.length, 0);
+
+  // Track target center at moment of release (as center crosshair aim does live)
+  commandSetAimRay(player, { x: enemyCenter.x, y: enemyCenter.y + 1.2, z: enemyCenter.z }, { x: 0, y: 0.01, z: -1 });
+  assert.equal(commandReleaseAttack(player), true);
+  const ev2 = stepCombatSimulation(player, [enemyCenter], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  assert.equal(ev2.playerBowShotFired?.step, 2);
+  assert.equal(ev2.playerBowShotFired?.count, 1);
+  assert.equal(projectiles.projectiles.length, 1);
+
+  let chargedDmg = 0;
+  for (let i = 0; i < 30; i++) {
+    const prevHp = enemyCenter.hp;
+    stepCombatSimulation(player, [enemyCenter], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+    if (enemyCenter.hp < prevHp) chargedDmg += prevHp - enemyCenter.hp;
+  }
+  assert.ok(chargedDmg > quickDmg * 1.45, `charged shot (${chargedDmg}) deals distinctly higher damage than quick shot (${quickDmg})`);
+
+  // --- Attack 3: Disparo Múltiplo (3 arrows in angular fan, independent collisions) ---
+  player.movement.x = 0;
+  player.movement.z = 12;
+  commandSetMoveDirection(player, 0, 0);
+  commandSetAimRay(player, { x: 0, y: 1.4, z: 0 }, { x: 0, y: 0.01, z: -1 });
+  enemyCenter.x = 0;
+  enemyCenter.z = 0;
+  enemyCenter.state = 'idle';
+  enemyCenter.hp = enemyCenter.maxHp;
+  enemyLeft.hp = enemyLeft.maxHp;
+  enemyRight.hp = enemyRight.maxHp;
+
+  assert.equal(commandAttack(player), true);
+  assert.equal(player.bow.currentStepIndex, 2, 'combo advances to Step 3 (Disparo Múltiplo)');
+  for (let i = 0; i < 16; i++) {
+    stepCombatSimulation(player, [enemyCenter, enemyLeft, enemyRight], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  }
+  assert.equal(commandReleaseAttack(player), true);
+  const ev3 = stepCombatSimulation(player, [enemyCenter, enemyLeft, enemyRight], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  assert.equal(ev3.playerBowShotFired?.step, 3);
+  assert.equal(ev3.playerBowShotFired?.count, 3);
+  assert.equal(projectiles.projectiles.length, 3, 'Disparo Múltiplo spawns 3 independent arrows');
+
+  // Verify angular fan trajectories differ cleanly across left/center/right arrows
+  const vxVals = projectiles.projectiles.map((p) => p.vx).sort((a, b) => a - b);
+  assert.ok(vxVals[0] < -2 && Math.abs(vxVals[1]) < 1.5 && vxVals[2] > 2, '3 arrows spread across symmetric angular fan');
+
+  for (let i = 0; i < 35; i++) {
+    stepCombatSimulation(player, [enemyCenter, enemyLeft, enemyRight], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  }
+  assert.ok(enemyLeft.hp < enemyLeft.maxHp, 'left fan arrow hits left enemy');
+  assert.ok(enemyCenter.hp < enemyCenter.maxHp, 'center fan arrow hits center enemy');
+  assert.ok(enemyRight.hp < enemyRight.maxHp, 'right fan arrow hits right enemy');
+
+  // Waiting past comboWindow resets cleanly back to Step 1
+  for (let i = 0; i < 65; i++) {
+    stepCombatSimulation(player, [], 0.02, ARENA_OBSTACLES, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  }
+  assert.equal(commandAttack(player), true);
+  assert.equal(player.bow.currentStepIndex, 0, 'combo resets to Step 1 after comboWindow expires');
+});
+
+test('37. Bow Special Z (Flecha Explosiva) deals AoE damage across nearby targets and detonates on obstacles', () => {
+  const player = createPlayerCharacter({ x: 0, z: 10 }, Math.PI, PLAYER_RADIUS, TERRAIN_ZONES, DEFAULT_TEST_ARENA_CONFIG);
+  const projectiles = createProjectileWorld();
+  assert.equal(selectHotbarSlot(player.inventory, 1), true);
+
+  const primary = createSentinelEnemy({ x: 0, z: 2 }, ENEMY_RADIUS, TERRAIN_ZONES, 'exp_primary');
+  const nearby = createSentinelEnemy({ x: 2.1, z: 2.4 }, ENEMY_RADIUS, TERRAIN_ZONES, 'exp_nearby');
+  const farOut = createSentinelEnemy({ x: 7.5, z: 2 }, ENEMY_RADIUS, TERRAIN_ZONES, 'exp_far');
+  commandSetAimRay(player, { x: 0, y: 1.35, z: 2 }, { x: 0, y: 0, z: -1 });
+
+  assert.equal(commandSpecialAttack(player, 'z'), true);
+  assert.equal(player.state, 'specialZ');
+  assert.ok(player.special.cooldowns.z > 0);
+
+  let explosionCount = 0;
+  for (let i = 0; i < 45; i++) {
+    const ev = stepCombatSimulation(
+      player,
+      [primary, nearby, farOut],
+      0.02,
+      ARENA_OBSTACLES,
+      ARENA_BOUNDS,
+      TERRAIN_ZONES,
+      undefined,
+      { projectiles, suppressCrits: true },
+    );
+    explosionCount += ev.projectileExplosions.length;
+  }
+
+  assert.equal(explosionCount, 1, 'explosive arrow detonates once on target impact');
+  assert.ok(primary.hp < primary.maxHp, 'direct hit target takes damage');
+  assert.ok(nearby.hp < nearby.maxHp, 'clustered enemy inside AoE radius takes explosion damage');
+  assert.equal(farOut.hp, farOut.maxHp, 'enemy outside AoE radius takes zero splash damage');
+
+  // Solid obstacle stops explosive arrow and triggers explosion on the wall
+  const pillarObs = [{ id: 'test_wall', label: 'Test Wall', kind: 'box' as const, x: 0, z: 6, halfWidth: 2, halfDepth: 0.4, height: 3, baseY: 0 }];
+  player.special.cooldowns.z = 0;
+  for (let i = 0; i < 20; i++) {
+    stepCombatSimulation(player, [], 0.02, pillarObs, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+  }
+  const behindWall = createSentinelEnemy({ x: 0, z: 0 }, ENEMY_RADIUS, TERRAIN_ZONES, 'behind');
+  commandSetAimRay(player, { x: 0, y: 1.35, z: 0 }, { x: 0, y: 0, z: -1 });
+  assert.equal(commandSpecialAttack(player, 'z'), true);
+  let wallExplosions = 0;
+  for (let i = 0; i < 35; i++) {
+    const ev = stepCombatSimulation(player, [behindWall], 0.02, pillarObs, ARENA_BOUNDS, TERRAIN_ZONES, undefined, { projectiles, suppressCrits: true });
+    wallExplosions += ev.projectileExplosions.length;
+  }
+  assert.equal(wallExplosions, 1, 'explosive arrow detonates when hitting solid wall');
+  assert.equal(behindWall.hp, behindWall.maxHp, 'enemy well behind wall is protected by obstacle collision');
+});
+
+test('38. Bow Special X (Chuva de Flechas) targets center aim zone and rains independent colliding arrows over the area', () => {
+  const player = createPlayerCharacter({ x: 0, z: 16 }, Math.PI, PLAYER_RADIUS, TERRAIN_ZONES, DEFAULT_TEST_ARENA_CONFIG);
+  const projectiles = createProjectileWorld();
+  assert.equal(selectHotbarSlot(player.inventory, 1), true);
+
+  const enemyInZone = createSentinelEnemy({ x: 0, z: -4 }, ENEMY_RADIUS, TERRAIN_ZONES, 'rain_target');
+  const enemyOutside = createSentinelEnemy({ x: 8, z: -4 }, ENEMY_RADIUS, TERRAIN_ZONES, 'rain_safe');
+  commandSetAimRay(player, { x: 0, y: 0, z: -4 }, { x: 0, y: -0.05, z: -0.99 });
+
+  assert.equal(commandSpecialAttack(player, 'x'), true);
+  assert.equal(player.state, 'specialX');
+
+  let rainSpawnedTotal = 0;
+  let rainHits = 0;
+  for (let i = 0; i < 95; i++) {
+    const prevHp = enemyInZone.hp;
+    const ev = stepCombatSimulation(
+      player,
+      [enemyInZone, enemyOutside],
+      0.02,
+      ARENA_OBSTACLES,
+      ARENA_BOUNDS,
+      TERRAIN_ZONES,
+      undefined,
+      { projectiles, suppressCrits: true },
+    );
+    rainSpawnedTotal += projectiles.projectiles.filter((p) => p.behavior === 'rain' && p.distanceTraveled < 1.2).length;
+    if (enemyInZone.hp < prevHp) rainHits++;
+  }
+
+  assert.ok(rainSpawnedTotal >= 8, 'Chuva de Flechas emits distributed volley arrows over time');
+  assert.ok(rainHits >= 1 && enemyInZone.hp < enemyInZone.maxHp, 'arrows from rain collide independently with targets inside zone');
+  assert.equal(enemyOutside.hp, enemyOutside.maxHp, 'enemies outside rain zone take zero damage');
+});
+
+test('39. Bow Special C (Flecha Perfurante) pierces multiple aligned enemies cleanly without duplicate hits and stops on obstacles', () => {
+  const player = createPlayerCharacter({ x: 0, z: 14 }, Math.PI, PLAYER_RADIUS, TERRAIN_ZONES, DEFAULT_TEST_ARENA_CONFIG);
+  const projectiles = createProjectileWorld();
+  assert.equal(selectHotbarSlot(player.inventory, 1), true);
+
+  const e1 = createSentinelEnemy({ x: 0, z: 8 }, ENEMY_RADIUS, TERRAIN_ZONES, 'p1');
+  const e2 = createSentinelEnemy({ x: 0, z: 4 }, ENEMY_RADIUS, TERRAIN_ZONES, 'p2');
+  const e3 = createSentinelEnemy({ x: 0, z: 0 }, ENEMY_RADIUS, TERRAIN_ZONES, 'p3');
+  const e4BehindWall = createSentinelEnemy({ x: 0, z: -7 }, ENEMY_RADIUS, TERRAIN_ZONES, 'p4');
+  const wallBehind = [{ id: 'stop_wall', label: 'Stop Wall', kind: 'box' as const, x: 0, z: -3, halfWidth: 3, halfDepth: 0.4, height: 4, baseY: 0 }];
+  commandSetAimRay(player, { x: 0, y: 1.4, z: 0 }, { x: 0, y: 0, z: -1 });
+
+  assert.equal(commandSpecialAttack(player, 'c'), true);
+  assert.equal(player.state, 'specialC');
+
+  const hitCounts: Record<string, number> = { p1: 0, p2: 0, p3: 0, p4: 0 };
+  for (let i = 0; i < 65; i++) {
+    const ev = stepCombatSimulation(
+      player,
+      [e1, e2, e3, e4BehindWall],
+      0.02,
+      wallBehind,
+      ARENA_BOUNDS,
+      TERRAIN_ZONES,
+      undefined,
+      { projectiles, suppressCrits: true },
+    );
+    for (const h of ev.playerProjectileHits) {
+      hitCounts[h.enemyId] = (hitCounts[h.enemyId] ?? 0) + 1;
+    }
+  }
+
+  assert.equal(hitCounts.p1, 1, 'piercing arrow hits enemy 1 exactly once');
+  assert.equal(hitCounts.p2, 1, 'piercing arrow penetrates and hits enemy 2 exactly once');
+  assert.equal(hitCounts.p3, 1, 'piercing arrow penetrates and hits enemy 3 exactly once');
+  assert.equal(hitCounts.p4, 0, 'piercing arrow stops on solid obstacle before reaching enemy 4 behind wall');
+});
+
+test('40. Smooth camera slerp transition avoids entry jumps, preserves pitch during quick re-entry, keeps isometric elevation locked, and separates Sword vs Bow cooldowns', () => {
+  const isoCam = new IsometricCameraController(16 / 9);
+  const aimCam = new RangedAimCameraController();
+  const heroPos = { x: 0, y: 0, z: 10 };
+  isoCam.snapToTarget(heroPos);
+
+  // Entering aim toward a real 3D target computes smooth initial pitch without extreme upward/downward jump
+  const initialElev = isoCam.getElevationDeg();
+  aimCam.enterAim(0, { x: 0, y: 1.2, z: -2 }, heroPos);
+  const prevPositions: number[] = [];
+  for (let i = 0; i < 20; i++) {
+    isoCam.updateGameplay(0.02, heroPos, 0, 0);
+    aimCam.stepAndBlendCamera(isoCam.camera, heroPos, 0.02);
+    prevPositions.push(isoCam.camera.position.z);
+  }
+  for (let i = 1; i < prevPositions.length; i++) {
+    assert.ok(prevPositions[i] <= prevPositions[i - 1] + 0.05, 'camera position interpolates smoothly forward without reversing/jumping');
+  }
+
+  // Rotate vertical pitch up in aim mode, exit partially, then re-enter mid-blend -> preserves aim orientation cleanly
+  aimCam.rotateAim(0, -120);
+  for (let i = 0; i < 20; i++) {
+    isoCam.updateGameplay(0.02, heroPos, 0, 0);
+    aimCam.stepAndBlendCamera(isoCam.camera, heroPos, 0.02);
+  }
+  const pitchBeforeCancel = aimCam.getPitchDeg();
+  aimCam.exitAim();
+  for (let i = 0; i < 4; i++) {
+    isoCam.updateGameplay(0.02, heroPos, 0, 0);
+    aimCam.stepAndBlendCamera(isoCam.camera, heroPos, 0.02);
+  }
+  assert.ok(aimCam.getBlend() > 0.1 && aimCam.getBlend() < 0.99);
+  aimCam.enterAim(0, { x: 0, y: 1.2, z: -2 }, heroPos);
+  assert.ok(Math.abs(aimCam.getPitchDeg() - pitchBeforeCancel) < 1.5, 're-entering mid-blend-out preserves aim orientation seamlessly');
+
+  // Isometric camera still prevents vertical pitch rotation
+  assert.equal(isoCam.getElevationDeg(), initialElev, 'normal isometric camera maintains fixed vertical elevation');
+
+  // Weapon switching keeps Sword and Bow special cooldowns independent & synced in HUD
+  const player = createPlayerCharacter({ x: 0, z: 10 }, Math.PI, PLAYER_RADIUS, TERRAIN_ZONES, DEFAULT_TEST_ARENA_CONFIG);
+  assert.equal(selectHotbarSlot(player.inventory, 1), true); // Bow
+  commandSetAimRay(player, { x: 0, y: 1.4, z: 0 }, { x: 0, y: 0, z: -1 });
+  assert.equal(commandSpecialAttack(player, 'z'), true); // Bow Z
+  assert.ok(player.special.cooldownsByWeapon.bow.z > 2.0);
+  assert.equal(player.special.cooldownsByWeapon.sword.z, 0, 'Sword Z cooldown unaffected by Bow Z');
+
+  // Switch to Sword (Slot 1) -> Sword HUD abilities restore and Z is immediately ready
+  selectHotbarSlot(player.inventory, 0);
+  cancelActiveWeaponActions(player, true);
+  const swordHud = buildEquippedAbilitiesHudView(player.inventory, player.special);
+  assert.equal(swordHud[0].name, 'Corte Relâmpago');
+  assert.equal(swordHud[0].isReady, true);
+  assert.equal(commandSpecialAttack(player, 'z'), true);
+});
+
 
 
 

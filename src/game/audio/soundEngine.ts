@@ -194,7 +194,7 @@ export class SoundEngine {
     ring.stop(now + 0.18);
   }
 
-  public playBowDraw(): void {
+  public playBowDraw(step: 1 | 2 | 3 = 1): void {
     const ctx = this.ready();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
@@ -203,50 +203,181 @@ export class SoundEngine {
     src.buffer = this.noiseBuffer;
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(340, now);
-    filter.frequency.linearRampToValueAtTime(620, now + 0.14);
-    filter.Q.value = 2.4;
+    const startFreq = step === 2 ? 260 : step === 3 ? 420 : 360;
+    const endFreq = step === 2 ? 780 : step === 3 ? 720 : 620;
+    const dur = step === 2 ? 0.24 : 0.14;
+    filter.frequency.setValueAtTime(startFreq, now);
+    filter.frequency.linearRampToValueAtTime(endFreq, now + dur);
+    filter.Q.value = step === 2 ? 3.1 : 2.4;
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.06, now + 0.04);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    gain.gain.linearRampToValueAtTime(step === 2 ? 0.08 : 0.06, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.02);
 
     src.connect(filter).connect(gain).connect(ctx.destination);
     src.start(now);
-    src.stop(now + 0.17);
+    src.stop(now + dur + 0.03);
   }
 
-  public playBowRelease(): void {
+  public playBowChargePulse(chargeRatio: number, isFull: boolean): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = isFull ? 'sine' : 'triangle';
+    const baseFreq = isFull ? 660 : 320 + chargeRatio * 240;
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(isFull ? 990 : baseFreq * 1.18, now + (isFull ? 0.16 : 0.08));
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(isFull ? 0.1 : 0.055, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (isFull ? 0.2 : 0.1));
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + (isFull ? 0.21 : 0.11));
+  }
+
+  public playBowRelease(step: 1 | 2 | 3 = 1, chargeRatio = 1): void {
     const ctx = this.ready();
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // Crisp bowstring twang + high-velocity fletch snap
-    const twang = ctx.createOscillator();
-    const twangGain = ctx.createGain();
-    twang.type = 'triangle';
-    twang.frequency.setValueAtTime(320, now);
-    twang.frequency.exponentialRampToValueAtTime(118, now + 0.14);
-    twangGain.gain.setValueAtTime(0.16, now);
-    twangGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-    twang.connect(twangGain).connect(ctx.destination);
-    twang.start(now);
-    twang.stop(now + 0.16);
+    const shotOffsets = step === 3 ? [0, 0.028, 0.056] : [0];
+    for (let i = 0; i < shotOffsets.length; i++) {
+      const t = now + shotOffsets[i];
+      const twang = ctx.createOscillator();
+      const twangGain = ctx.createGain();
+      twang.type = step === 2 ? 'sawtooth' : 'triangle';
+      const startFreq = step === 2 ? 250 + chargeRatio * 120 : step === 3 ? 350 + i * 25 : 330;
+      twang.frequency.setValueAtTime(startFreq, t);
+      twang.frequency.exponentialRampToValueAtTime(step === 2 ? 84 : 122, t + (step === 2 ? 0.18 : 0.12));
+      twangGain.gain.setValueAtTime(step === 2 ? 0.14 + chargeRatio * 0.06 : step === 3 ? 0.11 : 0.15, t);
+      twangGain.gain.exponentialRampToValueAtTime(0.001, t + (step === 2 ? 0.19 : 0.13));
+      twang.connect(twangGain).connect(ctx.destination);
+      twang.start(t);
+      twang.stop(t + (step === 2 ? 0.2 : 0.14));
+
+      if (this.noiseBuffer) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'highpass';
+        filter.frequency.setValueAtTime(step === 2 ? 1050 : 1450, t);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(step === 2 ? 0.14 : 0.09, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+        src.connect(filter).connect(gain).connect(ctx.destination);
+        src.start(t);
+        src.stop(t + 0.1);
+      }
+    }
+  }
+
+  public playBowSpecialCast(key: 'z' | 'x' | 'c'): void {
+    const ctx = this.ready();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.9;
+
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    const noiseGain = ctx.createGain();
+
+    if (key === 'z') {
+      // Flecha Explosiva: ember crackle + heavy bow launch
+      filter.frequency.setValueAtTime(1100, now);
+      filter.frequency.exponentialRampToValueAtTime(380, now + 0.16);
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(290, now);
+      osc.frequency.exponentialRampToValueAtTime(92, now + 0.16);
+      oscGain.gain.setValueAtTime(0.15, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      noiseGain.gain.setValueAtTime(0.18, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    } else if (key === 'x') {
+      // Chuva de Flechas: rising skyward whistle burst
+      filter.frequency.setValueAtTime(820, now);
+      filter.frequency.exponentialRampToValueAtTime(2400, now + 0.24);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(1240, now + 0.22);
+      oscGain.gain.setValueAtTime(0.11, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      noiseGain.gain.setValueAtTime(0.16, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+    } else {
+      // Flecha Perfurante: sonic railgun-bow snap + high crystalline tail
+      filter.frequency.setValueAtTime(2600, now);
+      filter.frequency.exponentialRampToValueAtTime(720, now + 0.2);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.exponentialRampToValueAtTime(160, now + 0.22);
+      oscGain.gain.setValueAtTime(0.17, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+      noiseGain.gain.setValueAtTime(0.22, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    }
+
+    src.connect(filter).connect(noiseGain).connect(ctx.destination);
+    osc.connect(oscGain).connect(ctx.destination);
+    src.start(now);
+    osc.start(now);
+    src.stop(now + 0.27);
+    osc.stop(now + 0.27);
+  }
+
+  public playExplosiveArrowImpact(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const boom = ctx.createOscillator();
+    const boomGain = ctx.createGain();
+    boom.type = 'sawtooth';
+    boom.frequency.setValueAtTime(145, now);
+    boom.frequency.exponentialRampToValueAtTime(34, now + 0.34);
+    boomGain.gain.setValueAtTime(0.28, now);
+    boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    boom.connect(boomGain).connect(ctx.destination);
+    boom.start(now);
+    boom.stop(now + 0.37);
 
     if (this.noiseBuffer) {
       const src = ctx.createBufferSource();
       src.buffer = this.noiseBuffer;
       const filter = ctx.createBiquadFilter();
-      filter.type = 'highpass';
-      filter.frequency.setValueAtTime(1400, now);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1600, now);
+      filter.frequency.exponentialRampToValueAtTime(220, now + 0.32);
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.11, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      gain.gain.setValueAtTime(0.26, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
       src.connect(filter).connect(gain).connect(ctx.destination);
       src.start(now);
-      src.stop(now + 0.1);
+      src.stop(now + 0.35);
     }
+  }
+
+  public playPiercingImpact(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1520, now);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.14);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
   }
 
   public playArrowImpact(hitActor: boolean, isCritical = false): void {

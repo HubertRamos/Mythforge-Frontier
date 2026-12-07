@@ -47,6 +47,8 @@ import {
   SpecialAttackState,
   SpecialTickEvents,
   stepSpecialAttack,
+  syncSpecialWeaponSet,
+  WeaponSpecialSet,
 } from '../weapons/specialAttacks';
 import {
   cancelSwordAttack,
@@ -166,11 +168,14 @@ export function commandSetAimRay(
 
 export function cancelActiveWeaponActions(player: PlayerCharacter, resetCombo = false): void {
   cancelSwordAttack(player.sword, resetCombo);
-  cancelBowAttack(player.bow);
+  cancelBowAttack(player.bow, resetCombo);
+  if (resetCombo) {
+    cancelSpecialAttack(player.special);
+  }
 }
 
 /**
- * Initiates the primary attack of the currently equipped weapon (melee combo or ranged bow shot)
+ * Initiates the primary attack of the currently equipped weapon (melee combo or ranged 3-step bow combo)
  * toward the center-screen 3D aim orientation.
  */
 export function commandAttack(player: PlayerCharacter): boolean {
@@ -193,11 +198,9 @@ export function commandAttack(player: PlayerCharacter): boolean {
   const aimYaw = player.movement.aimYaw ?? player.movement.yaw;
 
   if (weapon.category === 'melee') {
-    cancelBowAttack(player.bow);
+    cancelBowAttack(player.bow, true);
     const started = requestSwordAttack(player.sword, aimYaw);
-    if (started && !player.sword.isAttacking) {
-      // Fallback safety
-    } else if (started && player.sword.phase === 'windup') {
+    if (started && player.sword.phase === 'windup') {
       player.state = getActiveComboStep(player.sword).stateName;
     }
     return started;
@@ -205,7 +208,7 @@ export function commandAttack(player: PlayerCharacter): boolean {
   if (weapon.category === 'ranged') {
     cancelSwordAttack(player.sword, true);
     const started = requestBowShot(player.bow, aimYaw, player.aimTarget3D, player.aimRayDir);
-    if (started) {
+    if (started && player.bow.phase === 'windup') {
       player.state = 'bowDraw';
     }
     return started;
@@ -220,7 +223,7 @@ export function commandReleaseAttack(player: PlayerCharacter): boolean {
 
 export function commandCancelRangedAim(player: PlayerCharacter): boolean {
   if (!player.bow.isAttacking) return false;
-  cancelBowAttack(player.bow);
+  cancelBowAttack(player.bow, false);
   if (player.state === 'bowDraw' || player.state === 'bowRelease' || player.state === 'bowRecover') {
     player.state = player.movement.speed > 0.25 ? 'walk' : 'idle';
   }
@@ -229,7 +232,7 @@ export function commandCancelRangedAim(player: PlayerCharacter): boolean {
 
 /**
  * Executes one of the Special Attacks (Z, X, C) granted by the currently equipped item
- * toward center-screen aim. Respects individual cooldowns and never runs two specials simultaneously.
+ * toward center-screen aim. Respects individual per-weapon cooldowns and never runs two specials simultaneously.
  */
 export function commandSpecialAttack(player: PlayerCharacter, key: SpecialAttackKey): boolean {
   if (
@@ -247,19 +250,35 @@ export function commandSpecialAttack(player: PlayerCharacter, key: SpecialAttack
   if (player.sword.isAttacking && player.sword.phase !== 'recovery') {
     return false;
   }
-  if (player.bow.isAttacking && player.bow.phase !== 'recovery') {
+  const weapon = getEquippedWeaponDefinition(player.inventory);
+  const weaponSet: WeaponSpecialSet = weapon?.category === 'ranged' ? 'bow' : 'sword';
+  if (weaponSet === 'sword' && player.bow.isAttacking && player.bow.phase !== 'recovery') {
+    return false;
+  }
+  if (weaponSet === 'bow' && player.bow.isAttacking && player.bow.phase === 'active') {
     return false;
   }
   if (player.sword.isAttacking) {
     cancelSwordAttack(player.sword, true);
   }
   if (player.bow.isAttacking) {
-    cancelBowAttack(player.bow);
+    cancelBowAttack(player.bow, false);
   }
   player.movement.landTimer = 0;
   player.movement.dashRecoveryTimer = 0;
   const aimYaw = player.movement.aimYaw ?? player.movement.yaw;
-  return requestSpecialAttack(player.special, key, aimYaw);
+  const started = requestSpecialAttack(
+    player.special,
+    key,
+    aimYaw,
+    weaponSet,
+    player.aimTarget3D,
+    player.aimRayDir,
+  );
+  if (started) {
+    player.state = key === 'z' ? 'specialZ' : key === 'x' ? 'specialX' : 'specialC';
+  }
+  return started;
 }
 
 /**
@@ -461,6 +480,11 @@ export function stepPlayerCharacter(
   }
 
   const equippedWeapon = getEquippedWeaponDefinition(player.inventory);
+  syncSpecialWeaponSet(
+    player.special,
+    equippedWeapon?.category === 'ranged' ? 'bow' : 'sword',
+  );
+
   // Re-evaluate held defense once hurt/dodge/swing/landing finishes
   player.isDefending =
     Boolean(equippedWeapon?.supportsDefense) &&
@@ -509,6 +533,8 @@ export function stepPlayerCharacter(
     obstacles,
     bounds,
     zones,
+    player.aimTarget3D,
+    player.aimRayDir,
   );
 
   // Align character facing smoothly with current weapon/special aim during windup/active
@@ -547,11 +573,12 @@ export function stepPlayerCharacter(
   } else if (
     player.special.isExecuting &&
     player.special.phase === 'active' &&
-    specialEvents.spec &&
+    specialEvents.timing &&
+    specialEvents.timing.lungeSpeed > 0 &&
     !player.movement.isRooted &&
     !player.movement.isDodging
   ) {
-    const moveDist = specialEvents.spec.lungeSpeed * dt;
+    const moveDist = specialEvents.timing.lungeSpeed * dt;
     const fx = Math.sin(player.special.swingYaw);
     const fz = Math.cos(player.special.swingYaw);
     const substeps = Math.max(1, Math.ceil(moveDist / 0.22));
@@ -581,26 +608,26 @@ export function stepPlayerCharacter(
   } else if (player.isDefending) {
     moveSpeedScale = 0.55;
     canTurn = true;
-  } else if (player.special.isExecuting && specialEvents.spec) {
+  } else if (player.special.isExecuting && specialEvents.timing) {
     if (player.special.phase === 'recovery') {
-      moveSpeedScale = specialEvents.spec.recoveryMoveScale;
+      moveSpeedScale = specialEvents.timing.recoveryMoveScale;
       canTurn = true;
     } else if (player.special.phase === 'windup') {
-      moveSpeedScale = specialEvents.spec.windupMoveScale;
+      moveSpeedScale = specialEvents.timing.windupMoveScale;
       canTurn = true;
     } else {
-      moveSpeedScale = 0.08;
+      moveSpeedScale = specialEvents.timing.weaponSet === 'bow' ? 0.42 : 0.08;
       canTurn = false;
     }
   } else if (player.bow.isAttacking) {
     if (player.bow.phase === 'windup') {
-      moveSpeedScale = bowSpec.moveSpeedScaleDuringDraw;
+      moveSpeedScale = bowEvents.activeStep.moveSpeedScaleDuringDraw;
       canTurn = true;
     } else if (player.bow.phase === 'active') {
-      moveSpeedScale = 0.28;
+      moveSpeedScale = 0.35;
       canTurn = false;
     } else {
-      moveSpeedScale = 0.78;
+      moveSpeedScale = 0.82;
       canTurn = true;
     }
   } else if (player.sword.isAttacking) {
@@ -654,8 +681,8 @@ export function stepPlayerCharacter(
     player.state = player.movement.vy > 0.6 ? 'jump' : 'fall';
   } else if (player.hurtTimer > 0) {
     player.state = 'hurt';
-  } else if (player.special.isExecuting && specialEvents.spec) {
-    player.state = specialEvents.spec.stateName;
+  } else if (player.special.isExecuting && specialEvents.timing) {
+    player.state = specialEvents.timing.stateName;
   } else if (player.sword.isAttacking) {
     player.state = swordEvents.step.stateName;
   } else if (player.isDefending) {

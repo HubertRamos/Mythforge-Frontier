@@ -39,6 +39,8 @@ const INITIAL_HUD: HUDStateSnapshot = {
     reticleX: 0.5,
     reticleY: 0.5,
     chargeRatio: 0,
+    comboStep: 0,
+    comboStepKind: null,
     blocked: false,
     predictedScreenX: null,
     predictedScreenY: null,

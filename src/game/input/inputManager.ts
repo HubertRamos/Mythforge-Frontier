@@ -291,6 +291,15 @@ export class InputManager {
 
     let dx = 0;
     let dy = 0;
+    const isOriginResetWarp =
+      this.pointerLocked &&
+      e.clientX === 0 &&
+      e.clientY === 0 &&
+      (Math.abs(e.movementX) > 140 || Math.abs(e.movementY) > 140);
+    if (isOriginResetWarp) {
+      return;
+    }
+
     if (this.pointerLocked || e.movementX !== 0 || e.movementY !== 0) {
       dx = e.movementX;
       dy = e.movementY;
@@ -300,6 +309,11 @@ export class InputManager {
     }
     this.lastClientX = e.clientX;
     this.lastClientY = e.clientY;
+
+    // Discard single-event pointer warp/re-center spikes (>240px) instead of clamping into sudden camera yanks
+    if (Math.abs(dx) > 240 || Math.abs(dy) > 240) {
+      return;
+    }
 
     const clampedDx = Math.max(-MAX_MOUSE_DELTA_PX, Math.min(MAX_MOUSE_DELTA_PX, dx));
     const clampedDy = Math.max(-MAX_MOUSE_DELTA_PX, Math.min(MAX_MOUSE_DELTA_PX, dy));
