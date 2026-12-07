@@ -20,7 +20,6 @@ import {
 } from '../camera/isometricCamera';
 import { RangedAimCameraController } from '../camera/rangedAimCamera';
 import {
-  applyDamageToPlayer,
   cancelActiveWeaponActions,
   commandAttack,
   commandCancelRangedAim,
@@ -31,8 +30,6 @@ import {
   commandSetAimRay,
   commandSetDefending,
   commandSetMoveDirection,
-  commandSetSwimBoost,
-  commandSetSwimVertical,
   commandShiftRoot,
   commandSpecialPress,
   commandSpecialRelease,
@@ -97,16 +94,11 @@ import {
 } from '../rendering/characterModel';
 import { createProceduralTextures, ProceduralTextureSet } from '../rendering/materials';
 import { createWorldOceanMaterial, WorldOceanMaterialHandle } from '../rendering/worldOceanMaterial';
-import { WorldInlandWaterRenderer } from '../rendering/worldInlandWater';
 import { QuadtreeTerrainStats, WorldQuadtreeTerrain } from '../rendering/worldTerrainMesh';
 import {
   VegetationStreamingManager,
   VegetationStreamingStats,
 } from '../rendering/vegetationRenderer';
-import { FaunaRenderer } from '../rendering/faunaRenderer';
-import { FaunaManager, FaunaSimulationStats } from '../fauna/faunaAI';
-import { FAUNA_CATALOG } from '../fauna/faunaCatalog';
-import { FaunaActor } from '../fauna/faunaPopulation';
 import {
   buildBowArrowSpawnRequest,
   computeBowOrigin,
@@ -122,8 +114,6 @@ import {
   raycastVoxelCollider,
 } from './chunkSystem';
 import { ECOSYSTEM_LABELS, EcosystemType } from './ecosystemGenerator';
-import { WaterBodyType } from './hydrologyGenerator';
-import { WaterSamplerFn } from '../movement/movementSystem';
 import {
   findVoxelGroundHeight,
   WorldCharacterAnimState,
@@ -136,16 +126,6 @@ import {
   WORLD_HALF_SIZE,
 } from './worldConfig';
 import { WorldGeographicModel } from './worldData';
-
-const WATER_BODY_LABELS: Record<WaterBodyType, string> = {
-  none: '',
-  ocean: 'Oceano',
-  sea: 'Mar Costeiro',
-  lake: 'Lago',
-  river: 'Rio',
-  waterfall: 'Cachoeira',
-  marsh: 'Pântano',
-};
 
 export type WorldExploreMode = 'aerial' | 'character';
 
@@ -185,7 +165,6 @@ export interface WorldExplorerHudSnapshot {
   chunkStats: ChunkStreamingStats;
   quadStats: QuadtreeTerrainStats;
   vegetationStats: VegetationStreamingStats;
-  faunaStats: FaunaSimulationStats;
   fps: number;
 }
 
@@ -202,8 +181,6 @@ export interface WorldEnginePerfMetrics {
   activeTrees: number;
   activeUnderstory: number;
   activeProps: number;
-  activeFauna: number;
-  renderedFaunaRigs: number;
   frustumCulledTotal: number;
   playerPos: { x: number; y: number; z: number } | null;
   playerAnimState: WorldCharacterAnimState | null;
@@ -285,12 +262,9 @@ export class WorldEngine {
 
   private world: WorldGeographicModel;
   private oceanMatHandle: WorldOceanMaterialHandle;
-  private inlandWater: WorldInlandWaterRenderer;
   private chunkStreamer: ChunkStreamingManager;
   private quadTerrain: WorldQuadtreeTerrain;
   private vegetationStreamer: VegetationStreamingManager;
-  private faunaManager: FaunaManager;
-  private faunaRenderer: FaunaRenderer;
 
   private titleOrbitMode: boolean;
   private exploreMode: WorldExploreMode = 'aerial';
@@ -327,14 +301,6 @@ export class WorldEngine {
   private rangedTargetDistance: number | null = null;
   private bowChargeMidPlayed = false;
   private specialChargeMidPlayed = false;
-  private swimStrokeTimer = 0;
-  private bubbleSfxTimer = 0;
-  private waterfallSfxTimer = 0;
-  private lastSceneSyncTime = 0;
-  private readonly _waterFogColorTmp = new THREE.Color();
-  private readonly _waterShallowColorTmp = new THREE.Color();
-  private readonly worldWaterSampler: WaterSamplerFn = (x, z) =>
-    this.world.sampleWaterAt(x, z, this.clock.elapsedTime);
   private activeDamagePopups: {
     id: number;
     worldX: number;
@@ -369,10 +335,6 @@ export class WorldEngine {
   private readonly _camFwdReuse = { x: 0, z: -1 };
   private readonly _playerProbePos = { x: 0, y: 0, z: 0 };
   private readonly _playerFocusPos = { x: 0, y: 0, z: 0 };
-  private readonly reusableNearbyFauna: FaunaActor[] = [];
-  private readonly faunaHitThisSwing = new Set<string>();
-  private lastFaunaSwingKey = '';
-  private lastFaunaAerialElapsed = 0;
   private readonly bodyDatasetCache: Record<string, string> = Object.create(null);
 
   private disposed = false;
@@ -466,14 +428,12 @@ export class WorldEngine {
 
     this.world = new WorldGeographicModel(initialSeed);
     this.oceanMatHandle = createWorldOceanMaterial();
-    this.inlandWater = new WorldInlandWaterRenderer(this.world, this.scene);
-    this.chunkStreamer = new ChunkStreamingManager(this.world, this.scene, maxAniso);
+    this.chunkStreamer = new ChunkStreamingManager(this.world, this.scene);
     this.quadTerrain = new WorldQuadtreeTerrain(
       this.world,
       this.scene,
       this.oceanMatHandle,
       this.chunkStreamer,
-      maxAniso,
     );
 
     const initialSpawn = this.world.findCharacterSpawnPoint();
@@ -484,12 +444,6 @@ export class WorldEngine {
       maxAniso,
       { x: initialSpawn.x, z: initialSpawn.z, radius: 4.2 },
     );
-    this.faunaManager = new FaunaManager(this.world, {
-      x: initialSpawn.x,
-      z: initialSpawn.z,
-      radius: 10,
-    });
-    this.faunaRenderer = new FaunaRenderer(this.scene);
 
     this.heroRig = buildCharacterRig(this.textures.contactShadow, this.textures.metalBrushBump);
     this.heroRig.root.visible = false;
@@ -804,7 +758,6 @@ export class WorldEngine {
     this.vegetationStreamer.setSpawnExclusion({ x: spawn.x, z: spawn.z, radius: 4.2 });
     this.chunkStreamer.preloadPatchSync(spawn.x, spawn.z, 2);
     this.vegetationStreamer.preloadPatchSync(spawn.x, spawn.z, 2, true);
-    this.faunaManager.preloadAround(spawn.x, spawn.z, 2);
     this.player = createPlayerCharacter(
       { x: spawn.x, z: spawn.z },
       PLAYER_INITIAL_YAW,
@@ -878,7 +831,6 @@ export class WorldEngine {
     const clean = newSeed.trim() || DEFAULT_WORLD_SEED;
     if (clean === this.world.getSeed()) return;
 
-    this.faunaRenderer.clear();
     this.vegetationStreamer.dispose();
     this.quadTerrain.dispose();
     this.chunkStreamer.dispose();
@@ -887,16 +839,14 @@ export class WorldEngine {
     this.activeDamagePopups = [];
 
     this.world = new WorldGeographicModel(clean);
-    this.inlandWater.rebuild(this.world);
     const nextSpawn = this.world.findCharacterSpawnPoint();
     const maxAniso = this.isSoftwareGl ? 1 : this.renderer.capabilities.getMaxAnisotropy();
-    this.chunkStreamer = new ChunkStreamingManager(this.world, this.scene, maxAniso);
+    this.chunkStreamer = new ChunkStreamingManager(this.world, this.scene);
     this.quadTerrain = new WorldQuadtreeTerrain(
       this.world,
       this.scene,
       this.oceanMatHandle,
       this.chunkStreamer,
-      maxAniso,
     );
     this.vegetationStreamer = new VegetationStreamingManager(
       this.world,
@@ -905,11 +855,6 @@ export class WorldEngine {
       maxAniso,
       { x: nextSpawn.x, z: nextSpawn.z, radius: 4.2 },
     );
-    this.faunaManager = new FaunaManager(this.world, {
-      x: nextSpawn.x,
-      z: nextSpawn.z,
-      radius: 10,
-    });
 
     this.characterSpawned = false;
 
@@ -934,7 +879,6 @@ export class WorldEngine {
       this.setExploreMode('aerial', false);
     }
     const lm = this.world.getCameraLandmarks();
-    const wl = this.world.getWaterLandmarks();
     if (preset === 'global') {
       this.cameraController.flyToPose({
         x: 0,
@@ -974,46 +918,6 @@ export class WorldEngine {
         z: lm.submarineFocus.z + 170,
         yawDeg: 0,
         pitchDeg: -20,
-      });
-    } else if (preset === 'river' && wl.riverFocus) {
-      const lookYaw = THREE.MathUtils.radToDeg(
-        Math.atan2(wl.riverFocus.dirX, wl.riverFocus.dirZ),
-      );
-      this.cameraController.flyToPose({
-        x: wl.riverFocus.x + wl.riverFocus.dirX * 36,
-        y: wl.riverFocus.y + 18,
-        z: wl.riverFocus.z + wl.riverFocus.dirZ * 36,
-        yawDeg: lookYaw,
-        pitchDeg: -24,
-      });
-    } else if (preset === 'lake' && wl.lakeFocus) {
-      const dist = Math.max(36, wl.lakeFocus.radius * 0.95);
-      this.cameraController.flyToPose({
-        x: wl.lakeFocus.x + dist * 0.5,
-        y: wl.lakeFocus.y + 20,
-        z: wl.lakeFocus.z + dist * 0.86,
-        yawDeg: 30,
-        pitchDeg: -24,
-      });
-    } else if (preset === 'waterfall' && wl.waterfallFocus) {
-      // Position downstream of plunge pool looking directly upstream at the cascading curtain
-      const lookYaw = THREE.MathUtils.radToDeg(
-        Math.atan2(wl.waterfallFocus.dirX, wl.waterfallFocus.dirZ),
-      );
-      this.cameraController.flyToPose({
-        x: wl.waterfallFocus.x + wl.waterfallFocus.dirX * 40,
-        y: wl.waterfallFocus.y + Math.max(12, wl.waterfallFocus.dropHeight * 0.95),
-        z: wl.waterfallFocus.z + wl.waterfallFocus.dirZ * 40,
-        yawDeg: lookYaw,
-        pitchDeg: -16,
-      });
-    } else if (preset === 'coast') {
-      this.cameraController.flyToPose({
-        x: wl.coastFocus.x + 26,
-        y: Math.max(12, wl.coastFocus.y + 16),
-        z: wl.coastFocus.z + 38,
-        yawDeg: 34,
-        pitchDeg: -22,
       });
     }
   }
@@ -2106,10 +2010,6 @@ export class WorldEngine {
       this.exitRangedAimMode(true);
     }
 
-    this.input.setSwimmingActive(this.player.movement.water.isSwimming);
-    commandSetSwimVertical(this.player, this.input.getSwimVerticalInput());
-    commandSetSwimBoost(this.player, this.input.isShiftHeldDown());
-
     const axes = this.input.getMoveAxes();
     const moveWorldDir = cameraInputToWorldDir(axes.forward, axes.right, camFwd.x, camFwd.z);
     commandSetMoveDirection(this.player, moveWorldDir.x, moveWorldDir.z);
@@ -2136,103 +2036,10 @@ export class WorldEngine {
         projectiles: this.projectileWorld,
         projectileObstacles,
         voxelCollider: this.chunkStreamer,
-        waterSampler: this.worldWaterSampler,
       },
     );
 
     this.input.setChargingSpecialActive(this.player.special.isCharging);
-    this.input.setSwimmingActive(this.player.movement.water.isSwimming);
-
-    const faunaStep = this.faunaManager.step(
-      simDt,
-      this.player.movement.x,
-      this.player.movement.z,
-      {
-        active: this.player.alive,
-        x: this.player.movement.x,
-        y: this.player.movement.y,
-        z: this.player.movement.z,
-        speed: this.player.movement.speed,
-        isAttacking: this.player.sword.isAttacking || this.player.bow.isDrawing || this.player.special.isExecuting,
-        isUnderwater: this.player.movement.water.isUnderwater,
-      },
-      this.elapsedSeconds,
-      this.terrainHeightAt,
-      this.isSoftwareGl,
-    );
-
-    for (let i = 0; i < faunaStep.attacks.length; i++) {
-      const atk = faunaStep.attacks[i];
-      const dmgRes = applyDamageToPlayer(this.player, atk.damage, { x: atk.x, z: atk.z });
-      if (dmgRes.damaged) {
-        this.damageTaken += dmgRes.finalDamage;
-        if (dmgRes.blocked) {
-          this.sound.playGuardBlock();
-        } else {
-          this.sound.playPlayerHurt();
-        }
-        this.activeDamagePopups.push({
-          id: this.nextPopupId++,
-          worldX: this.player.movement.x,
-          worldY: this.player.movement.y + 1.5,
-          worldZ: this.player.movement.z,
-          amount: dmgRes.finalDamage,
-          isCritical: false,
-          isHeavy: false,
-          isPlayerHurt: true,
-          isBlocked: dmgRes.blocked,
-          age: 0,
-          duration: 0.9,
-        });
-        if (!this.player.alive) {
-          this.phase = 'gameover';
-          this.input.setPhaseState(false, false);
-          this.syncBodyDataset();
-          this.emitHud(true);
-        }
-      }
-    }
-
-    this.resolvePlayerCombatAgainstFauna();
-
-    for (let i = 0; i < events.damagePopups.length; i++) {
-      const dp = events.damagePopups[i];
-      this.activeDamagePopups.push({
-        id: this.nextPopupId++,
-        worldX: dp.worldX,
-        worldY: dp.worldY,
-        worldZ: dp.worldZ,
-        amount: dp.amount,
-        isCritical: dp.isCritical,
-        isHeavy: dp.isHeavy,
-        isPlayerHurt: dp.isPlayerHurt,
-        isBlocked: dp.isBlocked,
-        age: 0,
-        duration: 0.9,
-      });
-    }
-
-    if (events.playerWaterEntered !== null) {
-      const intensity = clamp(0.45 + events.playerWaterEntered * 0.14, 0.45, 1.55);
-      this.sound.playWaterSplash(intensity);
-      this.inlandWater.spawnSplash(
-        this.player.movement.x,
-        this.player.movement.water.waterSurfaceY,
-        this.player.movement.z,
-        intensity,
-      );
-    }
-
-    if (events.playerWaterDamage) {
-      this.damageTaken += events.playerWaterDamage.damage;
-      this.sound.playPlayerHurt();
-      if (events.playerWaterDamage.killed) {
-        this.phase = 'gameover';
-        this.input.setPhaseState(false, false);
-        this.syncBodyDataset();
-        this.emitHud(true);
-      }
-    }
 
     if (
       this.player.special.isCharging &&
@@ -2368,49 +2175,7 @@ export class WorldEngine {
       this.player.movement.distanceTraveled - this.lastFootstepDist >= 1.55
     ) {
       this.lastFootstepDist = this.player.movement.distanceTraveled;
-      if (this.player.movement.water.isWading) {
-        this.sound.playWaterSplash(0.46);
-      } else {
-        this.sound.playFootstep();
-      }
-    }
-
-    if (this.player.movement.water.isSwimming && this.player.movement.speed > 0.35) {
-      this.swimStrokeTimer -= simDt;
-      if (this.swimStrokeTimer <= 0) {
-        this.swimStrokeTimer = this.player.movement.water.swimBoostHeld ? 0.36 : 0.48;
-        this.sound.playSwimStroke(this.player.movement.water.isUnderwater);
-      }
-    } else {
-      this.swimStrokeTimer = 0.08;
-    }
-
-    if (this.player.movement.water.isUnderwater) {
-      this.bubbleSfxTimer -= simDt;
-      if (this.bubbleSfxTimer <= 0) {
-        this.bubbleSfxTimer = 1.05 + Math.random() * 0.85;
-        this.sound.playUnderwaterBubble();
-      }
-    }
-
-    // Nearby waterfall roar ambience
-    this.waterfallSfxTimer -= simDt;
-    if (this.waterfallSfxTimer <= 0) {
-      this.waterfallSfxTimer = 0.32;
-      const wfs = this.world.getHydrology().waterfalls;
-      let nearestSq = 90 * 90;
-      const px = this.player.movement.x;
-      const pz = this.player.movement.z;
-      for (let i = 0; i < wfs.length; i++) {
-        const dx = wfs[i].bottomX - px;
-        const dz = wfs[i].bottomZ - pz;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < nearestSq) nearestSq = dSq;
-      }
-      if (nearestSq < 90 * 90) {
-        const prox = clamp(1 - Math.sqrt(nearestSq) / 90, 0, 1);
-        this.sound.playWaterfallPulse(prox);
-      }
+      this.sound.playFootstep();
     }
   }
 
@@ -2673,8 +2438,6 @@ export class WorldEngine {
       activeTrees: this.vegetationStreamer.stats.activeTrees,
       activeUnderstory: this.vegetationStreamer.stats.activeUnderstory,
       activeProps: this.vegetationStreamer.stats.activeProps,
-      activeFauna: this.faunaManager.stats.totalActors,
-      renderedFaunaRigs: this.faunaRenderer.stats.renderedRigs,
       frustumCulledTotal:
         this.quadTerrain.stats.frustumCulledNodes + this.chunkStreamer.stats.frustumCulledSections,
       playerPos: this.characterSpawned
@@ -2721,12 +2484,6 @@ export class WorldEngine {
 
   private resolveSimpleAnimState(): WorldCharacterAnimState {
     const mov = this.player.movement;
-    if (mov.water.isSwimming) {
-      if (mov.water.isUnderwater || mov.water.isDiving) {
-        return mov.speed > 0.35 || Math.abs(mov.vy) > 0.35 ? 'dive' : 'diveIdle';
-      }
-      return mov.speed > 0.35 ? 'swim' : 'swimIdle';
-    }
     if (!mov.isGrounded) {
       return mov.vy > 0.5 ? 'jump' : 'fall';
     }
@@ -2746,18 +2503,10 @@ export class WorldEngine {
     const refX = this.characterSpawned ? this.player.movement.x : this.cameraController.getPosition().x;
     const refZ = this.characterSpawned ? this.player.movement.z : this.cameraController.getPosition().z;
     const sample = this.world.sampleAt(refX, refZ);
-    const water = this.world.sampleWaterAt(refX, refZ, this.clock.elapsedTime, sample.elevation);
     const activeCont =
       sample.continentIndex >= 0
         ? this.world.getContinents()[sample.continentIndex]?.name ?? null
         : null;
-    if (water.hasWater) {
-      const waterLabel = WATER_BODY_LABELS[water.waterType];
-      if (!activeCont || sample.isOcean) {
-        return `${waterLabel || 'Oceano'} · ${LANDFORM_LABELS[sample.landform]}`;
-      }
-      return `${activeCont} · ${waterLabel}`;
-    }
     if (!activeCont || sample.isOcean) {
       return `Oceano · ${LANDFORM_LABELS[sample.landform]}`;
     }
@@ -2783,11 +2532,6 @@ export class WorldEngine {
     this.setBodyDatasetKey('rooted', String(this.player.movement.isRooted));
     this.setBodyDatasetKey('defending', String(this.player.isDefending));
     this.setBodyDatasetKey('grounded', String(this.player.movement.isGrounded));
-    this.setBodyDatasetKey('inWater', String(this.player.movement.water.inWater));
-    this.setBodyDatasetKey('isSwimming', String(this.player.movement.water.isSwimming));
-    this.setBodyDatasetKey('isUnderwater', String(this.player.movement.water.isUnderwater));
-    this.setBodyDatasetKey('waterType', this.player.movement.water.waterType);
-    this.setBodyDatasetKey('oxygen', String(Math.round(this.player.movement.water.oxygen)));
     this.setBodyDatasetKey('airDashUsed', String(this.player.movement.airDashUsedInJump));
     this.setBodyDatasetKey('specialActive', String(this.player.special.activeKey ?? 'none'));
     this.setBodyDatasetKey('specialCdZ', this.player.special.cooldowns.z.toFixed(2));
@@ -2853,9 +2597,6 @@ export class WorldEngine {
     const cds = this.player.special.cooldowns;
     const buildingSnap = this.buildingManager.buildHudSnapshot();
 
-    const waterSt = this.player.movement.water;
-    const roundedOxygen = Math.round(waterSt.oxygen);
-
     const dirtyKey =
       `${this.phase}|${roundedHp}/${this.player.maxHp}|${this.player.inventory.version}|` +
       `${this.player.inventory.selectedSlotIndex}|${this.inventoryOpen}|${activeZoneLabel}|` +
@@ -2868,8 +2609,6 @@ export class WorldEngine {
       `${buildingSnap.active},${buildingSnap.catalogOpen},${buildingSnap.selectedBarIndex},${buildingSnap.placedCount},` +
       `${buildingSnap.isValidPlacement},${buildingSnap.targetBuilding?.id ?? ''},${buildingSnap.targetBuilding?.isDoorOpen ?? ''},` +
       `${buildingSnap.statusBanner ?? ''},${buildingSnap.rotationDeg},${buildingSnap.heightOffset}|` +
-      `${waterSt.inWater},${waterSt.isSwimming},${waterSt.isUnderwater},${waterSt.pressureHazard},` +
-      `${roundedOxygen},${waterSt.waterType},${waterSt.submersionDepth.toFixed(1)}|` +
       `${roundedDealt}|${roundedTaken}|${roundedElapsed}|${this.activeDamagePopups.length}`;
 
     if (!force && dirtyKey === this.lastHudDirtyKey && this.activeDamagePopups.length === 0) {
@@ -2948,21 +2687,6 @@ export class WorldEngine {
       damageTaken: roundedTaken,
       elapsedSeconds: roundedElapsed,
       damagePopups: projectedPopups,
-      aquatic: {
-        inWater: waterSt.inWater,
-        isSwimming: waterSt.isSwimming,
-        isUnderwater: waterSt.isUnderwater,
-        isRecoveringOxygen: waterSt.isRecoveringOxygen,
-        waterType: waterSt.waterType,
-        oxygen: roundedOxygen,
-        maxOxygen: waterSt.maxOxygen,
-        oxygenRatio: clamp(waterSt.oxygen / Math.max(1, waterSt.maxOxygen), 0, 1),
-        depth: Number(waterSt.waterDepth.toFixed(1)),
-        submersionDepth: Number(waterSt.submersionDepth.toFixed(1)),
-        maxSafeDepth: waterSt.maxSafeDepth + waterSt.divingGearDepthBonus,
-        pressureWarning: waterSt.pressureHazard,
-        currentSpeed: Number(waterSt.currentSpeed.toFixed(1)),
-      },
     });
   }
 
@@ -2976,46 +2700,17 @@ export class WorldEngine {
     splitAnchor: { x: number; y: number; z: number } | null,
   ): void {
     const cam = this.cameraController.camera;
-    const syncDt =
-      this.lastSceneSyncTime > 0
-        ? clamp(elapsed - this.lastSceneSyncTime, 0.001, 0.14)
-        : 0.016;
-    this.lastSceneSyncTime = elapsed;
-
-    const camWater = this.world.sampleWaterAt(camPos.x, camPos.z, elapsed);
-    const camSubmersion = camWater.hasWater ? camWater.surfaceY - camPos.y : -1;
-    const underwater = camSubmersion > 0.16;
+    const underwater = camPos.y < SEA_LEVEL - 0.35;
 
     this.oceanMatHandle.setUnderwater(underwater);
     this.oceanMatHandle.update(elapsed);
-    this.chunkStreamer.updateMaterialTime(elapsed);
-    this.quadTerrain.updateMaterialTime(elapsed);
 
     if (underwater) {
-      const depthT = clamp(camSubmersion / 38, 0, 1);
-      const turb = camWater.turbidity;
-      const caustic =
-        1 +
-        Math.sin(elapsed * 2.5 + camPos.x * 0.11) *
-          Math.cos(elapsed * 2.0 + camPos.z * 0.11) *
-          0.11 *
-          (1 - depthT);
-
-      this._waterShallowColorTmp.setRGB(
-        camWater.shallowColor[0] * 0.48,
-        camWater.shallowColor[1] * 0.64,
-        camWater.shallowColor[2] * 0.74,
-      );
-      this._waterFogColorTmp
-        .setRGB(camWater.fogColor[0], camWater.fogColor[1], camWater.fogColor[2])
-        .lerp(this._waterShallowColorTmp, (1 - depthT) * (1 - turb * 0.65) * 0.56);
-
-      (this.scene.background as THREE.Color).copy(this._waterFogColorTmp);
-      this.fog.color.copy(this._waterFogColorTmp);
-      this.fog.density = clamp(0.0042 + turb * 0.014 + depthT * 0.0068, 0.0038, 0.022);
-      const lightAtten = Math.max(0.45, 1.0 - depthT * 0.4 - turb * 0.16);
-      this.hemiLight.intensity = 1.28 * lightAtten;
-      this.sunLight.intensity = 1.75 * lightAtten * caustic;
+      (this.scene.background as THREE.Color).copy(SKY_UNDERWATER_COLOR);
+      this.fog.color.copy(SKY_UNDERWATER_COLOR);
+      this.fog.density = 0.0024;
+      this.hemiLight.intensity = 1.25;
+      this.sunLight.intensity = 1.6;
     } else {
       const orbitT = Math.min(1, Math.max(0, (camPos.y - 400) / 4200));
       _skyTmp.copy(SKY_ABOVE_COLOR).lerp(SKY_HIGH_ORBIT_COLOR, orbitT);
@@ -3025,24 +2720,6 @@ export class WorldEngine {
       this.hemiLight.intensity = 0.92;
       this.sunLight.intensity = 2.35;
     }
-
-    this.inlandWater.update(
-      elapsed,
-      syncDt,
-      this.characterSpawned
-        ? {
-            x: this.player.movement.x,
-            y: this.player.movement.y,
-            z: this.player.movement.z,
-          }
-        : null,
-      camPos,
-      underwater,
-      this.characterSpawned && this.player.movement.water.isSwimming,
-      this.characterSpawned && this.player.movement.water.isUnderwater,
-      this.characterSpawned ? this.player.movement.speed : 0,
-      this.characterSpawned ? this.player.movement.water.waterSurfaceY : SEA_LEVEL,
-    );
 
     cam.updateMatrixWorld();
     _projScreenMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
@@ -3066,144 +2743,6 @@ export class WorldEngine {
       this.isSoftwareGl,
       Boolean(pin),
     );
-
-    if (!this.titleOrbitMode && (this.exploreMode === 'aerial' || this.phase !== 'playing')) {
-      const aerialDt = this.lastFaunaAerialElapsed > 0 ? clamp(elapsed - this.lastFaunaAerialElapsed, 0.001, 0.08) : 0.016;
-      this.lastFaunaAerialElapsed = elapsed;
-      if (altitudeAboveTerrain <= 340 || camPos.y <= 340) {
-        this.faunaManager.step(
-          aerialDt,
-          focusX,
-          focusZ,
-          { active: false, x: 0, y: 0, z: 0, speed: 0, isAttacking: false, isUnderwater: false },
-          elapsed,
-          undefined,
-          this.isSoftwareGl,
-        );
-      }
-    }
-    this.faunaRenderer.update(this.faunaManager, camPos, _frustum, elapsed, this.isSoftwareGl);
-  }
-
-  private resolvePlayerCombatAgainstFauna(): void {
-    const swingKey = this.player.sword.isAttacking && this.player.sword.phase === 'active'
-      ? `sword:${this.player.sword.currentStepIndex}:${Math.round(this.player.sword.swingYaw * 100)}`
-      : this.player.special.isExecuting && this.player.special.phase === 'active' && this.player.special.weaponSet === 'sword'
-        ? `spec:${this.player.special.activeKey}`
-        : '';
-
-    if (swingKey !== this.lastFaunaSwingKey) {
-      this.faunaHitThisSwing.clear();
-      this.lastFaunaSwingKey = swingKey;
-    }
-
-    if (swingKey !== '') {
-      const nearby = this.faunaManager.getActorsInRadius(
-        this.player.movement.x,
-        this.player.movement.z,
-        4.2,
-        this.reusableNearbyFauna,
-      );
-      const yaw = this.player.sword.isAttacking ? this.player.sword.swingYaw : this.player.special.swingYaw;
-      const fwdX = Math.sin(yaw);
-      const fwdZ = Math.cos(yaw);
-      const weaponDmg = Math.max(18, getEquippedWeaponDefinition(this.player.inventory)?.baseDamage ?? 22);
-
-      for (let i = 0; i < nearby.length; i++) {
-        const actor = nearby[i];
-        if (!actor.alive || this.faunaHitThisSwing.has(actor.id)) continue;
-        const dx = actor.x - this.player.movement.x;
-        const dz = actor.z - this.player.movement.z;
-        const dist = Math.hypot(dx, dz);
-        const sp = FAUNA_CATALOG[actor.speciesId];
-        if (dist > 2.85 + sp.radius) continue;
-        const dot = dist > 0.05 ? (dx * fwdX + dz * fwdZ) / dist : 1;
-        if (dot < 0.12 && this.player.special.activeKey !== 'x') continue;
-        if (Math.abs(actor.y - this.player.movement.y) > 3.2) continue;
-
-        this.faunaHitThisSwing.add(actor.id);
-        const res = this.faunaManager.damageActor(
-          actor.id,
-          weaponDmg,
-          this.player.movement.x,
-          this.player.movement.z,
-        );
-        if (res.hit) {
-          this.damageDealt += res.appliedDamage;
-          this.sound.playSwordImpact(res.killed, false);
-          this.animController.spawnBurst(actor.x, actor.y + sp.height * 0.5, actor.z, 9, 0xf59e0b, 3.2);
-          this.activeDamagePopups.push({
-            id: this.nextPopupId++,
-            worldX: actor.x,
-            worldY: actor.y + sp.height + 0.35,
-            worldZ: actor.z,
-            amount: res.appliedDamage,
-            isCritical: false,
-            isHeavy: res.killed,
-            isPlayerHurt: false,
-            isBlocked: false,
-            age: 0,
-            duration: 0.9,
-          });
-        }
-      }
-    }
-
-    // Check active player projectiles (arrows) against nearby fauna
-    const projs = this.projectileWorld.projectiles;
-    if (projs.length > 0) {
-      const nearby = this.faunaManager.getActorsInRadius(
-        this.player.movement.x,
-        this.player.movement.z,
-        84,
-        this.reusableNearbyFauna,
-      );
-      if (nearby.length > 0) {
-        for (let p = 0; p < projs.length; p++) {
-          const proj = projs[p];
-          if (!proj.active || proj.owner !== 'player') continue;
-          for (let i = 0; i < nearby.length; i++) {
-            const actor = nearby[i];
-            if (!actor.alive || proj.hitTargetIds.has(actor.id)) continue;
-            const sp = FAUNA_CATALOG[actor.speciesId];
-            const hitR = sp.radius + proj.radius + 0.35;
-            const cy = actor.y + (actor.domain === 'aquatic' ? 0 : sp.height * 0.5);
-            const dx = proj.x - actor.x;
-            const dy = proj.y - cy;
-            const dz = proj.z - actor.z;
-            if (dx * dx + dy * dy + dz * dz <= hitR * hitR) {
-              proj.hitTargetIds.add(actor.id);
-              const dmg = Math.max(12, Math.round(proj.damage.baseDamage * proj.damage.attackMultiplier));
-              const res = this.faunaManager.damageActor(actor.id, dmg, proj.prevX, proj.prevZ);
-              if (res.hit) {
-                this.damageDealt += res.appliedDamage;
-                this.sound.playArrowImpact(true);
-                this.animController.spawnBurst(actor.x, cy, actor.z, 8, 0xfbbf24, 3.0);
-                this.activeDamagePopups.push({
-                  id: this.nextPopupId++,
-                  worldX: actor.x,
-                  worldY: cy + 0.55,
-                  worldZ: actor.z,
-                  amount: res.appliedDamage,
-                  isCritical: Boolean(proj.damage.forceCrit),
-                  isHeavy: res.killed,
-                  isPlayerHurt: false,
-                  isBlocked: false,
-                  age: 0,
-                  duration: 0.9,
-                });
-              }
-              if (proj.pierceRemaining > 0) {
-                proj.pierceRemaining--;
-              } else {
-                proj.active = false;
-              }
-              break;
-            }
-          }
-        }
-      }
-    }
   }
 
   private afterDraw(cb: () => void): void {
@@ -3260,9 +2799,6 @@ export class WorldEngine {
       (this.exploreMode === 'character' && this.modeBlend < 0.999) ||
       (this.exploreMode === 'aerial' && this.modeBlend > 0.001);
 
-    const camWaterSnap = this.world.sampleWaterAt(cam.position.x, cam.position.z, this.clock.elapsedTime);
-    const camIsUnderwater = camWaterSnap.hasWater && cam.position.y < camWaterSnap.surfaceY - 0.16;
-
     this.onSnapshot({
       seed: this.world.getSeed(),
       exploreMode: this.exploreMode,
@@ -3273,16 +2809,12 @@ export class WorldEngine {
       cameraZ: Math.round(cam.position.z),
       yawDeg: Math.round(yawDeg),
       pitchDeg: Math.round(pitchDeg),
-      isUnderwater: camIsUnderwater,
+      isUnderwater: cam.position.y < SEA_LEVEL - 0.35,
       terrainElevationBelow: Math.round(sample.elevation),
       activeContinentName: activeCont,
       activeLandform: sample.landform,
       activeEcosystem: eco.primary,
-      activeEcosystemLabel: camWaterSnap.hasWater
-        ? WATER_BODY_LABELS[camWaterSnap.waterType] || 'Oceano'
-        : sample.isOcean
-          ? 'Oceano Aberto'
-          : ECOSYSTEM_LABELS[eco.primary],
+      activeEcosystemLabel: sample.isOcean ? 'Oceano Aberto' : ECOSYSTEM_LABELS[eco.primary],
       playerX: this.characterSpawned ? Number(this.player.movement.x.toFixed(1)) : null,
       playerY: this.characterSpawned ? Number(this.player.movement.y.toFixed(1)) : null,
       playerZ: this.characterSpawned ? Number(this.player.movement.z.toFixed(1)) : null,
@@ -3301,7 +2833,6 @@ export class WorldEngine {
       chunkStats: { ...this.chunkStreamer.stats },
       quadStats: { ...this.quadTerrain.stats },
       vegetationStats: { ...this.vegetationStreamer.stats },
-      faunaStats: { ...this.faunaManager.stats },
       fps: Math.round(this.fpsAvg),
     });
   }
@@ -3327,11 +2858,9 @@ export class WorldEngine {
     this.buildingManager.dispose();
     this.animController.dispose();
     this.heroRig.dispose();
-    this.faunaRenderer.dispose();
     this.vegetationStreamer.dispose();
     this.quadTerrain.dispose();
     this.chunkStreamer.dispose();
-    this.inlandWater.dispose();
     this.oceanMatHandle.dispose();
     Object.values(this.textures).forEach((t) => t.dispose());
     this.renderer.dispose();

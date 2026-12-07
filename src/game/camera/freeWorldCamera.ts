@@ -7,11 +7,7 @@ export type WorldCameraScalePreset =
   | 'continental'
   | 'regional'
   | 'local'
-  | 'submarine'
-  | 'river'
-  | 'lake'
-  | 'waterfall'
-  | 'coast';
+  | 'submarine';
 
 export interface FreeCameraPose {
   x: number;

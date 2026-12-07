@@ -1,5 +1,4 @@
 import type { BuildingHudSnapshot } from '../building/buildingTypes';
-import type { WaterBodyType } from '../world/hydrologyGenerator';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'victory' | 'gameover';
 
@@ -10,10 +9,6 @@ export type CharacterState =
   | 'jump'
   | 'fall'
   | 'land'
-  | 'swimIdle'
-  | 'swim'
-  | 'diveIdle'
-  | 'dive'
   | 'defend'
   | 'dodge'
   | 'airDodge'
@@ -299,22 +294,6 @@ export interface InventoryHudSnapshot {
   environmentInfiniteCrafting: boolean;
 }
 
-export interface AquaticHudSnapshot {
-  inWater: boolean;
-  isSwimming: boolean;
-  isUnderwater: boolean;
-  isRecoveringOxygen: boolean;
-  waterType: WaterBodyType;
-  oxygen: number;
-  maxOxygen: number;
-  oxygenRatio: number;
-  depth: number;
-  submersionDepth: number;
-  maxSafeDepth: number;
-  pressureWarning: boolean;
-  currentSpeed: number;
-}
-
 export interface HUDStateSnapshot {
   phase: GamePhase;
   environmentMode: 'test_sandbox' | 'campaign';
@@ -339,5 +318,4 @@ export interface HUDStateSnapshot {
   damageTaken: number;
   elapsedSeconds: number;
   damagePopups: readonly DamagePopupHudView[];
-  aquatic?: AquaticHudSnapshot;
 }

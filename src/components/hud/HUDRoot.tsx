@@ -262,69 +262,6 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
         />
       )}
 
-      {/* Conditional Aquatic Oxygen & Abyssal Pressure Gauge */}
-      {hud.phase === 'playing' &&
-        !hud.inventoryOpen &&
-        hud.aquatic &&
-        (hud.aquatic.isUnderwater ||
-          hud.aquatic.oxygenRatio < 0.995 ||
-          hud.aquatic.pressureWarning) && (() => {
-          const aq = hud.aquatic;
-          const pct = Math.max(0, Math.min(100, Math.round(aq.oxygenRatio * 100)));
-          const critical = aq.oxygenRatio < 0.28 || aq.pressureWarning;
-          const low = aq.oxygenRatio < 0.55;
-          const barColor = critical
-            ? 'bg-[#ef4444]'
-            : low
-              ? 'bg-[#f59e0b]'
-              : aq.isRecoveringOxygen
-                ? 'bg-[#34d399]'
-                : 'bg-[#38bdf8]';
-          const borderColor = critical
-            ? 'border-[#f87171]/85'
-            : 'border-[#38bdf8]/75';
-          const statusTitle = aq.pressureWarning
-            ? `Pressão Abissal (>${aq.maxSafeDepth}m)`
-            : critical
-              ? 'Fôlego Crítico!'
-              : aq.isRecoveringOxygen
-                ? 'Recuperando Fôlego'
-                : 'Oxigênio';
-
-          return (
-            <div
-              data-testid="aquatic-breath-hud"
-              className={`fixed bottom-[146px] sm:bottom-[156px] left-1/2 -translate-x-1/2 w-[min(310px,88vw)] px-3 py-2 bg-[#0b1119]/92 border ${borderColor} shadow-[0_10px_28px_rgba(0,0,0,0.65)] pointer-events-none`}
-            >
-              <div className="flex items-center justify-between text-[11px] font-bold tracking-wide mb-1">
-                <span className={critical ? 'text-[#fca5a5]' : 'text-[#e0f2fe]'}>
-                  {statusTitle}
-                </span>
-                <span className="tabular-nums text-[#cbd5e1]">
-                  <span className={critical ? 'text-[#f87171]' : 'text-[#7dd3fc]'}>
-                    {pct}%
-                  </span>
-                  {aq.submersionDepth > 0.2 && (
-                    <span className="ml-2 text-[#94a3b8]">
-                      · Prof. {aq.submersionDepth.toFixed(1)}m
-                    </span>
-                  )}
-                </span>
-              </div>
-              <div className="w-full h-2 bg-[#162130] border border-[#2d3e52] overflow-hidden">
-                <div
-                  className={`h-full transition-[width] duration-100 ${barColor}`}
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-              <div className="mt-1 flex items-center justify-between text-[10px] text-[#94a3b8]">
-                <span>Espaço Subir · C/Ctrl Mergulhar</span>
-                <span>Shift Impulso</span>
-              </div>
-            </div>
-          );
-        })()}
-
       {/* Transient World-Projected Damage Feedback Popups */}
       {hud.phase === 'playing' && hud.damagePopups.length > 0 && (
         <div className="fixed inset-0 pointer-events-none overflow-hidden" aria-hidden="true">

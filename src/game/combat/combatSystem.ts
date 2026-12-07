@@ -13,7 +13,7 @@ import {
   computeEquippedStatSummary,
   getEquippedWeaponDefinition,
 } from '../equipment/equipmentSystem';
-import { DEFAULT_DODGE_CONFIG, isDodgeInvulnerable, WaterSamplerFn } from '../movement/movementSystem';
+import { DEFAULT_DODGE_CONFIG, isDodgeInvulnerable } from '../movement/movementSystem';
 import { buildBowComboSpawnRequests } from '../weapons/bowWeapon';
 import {
   checkSpecialMeleeContact,
@@ -116,9 +116,6 @@ export interface CombatFrameEvents {
     fromWave: boolean;
   } | null;
   playerJustLanded: boolean;
-  playerWaterEntered: number | null;
-  playerWaterExited: boolean;
-  playerWaterDamage: { damage: number; reason: 'drowning' | 'pressure'; killed: boolean } | null;
   playerBlocked: { damage: number; hitX: number; hitZ: number } | null;
   enemyWindupStarted: EnemyAttackType | null;
   enemyAttackStarted: EnemyAttackType | null;
@@ -132,7 +129,6 @@ export interface CombatSimulationOptions {
   projectiles?: ProjectileWorld;
   projectileObstacles?: readonly ObstacleShape[];
   voxelCollider?: VoxelColliderQuery;
-  waterSampler?: WaterSamplerFn;
   playerModifiers?: DamageModifierSet;
   suppressCrits?: boolean;
 }
@@ -172,9 +168,6 @@ export function stepCombatSimulation(
     specialJustReachedFullCharge: false,
     playerSpecialHitEnemy: null,
     playerJustLanded: false,
-    playerWaterEntered: null,
-    playerWaterExited: false,
-    playerWaterDamage: null,
     playerBlocked: null,
     enemyWindupStarted: null,
     enemyAttackStarted: null,
@@ -210,31 +203,11 @@ export function stepCombatSimulation(
     zones,
     groundHeightAt,
     options?.voxelCollider,
-    options?.waterSampler,
   );
   const swordTick = playerStep.swordEvents;
   const bowTick = playerStep.bowEvents;
   const specialTick = playerStep.specialEvents;
   events.playerJustLanded = playerStep.justLanded;
-  events.playerWaterEntered = playerStep.justEnteredWater ? playerStep.waterEntryImpactSpeed : null;
-  events.playerWaterExited = playerStep.justExitedWater;
-  if (playerStep.waterDamageTaken > 0 && playerStep.waterDamageReason) {
-    events.playerWaterDamage = {
-      damage: playerStep.waterDamageTaken,
-      reason: playerStep.waterDamageReason,
-      killed: !player.alive,
-    };
-    events.damagePopups.push({
-      worldX: player.movement.x,
-      worldY: player.movement.y + 1.85,
-      worldZ: player.movement.z,
-      amount: playerStep.waterDamageTaken,
-      isCritical: false,
-      isHeavy: playerStep.waterDamageReason === 'pressure',
-      isPlayerHurt: true,
-      isBlocked: false,
-    });
-  }
   events.playerSpecialEnteredActive = specialTick.enteredActive;
   events.playerSpecialEnteredActiveWeaponSet = specialTick.enteredActiveWeaponSet;
   events.specialJustReachedFullCharge = specialTick.justReachedFullCharge;

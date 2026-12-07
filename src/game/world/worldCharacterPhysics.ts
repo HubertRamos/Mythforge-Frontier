@@ -9,17 +9,7 @@ import {
 import { VoxelColliderQuery } from './chunkSystem';
 import { MIN_WORLD_Y, WORLD_HALF_SIZE } from './worldConfig';
 
-export type WorldCharacterAnimState =
-  | 'idle'
-  | 'walk'
-  | 'run'
-  | 'jump'
-  | 'fall'
-  | 'land'
-  | 'swimIdle'
-  | 'swim'
-  | 'diveIdle'
-  | 'dive';
+export type WorldCharacterAnimState = 'idle' | 'walk' | 'run' | 'jump' | 'fall' | 'land';
 
 export interface WorldCharacterInput {
   forward: number;
@@ -158,7 +148,6 @@ export function probeVoxelBodyCollision(
   collider: VoxelColliderQuery,
   minWalkableY: number,
   curGroundY: number,
-  allowDeepWaterDescent = false,
 ): VoxelCollisionProbeResult {
   return probeBodyCollisionAt(
     nx,
@@ -171,7 +160,6 @@ export function probeVoxelBodyCollision(
     collider,
     minWalkableY,
     curGroundY,
-    allowDeepWaterDescent,
   );
 }
 
@@ -186,7 +174,6 @@ function probeBodyCollisionAt(
   collider: VoxelColliderQuery,
   minWalkableY: number,
   curGroundY: number,
-  allowDeepWaterDescent = false,
 ): VoxelCollisionProbeResult {
   const minIx = Math.floor(nx - radius);
   const maxIx = Math.floor(nx + radius);
@@ -232,12 +219,10 @@ function probeBodyCollisionAt(
     }
   }
 
-  // Keep non-swimming explorer safely near dry drops unless navigable water is present at destination
-  if (!allowDeepWaterDescent) {
-    const destGroundY = findVoxelGroundHeight(nx, nz, stepTargetY, radius, collider, 0.35);
-    if (destGroundY < minWalkableY && destGroundY < curGroundY - 0.1) {
-      return { blocked: true, stepY: curY };
-    }
+  // Keep non-swimming explorer safely near shallow coasts rather than descending into deep ocean basins
+  const destGroundY = findVoxelGroundHeight(nx, nz, stepTargetY, radius, collider, 0.35);
+  if (destGroundY < minWalkableY && destGroundY < curGroundY - 0.1) {
+    return { blocked: true, stepY: curY };
   }
 
   return { blocked: false, stepY: stepTargetY };
