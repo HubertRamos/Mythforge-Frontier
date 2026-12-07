@@ -1,0 +1,845 @@
+import * as THREE from 'three';
+import { ChunkStreamingManager } from '../world/chunkSystem';
+import { GeoSample } from '../world/geologyGenerator';
+import {
+  QUADTREE_GRID_RES,
+  QUADTREE_MIN_TILE_SIZE,
+  SEA_LEVEL,
+  WORLD_HALF_SIZE,
+  WORLD_HORIZON_RADIUS,
+  WORLD_SIZE,
+} from '../world/worldConfig';
+import { WorldGeographicModel } from '../world/worldData';
+import { WorldOceanMaterialHandle } from './worldOceanMaterial';
+
+interface TerrainQuadNode {
+  key: string;
+  x0: number;
+  z0: number;
+  size: number;
+  depth: number;
+  maxDepth: number;
+  minY: number;
+  maxY: number;
+  terrainMesh: THREE.Mesh | null;
+  oceanMesh: THREE.Mesh | null;
+  boundingBox: THREE.Box3;
+  built: boolean;
+  children: TerrainQuadNode[] | null;
+}
+
+export interface QuadtreeTerrainStats {
+  activeLeafNodes: number;
+  renderedTerrainMeshes: number;
+  renderedOceanMeshes: number;
+  frustumCulledNodes: number;
+  pendingTileBuilds: number;
+}
+
+const C_SNOW = new THREE.Color(0xedf3f8);
+const C_ALPINE_ROCK = new THREE.Color(0x636a73);
+const C_GRANITE = new THREE.Color(0x585c62);
+const C_PLATEAU_STONE = new THREE.Color(0x7c7465);
+const C_GRASS_LOW = new THREE.Color(0x476b3b);
+const C_GRASS_HIGH = new THREE.Color(0x5b7642);
+const C_VALLEY_LUSH = new THREE.Color(0x3a5f39);
+const C_SAND = new THREE.Color(0xc7b98b);
+const C_BASALT = new THREE.Color(0x2a292d);
+const C_VOLCANIC_ASH = new THREE.Color(0x1f191c);
+const C_EMBER = new THREE.Color(0x69301e);
+const C_SHELF_SAND = new THREE.Color(0x8a876c);
+const C_ABYSS = new THREE.Color(0x1b2b3a);
+const C_TRENCH = new THREE.Color(0x0f1a26);
+const C_HYDROTHERMAL = new THREE.Color(0x9e7430);
+const _tmpCol = new THREE.Color();
+
+function computeGeologicalVertexColor(sample: GeoSample, slopeNy: number, out: THREE.Color): void {
+  const steepness = 1 - Math.max(0, Math.min(1, slopeNy)); // 0 = flat, 1 = vertical cliff
+  const elev = sample.elevation;
+
+  if (sample.isOcean) {
+    if (sample.isHydrothermal) {
+      out.copy(C_HYDROTHERMAL);
+      return;
+    }
+    if (sample.landform === 'ocean_trench') {
+      out.copy(C_TRENCH);
+      return;
+    }
+    if (sample.landform === 'mid_ocean_ridge' || sample.landform === 'seamount') {
+      out.copy(C_BASALT).lerp(C_ABYSS, 0.35);
+      return;
+    }
+    if (elev > -26) {
+      const t = Math.max(0, Math.min(1, -elev / 26));
+      out.copy(C_SAND).lerp(C_SHELF_SAND, t * 0.7).lerp(C_ABYSS, t * 0.35);
+      return;
+    }
+    const abyssT = Math.max(0, Math.min(1, (-elev - 26) / 90));
+    out.copy(C_SHELF_SAND).lerp(C_ABYSS, 0.45 + abyssT * 0.55);
+    return;
+  }
+
+  // Volcanic strata (confined to core calderas & cones so continents preserve regional diversity)
+  if (sample.volcanicActivity > 0.56) {
+    const volcT = Math.min(1, (sample.volcanicActivity - 0.56) / 0.35);
+    out.copy(C_GRANITE).lerp(C_BASALT, 0.5 + volcT * 0.5);
+    if (sample.volcanicActivity > 0.8 && elev > 115) {
+      out.lerp(C_VOLCANIC_ASH, 0.55);
+      if (sample.volcanicActivity > 0.9) {
+        out.lerp(C_EMBER, 0.42);
+      }
+    }
+    if (steepness > 0.25) {
+      out.lerp(C_VOLCANIC_ASH, 0.35);
+    }
+    return;
+  }
+
+  // Coastal beach & lowland vs highlands
+  if (elev < 3.6 && steepness < 0.28) {
+    out.copy(C_SAND).lerp(C_GRASS_LOW, Math.max(0, (elev - 1.0) / 2.6) * 0.65);
+  } else if (sample.landform === 'valley' || sample.landform === 'depression') {
+    out.copy(C_VALLEY_LUSH).lerp(C_GRASS_LOW, 0.35);
+  } else if (sample.landform === 'plateau') {
+    out.copy(C_GRASS_HIGH).lerp(C_PLATEAU_STONE, steepness > 0.18 ? 0.82 : 0.36);
+  } else if (elev < 64) {
+    out.copy(C_GRASS_LOW).lerp(C_GRASS_HIGH, Math.min(1, elev / 64));
+  } else if (elev < 158) {
+    const t = (elev - 64) / 94;
+    out.copy(C_GRASS_HIGH).lerp(C_GRANITE, Math.min(1, t * 1.15));
+  } else {
+    const snowT = Math.min(1, (elev - 158) / 42);
+    out.copy(C_ALPINE_ROCK).lerp(C_SNOW, snowT * (1 - steepness * 1.35));
+  }
+
+  // Expose rock strata on steep cliffs & escarpments regardless of elevation
+  if (steepness > 0.2) {
+    const rockMix = Math.min(1, (steepness - 0.2) / 0.32);
+    out.lerp(elev > 92 ? C_ALPINE_ROCK : C_PLATEAU_STONE, rockMix);
+  }
+}
+
+/**
+ * Builds a skirted terrain BufferGeometry (plus matching ocean BufferGeometry if seabed < SEA_LEVEL)
+ * for a single Quadtree LOD tile. Skirts prevent any cracks or T-junction gaps between adjacent LODs.
+ */
+function buildTileGeometries(
+  x0: number,
+  z0: number,
+  size: number,
+  world: WorldGeographicModel,
+  terrainMat: THREE.Material,
+  oceanMatHandle: WorldOceanMaterialHandle,
+): {
+  terrainMesh: THREE.Mesh;
+  oceanMesh: THREE.Mesh | null;
+  minY: number;
+  maxY: number;
+} {
+  const N = QUADTREE_GRID_RES;
+  const cols = N + 1;
+  const mainVertCount = cols * cols;
+  // Add 4-edge skirt vertices (4 * cols) so LOD transitions never show cracks
+  const skirtVertCount = cols * 4;
+  const totalVerts = mainVertCount + skirtVertCount;
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const colors = new Float32Array(totalVerts * 3);
+
+  const step = size / N;
+  const eps = Math.max(1.5, step * 0.45);
+  const skirtDrop = Math.max(10, size * 0.045);
+
+  let minY = Infinity;
+  let maxY = -Infinity;
+  const samples: GeoSample[] = new Array(mainVertCount);
+  const elevGrid = new Float32Array(mainVertCount);
+
+  for (let iz = 0; iz <= N; iz++) {
+    const wz = z0 + iz * step;
+    for (let ix = 0; ix <= N; ix++) {
+      const wx = x0 + ix * step;
+      const idx = iz * cols + ix;
+      const sample = world.sampleAt(wx, wz);
+      samples[idx] = sample;
+      const y = sample.elevation;
+      elevGrid[idx] = y;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+
+      positions[idx * 3] = wx;
+      positions[idx * 3 + 1] = y;
+      positions[idx * 3 + 2] = wz;
+    }
+  }
+
+  // Compute smooth analytical/central-difference normals across tile including boundary samples
+  for (let iz = 0; iz <= N; iz++) {
+    const wz = z0 + iz * step;
+    for (let ix = 0; ix <= N; ix++) {
+      const wx = x0 + ix * step;
+      const idx = iz * cols + ix;
+
+      const hL = ix > 0 ? elevGrid[idx - 1] : world.getElevationAt(wx - step, wz);
+      const hR = ix < N ? elevGrid[idx + 1] : world.getElevationAt(wx + step, wz);
+      const hD = iz > 0 ? elevGrid[idx - cols] : world.getElevationAt(wx, wz - step);
+      const hU = iz < N ? elevGrid[idx + cols] : world.getElevationAt(wx, wz + step);
+
+      const nx = hL - hR;
+      const ny = 2 * step;
+      const nz = hD - hU;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      const normX = nx / len;
+      const normY = ny / len;
+      const normZ = nz / len;
+
+      normals[idx * 3] = normX;
+      normals[idx * 3 + 1] = normY;
+      normals[idx * 3 + 2] = normZ;
+
+      computeGeologicalVertexColor(samples[idx], normY, _tmpCol);
+      colors[idx * 3] = _tmpCol.r;
+      colors[idx * 3 + 1] = _tmpCol.g;
+      colors[idx * 3 + 2] = _tmpCol.b;
+    }
+  }
+
+  // Indices for main grid + 4 vertical edge skirts
+  const mainQuadCount = N * N;
+  const skirtQuadCount = N * 4;
+  const indices = new Uint32Array((mainQuadCount + skirtQuadCount) * 6);
+  let ptr = 0;
+
+  for (let iz = 0; iz < N; iz++) {
+    for (let ix = 0; ix < N; ix++) {
+      const a = iz * cols + ix;
+      const b = a + 1;
+      const c = a + cols;
+      const d = c + 1;
+      indices[ptr++] = a;
+      indices[ptr++] = c;
+      indices[ptr++] = b;
+      indices[ptr++] = b;
+      indices[ptr++] = c;
+      indices[ptr++] = d;
+    }
+  }
+
+  // Helper to copy a boundary vertex into the skirt ring and drop Y by `skirtDrop`
+  const writeSkirtEdge = (
+    skirtOffset: number,
+    getGridIndex: (k: number) => number,
+    flipWinding: boolean,
+  ) => {
+    for (let k = 0; k < cols; k++) {
+      const src = getGridIndex(k);
+      const dst = mainVertCount + skirtOffset + k;
+      positions[dst * 3] = positions[src * 3];
+      positions[dst * 3 + 1] = positions[src * 3 + 1] - skirtDrop;
+      positions[dst * 3 + 2] = positions[src * 3 + 2];
+      normals[dst * 3] = normals[src * 3];
+      normals[dst * 3 + 1] = normals[src * 3 + 1];
+      normals[dst * 3 + 2] = normals[src * 3 + 2];
+      colors[dst * 3] = colors[src * 3];
+      colors[dst * 3 + 1] = colors[src * 3 + 1];
+      colors[dst * 3 + 2] = colors[src * 3 + 2];
+    }
+    for (let k = 0; k < N; k++) {
+      const topA = getGridIndex(k);
+      const topB = getGridIndex(k + 1);
+      const botA = mainVertCount + skirtOffset + k;
+      const botB = botA + 1;
+      if (!flipWinding) {
+        indices[ptr++] = topA;
+        indices[ptr++] = botA;
+        indices[ptr++] = topB;
+        indices[ptr++] = topB;
+        indices[ptr++] = botA;
+        indices[ptr++] = botB;
+      } else {
+        indices[ptr++] = topA;
+        indices[ptr++] = topB;
+        indices[ptr++] = botA;
+        indices[ptr++] = topB;
+        indices[ptr++] = botB;
+        indices[ptr++] = botA;
+      }
+    }
+  };
+
+  // North (iz=0), South (iz=N), West (ix=0), East (ix=N)
+  writeSkirtEdge(0, (k) => k, true);
+  writeSkirtEdge(cols, (k) => N * cols + k, false);
+  writeSkirtEdge(cols * 2, (k) => k * cols, false);
+  writeSkirtEdge(cols * 3, (k) => k * cols + N, true);
+
+  const terrainGeo = new THREE.BufferGeometry();
+  terrainGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  terrainGeo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  terrainGeo.setIndex(new THREE.BufferAttribute(indices, 1));
+  terrainGeo.computeBoundingBox();
+  terrainGeo.computeBoundingSphere();
+
+  const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+  terrainMesh.receiveShadow = true;
+  terrainMesh.castShadow = false;
+  terrainMesh.frustumCulled = true;
+  terrainMesh.name = `TerrainTile_${Math.round(x0)}_${Math.round(z0)}_${Math.round(size)}`;
+
+  // Build Ocean Surface Mesh only if any part of this tile dips near or below SEA_LEVEL
+  let oceanMesh: THREE.Mesh | null = null;
+  if (minY < SEA_LEVEL + 2.0) {
+    const waterN = Math.max(8, Math.floor(N / 2));
+    const wCols = waterN + 1;
+    const wStep = size / waterN;
+    const wVertCount = wCols * wCols;
+    const wPos = new Float32Array(wVertCount * 3);
+    const wNorm = new Float32Array(wVertCount * 3);
+    const wDepth = new Float32Array(wVertCount);
+
+    for (let iz = 0; iz <= waterN; iz++) {
+      const wz = z0 + iz * wStep;
+      for (let ix = 0; ix <= waterN; ix++) {
+        const wx = x0 + ix * wStep;
+        const idx = iz * wCols + ix;
+        // Sample seabed height directly (use grid sample when aligned, else fast query)
+        const gx = Math.min(N, Math.round((ix / waterN) * N));
+        const gz = Math.min(N, Math.round((iz / waterN) * N));
+        const seabedY = elevGrid[gz * cols + gx];
+
+        wPos[idx * 3] = wx;
+        wPos[idx * 3 + 1] = SEA_LEVEL;
+        wPos[idx * 3 + 2] = wz;
+        wNorm[idx * 3] = 0;
+        wNorm[idx * 3 + 1] = 1;
+        wNorm[idx * 3 + 2] = 0;
+        wDepth[idx] = Math.max(0, SEA_LEVEL - seabedY);
+      }
+    }
+
+    const wIdx: number[] = [];
+    for (let iz = 0; iz < waterN; iz++) {
+      for (let ix = 0; ix < waterN; ix++) {
+        const a = iz * wCols + ix;
+        const b = a + 1;
+        const c = a + wCols;
+        const d = c + 1;
+        // Skip dry inland water quads entirely so inland depressions stay dry!
+        if (wDepth[a] <= 0.01 && wDepth[b] <= 0.01 && wDepth[c] <= 0.01 && wDepth[d] <= 0.01) {
+          continue;
+        }
+        wIdx.push(a, c, b, b, c, d);
+      }
+    }
+
+    if (wIdx.length > 0) {
+      const oceanGeo = new THREE.BufferGeometry();
+      oceanGeo.setAttribute('position', new THREE.BufferAttribute(wPos, 3));
+      oceanGeo.setAttribute('normal', new THREE.BufferAttribute(wNorm, 3));
+      oceanGeo.setAttribute('aDepth', new THREE.BufferAttribute(wDepth, 1));
+      oceanGeo.setIndex(wIdx);
+      oceanGeo.computeBoundingBox();
+      oceanGeo.computeBoundingSphere();
+
+      oceanMesh = new THREE.Mesh(oceanGeo, oceanMatHandle.material);
+      oceanMesh.renderOrder = 2;
+      oceanMesh.frustumCulled = true;
+      oceanMesh.name = `OceanTile_${Math.round(x0)}_${Math.round(z0)}_${Math.round(size)}`;
+    }
+  }
+
+  // Silence unused variable lint if eps isn't referenced
+  void eps;
+
+  return { terrainMesh, oceanMesh, minY, maxY };
+}
+
+/**
+ * Hierarchical Quadtree LOD Terrain & Ocean Renderer for the 8192m x 8192m open world,
+ * paired with an outer abyssal horizon skirt and atomic LOD 0 voxel chunk handoff.
+ */
+export class WorldQuadtreeTerrain {
+  private readonly world: WorldGeographicModel;
+  private readonly rootGroup = new THREE.Group();
+  private readonly terrainMat: THREE.MeshStandardMaterial;
+  private readonly oceanMatHandle: WorldOceanMaterialHandle;
+  private readonly chunkStreamer: ChunkStreamingManager;
+  private readonly rootNode: TerrainQuadNode;
+
+  private readonly horizonMeshes: THREE.Mesh[] = [];
+  private readonly horizonSeabedMat: THREE.MeshStandardMaterial;
+
+  private readonly pendingBuildQueue: TerrainQuadNode[] = [];
+  private readonly pendingKeySet = new Set<string>();
+  private readonly _tmpCamVec = new THREE.Vector3();
+  private readonly _tmpAnchorVec = new THREE.Vector3();
+  private readonly _tmpBoxCenter = new THREE.Vector3();
+
+  public stats: QuadtreeTerrainStats = {
+    activeLeafNodes: 0,
+    renderedTerrainMeshes: 0,
+    renderedOceanMeshes: 0,
+    frustumCulledNodes: 0,
+    pendingTileBuilds: 0,
+  };
+
+  constructor(
+    world: WorldGeographicModel,
+    scene: THREE.Scene,
+    oceanMatHandle: WorldOceanMaterialHandle,
+    chunkStreamer: ChunkStreamingManager,
+  ) {
+    this.world = world;
+    this.oceanMatHandle = oceanMatHandle;
+    this.chunkStreamer = chunkStreamer;
+    this.rootGroup.name = 'WorldQuadtreeTerrain';
+
+    this.terrainMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.9,
+      metalness: 0.04,
+    });
+
+    this.horizonSeabedMat = new THREE.MeshStandardMaterial({
+      color: 0x354752,
+      roughness: 0.95,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+
+    // Build a single seamless non-uniform outer ocean & seabed grid extending from +-4096 out to +-32000
+    // (skipping interior quads covered by the [-4096, +4096] quadtree) so there are zero seams or gaps.
+    const H = WORLD_HALF_SIZE;
+    const R = WORLD_HORIZON_RADIUS;
+    const outerStopsNeg = [-R, -22000, -14000, -8800, -5800, -4600];
+    const innerStops: number[] = [];
+    const innerSteps = 16;
+    for (let i = 0; i <= innerSteps; i++) {
+      innerStops.push(-H + (WORLD_SIZE * i) / innerSteps);
+    }
+    const outerStopsPos = [4600, 5800, 8800, 14000, 22000, R];
+    const axisStops = [...outerStopsNeg, ...innerStops, ...outerStopsPos];
+    const gridN = axisStops.length - 1;
+    const gCols = axisStops.length;
+    const gVerts = gCols * gCols;
+
+    const oceanPos = new Float32Array(gVerts * 3);
+    const oceanNorm = new Float32Array(gVerts * 3);
+    const oceanDepth = new Float32Array(gVerts);
+    const seaPos = new Float32Array(gVerts * 3);
+    const seaNorm = new Float32Array(gVerts * 3);
+
+    for (let iz = 0; iz <= gridN; iz++) {
+      const wz = axisStops[iz];
+      for (let ix = 0; ix <= gridN; ix++) {
+        const wx = axisStops[ix];
+        const idx = iz * gCols + ix;
+
+        const clampedX = Math.max(-H, Math.min(H, wx));
+        const clampedZ = Math.max(-H, Math.min(H, wz));
+        const outDist = Math.hypot(wx - clampedX, wz - clampedZ);
+        const outRatio = Math.min(1, outDist / 1800);
+        const edgeBedY = world.getElevationAt(clampedX, clampedZ);
+        const bedY = Math.min(-4, edgeBedY * (1 - outRatio) + -68 * outRatio);
+
+        oceanPos[idx * 3] = wx;
+        oceanPos[idx * 3 + 1] = SEA_LEVEL;
+        oceanPos[idx * 3 + 2] = wz;
+        oceanNorm[idx * 3] = 0;
+        oceanNorm[idx * 3 + 1] = 1;
+        oceanNorm[idx * 3 + 2] = 0;
+        oceanDepth[idx] = Math.max(0, SEA_LEVEL - bedY);
+
+        seaPos[idx * 3] = wx;
+        seaPos[idx * 3 + 1] = bedY;
+        seaPos[idx * 3 + 2] = wz;
+        seaNorm[idx * 3] = 0;
+        seaNorm[idx * 3 + 1] = 1;
+        seaNorm[idx * 3 + 2] = 0;
+      }
+    }
+
+    const outerIndices: number[] = [];
+    for (let iz = 0; iz < gridN; iz++) {
+      const cz = (axisStops[iz] + axisStops[iz + 1]) * 0.5;
+      for (let ix = 0; ix < gridN; ix++) {
+        const cx = (axisStops[ix] + axisStops[ix + 1]) * 0.5;
+        // Skip quads inside [-4096, +4096] — those are rendered by the Quadtree LOD tiles
+        if (cx > -H && cx < H && cz > -H && cz < H) {
+          continue;
+        }
+        const a = iz * gCols + ix;
+        const b = a + 1;
+        const c = a + gCols;
+        const d = c + 1;
+        outerIndices.push(a, c, b, b, c, d);
+      }
+    }
+
+    const horizonOceanGeo = new THREE.BufferGeometry();
+    horizonOceanGeo.setAttribute('position', new THREE.BufferAttribute(oceanPos, 3));
+    horizonOceanGeo.setAttribute('normal', new THREE.BufferAttribute(oceanNorm, 3));
+    horizonOceanGeo.setAttribute('aDepth', new THREE.BufferAttribute(oceanDepth, 1));
+    horizonOceanGeo.setIndex(outerIndices);
+    horizonOceanGeo.computeBoundingBox();
+    horizonOceanGeo.computeBoundingSphere();
+
+    const horizonOceanMesh = new THREE.Mesh(horizonOceanGeo, oceanMatHandle.material);
+    horizonOceanMesh.renderOrder = 2;
+    horizonOceanMesh.frustumCulled = false;
+    horizonOceanMesh.name = 'HorizonOceanMesh';
+    this.rootGroup.add(horizonOceanMesh);
+    this.horizonMeshes.push(horizonOceanMesh);
+
+    const horizonSeaGeo = new THREE.BufferGeometry();
+    horizonSeaGeo.setAttribute('position', new THREE.BufferAttribute(seaPos, 3));
+    horizonSeaGeo.setAttribute('normal', new THREE.BufferAttribute(seaNorm, 3));
+    horizonSeaGeo.setIndex(outerIndices);
+    horizonSeaGeo.computeBoundingBox();
+    horizonSeaGeo.computeBoundingSphere();
+
+    const horizonSeabedMesh = new THREE.Mesh(horizonSeaGeo, this.horizonSeabedMat);
+    horizonSeabedMesh.frustumCulled = false;
+    horizonSeabedMesh.name = 'HorizonSeabedMesh';
+    this.rootGroup.add(horizonSeabedMesh);
+    this.horizonMeshes.push(horizonSeabedMesh);
+
+    // Quadtree spans [-4096, +4096] (8192m) down to 16m tiles (depth 9, 1:1 with 16x16 voxel chunks)
+    const maxDepth = Math.round(Math.log2(WORLD_SIZE / QUADTREE_MIN_TILE_SIZE));
+    this.rootNode = this.createNode(-WORLD_HALF_SIZE, -WORLD_HALF_SIZE, WORLD_SIZE, 0, maxDepth);
+
+    // Pre-seed Level 3 (1024m, 8x8 = 64 tiles) synchronously so the initial frame renders all 5 continents immediately!
+    this.prebuildInitialMacroGrid(this.rootNode, 3);
+    scene.add(this.rootGroup);
+  }
+
+  private createNode(
+    x0: number,
+    z0: number,
+    size: number,
+    depth: number,
+    maxDepth: number,
+  ): TerrainQuadNode {
+    return {
+      key: `${depth}:${Math.round(x0)}:${Math.round(z0)}`,
+      x0,
+      z0,
+      size,
+      depth,
+      maxDepth,
+      minY: -200,
+      maxY: 260,
+      terrainMesh: null,
+      oceanMesh: null,
+      boundingBox: new THREE.Box3(
+        new THREE.Vector3(x0, -210, z0),
+        new THREE.Vector3(x0 + size, 275, z0 + size),
+      ),
+      built: false,
+      children: null,
+    };
+  }
+
+  private prebuildInitialMacroGrid(node: TerrainQuadNode, targetDepth: number): void {
+    if (node.depth === targetDepth) {
+      this.buildNodeSync(node);
+      return;
+    }
+    const half = node.size * 0.5;
+    node.children = [
+      this.createNode(node.x0, node.z0, half, node.depth + 1, node.maxDepth),
+      this.createNode(node.x0 + half, node.z0, half, node.depth + 1, node.maxDepth),
+      this.createNode(node.x0, node.z0 + half, half, node.depth + 1, node.maxDepth),
+      this.createNode(node.x0 + half, node.z0 + half, half, node.depth + 1, node.maxDepth),
+    ];
+    for (let i = 0; i < 4; i++) {
+      this.prebuildInitialMacroGrid(node.children[i], targetDepth);
+    }
+  }
+
+  private buildNodeSync(node: TerrainQuadNode): void {
+    if (node.built) return;
+    const built = buildTileGeometries(
+      node.x0,
+      node.z0,
+      node.size,
+      this.world,
+      this.terrainMat,
+      this.oceanMatHandle,
+    );
+    node.terrainMesh = built.terrainMesh;
+    node.oceanMesh = built.oceanMesh;
+    node.minY = built.minY;
+    node.maxY = built.maxY;
+    node.boundingBox.min.set(node.x0, Math.min(built.minY - 12, SEA_LEVEL - 1), node.z0);
+    node.boundingBox.max.set(
+      node.x0 + node.size,
+      Math.max(built.maxY + 2, SEA_LEVEL + 1),
+      node.z0 + node.size,
+    );
+    node.terrainMesh.visible = false;
+    this.rootGroup.add(node.terrainMesh);
+    if (node.oceanMesh) {
+      node.oceanMesh.visible = false;
+      this.rootGroup.add(node.oceanMesh);
+    }
+    this.pendingKeySet.delete(node.key);
+    node.built = true;
+  }
+
+  /**
+   * Synchronously refines the Quadtree down to finest 16m leaves within `radiusMeters` of `(worldX, worldZ)`
+   * so third-person character exploration renders crisp 16x16x16 voxel chunks immediately without LOD delay.
+   */
+  public refineAroundSync(worldX: number, worldZ: number, radiusMeters = 44): void {
+    const minX = worldX - radiusMeters;
+    const maxX = worldX + radiusMeters;
+    const minZ = worldZ - radiusMeters;
+    const maxZ = worldZ + radiusMeters;
+
+    const overlaps = (n: TerrainQuadNode): boolean =>
+      n.x0 + n.size >= minX && n.x0 <= maxX && n.z0 + n.size >= minZ && n.z0 <= maxZ;
+
+    const refineNode = (node: TerrainQuadNode): void => {
+      if (node.depth >= 3 && !node.built) {
+        this.buildNodeSync(node);
+      }
+      if (node.depth >= node.maxDepth || !overlaps(node)) {
+        return;
+      }
+      if (!node.children) {
+        const half = node.size * 0.5;
+        node.children = [
+          this.createNode(node.x0, node.z0, half, node.depth + 1, node.maxDepth),
+          this.createNode(node.x0 + half, node.z0, half, node.depth + 1, node.maxDepth),
+          this.createNode(node.x0, node.z0 + half, half, node.depth + 1, node.maxDepth),
+          this.createNode(node.x0 + half, node.z0 + half, half, node.depth + 1, node.maxDepth),
+        ];
+      }
+      for (let i = 0; i < 4; i++) {
+        const ch = node.children[i];
+        if (ch.depth >= 3 && !ch.built) {
+          this.buildNodeSync(ch);
+        }
+        if (overlaps(ch)) {
+          refineNode(ch);
+        }
+      }
+    };
+
+    refineNode(this.rootNode);
+  }
+
+  private enqueueNodeBuild(node: TerrainQuadNode): void {
+    if (node.built || this.pendingKeySet.has(node.key)) return;
+    this.pendingKeySet.add(node.key);
+    this.pendingBuildQueue.push(node);
+  }
+
+  private disposeNodeMeshes(node: TerrainQuadNode): void {
+    if (node.terrainMesh) {
+      this.rootGroup.remove(node.terrainMesh);
+      node.terrainMesh.geometry.dispose();
+      node.terrainMesh = null;
+    }
+    if (node.oceanMesh) {
+      this.rootGroup.remove(node.oceanMesh);
+      node.oceanMesh.geometry.dispose();
+      node.oceanMesh = null;
+    }
+    node.built = false;
+    if (node.children) {
+      for (let i = 0; i < 4; i++) {
+        this.disposeNodeMeshes(node.children[i]);
+      }
+    }
+  }
+
+  private hideSubtree(node: TerrainQuadNode): void {
+    if (node.terrainMesh) node.terrainMesh.visible = false;
+    if (node.oceanMesh) node.oceanMesh.visible = false;
+    if (node.children) {
+      for (let i = 0; i < 4; i++) {
+        this.hideSubtree(node.children[i]);
+      }
+    }
+  }
+
+  /**
+   * Updates quadtree LOD refinement, budgets progressive tile builds, applies frustum culling,
+   * and coordinates seamless handoff to 16x16x16 voxel chunks at close range.
+   */
+  public update(
+    camera: THREE.Camera,
+    frustum: THREE.Frustum,
+    isSoftwareGl: boolean,
+    splitAnchor: { x: number; y: number; z: number } | null = null,
+  ): void {
+    this._tmpCamVec.copy(camera.position);
+    if (splitAnchor) {
+      this._tmpAnchorVec.set(splitAnchor.x, splitAnchor.y, splitAnchor.z);
+    }
+    this.chunkStreamer.hideAllChunkGroups();
+
+    // 1. Process budgeted tile build queue (nearest to anchor/camera first)
+    const queueRef = splitAnchor ? this._tmpAnchorVec : this._tmpCamVec;
+    if (this.pendingBuildQueue.length > 0) {
+      this.pendingBuildQueue.sort((a, b) => {
+        const ax = a.x0 + a.size * 0.5 - queueRef.x;
+        const az = a.z0 + a.size * 0.5 - queueRef.z;
+        const bx = b.x0 + b.size * 0.5 - queueRef.x;
+        const bz = b.z0 + b.size * 0.5 - queueRef.z;
+        return ax * ax + az * az - (bx * bx + bz * bz);
+      });
+
+      const startMs = performance.now();
+      const maxTiles = splitAnchor ? (isSoftwareGl ? 8 : 10) : (isSoftwareGl ? 4 : 6);
+      const budgetMs = splitAnchor ? (isSoftwareGl ? 7.0 : 8.5) : (isSoftwareGl ? 4.5 : 6.5);
+      let built = 0;
+      while (this.pendingBuildQueue.length > 0 && built < maxTiles) {
+        if (built > 0 && performance.now() - startMs > budgetMs) break;
+        const n = this.pendingBuildQueue.shift()!;
+        this.pendingKeySet.delete(n.key);
+        if (!n.built) {
+          this.buildNodeSync(n);
+          built++;
+        }
+      }
+    }
+
+    // 2. Traverse Quadtree & update visibility with atomic parent->child swap
+    let activeLeafNodes = 0;
+    let renderedTerrain = 0;
+    let renderedOcean = 0;
+    let frustumCulled = 0;
+
+    const visit = (node: TerrainQuadNode) => {
+      // Levels 0..2 are purely structural branch nodes pointing to the synchronously prebuilt depth-3 macro grid
+      const minDepth = 3;
+      if (node.depth < minDepth && node.children) {
+        for (let i = 0; i < 4; i++) {
+          visit(node.children[i]);
+        }
+        return;
+      }
+
+      const center = this._tmpBoxCenter.set(
+        node.x0 + node.size * 0.5,
+        (node.minY + node.maxY) * 0.5,
+        node.z0 + node.size * 0.5,
+      );
+      const distToCam = this._tmpCamVec.distanceTo(center);
+      const distToFocus = splitAnchor
+        ? Math.min(distToCam, this._tmpAnchorVec.distanceTo(center))
+        : distToCam;
+      const splitDist = node.size * (splitAnchor ? 2.25 : 2.05);
+
+      const wantsSplit = node.depth < node.maxDepth && distToFocus < splitDist;
+
+      if (wantsSplit) {
+        if (!node.children) {
+          const half = node.size * 0.5;
+          node.children = [
+            this.createNode(node.x0, node.z0, half, node.depth + 1, node.maxDepth),
+            this.createNode(node.x0 + half, node.z0, half, node.depth + 1, node.maxDepth),
+            this.createNode(node.x0, node.z0 + half, half, node.depth + 1, node.maxDepth),
+            this.createNode(node.x0 + half, node.z0 + half, half, node.depth + 1, node.maxDepth),
+          ];
+        }
+
+        // Only swap to children when ALL 4 children are built (guarantees ZERO holes!)
+        let allChildrenBuilt = true;
+        for (let i = 0; i < 4; i++) {
+          const ch = node.children[i];
+          if (!ch.built) {
+            allChildrenBuilt = false;
+            this.enqueueNodeBuild(ch);
+          }
+        }
+
+        if (allChildrenBuilt) {
+          if (node.terrainMesh) node.terrainMesh.visible = false;
+          if (node.oceanMesh) node.oceanMesh.visible = false;
+          for (let i = 0; i < 4; i++) {
+            visit(node.children[i]);
+          }
+          return;
+        }
+      } else if (node.children && node.depth >= minDepth && distToFocus > node.size * 2.65) {
+        // Collapse distant deep children to reclaim memory cleanly
+        for (let i = 0; i < 4; i++) {
+          this.disposeNodeMeshes(node.children[i]);
+        }
+        node.children = null;
+      }
+
+      // Render this node as an active leaf
+      if (!node.built) {
+        this.enqueueNodeBuild(node);
+        return;
+      }
+      if (node.children) {
+        for (let i = 0; i < 4; i++) {
+          this.hideSubtree(node.children[i]);
+        }
+      }
+
+      activeLeafNodes++;
+      const inFrustum = frustum.intersectsBox(node.boundingBox);
+      if (!inFrustum) {
+        frustumCulled++;
+        if (node.terrainMesh) node.terrainMesh.visible = false;
+        if (node.oceanMesh) node.oceanMesh.visible = false;
+        return;
+      }
+
+      // Atomic 1:1 handoff at finest tile (16m): swap smooth tile for its matching 16x16x16 voxel chunk cleanly
+      const coveredByVoxels =
+        node.depth === node.maxDepth &&
+        this.chunkStreamer.isRegionFullyLoaded(node.x0, node.z0, node.size);
+
+      if (coveredByVoxels) {
+        const cx = Math.floor(node.x0 / 16);
+        const cz = Math.floor(node.z0 / 16);
+        this.chunkStreamer.setChunkGroupVisible(cx, cz, true);
+      }
+
+      if (node.terrainMesh) {
+        node.terrainMesh.visible = !coveredByVoxels;
+        if (!coveredByVoxels) renderedTerrain++;
+      }
+      if (node.oceanMesh) {
+        node.oceanMesh.visible = true;
+        renderedOcean++;
+      }
+    };
+
+    visit(this.rootNode);
+
+    this.stats = {
+      activeLeafNodes,
+      renderedTerrainMeshes: renderedTerrain,
+      renderedOceanMeshes: renderedOcean,
+      frustumCulledNodes: frustumCulled,
+      pendingTileBuilds: this.pendingBuildQueue.length,
+    };
+  }
+
+  public dispose(): void {
+    this.pendingBuildQueue.length = 0;
+    this.pendingKeySet.clear();
+    this.disposeNodeMeshes(this.rootNode);
+    this.terrainMat.dispose();
+    for (const m of this.horizonMeshes) {
+      m.geometry.dispose();
+    }
+    this.horizonMeshes.length = 0;
+    this.horizonSeabedMat.dispose();
+    if (this.rootGroup.parent) {
+      this.rootGroup.parent.remove(this.rootGroup);
+    }
+  }
+}

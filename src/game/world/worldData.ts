@@ -1,0 +1,324 @@
+import {
+  ArchipelagoDescriptor,
+  buildMacroTectonicModel,
+  ContinentDescriptor,
+  MacroTectonicModel,
+} from './continentGenerator';
+import { GeoSample, sampleElevationAt, sampleGeography } from './geologyGenerator';
+import {
+  CHUNK_SIZE_X,
+  CHUNK_SIZE_Z,
+  createWorldConfig,
+  DEFAULT_WORLD_SEED,
+  LandformType,
+  SECTION_SIZE,
+  VoxelMaterialId,
+  WorldConfig,
+} from './worldConfig';
+
+export interface CharacterSpawnCandidate {
+  x: number;
+  y: number;
+  z: number;
+  continentIndex: number;
+  continentName: string;
+  landform: LandformType;
+}
+
+export interface WorldBoundsSummary {
+  continentCount: number;
+  archipelagoCount: number;
+  trenchCount: number;
+  ridgeCount: number;
+  minSampledElevation: number;
+  maxSampledElevation: number;
+}
+
+/**
+ * Sparse persistence store for future chunk/voxel edits.
+ * Preserves modifications when chunks unload and reapplies them deterministically upon reload.
+ */
+export class WorldModificationStore {
+  private readonly voxelEdits = new Map<string, Map<number, VoxelMaterialId>>();
+
+  private static chunkKey(cx: number, cy: number, cz: number): string {
+    return `${cx},${cy},${cz}`;
+  }
+
+  private static localIndex(lx: number, ly: number, lz: number): number {
+    return (ly * SECTION_SIZE + lz) * CHUNK_SIZE_X + lx;
+  }
+
+  public setVoxelEdit(
+    cx: number,
+    cy: number,
+    cz: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    material: VoxelMaterialId,
+  ): void {
+    const key = WorldModificationStore.chunkKey(cx, cy, cz);
+    let sectionEdits = this.voxelEdits.get(key);
+    if (!sectionEdits) {
+      sectionEdits = new Map<number, VoxelMaterialId>();
+      this.voxelEdits.set(key, sectionEdits);
+    }
+    sectionEdits.set(WorldModificationStore.localIndex(lx, ly, lz), material);
+  }
+
+  public getSectionEdits(cx: number, cy: number, cz: number): ReadonlyMap<number, VoxelMaterialId> | null {
+    return this.voxelEdits.get(WorldModificationStore.chunkKey(cx, cy, cz)) ?? null;
+  }
+
+  public hasEdits(): boolean {
+    return this.voxelEdits.size > 0;
+  }
+
+  public getEditedSectionCount(): number {
+    return this.voxelEdits.size;
+  }
+
+  public clear(): void {
+    this.voxelEdits.clear();
+  }
+}
+
+/**
+ * Pure geographic data model completely decoupled from Three.js scene objects.
+ * Serves as the single source of truth for macro geography, voxel chunk generation,
+ * camera collision/scale adaptation, and future biomes/hydrology/civilizations.
+ */
+export class WorldGeographicModel {
+  public readonly config: WorldConfig;
+  public readonly tectonics: MacroTectonicModel;
+  public readonly modifications = new WorldModificationStore();
+
+  constructor(seed: string = DEFAULT_WORLD_SEED) {
+    this.config = createWorldConfig(seed);
+    this.tectonics = buildMacroTectonicModel(this.config.seed);
+  }
+
+  public getSeed(): string {
+    return this.config.seed;
+  }
+
+  public getContinents(): readonly ContinentDescriptor[] {
+    return this.tectonics.continents;
+  }
+
+  public getArchipelagos(): readonly ArchipelagoDescriptor[] {
+    return this.tectonics.archipelagos;
+  }
+
+  public sampleAt(worldX: number, worldZ: number): GeoSample {
+    return sampleGeography(worldX, worldZ, this.tectonics);
+  }
+
+  public getElevationAt(worldX: number, worldZ: number): number {
+    return sampleElevationAt(worldX, worldZ, this.tectonics);
+  }
+
+  /**
+   * Computes key world landmarks for camera presets (e.g. Continental, Cordillera, Local Voxel, Trench).
+   */
+  public getCameraLandmarks(): {
+    globalFocus: { x: number; y: number; z: number };
+    continentFocus: { x: number; y: number; z: number; name: string };
+    mountainFocus: { x: number; y: number; z: number };
+    localFocus: { x: number; y: number; z: number };
+    archipelagoFocus: { x: number; y: number; z: number; name: string };
+    submarineFocus: { x: number; y: number; z: number };
+  } {
+    const c0 = this.tectonics.continents[0];
+    const c2 = this.tectonics.continents[2] ?? c0;
+    const arch = this.tectonics.archipelagos[0];
+    const peakY = this.getElevationAt(c0.landmarkPeak.x, c0.landmarkPeak.z);
+
+    // Find deepest actual trench sample across all oceanic trenches
+    let bestTrench = { x: 0, y: -120, z: 0 };
+    for (const trench of this.tectonics.oceanTrenches) {
+      for (const pt of trench.points) {
+        const y = this.getElevationAt(pt.x, pt.z);
+        if (y < bestTrench.y) {
+          bestTrench = { x: pt.x, y, z: pt.z };
+        }
+      }
+    }
+
+    // Find a scenic emergent foothill/valley spot on continent 0 (elevation 14..55m) for local voxel inspection
+    let bestLocal = {
+      x: c0.centerX,
+      y: Math.max(8, this.getElevationAt(c0.centerX, c0.centerZ)),
+      z: c0.centerZ,
+    };
+    for (let r = 180; r <= 780; r += 120) {
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+        const lx = c0.centerX + Math.cos(a) * r;
+        const lz = c0.centerZ + Math.sin(a) * r;
+        const ly = this.getElevationAt(lx, lz);
+        if (ly >= 14 && ly <= 58) {
+          bestLocal = { x: lx, y: ly, z: lz };
+          r = 9999;
+          break;
+        }
+      }
+    }
+
+    return {
+      globalFocus: { x: 0, y: 0, z: 0 },
+      continentFocus: {
+        x: c0.centerX,
+        y: Math.max(0, this.getElevationAt(c0.centerX, c0.centerZ)),
+        z: c0.centerZ,
+        name: c0.name,
+      },
+      mountainFocus: {
+        x: c2.landmarkPeak.x,
+        y: Math.max(20, this.getElevationAt(c2.landmarkPeak.x, c2.landmarkPeak.z)),
+        z: c2.landmarkPeak.z,
+      },
+      localFocus: bestLocal,
+      archipelagoFocus: {
+        x: arch.centerX,
+        y: Math.max(0, peakY * 0.25),
+        z: arch.centerZ,
+        name: arch.name,
+      },
+      submarineFocus: bestTrench,
+    };
+  }
+
+  /**
+   * Finds a deterministic, solid, dry, gentle-slope spawn location on walkable continental terrain
+   * (away from ocean water, steep cliffs, and volcanic calderas), aligned to voxel top surface.
+   */
+  public findCharacterSpawnPoint(): CharacterSpawnCandidate {
+    let bestScore = Infinity;
+    let bestCandidate: {
+      x: number;
+      z: number;
+      continentIndex: number;
+      continentName: string;
+      landform: LandformType;
+    } | null = null;
+
+    const continents = this.tectonics.continents;
+    for (let ci = 0; ci < continents.length; ci++) {
+      const c = continents[ci];
+      for (let r = 0; r <= 1200; r += 85) {
+        const angleStep = r === 0 ? Math.PI * 2 : Math.PI / 6;
+        for (let a = 0; a < Math.PI * 2; a += angleStep) {
+          const sx = Math.floor(c.centerX + Math.cos(a) * r) + 0.5;
+          const sz = Math.floor(c.centerZ + Math.sin(a) * r) + 0.5;
+          const sample = this.sampleAt(sx, sz);
+
+          if (
+            sample.isOcean ||
+            sample.elevation < 5.5 ||
+            sample.elevation > 68 ||
+            sample.volcanicActivity > 0.35
+          ) {
+            continue;
+          }
+
+          // Check surrounding dry footing & mild local slope
+          let minNeighbor = sample.elevation;
+          let maxNeighbor = sample.elevation;
+          let wetOrCliff = false;
+          for (let k = 0; k < 8; k++) {
+            const na = (k / 8) * Math.PI * 2;
+            const nx = sx + Math.cos(na) * 6;
+            const nz = sz + Math.sin(na) * 6;
+            const ne = this.getElevationAt(nx, nz);
+            if (ne < 2.2) {
+              wetOrCliff = true;
+              break;
+            }
+            if (ne < minNeighbor) minNeighbor = ne;
+            if (ne > maxNeighbor) maxNeighbor = ne;
+          }
+          if (wetOrCliff) continue;
+
+          const slopeSpread = maxNeighbor - minNeighbor;
+          if (slopeSpread > 7.0) continue;
+
+          // Prefer gentle plains/valleys/foothills around 12..38m altitude
+          const elevPenalty = Math.abs(sample.elevation - 22) * 0.14;
+          const continentPenalty = ci * 1.5;
+          const score = slopeSpread * 2.2 + elevPenalty + continentPenalty;
+
+          if (score < bestScore) {
+            bestScore = score;
+            bestCandidate = {
+              x: sx,
+              z: sz,
+              continentIndex: sample.continentIndex >= 0 ? sample.continentIndex : ci,
+              continentName: c.name,
+              landform: sample.landform,
+            };
+          }
+
+          // Early exit when a very clean flat dry spot is found on primary continent
+          if (ci === 0 && slopeSpread <= 2.2 && sample.elevation >= 10 && sample.elevation <= 38) {
+            const topY = Math.round(sample.elevation) + 1;
+            return {
+              x: sx,
+              y: topY,
+              z: sz,
+              continentIndex: sample.continentIndex >= 0 ? sample.continentIndex : ci,
+              continentName: c.name,
+              landform: sample.landform,
+            };
+          }
+        }
+      }
+    }
+
+    if (bestCandidate) {
+      const topY = Math.round(this.getElevationAt(bestCandidate.x, bestCandidate.z)) + 1;
+      return {
+        x: bestCandidate.x,
+        y: topY,
+        z: bestCandidate.z,
+        continentIndex: bestCandidate.continentIndex,
+        continentName: bestCandidate.continentName,
+        landform: bestCandidate.landform,
+      };
+    }
+
+    // Ultimate deterministic fallback across macro grid
+    const c0 = continents[0];
+    const fx = Math.floor(c0.centerX) + 0.5;
+    const fz = Math.floor(c0.centerZ) + 0.5;
+    const fs = this.sampleAt(fx, fz);
+    return {
+      x: fx,
+      y: Math.max(4, Math.round(fs.elevation) + 1),
+      z: fz,
+      continentIndex: 0,
+      continentName: c0.name,
+      landform: fs.landform,
+    };
+  }
+
+  public computeSummaryProbe(): WorldBoundsSummary {
+    let minE = Infinity;
+    let maxE = -Infinity;
+    for (let x = -3600; x <= 3600; x += 300) {
+      for (let z = -3600; z <= 3600; z += 300) {
+        const e = this.getElevationAt(x, z);
+        if (e < minE) minE = e;
+        if (e > maxE) maxE = e;
+      }
+    }
+    return {
+      continentCount: this.tectonics.continents.length,
+      archipelagoCount: this.tectonics.archipelagos.length,
+      trenchCount: this.tectonics.oceanTrenches.length,
+      ridgeCount: this.tectonics.midOceanRidges.length,
+      minSampledElevation: minE,
+      maxSampledElevation: maxE,
+    };
+  }
+}

@@ -1,16 +1,25 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { DEFAULT_WORLD_SEED } from '../game/world/worldConfig';
 
 interface TitleScreenProps {
-  onStart: () => void;
+  initialSeed?: string;
+  onStartWorld: (seed: string) => void;
+  onStartArena: () => void;
 }
 
-export const TitleScreen: React.FC<TitleScreenProps> = ({ onStart }) => {
+export const TitleScreen: React.FC<TitleScreenProps> = ({
+  initialSeed = DEFAULT_WORLD_SEED,
+  onStartWorld,
+  onStartArena,
+}) => {
+  const [seed, setSeed] = useState(initialSeed);
+
   return (
     <div
       className="fixed inset-0 z-20 flex flex-col justify-between p-8 md:p-14 pointer-events-none select-none"
       style={{
         background:
-          'radial-gradient(circle at 65% 48%, rgba(16, 22, 30, 0.12) 0%, rgba(13, 18, 24, 0.72) 72%, rgba(10, 14, 19, 0.88) 100%)',
+          'radial-gradient(circle at 65% 48%, rgba(16, 22, 30, 0.08) 0%, rgba(13, 18, 24, 0.68) 72%, rgba(10, 14, 19, 0.86) 100%)',
       }}
     >
       {/* Upper-Left Calm Negative Space Lockup */}
@@ -18,7 +27,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onStart }) => {
         {/* Bespoke Inline SVG Crest + Title Emblem */}
         <svg
           viewBox="0 0 420 130"
-          className="w-full max-w-[400px] h-auto mb-6"
+          className="w-full max-w-[400px] h-auto mb-5"
           role="img"
           aria-label="Mythforge Frontier"
         >
@@ -74,24 +83,52 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onStart }) => {
           <line x1="94" y1="100" x2="352" y2="100" stroke="#7dd3fc" strokeWidth="2" strokeOpacity="0.6" />
         </svg>
 
-        <div className="flex items-center gap-4">
+        <div className="mb-4 flex items-center gap-2">
+          <label
+            htmlFor="title-seed-input"
+            className="text-xs font-bold uppercase tracking-wider text-[#cbd5e1]"
+          >
+            Seed do Mundo:
+          </label>
+          <input
+            id="title-seed-input"
+            type="text"
+            value={seed}
+            onChange={(e) => setSeed(e.target.value)}
+            className="w-52 px-2.5 py-1.5 bg-[#0f1620]/90 border border-[#47586e] text-xs font-mono text-[#f8fafc] focus:outline-none focus:border-[#d4a054]"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             data-start="true"
             onClick={(e) => {
               e.currentTarget.blur();
-              onStart();
+              onStartWorld(seed);
             }}
-            className="px-7 py-3.5 text-base font-bold tracking-wider uppercase text-[#141920] bg-[#d4a054] hover:bg-[#e4b468] active:translate-y-0.5 border-2 border-[#f3d49b] shadow-lg transition-colors cursor-pointer"
+            className="px-7 py-3.5 text-sm md:text-base font-bold tracking-wider uppercase text-[#141920] bg-[#d4a054] hover:bg-[#e4b468] active:translate-y-0.5 border-2 border-[#f3d49b] shadow-lg transition-colors cursor-pointer"
           >
-            Enter Arena
+            Explorar Mundo 3D
+          </button>
+
+          <button
+            type="button"
+            data-start-arena="true"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onStartArena();
+            }}
+            className="px-5 py-3.5 text-sm md:text-base font-bold tracking-wider uppercase text-[#e2e8f0] bg-[#1b2430]/90 hover:bg-[#253244] active:translate-y-0.5 border-2 border-[#51657e] shadow-lg transition-colors cursor-pointer"
+          >
+            Arena de Testes
           </button>
         </div>
       </div>
 
       {/* Single Flat Control Hint Line in Bottom Safe Margin */}
       <div className="text-xs md:text-sm tracking-wide text-[#cbd5e1] font-medium">
-        WASD Move · Mouse Orbit & Aim · LMB Combo · Z/X/C Specials · RMB Defend · Q Dash / Air Dash · Space Jump · Shift Hold · E Inventory · F Interact · Esc Pause
+        Mundo Aberto: WASD Voar · Arrastar Mouse Rotacionar · Scroll Zoom · Space/C Subir/Descer · Arena: Combate, Arco, Inventário e Construção
       </div>
     </div>
   );
