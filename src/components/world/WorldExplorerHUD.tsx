@@ -19,6 +19,10 @@ const SCALE_PRESETS: { id: WorldCameraScalePreset; label: string }[] = [
   { id: 'regional', label: 'Cordilheiras' },
   { id: 'local', label: 'Local (Voxels 16×16)' },
   { id: 'submarine', label: 'Submarino (Fossa)' },
+  { id: 'river', label: 'Rio' },
+  { id: 'lake', label: 'Lago' },
+  { id: 'waterfall', label: 'Cachoeira' },
+  { id: 'coast', label: 'Costa' },
 ];
 
 export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
@@ -231,6 +235,9 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
               </span>
               <span>
                 Seções 16³: <strong className="text-[#7dd3fc]">{snapshot.chunkStats.loadedSections}</strong>
+              </span>
+              <span>
+                Fauna: <strong className="text-[#fcd34d]">{snapshot.faunaStats.totalActors}</strong>
               </span>
               <span>
                 FPS: <strong className="text-[#86efac]">{snapshot.fps}</strong>

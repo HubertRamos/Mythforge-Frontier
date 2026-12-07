@@ -991,6 +991,66 @@ export class AnimationController {
       shRX = 0.15;
       shRZ = -0.32;
       cloakRotX = 0.25;
+    } else if (state === 'swimIdle') {
+      const bob = Math.sin(this.playerIdleTime * 2.6);
+      const scull = Math.sin(this.playerIdleTime * 3.4);
+      hipsY = 0.88 + bob * 0.04;
+      bodyRotX = 0.18;
+      spineRotX = 0.12 + bob * 0.04;
+      headRotX = -0.18;
+      shLX = -0.35 + scull * 0.22;
+      shLZ = 0.55 + Math.cos(this.playerIdleTime * 3.4) * 0.22;
+      elLX = -0.68;
+      shRX = -0.35 - scull * 0.22;
+      shRZ = -0.55 - Math.cos(this.playerIdleTime * 3.4) * 0.22;
+      elRX = -0.68;
+      hipLX = scull * 0.32;
+      kneeLX = 0.35 + Math.max(0, -scull) * 0.32;
+      hipRX = -scull * 0.32;
+      kneeRX = 0.35 + Math.max(0, scull) * 0.32;
+      cloakRotX = 0.34 + Math.sin(this.playerIdleTime * 3.1) * 0.1;
+    } else if (state === 'swim') {
+      const stroke = mov.distanceTraveled * 1.9 + this.playerIdleTime * 4.4;
+      const s = Math.sin(stroke);
+      const c = Math.cos(stroke);
+      const kick = Math.sin(stroke * 2.0);
+      bodyRotX = 0.96;
+      hipsY = 0.94 + Math.sin(stroke * 2.0) * 0.03;
+      spineRotX = 0.14;
+      spineRotY = s * 0.24;
+      headRotX = -0.64;
+      shLX = -1.35 + s * 1.25;
+      shLZ = 0.34 + Math.max(0, c) * 0.38;
+      elLX = -0.45 - Math.max(0, -c) * 0.45;
+      shRX = -1.35 - s * 1.25;
+      shRZ = -0.34 - Math.max(0, -c) * 0.38;
+      elRX = -0.45 - Math.max(0, c) * 0.45;
+      hipLX = kick * 0.42;
+      kneeLX = 0.24 + Math.max(0, -kick) * 0.42;
+      hipRX = -kick * 0.42;
+      kneeRX = 0.24 + Math.max(0, kick) * 0.42;
+      cloakRotX = 0.72 + Math.sin(stroke * 2.0) * 0.14;
+    } else if (state === 'diveIdle' || state === 'dive') {
+      const active = state === 'dive';
+      const stroke = this.playerIdleTime * (active ? 5.6 : 2.5) + mov.distanceTraveled * 1.45;
+      const sweep = Math.sin(stroke);
+      const kick = Math.sin(stroke * 1.6);
+      bodyRotX = 1.26 + mov.water.bodyPitchRad;
+      hipsY = 0.92 + Math.cos(stroke) * (active ? 0.04 : 0.02);
+      spineRotX = 0.12;
+      spineRotY = active ? Math.sin(stroke * 0.5) * 0.14 : 0;
+      headRotX = -0.78;
+      shLX = -1.25 - Math.max(0, sweep) * (active ? 0.75 : 0.22);
+      shLZ = 0.48 + (active ? (1 - sweep) * 0.48 : 0.16);
+      elLX = -0.42 - Math.max(0, -sweep) * 0.35;
+      shRX = -1.25 - Math.max(0, sweep) * (active ? 0.75 : 0.22);
+      shRZ = -0.48 - (active ? (1 - sweep) * 0.48 : 0.16);
+      elRX = -0.42 - Math.max(0, -sweep) * 0.35;
+      hipLX = kick * (active ? 0.46 : 0.22);
+      kneeLX = 0.22 + Math.max(0, -kick) * (active ? 0.44 : 0.18);
+      hipRX = -kick * (active ? 0.46 : 0.22);
+      kneeRX = 0.22 + Math.max(0, kick) * (active ? 0.44 : 0.18);
+      cloakRotX = 0.85 + Math.sin(stroke) * 0.16;
     } else if (state === 'defend') {
       // Clear raised sword ward stance across chest
       hipsY = 0.84;

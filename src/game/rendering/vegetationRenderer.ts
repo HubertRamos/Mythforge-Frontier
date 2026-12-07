@@ -561,14 +561,25 @@ export class VegetationStreamingManager {
 
     const geoSet = this.lib.species[rec.speciesId];
     const spDef = VEGETATION_CATALOG[rec.speciesId];
+    const aqZone = spDef.aquaticProfile?.zone;
     const barkMat =
       rec.speciesId === 'boulder_mossy' || rec.speciesId === 'rock_cluster'
         ? this.lib.rockMaterial
         : rec.speciesId === 'desert_cactus'
           ? this.lib.staticFoliageMaterial
-          : this.lib.barkMaterial;
+          : aqZone === 'floating'
+            ? this.lib.aquaticFloatingMaterial
+            : aqZone === 'submerged'
+              ? this.lib.aquaticSubmergedMaterial
+              : this.lib.barkMaterial;
     const folMat =
-      spDef.windSwayStrength > 0.05 ? this.lib.foliageMaterial : this.lib.staticFoliageMaterial;
+      aqZone === 'floating'
+        ? this.lib.aquaticFloatingMaterial
+        : aqZone === 'submerged'
+          ? this.lib.aquaticSubmergedMaterial
+          : spDef.windSwayStrength > 0.05
+            ? this.lib.foliageMaterial
+            : this.lib.staticFoliageMaterial;
 
     const group = new THREE.Group();
     group.name = `VegOccluder_${rec.id}`;
@@ -795,8 +806,12 @@ export class VegetationStreamingManager {
     const bySpecies = new Map<VegetationSpeciesId, VegetationInstanceRecord[]>();
     for (let i = 0; i < slot.records.length; i++) {
       const rec = slot.records[i];
-      if (tier === 'lod2' && rec.category !== 'tree') continue;
-      if (tier === 'lod1' && rec.category === 'understory' && rec.speciesId !== 'shrub_berry' && rec.speciesId !== 'desert_cactus') {
+      if (tier === 'lod2' && rec.category !== 'tree' && rec.speciesId !== 'mangrove_root') continue;
+      if (
+        tier === 'lod1' &&
+        ((rec.category === 'understory' && rec.speciesId !== 'shrub_berry' && rec.speciesId !== 'desert_cactus') ||
+          (rec.category === 'aquatic' && rec.speciesId !== 'kelp_giant' && rec.speciesId !== 'mangrove_root'))
+      ) {
         continue;
       }
       let arr = bySpecies.get(rec.speciesId);
@@ -813,6 +828,7 @@ export class VegetationStreamingManager {
 
       const geoSet = this.lib.species[speciesId];
       const spDef = VEGETATION_CATALOG[speciesId];
+      const aqZone = spDef.aquaticProfile?.zone;
 
       let barkGeo: THREE.BufferGeometry | null = null;
       let folGeo: THREE.BufferGeometry | null = null;
@@ -832,14 +848,22 @@ export class VegetationStreamingManager {
           ? this.lib.rockMaterial
           : speciesId === 'desert_cactus'
             ? this.lib.staticFoliageMaterial
-            : this.lib.barkMaterial;
+            : aqZone === 'floating'
+              ? this.lib.aquaticFloatingMaterial
+              : aqZone === 'submerged'
+                ? this.lib.aquaticSubmergedMaterial
+                : this.lib.barkMaterial;
 
       const folMat =
         tier === 'lod2'
           ? this.lib.lod2Material
-          : spDef.windSwayStrength > 0.05
-            ? this.lib.foliageMaterial
-            : this.lib.staticFoliageMaterial;
+          : aqZone === 'floating'
+            ? this.lib.aquaticFloatingMaterial
+            : aqZone === 'submerged'
+              ? this.lib.aquaticSubmergedMaterial
+              : spDef.windSwayStrength > 0.05
+                ? this.lib.foliageMaterial
+                : this.lib.staticFoliageMaterial;
 
       let barkIm: THREE.InstancedMesh | null = null;
       if (barkGeo) {

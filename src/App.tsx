@@ -115,6 +115,16 @@ const INITIAL_WORLD_SNAPSHOT: WorldExplorerHudSnapshot = {
     activeInstancedMeshes: 0,
     lastBuildMs: 0,
   },
+  faunaStats: {
+    loadedRegions: 0,
+    totalActors: 0,
+    nearCount: 0,
+    midCount: 0,
+    farCount: 0,
+    terrestrialCount: 0,
+    aquaticCount: 0,
+    flyingCount: 0,
+  },
   fps: 60,
 };
 

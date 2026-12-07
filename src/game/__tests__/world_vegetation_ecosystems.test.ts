@@ -127,6 +127,7 @@ test('Vegetation placement strictly obeys ocean, cliff slope, altitude, species 
       for (let dx = -18; dx <= 18; dx += 4) {
         const chunk = generateChunkVegetationData(baseCx + dx, baseCz + dz, world);
         for (const inst of chunk.instances) {
+          if (inst.category === 'aquatic') continue;
           totalChecked++;
           const geo = world.sampleAt(inst.x, inst.z);
           const sp = VEGETATION_CATALOG[inst.speciesId];
@@ -148,11 +149,12 @@ test('Vegetation placement strictly obeys ocean, cliff slope, altitude, species 
     }
   }
 
-  // Explicitly sample deep open ocean chunk: must generate 0 instances
+  // Explicitly sample deep open ocean chunk: must generate 0 land instances
   const oceanChunk = generateChunkVegetationData(250, 250, world);
   const oceanGeo = world.sampleAt(250 * 16 + 8, 250 * 16 + 8);
   if (oceanGeo.isOcean && oceanGeo.elevation < -2) {
-    assert.equal(oceanChunk.instances.length, 0, 'Open ocean must contain zero land vegetation');
+    const landInstances = oceanChunk.instances.filter((i) => i.category !== 'aquatic');
+    assert.equal(landInstances.length, 0, 'Open ocean must contain zero land vegetation');
   }
 
   assert.ok(totalChecked > 250, `Expected >250 checked vegetation instances, got ${totalChecked}`);
@@ -266,7 +268,7 @@ test('VegetationModificationStore persists removals, regrowth stages, and custom
 
 test('Procedural 3D models & VegetationStreamingManager build multi-part LODs, stream chunks, and dispose cleanly', () => {
   const lib = createVegetationModelLibrary(1);
-  assert.equal(ALL_VEGETATION_SPECIES.length, 20);
+  assert.equal(ALL_VEGETATION_SPECIES.length, 30);
 
   for (const sp of ALL_VEGETATION_SPECIES) {
     const set = lib.species[sp.id];

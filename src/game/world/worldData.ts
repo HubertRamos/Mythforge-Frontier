@@ -5,7 +5,14 @@ import {
   MacroTectonicModel,
 } from './continentGenerator';
 import { EcosystemSample, evaluateEcosystem } from './ecosystemGenerator';
-import { GeoSample, sampleElevationAt, sampleGeography } from './geologyGenerator';
+import {
+  GeoSample,
+  getWorldHydrologyModel,
+  sampleElevationAt,
+  sampleGeography,
+  sampleWaterAtPoint,
+} from './geologyGenerator';
+import { WaterVolumeSample, WorldHydrologyModel } from './hydrologyGenerator';
 import { VegetationModificationStore } from './vegetationPlacement';
 import {
   CHUNK_SIZE_X,
@@ -126,6 +133,85 @@ export class WorldGeographicModel {
     return sampleElevationAt(worldX, worldZ, this.tectonics);
   }
 
+  public getHydrology(): WorldHydrologyModel {
+    return getWorldHydrologyModel(this.tectonics);
+  }
+
+  public sampleWaterAt(
+    worldX: number,
+    worldZ: number,
+    elapsed = 0,
+    terrainElev?: number,
+  ): WaterVolumeSample {
+    return sampleWaterAtPoint(worldX, worldZ, elapsed, this.tectonics, terrainElev);
+  }
+
+  public getWaterLandmarks(): {
+    riverFocus: { x: number; y: number; z: number; dirX: number; dirZ: number } | null;
+    lakeFocus: { x: number; y: number; z: number; radius: number } | null;
+    waterfallFocus: {
+      x: number;
+      y: number;
+      z: number;
+      dirX: number;
+      dirZ: number;
+      dropHeight: number;
+      topY: number;
+    } | null;
+    coastFocus: { x: number; y: number; z: number };
+  } {
+    const hydro = this.getHydrology();
+    const r0 = hydro.rivers[0];
+    const midSeg = r0 && r0.segments.length > 0 ? r0.segments[Math.floor(r0.segments.length * 0.5)] : null;
+    const l0 = hydro.lakes[0] ?? null;
+    const wf0 = hydro.waterfalls[0] ?? null;
+
+    // Find scenic shallow coastline near continent 0
+    const c0 = this.tectonics.continents[0];
+    let coastFocus = { x: c0.centerX + c0.boundingRadius * 0.55, y: 0, z: c0.centerZ };
+    for (let r = 200; r <= c0.boundingRadius * 1.1; r += 90) {
+      let found = false;
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
+        const cx = c0.centerX + Math.cos(a) * r;
+        const cz = c0.centerZ + Math.sin(a) * r;
+        const e = this.getElevationAt(cx, cz);
+        if (e >= -3.5 && e <= 1.2) {
+          coastFocus = { x: cx, y: Math.max(0, e), z: cz };
+          found = true;
+          break;
+        }
+      }
+      if (found) break;
+    }
+
+    return {
+      riverFocus: midSeg
+        ? {
+            x: (midSeg.x0 + midSeg.x1) * 0.5,
+            y: (midSeg.surfaceY0 + midSeg.surfaceY1) * 0.5,
+            z: (midSeg.z0 + midSeg.z1) * 0.5,
+            dirX: midSeg.dirX,
+            dirZ: midSeg.dirZ,
+          }
+        : null,
+      lakeFocus: l0
+        ? { x: l0.centerX, y: l0.surfaceY, z: l0.centerZ, radius: Math.max(l0.radiusX, l0.radiusZ) }
+        : null,
+      waterfallFocus: wf0
+        ? {
+            x: wf0.bottomX,
+            y: wf0.bottomY,
+            z: wf0.bottomZ,
+            dirX: wf0.dirX,
+            dirZ: wf0.dirZ,
+            dropHeight: wf0.dropHeight,
+            topY: wf0.topY,
+          }
+        : null,
+      coastFocus,
+    };
+  }
+
   /**
    * Computes key world landmarks for camera presets (e.g. Continental, Cordillera, Local Voxel, Trench).
    */
@@ -220,8 +306,10 @@ export class WorldGeographicModel {
           const sz = Math.floor(c.centerZ + Math.sin(a) * r) + 0.5;
           const sample = this.sampleAt(sx, sz);
 
+          const water = this.sampleWaterAt(sx, sz, 0, sample.elevation);
           if (
             sample.isOcean ||
+            water.hasWater ||
             sample.elevation < 5.5 ||
             sample.elevation > 68 ||
             sample.volcanicActivity > 0.35
@@ -238,7 +326,8 @@ export class WorldGeographicModel {
             const nx = sx + Math.cos(na) * 6;
             const nz = sz + Math.sin(na) * 6;
             const ne = this.getElevationAt(nx, nz);
-            if (ne < 2.2) {
+            const nw = this.sampleWaterAt(nx, nz, 0, ne);
+            if (ne < 2.2 || nw.hasWater) {
               wetOrCliff = true;
               break;
             }

@@ -54,9 +54,9 @@ export type LandformType =
 
 export type VoxelMaterialId =
   | 0 // Air
-  | 1 // Sea Water
+  | 1 // Sea / Inland Water
   | 2 // Grass / Highland Turf
-  | 3 // Coastal / Shelf Sand
+  | 3 // Coastal / River / Arid Sand
   | 4 // Soil / Alluvial Loam
   | 5 // Sedimentary Stone / Limestone
   | 6 // Granite / Mountain Rock
@@ -64,7 +64,14 @@ export type VoxelMaterialId =
   | 8 // Basalt / Volcanic Rock
   | 9 // Obsidian / Scorched Ember Strata
   | 10 // Abyssal Silt / Deep Seabed
-  | 11; // Hydrothermal Mineral Crust
+  | 11 // Hydrothermal Mineral Crust
+  | 12 // Wetland Mud / Peat
+  | 13 // River Cobble / Coarse Gravel
+  | 14 // Arid Red Earth / Terracotta Clay
+  | 15 // Deep Slate / Bedrock
+  | 16 // Subterranean Mineral Ore Vein
+  | 17 // Cavern Crystal / Bioluminescent Crust
+  | 18; // Submerged Algae / Coral Reef Rock
 
 export interface WorldConfig {
   seed: string;

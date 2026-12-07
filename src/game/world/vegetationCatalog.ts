@@ -1,6 +1,8 @@
 import { EcosystemSample, EcosystemType } from './ecosystemGenerator';
 
-export type VegetationCategory = 'tree' | 'understory' | 'prop';
+export type VegetationCategory = 'tree' | 'understory' | 'prop' | 'aquatic';
+
+export type AquaticHabitatZone = 'submerged' | 'floating' | 'emergent';
 
 export type VegetationSpeciesId =
   // Trees (9)
@@ -25,7 +27,18 @@ export type VegetationSpeciesId =
   | 'boulder_mossy'
   | 'rock_cluster'
   | 'fallen_log'
-  | 'exposed_roots';
+  | 'exposed_roots'
+  // Aquatic Flora (10)
+  | 'kelp_giant'
+  | 'seagrass_meadow'
+  | 'freshwater_macrophyte'
+  | 'reef_algae'
+  | 'water_lily'
+  | 'lotus_blossom'
+  | 'duckweed_mat'
+  | 'cattail_reed_cluster'
+  | 'marsh_sedge'
+  | 'mangrove_root';
 
 export type VegetationCollisionKind =
   | 'none'
@@ -80,6 +93,17 @@ export interface VegetationSpeciesDef {
   secondaryColorHex: number;
   /** Regional foliage palette adjustments by continent archetype */
   regionalFoliageHex?: Partial<Record<EcosystemSample['continentArchetype'], number>>;
+  /** Optional ecological habitat constraints for aquatic vegetation */
+  aquaticProfile?: {
+    zone: AquaticHabitatZone;
+    minDepth: number;
+    maxDepth: number;
+    minSalinity: number;
+    maxSalinity: number;
+    maxCurrentSpeed: number;
+    maxTurbidity: number;
+    densityWeight: number;
+  };
 }
 
 export const VEGETATION_CATALOG: Record<VegetationSpeciesId, VegetationSpeciesDef> = {
@@ -970,6 +994,417 @@ export const VEGETATION_CATALOG: Record<VegetationSpeciesId, VegetationSpeciesDe
     foliageColorHex: 0x396630,
     secondaryColorHex: 0x624a38,
   },
+
+  // === AQUATIC FLORA (Submerged, Floating & Emergent) ===
+  kelp_giant: {
+    id: 'kelp_giant',
+    name: 'Kelp Gigante Oceânico',
+    category: 'aquatic',
+    ecosystemWeights: {},
+    archetypeBiases: {},
+    minElevation: -40,
+    maxElevation: -1.5,
+    maxSlope: 0.72,
+    minMoisture: 0,
+    maxMoisture: 1,
+    minTemp: -0.3,
+    maxTemp: 1.2,
+    minSpacing: 2.2,
+    baseHeight: 5.4,
+    baseRadius: 0.85,
+    scaleMin: 0.65,
+    scaleMax: 1.45,
+    collision: {
+      kind: 'none',
+      radius: 0,
+      height: 0,
+      cameraOccludes: false,
+      cameraSolidStop: false,
+    },
+    windSwayStrength: 0.38,
+    barkColorHex: 0x3f5b2c,
+    foliageColorHex: 0x456b2e,
+    secondaryColorHex: 0x6b8c3a,
+    aquaticProfile: {
+      zone: 'submerged',
+      minDepth: 2.6,
+      maxDepth: 26,
+      minSalinity: 0.55,
+      maxSalinity: 1.0,
+      maxCurrentSpeed: 2.2,
+      maxTurbidity: 0.48,
+      densityWeight: 1.4,
+    },
+  },
+
+  seagrass_meadow: {
+    id: 'seagrass_meadow',
+    name: 'Pradaria de Erva Marinha',
+    category: 'aquatic',
+    ecosystemWeights: {},
+    archetypeBiases: {},
+    minElevation: -24,
+    maxElevation: -0.3,
+    maxSlope: 0.52,
+    minMoisture: 0,
+    maxMoisture: 1,
+    minTemp: -0.2,
+    maxTemp: 1.2,
+    minSpacing: 1.15,
+    baseHeight: 0.88,
+    baseRadius: 0.52,
+    scaleMin: 0.7,
+    scaleMax: 1.38,
+    collision: {
+      kind: 'none',
+      radius: 0,
+      height: 0,
+      cameraOccludes: false,
+      cameraSolidStop: false,
+    },
+    windSwayStrength: 0.4,
+    barkColorHex: 0x2e6438,
+    foliageColorHex: 0x387846,
+    secondaryColorHex: 0x579957,
+    aquaticProfile: {
+      zone: 'submerged',
+      minDepth: 0.55,
+      maxDepth: 16,
+      minSalinity: 0.42,
+      maxSalinity: 1.0,
+      maxCurrentSpeed: 2.4,
+      maxTurbidity: 0.54,
+      densityWeight: 2.1,
+    },
+  },
+
+  freshwater_macrophyte: {
+    id: 'freshwater_macrophyte',
+    name: 'Macrófita Submersa Fluvial',
+    category: 'aquatic',
+    ecosystemWeights: {},
+    archetypeBiases: {},
+    minElevation: -12,
+    maxElevation: 90,
+    maxSlope: 0.55,
+    minMoisture: 0,
+    maxMoisture: 1,
+    minTemp: -0.2,
+    maxTemp: 1.2,
+    minSpacing: 1.15,
+    baseHeight: 0.82,
+    baseRadius: 0.48,
+    scaleMin: 0.68,
+    scaleMax: 1.35,
+    collision: {
+      kind: 'none',
+      radius: 0,
+      height: 0,
+      cameraOccludes: false,
+      cameraSolidStop: false,
+    },
+    windSwayStrength: 0.36,
+    barkColorHex: 0x2b623b,
+    foliageColorHex: 0x3b804c,
+    secondaryColorHex: 0x62a165,
+    aquaticProfile: {
+      zone: 'submerged',
+      minDepth: 0.45,
+      maxDepth: 9.5,
+      minSalinity: 0.0,
+      maxSalinity: 0.45,
+      maxCurrentSpeed: 1.85,
+      maxTurbidity: 0.68,
+      densityWeight: 1.9,
+    },
+  },
+
+  reef_algae: {
+    id: 'reef_algae',
+    name: 'Leque Coralino Marinho',
+    category: 'aquatic',
+    ecosystemWeights: {},
+    archetypeBiases: {},
+    minElevation: -28,
+    maxElevation: -1.0,
+    maxSlope: 0.78,
+    minMoisture: 0,
+    maxMoisture: 1,
+    minTemp: -0.1,
+    maxTemp: 1.2,
+    minSpacing: 1.8,
+    baseHeight: 1.12,
+    baseRadius: 0.72,
+    scaleMin: 0.68,
+    scaleMax: 1.42,
+    collision: {
+      kind: 'none',
+      radius: 0,
+      height: 0,
+      cameraOccludes: false,
+      cameraSolidStop: false,
+    },
+    windSwayStrength: 0.22,
+    barkColorHex: 0x9c4855,
+    foliageColorHex: 0xc25b68,
+    secondaryColorHex: 0xd98a52,
+    aquaticProfile: {
+      zone: 'submerged',
+      minDepth: 1.4,
+      maxDepth: 22,
+      minSalinity: 0.62,
+      maxSalinity: 1.0,
+      maxCurrentSpeed: 2.8,
+      maxTurbidity: 0.38,
+      densityWeight: 1.25,
+    },
+  },
+
+  water_lily: {
+    id: 'water_lily',
+    name: 'Vitória-Régia Flutuante',
+    category: 'aquatic',
+    ecosystemWeights: {},
+    archetypeBiases: {},
+    minElevation: -8,
+    maxElevation: 90,
+    maxSlope: 0.65,
+    minMoisture: 0,
+    maxMoisture: 1,
+    minTemp: 0.05,
+    maxTemp: 1.2,
+    minSpacing: 1.6,
+    baseHeight: 0.26,
+    baseRadius: 0.85,
+    scaleMin: 0.72,
+    scaleMax: 1.4,
+    collision: {
+      kind: 'none',
+      radius: 0,
+      height: 0,
+      cameraOccludes: false,
+      cameraSolidStop: false,
+    },
+    windSwayStrength: 0.12,
+    barkColorHex: 0x2f6b32,
+    foliageColorHex: 0x3b843e,
+    secondaryColorHex: 0xf4dce4,
+    aquaticProfile: {
+      zone: 'floating',
+      minDepth: 0.35,
+      maxDepth: 5.5,
+      minSalinity: 0.0,
+      maxSalinity: 0.26,
+      maxCurrentSpeed: 0.62,
+      maxTurbidity: 0.8,
+      densityWeight: 1.75,
+    },
+  },
+
+  lotus_blossom: {
+    id: 'lotus_blossom',
+    name: 'Lótus de Lago Sereno',
+    category: 'aquatic',
+    ecosystemWeights: {},
+    archetypeBiases: {},
+    minElevation: -8,
+    maxElevation: 90,
+    maxSlope: 0.65,
+    minMoisture: 0,
+    maxMoisture: 1,
+    minTemp: 0.05,
+    maxTemp: 1.2,
+    minSpacing: 1.5,
+    baseHeight: 0.44,
+    baseRadius: 0.65,
+    scaleMin: 0.72,
+    scaleMax: 1.32,
+    collision: {
+      kind: 'none',
+      radius: 0,
+      height: 0,
+      cameraOccludes: false,
+      cameraSolidStop: false,
+    },
+    windSwayStrength: 0.14,
+    barkColorHex: 0x357039,
+    foliageColorHex: 0xf08cae,
+    secondaryColorHex: 0xf7d86c,
+    aquaticProfile: {
+      zone: 'floating',
+      minDepth: 0.35,
+      maxDepth: 4.8,
+      minSalinity: 0.0,
+      maxSalinity: 0.22,
+      maxCurrentSpeed: 0.48,
+      maxTurbidity: 0.76,
+      densityWeight: 1.35,
+    },
+  },
+
+  duckweed_mat: {
+    id: 'duckweed_mat',
+    name: 'Tapete de Lentilha-d’Água',
+    category: 'aquatic',
+    ecosystemWeights: {},
+    archetypeBiases: {},
+    minElevation: -8,
+    maxElevation: 90,
+    maxSlope: 0.7,
+    minMoisture: 0,
+    maxMoisture: 1,
+    minTemp: 0.0,
+    maxTemp: 1.2,
+    minSpacing: 1.15,
+    baseHeight: 0.08,
+    baseRadius: 0.68,
+    scaleMin: 0.78,
+    scaleMax: 1.45,
+    collision: {
+      kind: 'none',
+      radius: 0,
+      height: 0,
+      cameraOccludes: false,
+      cameraSolidStop: false,
+    },
+    windSwayStrength: 0.1,
+    barkColorHex: 0x558c38,
+    foliageColorHex: 0x6ba844,
+    secondaryColorHex: 0x8cc255,
+    aquaticProfile: {
+      zone: 'floating',
+      minDepth: 0.2,
+      maxDepth: 3.5,
+      minSalinity: 0.0,
+      maxSalinity: 0.4,
+      maxCurrentSpeed: 0.36,
+      maxTurbidity: 0.9,
+      densityWeight: 1.5,
+    },
+  },
+
+  cattail_reed_cluster: {
+    id: 'cattail_reed_cluster',
+    name: 'Taboas Marginais',
+    category: 'aquatic',
+    ecosystemWeights: {},
+    archetypeBiases: {},
+    minElevation: -4,
+    maxElevation: 90,
+    maxSlope: 0.48,
+    minMoisture: 0,
+    maxMoisture: 1,
+    minTemp: -0.1,
+    maxTemp: 1.2,
+    minSpacing: 1.25,
+    baseHeight: 1.65,
+    baseRadius: 0.45,
+    scaleMin: 0.75,
+    scaleMax: 1.35,
+    collision: {
+      kind: 'none',
+      radius: 0,
+      height: 0,
+      cameraOccludes: false,
+      cameraSolidStop: false,
+    },
+    windSwayStrength: 0.35,
+    barkColorHex: 0x5c3e26,
+    foliageColorHex: 0x4b7d35,
+    secondaryColorHex: 0x72963e,
+    aquaticProfile: {
+      zone: 'emergent',
+      minDepth: 0.08,
+      maxDepth: 1.18,
+      minSalinity: 0.0,
+      maxSalinity: 0.42,
+      maxCurrentSpeed: 1.2,
+      maxTurbidity: 0.88,
+      densityWeight: 2.0,
+    },
+  },
+
+  marsh_sedge: {
+    id: 'marsh_sedge',
+    name: 'Junco de Margem',
+    category: 'aquatic',
+    ecosystemWeights: {},
+    archetypeBiases: {},
+    minElevation: -4,
+    maxElevation: 90,
+    maxSlope: 0.52,
+    minMoisture: 0,
+    maxMoisture: 1,
+    minTemp: -0.2,
+    maxTemp: 1.2,
+    minSpacing: 1.15,
+    baseHeight: 1.12,
+    baseRadius: 0.45,
+    scaleMin: 0.72,
+    scaleMax: 1.38,
+    collision: {
+      kind: 'none',
+      radius: 0,
+      height: 0,
+      cameraOccludes: false,
+      cameraSolidStop: false,
+    },
+    windSwayStrength: 0.38,
+    barkColorHex: 0x587232,
+    foliageColorHex: 0x628b3b,
+    secondaryColorHex: 0x8ea346,
+    aquaticProfile: {
+      zone: 'emergent',
+      minDepth: 0.06,
+      maxDepth: 0.95,
+      minSalinity: 0.0,
+      maxSalinity: 0.7,
+      maxCurrentSpeed: 1.5,
+      maxTurbidity: 0.92,
+      densityWeight: 1.85,
+    },
+  },
+
+  mangrove_root: {
+    id: 'mangrove_root',
+    name: 'Mangue de Raízes Aéreas',
+    category: 'aquatic',
+    ecosystemWeights: {},
+    archetypeBiases: {},
+    minElevation: -3,
+    maxElevation: 12,
+    maxSlope: 0.35,
+    minMoisture: 0,
+    maxMoisture: 1,
+    minTemp: 0.25,
+    maxTemp: 1.2,
+    minSpacing: 3.8,
+    baseHeight: 4.4,
+    baseRadius: 2.0,
+    scaleMin: 0.78,
+    scaleMax: 1.28,
+    collision: {
+      kind: 'trunk_cylinder',
+      radius: 0.52,
+      height: 2.8,
+      cameraOccludes: true,
+      cameraSolidStop: false,
+    },
+    windSwayStrength: 0.16,
+    barkColorHex: 0x5c4938,
+    foliageColorHex: 0x2e6e36,
+    secondaryColorHex: 0x458b42,
+    aquaticProfile: {
+      zone: 'emergent',
+      minDepth: 0.12,
+      maxDepth: 1.45,
+      minSalinity: 0.24,
+      maxSalinity: 0.94,
+      maxCurrentSpeed: 1.25,
+      maxTurbidity: 0.88,
+      densityWeight: 1.15,
+    },
+  },
 };
 
 export const ALL_VEGETATION_SPECIES: readonly VegetationSpeciesDef[] = Object.values(VEGETATION_CATALOG);
@@ -981,4 +1416,7 @@ export const UNDERSTORY_SPECIES: readonly VegetationSpeciesDef[] = ALL_VEGETATIO
 );
 export const PROP_SPECIES: readonly VegetationSpeciesDef[] = ALL_VEGETATION_SPECIES.filter(
   (s) => s.category === 'prop',
+);
+export const AQUATIC_SPECIES: readonly VegetationSpeciesDef[] = ALL_VEGETATION_SPECIES.filter(
+  (s) => s.category === 'aquatic',
 );

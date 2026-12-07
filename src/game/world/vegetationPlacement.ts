@@ -1,8 +1,9 @@
 import { ObstacleShape } from '../core/types';
 import { EcosystemSample, EcosystemType, estimateTerrainSlope, evaluateEcosystem } from './ecosystemGenerator';
-import { hash2i, smoothstep } from './prng';
+import { fbm2D, hash2i, smoothstep } from './prng';
 import {
   ALL_VEGETATION_SPECIES,
+  AQUATIC_SPECIES,
   PROP_SPECIES,
   TREE_SPECIES,
   UNDERSTORY_SPECIES,
@@ -14,7 +15,7 @@ import {
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z, SEA_LEVEL } from './worldConfig';
 import { WorldGeographicModel } from './worldData';
 
-export type VegetationLayer = 'canopy' | 'midstory' | 'groundcover';
+export type VegetationLayer = 'canopy' | 'midstory' | 'groundcover' | 'aquatic';
 
 export interface VegetationInstanceRecord {
   /** Deterministic global instance identifier (cx,cz:layer:gx,gz) */
@@ -49,6 +50,7 @@ export interface ChunkVegetationData {
   treeCount: number;
   understoryCount: number;
   propCount: number;
+  aquaticCount: number;
 }
 
 /**
@@ -150,6 +152,10 @@ function evaluateCanopyCellCandidate(
   if (geo.isOcean || geo.elevation < SEA_LEVEL + 0.65) {
     return { gx, gz, x, z, priority: h3, eligible: false };
   }
+  const water = world.sampleWaterAt(x, z, 0, geo.elevation);
+  if (water.hasWater && water.depth > 0.14) {
+    return { gx, gz, x, z, priority: h3, eligible: false };
+  }
 
   const slope = estimateTerrainSlope(x, z, world.tectonics, 2.0);
   if (slope > 0.75) {
@@ -237,6 +243,7 @@ export function generateChunkVegetationData(
   let treeCount = 0;
   let understoryCount = 0;
   let propCount = 0;
+  let aquaticCount = 0;
 
   // === LAYER 1: CANOPY TREES (4m stratified Poisson-jittered cells -> 4x4 = 16 cells per 16x16 chunk) ===
   const treeCellSize = 4.0;
@@ -354,6 +361,8 @@ export function generateChunkVegetationData(
 
       const geo = world.sampleAt(wx, wz);
       if (geo.isOcean || geo.elevation < SEA_LEVEL + 0.4) continue;
+      const midWater = world.sampleWaterAt(wx, wz, 0, geo.elevation);
+      if (midWater.hasWater && midWater.depth > 0.18) continue;
 
       const slope = estimateTerrainSlope(wx, wz, world.tectonics, 1.5);
       if (slope > 0.95) continue;
@@ -457,6 +466,8 @@ export function generateChunkVegetationData(
 
       const geo = world.sampleAt(wx, wz);
       if (geo.isOcean || geo.elevation < SEA_LEVEL + 0.5) continue;
+      const gWater = world.sampleWaterAt(wx, wz, 0, geo.elevation);
+      if (gWater.hasWater && gWater.depth > 0.12) continue;
 
       const slope = estimateTerrainSlope(wx, wz, world.tectonics, 1.5);
       if (slope > 0.62) continue;
@@ -515,6 +526,160 @@ export function generateChunkVegetationData(
     }
   }
 
+  // === LAYER 4: AQUATIC FLORA (Submerged Kelp/Seagrass/Macrophytes, Floating Lilies/Lotus, Emergent Reeds/Mangroves) ===
+  const aqCellsPerAxis = 6;
+  const aqCellSize = CHUNK_SIZE_X / aqCellsPerAxis; // ~2.667m
+  const minGxA = cx * aqCellsPerAxis;
+  const minGzA = cz * aqCellsPerAxis;
+
+  for (let lz = 0; lz < aqCellsPerAxis; lz++) {
+    const gz = minGzA + lz;
+    for (let lx = 0; lx < aqCellsPerAxis; lx++) {
+      const gx = minGxA + lx;
+      const h1 = hash2i(gx, gz, seedNum + 12007);
+      const h2 = hash2i(gx, gz, seedNum + 12109);
+      const wx = x0 + (lx + 0.15 + h1 * 0.7) * aqCellSize;
+      const wz = z0 + (lz + 0.15 + h2 * 0.7) * aqCellSize;
+
+      const geo = world.sampleAt(wx, wz);
+      const water = world.sampleWaterAt(wx, wz, 0, geo.elevation);
+
+      // Photosynthetic depth ceiling (clear ocean shelves up to ~38m, turbid rivers/marshes shallower)
+      const lightCutoffDepth = 38 * (1 - water.turbidity * 0.65);
+      if (
+        !water.hasWater ||
+        water.isWaterfall ||
+        water.depth < 0.06 ||
+        water.depth > lightCutoffDepth
+      ) {
+        continue;
+      }
+
+      const slope = estimateTerrainSlope(wx, wz, world.tectonics, 1.5);
+      if (slope > 0.78) continue;
+
+      // Natural aquatic meadow/cluster patches vs open sandy/silty clearings
+      const patchField = fbm2D(wx * 0.042, wz * 0.042, seedNum + 12301, 2) * 0.5 + 0.5;
+      const spawnGate = hash2i(gx, gz, seedNum + 12413);
+      const baseDensity =
+        water.waterType === 'marsh'
+          ? 0.78
+          : water.waterType === 'lake'
+            ? 0.64
+            : water.waterType === 'river'
+              ? 0.48
+              : 0.52;
+      if (spawnGate > baseDensity * (0.35 + patchField * 0.85)) continue;
+
+      // Evaluate eligible aquatic species for local depth, salinity, current speed, turbidity
+      let totalW = 0;
+      const weights = new Array<number>(AQUATIC_SPECIES.length);
+      for (let i = 0; i < AQUATIC_SPECIES.length; i++) {
+        const sp = AQUATIC_SPECIES[i];
+        const ap = sp.aquaticProfile;
+        if (
+          !ap ||
+          water.depth < ap.minDepth ||
+          water.depth > ap.maxDepth ||
+          water.salinity < ap.minSalinity ||
+          water.salinity > ap.maxSalinity ||
+          water.currentSpeed > ap.maxCurrentSpeed ||
+          water.turbidity > ap.maxTurbidity ||
+          slope > sp.maxSlope
+        ) {
+          weights[i] = 0;
+          continue;
+        }
+        weights[i] = ap.densityWeight;
+        totalW += ap.densityWeight;
+      }
+
+      if (totalW <= 1e-4) continue;
+      const spRoll = hash2i(gx, gz, seedNum + 12527) * totalW;
+      let acc = spRoll;
+      let chosen: VegetationSpeciesDef | null = null;
+      for (let i = 0; i < AQUATIC_SPECIES.length; i++) {
+        if (weights[i] <= 0) continue;
+        acc -= weights[i];
+        if (acc <= 0) {
+          chosen = AQUATIC_SPECIES[i];
+          break;
+        }
+      }
+      if (!chosen || !chosen.aquaticProfile) continue;
+
+      // Local spacing guard among aquatic & nearby emergent flora
+      const minSpSq = chosen.minSpacing * chosen.minSpacing * 0.7;
+      let blocked = false;
+      for (let i = 0; i < instances.length; i++) {
+        const ex = instances[i];
+        const dx = wx - ex.x;
+        const dz = wz - ex.z;
+        if (dx * dx + dz * dz < (ex.speciesId === chosen.id ? minSpSq : 0.85 * 0.85)) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+
+      const id = `${cx},${cz}:aquatic:${gx},${gz}`;
+      if (modStore?.isRemoved(id)) continue;
+
+      const scaleRoll = hash2i(gx, gz, seedNum + 12641);
+      const yawRoll = hash2i(gx, gz, seedNum + 12757);
+      const hueRoll = hash2i(gx, gz, seedNum + 12853);
+      let scale = chosen.scaleMin + scaleRoll * (chosen.scaleMax - chosen.scaleMin);
+
+      const zone = chosen.aquaticProfile.zone;
+      let voxelAnchorY: number;
+      let smoothAnchorY: number;
+
+      if (zone === 'floating') {
+        // Floating plants always rest cleanly on the water surface
+        voxelAnchorY = water.baseSurfaceY;
+        smoothAnchorY = water.baseSurfaceY;
+      } else {
+        // Submerged & emergent plants root firmly into bed terrain
+        smoothAnchorY = geo.elevation;
+        voxelAnchorY = Math.round(geo.elevation) + 1;
+
+        if (zone === 'submerged') {
+          // Strictly prevent submerged kelp/seagrass/algae from ever poking above the water surface
+          const topBase = Math.max(smoothAnchorY, voxelAnchorY);
+          const clearance = water.baseSurfaceY - 0.22 - topBase;
+          if (clearance <= 0.32) continue;
+          const maxScale = clearance / chosen.baseHeight;
+          if (maxScale < 0.28) continue;
+          if (scale > maxScale) scale = maxScale;
+        }
+      }
+
+      const eco = evaluateEcosystem(wx, wz, world.tectonics, geo, slope);
+      instances.push({
+        id,
+        speciesId: chosen.id,
+        category: 'aquatic',
+        layer: 'aquatic',
+        chunkX: cx,
+        chunkZ: cz,
+        x: wx,
+        y: voxelAnchorY,
+        smoothY: smoothAnchorY,
+        z: wz,
+        yaw: yawRoll * Math.PI * 2,
+        scale,
+        tiltX: zone === 'floating' ? 0 : (hash2i(gx, gz, seedNum + 12917) - 0.5) * 0.08,
+        tiltZ: zone === 'floating' ? 0 : (hash2i(gx, gz, seedNum + 12979) - 0.5) * 0.08,
+        hueJitter: (hueRoll - 0.5) * 0.16,
+        slope,
+        ecosystem: eco.primary,
+        continentIndex: geo.continentIndex,
+        growthStage: modStore?.getGrowthStage(id) ?? 1,
+      });
+      aquaticCount++;
+    }
+  }
+
   // Append any future custom-planted flora stored in VegetationModificationStore
   if (modStore) {
     const planted = modStore.getPlantedForChunk(cx, cz);
@@ -524,6 +689,7 @@ export function generateChunkVegetationData(
         instances.push(p);
         if (p.category === 'tree') treeCount++;
         else if (p.category === 'prop') propCount++;
+        else if (p.category === 'aquatic') aquaticCount++;
         else understoryCount++;
       }
     }
@@ -536,6 +702,7 @@ export function generateChunkVegetationData(
     treeCount,
     understoryCount,
     propCount,
+    aquaticCount,
   };
 }
 

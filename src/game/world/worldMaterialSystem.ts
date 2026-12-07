@@ -1,0 +1,538 @@
+import { EcosystemSample, evaluateEcosystem } from './ecosystemGenerator';
+import { GeoSample } from './geologyGenerator';
+import { WaterVolumeSample } from './hydrologyGenerator';
+import { fbm2D, gradientNoise2D, hash3i, smoothstep } from './prng';
+import { VoxelMaterialId } from './worldConfig';
+
+export interface MaterialVisualProfile {
+  id: VoxelMaterialId;
+  name: string;
+  atlasIndex: number; // Index 0..15 into 4x4 procedural terrain atlas
+  baseRgb: readonly [number, number, number];
+  roughness: number;
+  metalness: number;
+  emissiveStrength: number;
+  isRockStrata: boolean;
+  isSubterranean: boolean;
+  isSubaquatic: boolean;
+}
+
+/**
+ * 16-tile (4x4) stylized RPG material profiles mapped to VoxelMaterialId 2..18.
+ */
+export const WORLD_MATERIAL_PROFILES: Record<number, MaterialVisualProfile> = {
+  2: {
+    id: 2,
+    name: 'Gramado / Relva',
+    atlasIndex: 0,
+    baseRgb: [0.34, 0.54, 0.25],
+    roughness: 0.9,
+    metalness: 0.02,
+    emissiveStrength: 0,
+    isRockStrata: false,
+    isSubterranean: false,
+    isSubaquatic: false,
+  },
+  3: {
+    id: 3,
+    name: 'Areia Costeira / Dunas',
+    atlasIndex: 2,
+    baseRgb: [0.79, 0.72, 0.52],
+    roughness: 0.86,
+    metalness: 0.02,
+    emissiveStrength: 0,
+    isRockStrata: false,
+    isSubterranean: false,
+    isSubaquatic: false,
+  },
+  4: {
+    id: 4,
+    name: 'Solo Fértil / Terra Úmida',
+    atlasIndex: 1,
+    baseRgb: [0.43, 0.32, 0.22],
+    roughness: 0.92,
+    metalness: 0.02,
+    emissiveStrength: 0,
+    isRockStrata: false,
+    isSubterranean: false,
+    isSubaquatic: false,
+  },
+  5: {
+    id: 5,
+    name: 'Rocha Sedimentar / Calcário',
+    atlasIndex: 5,
+    baseRgb: [0.56, 0.54, 0.47],
+    roughness: 0.88,
+    metalness: 0.04,
+    emissiveStrength: 0,
+    isRockStrata: true,
+    isSubterranean: false,
+    isSubaquatic: false,
+  },
+  6: {
+    id: 6,
+    name: 'Granito Alpino',
+    atlasIndex: 6,
+    baseRgb: [0.46, 0.49, 0.53],
+    roughness: 0.84,
+    metalness: 0.06,
+    emissiveStrength: 0,
+    isRockStrata: true,
+    isSubterranean: false,
+    isSubaquatic: false,
+  },
+  7: {
+    id: 7,
+    name: 'Neve e Gelo Alpino',
+    atlasIndex: 7,
+    baseRgb: [0.91, 0.95, 0.98],
+    roughness: 0.56,
+    metalness: 0.04,
+    emissiveStrength: 0,
+    isRockStrata: false,
+    isSubterranean: false,
+    isSubaquatic: false,
+  },
+  8: {
+    id: 8,
+    name: 'Basalto Vulcânico',
+    atlasIndex: 8,
+    baseRgb: [0.22, 0.21, 0.24],
+    roughness: 0.85,
+    metalness: 0.08,
+    emissiveStrength: 0,
+    isRockStrata: true,
+    isSubterranean: false,
+    isSubaquatic: false,
+  },
+  9: {
+    id: 9,
+    name: 'Obsidiana / Crosta Ígnea',
+    atlasIndex: 8,
+    baseRgb: [0.16, 0.11, 0.13],
+    roughness: 0.62,
+    metalness: 0.16,
+    emissiveStrength: 0.22,
+    isRockStrata: true,
+    isSubterranean: true,
+    isSubaquatic: false,
+  },
+  10: {
+    id: 10,
+    name: 'Sedimento Abissal',
+    atlasIndex: 13,
+    baseRgb: [0.15, 0.21, 0.28],
+    roughness: 0.93,
+    metalness: 0.03,
+    emissiveStrength: 0,
+    isRockStrata: false,
+    isSubterranean: false,
+    isSubaquatic: true,
+  },
+  11: {
+    id: 11,
+    name: 'Crosta Hidrotermal',
+    atlasIndex: 13,
+    baseRgb: [0.64, 0.48, 0.22],
+    roughness: 0.78,
+    metalness: 0.14,
+    emissiveStrength: 0.28,
+    isRockStrata: true,
+    isSubterranean: false,
+    isSubaquatic: true,
+  },
+  12: {
+    id: 12,
+    name: 'Lama / Turfa de Pântano',
+    atlasIndex: 3,
+    baseRgb: [0.24, 0.25, 0.19],
+    roughness: 0.72,
+    metalness: 0.04,
+    emissiveStrength: 0,
+    isRockStrata: false,
+    isSubterranean: false,
+    isSubaquatic: true,
+  },
+  13: {
+    id: 13,
+    name: 'Cascalho / Seixos Fluviais',
+    atlasIndex: 4,
+    baseRgb: [0.47, 0.45, 0.41],
+    roughness: 0.87,
+    metalness: 0.05,
+    emissiveStrength: 0,
+    isRockStrata: false,
+    isSubterranean: false,
+    isSubaquatic: true,
+  },
+  14: {
+    id: 14,
+    name: 'Terra Árida / Terracota',
+    atlasIndex: 9,
+    baseRgb: [0.66, 0.42, 0.27],
+    roughness: 0.91,
+    metalness: 0.02,
+    emissiveStrength: 0,
+    isRockStrata: false,
+    isSubterranean: false,
+    isSubaquatic: false,
+  },
+  15: {
+    id: 15,
+    name: 'Ardósia Profunda / Rocha Matriz',
+    atlasIndex: 14,
+    baseRgb: [0.26, 0.28, 0.33],
+    roughness: 0.82,
+    metalness: 0.1,
+    emissiveStrength: 0,
+    isRockStrata: true,
+    isSubterranean: true,
+    isSubaquatic: false,
+  },
+  16: {
+    id: 16,
+    name: 'Veio Mineral / Minério',
+    atlasIndex: 10,
+    baseRgb: [0.48, 0.41, 0.29],
+    roughness: 0.54,
+    metalness: 0.48,
+    emissiveStrength: 0.06,
+    isRockStrata: true,
+    isSubterranean: true,
+    isSubaquatic: false,
+  },
+  17: {
+    id: 17,
+    name: 'Cristal / Fungo Bioluminescente',
+    atlasIndex: 11,
+    baseRgb: [0.24, 0.56, 0.62],
+    roughness: 0.38,
+    metalness: 0.18,
+    emissiveStrength: 0.45,
+    isRockStrata: true,
+    isSubterranean: true,
+    isSubaquatic: false,
+  },
+  18: {
+    id: 18,
+    name: 'Rocha com Algas / Recife',
+    atlasIndex: 12,
+    baseRgb: [0.24, 0.44, 0.33],
+    roughness: 0.78,
+    metalness: 0.04,
+    emissiveStrength: 0.02,
+    isRockStrata: true,
+    isSubterranean: false,
+    isSubaquatic: true,
+  },
+};
+
+export interface SurfaceMaterialBlend {
+  primary: VoxelMaterialId;
+  secondary: VoxelMaterialId;
+  /** 0 = pure primary, 1 = pure secondary */
+  blend: number;
+  /** 0 = dry, 1 = wet/saturated shore/mud */
+  wetness: number;
+  /** Packed atlas index for primary material (0..15) */
+  primaryAtlas: number;
+  /** Packed atlas index for secondary material (0..15) */
+  secondaryAtlas: number;
+  /** Tint color RGB [0..1] combining biome ground tint, geological rock hue, and moisture */
+  tintRgb: [number, number, number];
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+export function getAtlasIndexForMaterial(matId: number): number {
+  return WORLD_MATERIAL_PROFILES[matId]?.atlasIndex ?? 5;
+}
+
+/**
+ * Classifies rich terrestrial & subaquatic surface material blends based on
+ * altitude, slope, temperature, moisture, geology, ecosystem, and water proximity.
+ * Guarantees natural gradual transitions across Grass↔Soil, Soil↔Sand, Grass↔Rock,
+ * Snow↔Rock, Sand↔Water, and Wetland Mud↔Flora without sharp checkerboard cutoffs.
+ */
+export function evaluateSurfaceMaterialBlend(
+  geo: GeoSample,
+  eco: EcosystemSample,
+  slopeSteepness: number, // 0 = flat, 1 = vertical cliff
+  water: WaterVolumeSample | null,
+  seedNum: number,
+): SurfaceMaterialBlend {
+  const wx = geo.worldX;
+  const wz = geo.worldZ;
+  const elev = geo.elevation;
+  const noiseMicro = gradientNoise2D(wx * 0.045, wz * 0.045, seedNum + 911);
+  const noisePatch = fbm2D(wx * 0.014, wz * 0.014, seedNum + 977, 2);
+
+  let primary: VoxelMaterialId = geo.surfaceMaterial;
+  let secondary: VoxelMaterialId = geo.subsurfaceMaterial;
+  let blend = 0;
+  let wetness = 0;
+
+  const profileTint = (mat: VoxelMaterialId): readonly [number, number, number] =>
+    WORLD_MATERIAL_PROFILES[mat]?.baseRgb ?? [0.5, 0.5, 0.5];
+
+  // === 1. SUBAQUATIC MATERIALS (Ocean, Sea, River, Lake, Marsh, Reefs, Trenches) ===
+  if (geo.isOcean || (water && water.hasWater && water.depth > 0.12)) {
+    const depth = water?.hasWater ? water.depth : Math.max(0.2, -elev);
+    const salinity = water?.hasWater ? water.salinity : 1.0;
+    wetness = 1.0;
+
+    if (geo.isHydrothermal) {
+      primary = 11;
+      secondary = 8;
+      blend = clamp(0.18 + noisePatch * 0.25, 0, 0.6);
+    } else if (geo.landform === 'ocean_trench' || elev < -112) {
+      primary = 10;
+      secondary = 15;
+      blend = clamp(0.2 + slopeSteepness * 0.7, 0, 0.85);
+    } else if (water?.waterType === 'marsh' || (salinity < 0.5 && eco.primary === 'wetland')) {
+      primary = 12; // Marsh mud / peat
+      secondary = 13; // Gravel patches
+      blend = clamp((noisePatch * 0.5 + 0.5) * 0.35 + slopeSteepness * 0.4, 0, 0.75);
+    } else if (water?.waterType === 'river') {
+      // Fast rivers expose cobbles/gravel + sandbars
+      const cobbleBias = smoothstep(0.9, 2.2, water.currentSpeed) * 0.7 + slopeSteepness * 0.45;
+      primary = cobbleBias > 0.42 ? 13 : 3;
+      secondary = cobbleBias > 0.42 ? 5 : 13;
+      blend = clamp(0.25 + noiseMicro * 0.2 + slopeSteepness * 0.35, 0, 0.85);
+    } else if (
+      geo.landform === 'mid_ocean_ridge' ||
+      geo.landform === 'seamount' ||
+      geo.volcanicActivity > 0.35
+    ) {
+      primary = 8;
+      secondary = depth < 24 ? 18 : 10;
+      blend = clamp(0.22 + (depth < 24 ? 0.35 : 0.25) + noisePatch * 0.2, 0, 0.8);
+    } else if (depth < 24 && (slopeSteepness > 0.22 || noisePatch > 0.22)) {
+      // Shallow rocky coral/algae reef pockets & shelf sand
+      primary = slopeSteepness > 0.3 ? 18 : 3;
+      secondary = slopeSteepness > 0.3 ? 3 : 18;
+      blend = clamp(smoothstep(0.1, 0.45, slopeSteepness + noisePatch * 0.28), 0, 0.85);
+    } else if (depth < 28) {
+      primary = 3; // Shelf sand
+      secondary = 13; // Gravel / sediment
+      blend = clamp(smoothstep(8, 28, depth) * 0.65 + noisePatch * 0.2, 0, 0.85);
+    } else {
+      primary = 10; // Abyssal silt
+      secondary = slopeSteepness > 0.28 ? 6 : 13;
+      blend = clamp(slopeSteepness * 0.7 + noisePatch * 0.15, 0, 0.8);
+    }
+
+    const pRgb = profileTint(primary);
+    const sRgb = profileTint(secondary);
+    return {
+      primary,
+      secondary,
+      blend,
+      wetness,
+      primaryAtlas: getAtlasIndexForMaterial(primary),
+      secondaryAtlas: getAtlasIndexForMaterial(secondary),
+      tintRgb: [
+        clamp(lerp(pRgb[0], sRgb[0], blend) + noiseMicro * 0.03, 0.04, 0.96),
+        clamp(lerp(pRgb[1], sRgb[1], blend) + noiseMicro * 0.03, 0.04, 0.96),
+        clamp(lerp(pRgb[2], sRgb[2], blend) + noiseMicro * 0.03, 0.04, 0.96),
+      ],
+    };
+  }
+
+  // === 2. TERRESTRIAL VOLCANIC ZONES ===
+  if (geo.volcanicActivity > 0.5) {
+    const volcT = smoothstep(0.5, 0.88, geo.volcanicActivity);
+    primary = volcT > 0.55 && elev > 105 ? 9 : 8;
+    secondary = volcT > 0.55 ? 8 : 6;
+    blend = clamp((1 - volcT) * 0.55 + slopeSteepness * 0.35 + noisePatch * 0.15, 0, 0.85);
+    const pRgb = profileTint(primary);
+    const sRgb = profileTint(secondary);
+    return {
+      primary,
+      secondary,
+      blend,
+      wetness: 0,
+      primaryAtlas: getAtlasIndexForMaterial(primary),
+      secondaryAtlas: getAtlasIndexForMaterial(secondary),
+      tintRgb: [
+        clamp(lerp(pRgb[0], sRgb[0], blend) + noiseMicro * 0.03, 0.05, 0.95),
+        clamp(lerp(pRgb[1], sRgb[1], blend) + noiseMicro * 0.025, 0.05, 0.95),
+        clamp(lerp(pRgb[2], sRgb[2], blend) + noiseMicro * 0.025, 0.05, 0.95),
+      ],
+    };
+  }
+
+  // === 3. TERRESTRIAL CLIMATIC, TOPOGRAPHIC & MOISTURE SURFACE ===
+  const shoreDist = water && water.hasWater ? water.shoreDistance : Math.max(0, elev);
+  wetness = clamp(
+    (eco.primary === 'wetland' ? 0.65 : 0) +
+      (1 - smoothstep(0.4, 4.5, elev)) * 0.45 +
+      (eco.riparianFactor * 0.35) -
+      (eco.primary === 'arid_scrub' ? 0.4 : 0),
+    0,
+    1,
+  );
+
+  // Determine base soil/turf pair by biome & moisture
+  if (eco.primary === 'arid_scrub') {
+    primary = noisePatch > 0.1 ? 3 : 14;
+    secondary = noisePatch > 0.1 ? 14 : 5;
+    blend = clamp(0.25 + (noisePatch * 0.5 + 0.5) * 0.5, 0, 0.85);
+  } else if (eco.primary === 'coastal_dunes' || elev < 2.8) {
+    const grassInvasion = smoothstep(1.1, 4.2, elev) * (1 - slopeSteepness * 0.7);
+    primary = 3;
+    secondary = eco.moisture > 0.58 ? 4 : 2;
+    blend = clamp(grassInvasion * 0.75 + noiseMicro * 0.1, 0, 0.85);
+  } else if (eco.primary === 'wetland') {
+    primary = wetness > 0.55 ? 12 : 4;
+    secondary = 2;
+    blend = clamp(0.28 + (1 - wetness) * 0.45 + noisePatch * 0.15, 0, 0.8);
+  } else if (eco.primary === 'savanna') {
+    primary = 2;
+    secondary = 14;
+    blend = clamp(0.24 + (1 - eco.moisture) * 0.45 + noisePatch * 0.2, 0, 0.75);
+  } else if (eco.primary === 'alpine_tundra' && elev < 146) {
+    primary = 6;
+    secondary = 2;
+    blend = clamp((1 - slopeSteepness) * 0.55 + noisePatch * 0.2, 0, 0.8);
+  } else {
+    // Forests, woodlands, grasslands: lush grass transitioning naturally into moist soil/loam
+    primary = 2;
+    secondary = eco.moisture > 0.7 && noisePatch > 0.15 ? 4 : 4;
+    const soilExpose = smoothstep(0.14, 0.36, slopeSteepness) * 0.65 +
+      (eco.primary === 'dense_forest' ? 0.18 : 0.08) +
+      noisePatch * 0.16;
+    blend = clamp(soilExpose, 0, 0.72);
+  }
+
+  // Elevation rock & alpine snow strata
+  if (elev >= 146) {
+    const snowAllow = smoothstep(144, 174, elev) * (1 - smoothstep(0.22, 0.56, slopeSteepness));
+    if (snowAllow > 0.45) {
+      primary = 7;
+      secondary = 6;
+      blend = clamp(1 - snowAllow + slopeSteepness * 0.45, 0, 0.85);
+    } else {
+      primary = 6;
+      secondary = 7;
+      blend = clamp(snowAllow, 0, 0.65);
+    }
+  } else if (elev > 88) {
+    const rockClimb = smoothstep(88, 146, elev);
+    if (rockClimb > 0.45) {
+      secondary = primary;
+      primary = 6;
+      blend = clamp(1 - rockClimb * 0.85, 0.08, 0.65);
+    } else {
+      secondary = 6;
+      blend = Math.max(blend, rockClimb * 0.75);
+    }
+  }
+
+  // Steep cliff faces always transition into exposed rock strata (limestone or granite)
+  if (slopeSteepness > 0.24) {
+    const cliffRock: VoxelMaterialId =
+      elev > 82 ? 6 : geo.landform === 'volcanic_region' ? 8 : 5;
+    const cliffWeight = smoothstep(0.22, 0.52, slopeSteepness);
+    if (cliffWeight > 0.58) {
+      secondary = primary;
+      primary = cliffRock;
+      blend = clamp(1 - cliffWeight, 0.05, 0.45);
+    } else {
+      secondary = cliffRock;
+      blend = Math.max(blend, cliffWeight * 0.88);
+    }
+  }
+
+  // Waterline shore transition (sand/mud wet collar near lakes & rivers)
+  if (shoreDist > 0 && shoreDist < 2.2 && primary === 2) {
+    secondary = eco.moisture > 0.62 ? 12 : 3;
+    blend = Math.max(blend, (1 - shoreDist / 2.2) * 0.65);
+  }
+
+  // Compute unified RPG stylized tint harmonizing ecosystem flora groundTint & rock/snow tones
+  const useEcoP = primary === 2 || primary === 4;
+  const useEcoS = secondary === 2 || secondary === 4;
+  const pRgb = useEcoP ? eco.groundTint : profileTint(primary);
+  const sRgb = useEcoS ? eco.groundTint : profileTint(secondary);
+
+  const wetDarken = 1 - wetness * 0.14;
+  const tintRgb: [number, number, number] = [
+    clamp((lerp(pRgb[0], sRgb[0], blend) + noiseMicro * 0.03) * wetDarken, 0.04, 0.96),
+    clamp((lerp(pRgb[1], sRgb[1], blend) + noiseMicro * 0.03) * wetDarken, 0.04, 0.96),
+    clamp((lerp(pRgb[2], sRgb[2], blend) + noiseMicro * 0.025) * wetDarken, 0.04, 0.96),
+  ];
+
+  return {
+    primary,
+    secondary,
+    blend,
+    wetness,
+    primaryAtlas: getAtlasIndexForMaterial(primary),
+    secondaryAtlas: getAtlasIndexForMaterial(secondary),
+    tintRgb,
+  };
+}
+
+/**
+ * Classifies subterranean voxel layers by depth below surface, geological landform,
+ * volcanic activity, and deterministic 3D mineral/crystal vein noise.
+ * Recomputed automatically whenever voxel terrain is excavated so exposed cavern/trench faces
+ * naturally reveal realistic geological strata, ore seams, and glowing cavern crystals.
+ */
+export function classifySubterraneanVoxel(
+  wx: number,
+  wy: number,
+  wz: number,
+  surfaceY: number,
+  surfaceMat: VoxelMaterialId,
+  subsurfaceMat: VoxelMaterialId,
+  geo: Pick<GeoSample, 'volcanicActivity' | 'isOcean' | 'landform' | 'tectonicStress'>,
+  seedNum: number,
+): VoxelMaterialId {
+  const depth = surfaceY - wy;
+  if (depth <= 0) return surfaceMat;
+
+  // Immediate topsoil / subsoil / sand collar (1..3m)
+  if (depth <= 3) {
+    if (surfaceMat === 7 && depth === 1) return 7;
+    if (surfaceMat === 3 && depth <= 2) return 3;
+    if (surfaceMat === 12 && depth <= 2) return 12;
+    return subsurfaceMat;
+  }
+
+  // Deep volcanic strata
+  if (geo.volcanicActivity > 0.45) {
+    if (depth > 14 && hash3i(wx >> 1, wy >> 1, wz >> 1, seedNum + 409) > 0.84) {
+      return 9; // Scorched obsidian ember seam
+    }
+    return 8;
+  }
+
+  // Subterranean mineral ore veins (depth >= 6m) and deep cavern crystal crusts (depth >= 12m)
+  const cellNoise = hash3i(Math.floor(wx / 2), Math.floor(wy / 2), Math.floor(wz / 2), seedNum + 773);
+  const fineNoise = hash3i(wx, wy, wz, seedNum + 997);
+
+  if (depth >= 12 && cellNoise > 0.91 && fineNoise > 0.35) {
+    return 17; // Deep cavern crystal / bioluminescent crust
+  }
+  if (depth >= 6 && cellNoise > 0.85 && fineNoise > 0.4) {
+    return 16; // Mineral ore vein
+  }
+
+  // Deep bedrock slate vs mountain granite vs sedimentary limestone strata
+  const strataWave = Math.sin(wx * 0.06 + wz * 0.05) * 2.2;
+  if (depth > 15 + strataWave) {
+    return 15; // Deep slate / bedrock
+  }
+  if (surfaceY > 74 || geo.tectonicStress > 0.34 || depth > 8 + strataWave) {
+    return 6; // Granite
+  }
+  return 5; // Sedimentary limestone
+}

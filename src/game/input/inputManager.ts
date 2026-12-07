@@ -64,6 +64,7 @@ export class InputManager {
   private chargingSpecialActive = false;
   private placementCancelled = false;
   private rangedAimActive = false;
+  private swimmingActive = false;
 
   private pointerLocked = false;
   private skipDeltaEvents = 0;
@@ -148,6 +149,25 @@ export class InputManager {
 
   public setChargingSpecialActive(active: boolean): void {
     this.chargingSpecialActive = active;
+  }
+
+  public setSwimmingActive(active: boolean): void {
+    this.swimmingActive = active;
+  }
+
+  public isShiftHeldDown(): boolean {
+    return this.gameActive && !this.inventoryOpen && this.isShiftHeld;
+  }
+
+  public getSwimVerticalInput(): number {
+    if (!this.gameActive || this.inventoryOpen) return 0;
+    const up = this.keysHeld.has('Space') ? 1 : 0;
+    const down =
+      this.keysHeld.has('ControlLeft') ||
+      (this.swimmingActive && this.keysHeld.has('KeyC'))
+        ? 1
+        : 0;
+    return up - down;
   }
 
   public setInventoryOpen(open: boolean): void {
@@ -517,8 +537,11 @@ export class InputManager {
       return;
     }
 
-    // Combat specials Z, X, C — strictly disabled while Building Mode is active
+    // Combat specials Z, X, C — disabled while Building Mode is active (and KeyC dives while swimming)
     if ((e.code === 'KeyZ' || e.code === 'KeyX' || e.code === 'KeyC') && !e.repeat) {
+      if (this.swimmingActive && e.code === 'KeyC') {
+        return;
+      }
       if (!this.buildingActive) {
         const key: SpecialAttackKey =
           e.code === 'KeyZ' ? 'z' : e.code === 'KeyX' ? 'x' : 'c';
