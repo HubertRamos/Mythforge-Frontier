@@ -1,6 +1,6 @@
 import React from 'react';
 import { HotbarSlotHudView } from '../../game/core/types';
-import { EquippedWeaponIcon } from './EquippedWeaponIcon';
+import { ItemVisualIcon } from '../inventory/ItemVisualIcon';
 
 interface HotbarSlotProps {
   slot: HotbarSlotHudView;
@@ -10,11 +10,12 @@ interface HotbarSlotProps {
 
 /**
  * Individual hotbar cell: highlights the active slot, shows equipped item icon centered,
- * and keeps empty slots visible yet discreet.
+ * shows stack quantity when > 1, and keeps empty slots visible yet discreet.
  */
-export const HotbarSlot: React.FC<HotbarSlotProps> = ({ slot, selected, onSelect }) => {
+export const HotbarSlot: React.FC<HotbarSlotProps> = React.memo(({ slot, selected, onSelect }) => {
   const isEmpty = !slot.itemId || !slot.iconId;
   const isBuildingBench = slot.kind === 'building_tool';
+  const qty = slot.quantity ?? 1;
 
   return (
     <button
@@ -23,6 +24,7 @@ export const HotbarSlot: React.FC<HotbarSlotProps> = ({ slot, selected, onSelect
       data-selected={selected ? 'true' : 'false'}
       data-empty={isEmpty ? 'true' : 'false'}
       data-kind={slot.kind ?? 'empty'}
+      data-quantity={isEmpty ? 0 : qty}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={() => onSelect?.(slot.slotIndex)}
       title={slot.itemName ? `${slot.itemName} [${slot.slotIndex + 1}]` : `Espaço ${slot.slotIndex + 1}`}
@@ -45,7 +47,13 @@ export const HotbarSlot: React.FC<HotbarSlotProps> = ({ slot, selected, onSelect
       )}
 
       {slot.iconId && slot.itemName && (
-        <EquippedWeaponIcon iconId={slot.iconId} name={slot.itemName} />
+        <ItemVisualIcon iconId={slot.iconId} name={slot.itemName} />
+      )}
+
+      {!isEmpty && qty > 1 && (
+        <span className="absolute top-0 left-0 px-1 h-[12px] flex items-center justify-center bg-[#090d13]/92 border-b border-r border-[#3e4c5e] text-[9px] font-extrabold tabular-nums text-[#f4efe6] leading-none">
+          {qty}
+        </span>
       )}
 
       <span
@@ -59,4 +67,4 @@ export const HotbarSlot: React.FC<HotbarSlotProps> = ({ slot, selected, onSelect
       </span>
     </button>
   );
-};
+});

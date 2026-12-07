@@ -9,12 +9,16 @@ import {
   SentinelEnemy,
   stepSentinelEnemy,
 } from '../enemies/sentinelEnemy';
-import { getEquippedWeaponDefinition } from '../equipment/equipmentSystem';
+import {
+  computeEquippedStatSummary,
+  getEquippedWeaponDefinition,
+} from '../equipment/equipmentSystem';
 import { DEFAULT_DODGE_CONFIG, isDodgeInvulnerable } from '../movement/movementSystem';
 import { buildBowComboSpawnRequests } from '../weapons/bowWeapon';
 import {
   checkSpecialMeleeContact,
   checkSpecialWaveContact,
+  computeScaledChargeValues,
   SPECIAL_ATTACK_SPECS,
   WeaponSpecialSet,
 } from '../weapons/specialAttacks';
@@ -98,6 +102,7 @@ export interface CombatFrameEvents {
   projectileImpacts: ProjectileImpactEvent[];
   playerSpecialEnteredActive: SpecialAttackKey | null;
   playerSpecialEnteredActiveWeaponSet: WeaponSpecialSet | null;
+  specialJustReachedFullCharge: boolean;
   playerSpecialHitEnemy: {
     enemyId: string;
     key: SpecialAttackKey;
@@ -158,6 +163,7 @@ export function stepCombatSimulation(
     projectileImpacts: [],
     playerSpecialEnteredActive: null,
     playerSpecialEnteredActiveWeaponSet: null,
+    specialJustReachedFullCharge: false,
     playerSpecialHitEnemy: null,
     playerJustLanded: false,
     playerBlocked: null,
@@ -170,6 +176,20 @@ export function stepCombatSimulation(
   };
 
   const equippedWeapon = getEquippedWeaponDefinition(player.inventory);
+  const equipStats = computeEquippedStatSummary(player.inventory);
+  const baseMods = options?.playerModifiers;
+  const effectiveModifiers: DamageModifierSet | undefined =
+    baseMods || equipStats.attackBonus > 0 || equipStats.critChanceBonus > 0
+      ? {
+          flatDamageBonus: (baseMods?.flatDamageBonus ?? 0) + equipStats.attackBonus,
+          damageMultiplier: baseMods?.damageMultiplier,
+          critChanceBonus: (baseMods?.critChanceBonus ?? 0) + equipStats.critChanceBonus,
+          critMultiplierBonus: baseMods?.critMultiplierBonus,
+          poiseDamageMultiplier: baseMods?.poiseDamageMultiplier,
+          knockbackMultiplier: baseMods?.knockbackMultiplier,
+        }
+      : undefined;
+
   const prevSwingActive = player.sword.isAttacking;
   const prevStep = player.sword.currentStepIndex;
 
@@ -180,6 +200,7 @@ export function stepCombatSimulation(
   events.playerJustLanded = playerStep.justLanded;
   events.playerSpecialEnteredActive = specialTick.enteredActive;
   events.playerSpecialEnteredActiveWeaponSet = specialTick.enteredActiveWeaponSet;
+  events.specialJustReachedFullCharge = specialTick.justReachedFullCharge;
   events.bowJustReachedFullCharge = bowTick.justReachedFullCharge;
   if (bowTick.startedDraw) {
     events.playerBowStartedDrawStep = bowTick.activeStep.step;
@@ -228,7 +249,7 @@ export function stepCombatSimulation(
         poiseDamage: poiseDmg,
         knockback: swordTick.step.knockback,
         attackerPos: { x: player.movement.x, z: player.movement.z },
-        modifiers: options?.playerModifiers,
+        modifiers: effectiveModifiers,
         suppressCrit: options?.suppressCrits,
       });
 
@@ -286,8 +307,8 @@ export function stepCombatSimulation(
         req.damage.critChance = equippedWeapon.critChance;
         req.damage.critMultiplier = equippedWeapon.critMultiplier;
       }
-      if (options.playerModifiers) {
-        req.damage.modifiers = options.playerModifiers;
+      if (effectiveModifiers) {
+        req.damage.modifiers = effectiveModifiers;
       }
       if (options.suppressCrits) {
         req.damage.suppressCrit = true;
@@ -309,8 +330,8 @@ export function stepCombatSimulation(
   if (specialTick.spawnedProjectiles.length > 0 && options?.projectiles) {
     for (let s = 0; s < specialTick.spawnedProjectiles.length; s++) {
       const req = specialTick.spawnedProjectiles[s];
-      if (options.playerModifiers) {
-        req.damage.modifiers = options.playerModifiers;
+      if (effectiveModifiers) {
+        req.damage.modifiers = effectiveModifiers;
       }
       if (options.suppressCrits) {
         req.damage.suppressCrit = true;
@@ -469,6 +490,15 @@ export function stepCombatSimulation(
   if (specialTick.canCheckMeleeHit && specialTick.spec) {
     const spec = specialTick.spec;
     const spMeta = COMBAT_BALANCE.specialMultipliers[spec.key];
+    const scaledCharge = computeScaledChargeValues(
+      'sword',
+      spec.key,
+      player.special.releaseChargeRatio,
+    );
+    const effectiveSpec =
+      scaledCharge.rangeScale === 1
+        ? spec
+        : { ...spec, range: spec.range * scaledCharge.rangeScale };
 
     for (let eIdx = 0; eIdx < enemies.length; eIdx++) {
       const enemy = enemies[eIdx];
@@ -484,13 +514,13 @@ export function stepCombatSimulation(
         player.special.swingYaw,
         { x: enemy.x, z: enemy.z },
         enemy.radius,
-        spec,
+        effectiveSpec,
       );
       if (!hit) continue;
 
       player.special.hitEnemyIds.add(enemy.id);
       const dmgRes = applyDamageToEnemy(enemy, {
-        baseDamage: spec.damage,
+        baseDamage: Math.round(spec.damage * scaledCharge.damageScale),
         attackMultiplier: spMeta.damageMultiplier,
         attackKind: 'special',
         critChance: spMeta.critChance,
@@ -498,7 +528,7 @@ export function stepCombatSimulation(
         poiseDamage: spec.poiseDamage,
         knockback: spec.knockback,
         attackerPos: { x: player.movement.x, z: player.movement.z },
-        modifiers: options?.playerModifiers,
+        modifiers: effectiveModifiers,
         suppressCrit: options?.suppressCrits,
       });
 
@@ -565,7 +595,7 @@ export function stepCombatSimulation(
         poiseDamage: wave.poiseDamage,
         knockback: wave.knockback,
         attackerPos: { x: wave.x - wave.dirX, z: wave.z - wave.dirZ },
-        modifiers: options?.playerModifiers,
+        modifiers: effectiveModifiers,
         suppressCrit: options?.suppressCrits,
       });
 
@@ -599,11 +629,13 @@ export function stepCombatSimulation(
 
   // 5. Step all active enemies and apply their attack results to player
   const playerInvuln = isDodgeInvulnerable(player.movement, DEFAULT_DODGE_CONFIG);
-  const playerAttackPhase = player.special.isExecuting
+  const rawAttackPhase = player.special.isExecuting
     ? player.special.phase
     : player.bow.isAttacking
       ? player.bow.phase
       : player.sword.phase;
+  const playerAttackPhase: 'idle' | 'windup' | 'active' | 'recovery' =
+    rawAttackPhase === 'charging' ? 'windup' : rawAttackPhase;
 
   for (let eIdx = 0; eIdx < enemies.length; eIdx++) {
     const enemy = enemies[eIdx];

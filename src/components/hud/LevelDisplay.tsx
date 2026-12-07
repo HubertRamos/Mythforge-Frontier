@@ -8,7 +8,7 @@ interface LevelDisplayProps {
  * Compact character level readout sourced from the progression system.
  * Renders an uninitialized dash when no progression system is active yet.
  */
-export const LevelDisplay: React.FC<LevelDisplayProps> = ({ level }) => {
+export const LevelDisplay: React.FC<LevelDisplayProps> = React.memo(({ level }) => {
   const hasLevel = level !== null && Number.isFinite(level);
 
   return (
@@ -20,4 +20,4 @@ export const LevelDisplay: React.FC<LevelDisplayProps> = ({ level }) => {
       {hasLevel ? `Nv. ${Math.round(level)}` : 'Nv. —'}
     </span>
   );
-};
+});

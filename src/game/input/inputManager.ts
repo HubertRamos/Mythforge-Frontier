@@ -12,6 +12,8 @@ export interface InputCallbacks {
   onRangedCancelPressed?: () => void;
   onRangedAimDelta?: (deltaX: number, deltaY: number) => void;
   onSpecialPressed: (key: SpecialAttackKey) => void;
+  onSpecialReleased?: (key: SpecialAttackKey) => void;
+  onSpecialCancelPressed?: () => void;
   onDefendChanged: (held: boolean) => void;
   onDashPressed: () => void;
   onJumpPressed: () => void;
@@ -22,7 +24,8 @@ export interface InputCallbacks {
   onZoom: (deltaY: number) => void;
   onTitleStartKey: () => void;
   onPointerLockChanged?: (locked: boolean) => void;
-  // Contextual hotbar & building mode callbacks
+  // Contextual hotbar, inventory & building mode callbacks
+  onInventoryToggle?: () => void;
   onDigitPressed?: (slotIndex: number) => void; // 0..8
   onCatalogToggle?: () => void;
   onBuildConfirmPressed?: () => void;
@@ -57,6 +60,8 @@ export class InputManager {
 
   private buildingActive = false;
   private catalogOpen = false;
+  private inventoryOpen = false;
+  private chargingSpecialActive = false;
   private placementCancelled = false;
   private rangedAimActive = false;
 
@@ -137,10 +142,32 @@ export class InputManager {
     return this.rangedAimActive;
   }
 
+  public isUiModalOpen(): boolean {
+    return this.catalogOpen || this.inventoryOpen;
+  }
+
+  public setChargingSpecialActive(active: boolean): void {
+    this.chargingSpecialActive = active;
+  }
+
+  public setInventoryOpen(open: boolean): void {
+    if (this.inventoryOpen === open) return;
+    this.inventoryOpen = open;
+    if (open) {
+      this.clearHeldInputs();
+      this.setRangedAimActive(false);
+      this.exitPointerLock();
+      this.domElement.style.cursor = 'default';
+    } else if (this.gameActive && !this.catalogOpen) {
+      this.domElement.style.cursor = 'none';
+      this.requestPointerLock();
+    }
+  }
+
   public setRangedAimActive(active: boolean): void {
     if (this.rangedAimActive === active) return;
     this.rangedAimActive = active;
-    if (this.gameActive && !this.catalogOpen) {
+    if (this.gameActive && !this.isUiModalOpen()) {
       this.domElement.style.cursor = 'none';
       if (!this.pointerLocked) {
         this.requestPointerLock();
@@ -166,10 +193,10 @@ export class InputManager {
     }
 
     if (this.gameActive) {
-      if (catalogOpen && !prevCatalog) {
+      if ((catalogOpen || this.inventoryOpen) && !prevCatalog) {
         this.exitPointerLock();
         this.domElement.style.cursor = 'default';
-      } else if (!catalogOpen && prevCatalog) {
+      } else if (!this.isUiModalOpen() && prevCatalog) {
         this.domElement.style.cursor = 'none';
         this.requestPointerLock();
       }
@@ -177,7 +204,7 @@ export class InputManager {
   }
 
   public requestPointerLock(): void {
-    if (!this.gameActive || this.catalogOpen) return;
+    if (!this.gameActive || this.isUiModalOpen()) return;
     if (document.pointerLockElement === this.domElement) return;
     this.skipDeltaEvents = 2;
     this.lastClientX = null;
@@ -230,12 +257,15 @@ export class InputManager {
       this.isRightMouseHeld = false;
       this.callbacks.onDefendChanged(false);
     }
+    if (this.chargingSpecialActive) {
+      this.callbacks.onSpecialCancelPressed?.();
+    }
     this.isLeftMouseHeld = false;
     this.holdAttackTimer = 0;
   }
 
   public getMoveAxes(): MoveInputAxes {
-    if (!this.gameActive) {
+    if (!this.gameActive || this.inventoryOpen) {
       return { forward: 0, right: 0 };
     }
     const w = this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp') ? 1 : 0;
@@ -262,13 +292,13 @@ export class InputManager {
       return;
     }
 
-    this.domElement.style.cursor = this.gameActive && !this.catalogOpen ? 'none' : 'default';
+    this.domElement.style.cursor = this.gameActive && !this.isUiModalOpen() ? 'none' : 'default';
     this.lastClientX = null;
     this.lastClientY = null;
     this.callbacks.onPointerLockChanged?.(false);
 
-    // If Esc released PointerLock while playing in a focused window (and not catalog open), open Pause cleanly
-    if (wasLocked && this.gameActive && !this.catalogOpen) {
+    // If Esc released PointerLock while playing in a focused window (and no modal open), open Pause cleanly
+    if (wasLocked && this.gameActive && !this.isUiModalOpen()) {
       if (this.ignoreNextUnlockPause) {
         this.ignoreNextUnlockPause = false;
       } else if (document.visibilityState === 'visible' && document.hasFocus()) {
@@ -280,7 +310,7 @@ export class InputManager {
   }
 
   private handlePointerMove(e: PointerEvent): void {
-    if (!this.gameActive || this.catalogOpen) return;
+    if (!this.gameActive || this.isUiModalOpen()) return;
 
     if (this.skipDeltaEvents > 0) {
       this.skipDeltaEvents--;
@@ -331,7 +361,7 @@ export class InputManager {
   }
 
   private handlePointerDown(e: PointerEvent): void {
-    if (!this.gameActive || this.catalogOpen) return;
+    if (!this.gameActive || this.isUiModalOpen()) return;
 
     if (!this.pointerLocked) {
       this.requestPointerLock();
@@ -353,6 +383,10 @@ export class InputManager {
       this.callbacks.onAttackPressed();
     } else if (e.button === 2) {
       e.preventDefault();
+      if (this.chargingSpecialActive) {
+        this.callbacks.onSpecialCancelPressed?.();
+        return;
+      }
       if (this.rangedAimActive) {
         this.callbacks.onRangedCancelPressed?.();
         return;
@@ -379,7 +413,7 @@ export class InputManager {
   }
 
   private handleWheel(e: WheelEvent): void {
-    if (!this.gameActive || this.catalogOpen) return;
+    if (!this.gameActive || this.isUiModalOpen()) return;
     e.preventDefault();
     if (this.buildingActive && !this.placementCancelled && !e.ctrlKey) {
       this.callbacks.onBuildHeightWheel?.(e.deltaY);
@@ -400,6 +434,18 @@ export class InputManager {
       return;
     }
 
+    if (e.code === 'KeyE' && !e.repeat && this.gameActive) {
+      e.preventDefault();
+      this.callbacks.onInventoryToggle?.();
+      return;
+    }
+
+    if (e.code === 'Escape' && !e.repeat && this.gameActive && this.inventoryOpen) {
+      e.preventDefault();
+      this.callbacks.onInventoryToggle?.();
+      return;
+    }
+
     if (e.code === 'Escape' && !e.repeat && this.gameActive && this.catalogOpen) {
       e.preventDefault();
       this.callbacks.onCatalogToggle?.();
@@ -416,7 +462,7 @@ export class InputManager {
       return;
     }
 
-    if (!this.gameActive) return;
+    if (!this.gameActive || this.inventoryOpen) return;
 
     if (
       e.code === 'ArrowUp' ||
@@ -499,13 +545,19 @@ export class InputManager {
       return;
     }
 
-    if (e.code === 'KeyE' && !e.repeat) {
+    if (e.code === 'KeyF' && !e.repeat && !this.buildingActive) {
       this.callbacks.onInteractPressed();
     }
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
     this.keysHeld.delete(e.code);
+
+    if (e.code === 'KeyZ' || e.code === 'KeyX' || e.code === 'KeyC') {
+      const key: SpecialAttackKey =
+        e.code === 'KeyZ' ? 'z' : e.code === 'KeyX' ? 'x' : 'c';
+      this.callbacks.onSpecialReleased?.(key);
+    }
 
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       const otherShiftHeld =
@@ -521,7 +573,7 @@ export class InputManager {
     if (
       !this.gameActive ||
       this.buildingActive ||
-      this.catalogOpen ||
+      this.isUiModalOpen() ||
       this.rangedAimActive ||
       !this.isLeftMouseHeld ||
       this.isRightMouseHeld

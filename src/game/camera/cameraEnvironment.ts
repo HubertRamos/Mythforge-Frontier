@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { clamp, expDamp } from '../core/math';
-import { Vec3 } from '../core/types';
+import { clamp, expDamp, raycastTerrainHeight } from '../core/math';
+import { TerrainZone, Vec3 } from '../core/types';
 import { isCameraIgnoredObject, OcclusionFader } from './occlusionFader';
 
 export interface CameraSpatialProbes {
@@ -277,8 +277,10 @@ export class SceneCameraEnvironment {
     desiredTpCamPos: Vec3,
     desiredTpDistance: number,
     dt: number,
+    zones?: readonly TerrainZone[],
   ): CameraAdaptationState {
-    this.collectWorldRoots(scene);
+    const useAnalyticalTerrain = Boolean(zones && zones.length > 0);
+    this.collectWorldRoots(scene, playerPos, desiredTpCamPos, useAnalyticalTerrain);
     this.fader.beginFrame();
     _seenOccluders.clear();
 
@@ -289,89 +291,115 @@ export class SceneCameraEnvironment {
 
     // 1. Five radial clearance probes around character
     const maxRadial = 5.0;
-    this.lastProbes.upDist = this.castFirstSolidDistance(_probeOrigin, _up, maxRadial);
+    this.lastProbes.upDist = this.castFirstSolidDistance(_probeOrigin, _up, maxRadial, zones);
     _probeDir.copy(_right).negate();
-    this.lastProbes.leftDist = this.castFirstSolidDistance(_probeOrigin, _probeDir, maxRadial);
-    this.lastProbes.rightDist = this.castFirstSolidDistance(_probeOrigin, _right, maxRadial);
-    this.lastProbes.frontDist = this.castFirstSolidDistance(_probeOrigin, _fwd, maxRadial);
+    this.lastProbes.leftDist = this.castFirstSolidDistance(_probeOrigin, _probeDir, maxRadial, zones);
+    this.lastProbes.rightDist = this.castFirstSolidDistance(_probeOrigin, _right, maxRadial, zones);
+    this.lastProbes.frontDist = this.castFirstSolidDistance(_probeOrigin, _fwd, maxRadial, zones);
     _probeDir.copy(_fwd).negate();
-    this.lastProbes.backDist = this.castFirstSolidDistance(_probeOrigin, _probeDir, maxRadial);
+    this.lastProbes.backDist = this.castFirstSolidDistance(_probeOrigin, _probeDir, maxRadial, zones);
 
     // 2. Multi-ray occlusion bundle from player to ideal 3P camera position (plus moderate camera-side envelope)
     _rayEnd.set(desiredTpCamPos.x, desiredTpCamPos.y, desiredTpCamPos.z);
     let minBackUpDist = desiredTpDistance;
     let minBackTerrainDist = desiredTpDistance;
 
-    for (let i = 0; i < LOS_OFFSETS.length; i++) {
-      const off = LOS_OFFSETS[i];
-      _rayStart
-        .copy(_probeOrigin)
-        .addScaledVector(_right, off.right)
-        .addScaledVector(_up, off.up);
-      _camEnd
-        .copy(_rayEnd)
-        .addScaledVector(_right, off.right * 0.85)
-        .addScaledVector(_up, off.up * 0.45);
-
-      _probeDir.subVectors(_camEnd, _rayStart);
-      const segLen = _probeDir.length();
-      if (segLen <= 0.25) continue;
-      _probeDir.divideScalar(segLen);
-
-      _raycaster.set(_rayStart, _probeDir);
-      _raycaster.near = 0.2;
-      // Extend outer occlusion detection slightly past the camera lens so walls directly behind/brushing it fade sooner
-      _raycaster.far = i === 0 ? segLen + 0.65 : segLen + 0.45;
-
-      _hits.length = 0;
-      _raycaster.intersectObjects(_worldRoots, true, _hits);
-
-      for (let h = 0; h < _hits.length; h++) {
-        const hit = _hits[h];
-        if (!hit.object.visible || isCameraIgnoredObject(hit.object)) continue;
-
-        const isTerrainOrNoFade = this.isNoFadeObject(hit.object);
-        if (i === 0 && hit.distance <= segLen - 0.05) {
-          if (hit.distance < minBackUpDist) minBackUpDist = hit.distance;
-          if (isTerrainOrNoFade && hit.distance < minBackTerrainDist) {
-            minBackTerrainDist = hit.distance;
-          }
-        }
-
-        if (!isTerrainOrNoFade) {
-          const nearCameraTail = hit.distance > segLen - 0.85 ? 1.05 : 1.0;
-          const targetAlpha = clamp(
-            this.config.occluderOpacity * off.alphaScale * nearCameraTail,
-            0.1,
-            0.48,
-          );
-          this.fader.markOccluding(hit.object, targetAlpha);
-          _seenOccluders.add(hit.object);
+    // Central ray vs analytical terrain heightfield (replaces 41k-triangle mesh raycast!)
+    if (useAnalyticalTerrain && zones) {
+      _probeDir.subVectors(_rayEnd, _probeOrigin);
+      const centerSegLen = _probeDir.length();
+      if (centerSegLen > 0.25) {
+        _probeDir.divideScalar(centerSegLen);
+        const terrainHit = raycastTerrainHeight(
+          _probeOrigin.x,
+          _probeOrigin.y,
+          _probeOrigin.z,
+          _probeDir.x,
+          _probeDir.y,
+          _probeDir.z,
+          centerSegLen,
+          zones,
+          1.25,
+        );
+        if (terrainHit && terrainHit.distance <= centerSegLen - 0.05) {
+          if (terrainHit.distance < minBackTerrainDist) minBackTerrainDist = terrainHit.distance;
+          if (terrainHit.distance < minBackUpDist) minBackUpDist = terrainHit.distance;
         }
       }
     }
 
-    // 2B. Near-camera proximity bubble: catches any wall/structure hovering within 1.65m of the 3P camera lens
-    if (this.state.fpBlend < 0.85) {
-      const camBubbleRadius = 1.65;
-      for (let c = 0; c < CAMERA_PROXIMITY_DIRS.length; c++) {
-        const [dx, dy, dz] = CAMERA_PROXIMITY_DIRS[c];
-        _probeDir.set(dx, dy, dz);
-        _raycaster.set(_rayEnd, _probeDir);
-        _raycaster.near = 0.02;
-        _raycaster.far = camBubbleRadius;
+    if (_worldRoots.length > 0) {
+      for (let i = 0; i < LOS_OFFSETS.length; i++) {
+        const off = LOS_OFFSETS[i];
+        _rayStart
+          .copy(_probeOrigin)
+          .addScaledVector(_right, off.right)
+          .addScaledVector(_up, off.up);
+        _camEnd
+          .copy(_rayEnd)
+          .addScaledVector(_right, off.right * 0.85)
+          .addScaledVector(_up, off.up * 0.45);
+
+        _probeDir.subVectors(_camEnd, _rayStart);
+        const segLen = _probeDir.length();
+        if (segLen <= 0.25) continue;
+        _probeDir.divideScalar(segLen);
+
+        _raycaster.set(_rayStart, _probeDir);
+        _raycaster.near = 0.2;
+        // Extend outer occlusion detection slightly past the camera lens so walls directly behind/brushing it fade sooner
+        _raycaster.far = i === 0 ? segLen + 0.65 : segLen + 0.45;
+
         _hits.length = 0;
         _raycaster.intersectObjects(_worldRoots, true, _hits);
 
         for (let h = 0; h < _hits.length; h++) {
           const hit = _hits[h];
-          if (!hit.object.visible || isCameraIgnoredObject(hit.object) || this.isNoFadeObject(hit.object)) {
-            continue;
+          if (!hit.object.visible || isCameraIgnoredObject(hit.object)) continue;
+
+          const isTerrainOrNoFade = this.isNoFadeObject(hit.object);
+          if (i === 0 && hit.distance <= segLen - 0.05) {
+            if (hit.distance < minBackUpDist) minBackUpDist = hit.distance;
+            if (isTerrainOrNoFade && hit.distance < minBackTerrainDist) {
+              minBackTerrainDist = hit.distance;
+            }
           }
-          const proximityRatio = clamp(hit.distance / camBubbleRadius, 0, 1);
-          const targetAlpha = clamp(this.config.occluderOpacity + proximityRatio * 0.22, 0.14, 0.45);
-          this.fader.markOccluding(hit.object, targetAlpha);
-          _seenOccluders.add(hit.object);
+
+          if (!isTerrainOrNoFade) {
+            const nearCameraTail = hit.distance > segLen - 0.85 ? 1.05 : 1.0;
+            const targetAlpha = clamp(
+              this.config.occluderOpacity * off.alphaScale * nearCameraTail,
+              0.1,
+              0.48,
+            );
+            this.fader.markOccluding(hit.object, targetAlpha);
+            _seenOccluders.add(hit.object);
+          }
+        }
+      }
+
+      // 2B. Near-camera proximity bubble: catches any wall/structure hovering within 1.65m of the 3P camera lens
+      if (this.state.fpBlend < 0.85) {
+        const camBubbleRadius = 1.65;
+        for (let c = 0; c < CAMERA_PROXIMITY_DIRS.length; c++) {
+          const [dx, dy, dz] = CAMERA_PROXIMITY_DIRS[c];
+          _probeDir.set(dx, dy, dz);
+          _raycaster.set(_rayEnd, _probeDir);
+          _raycaster.near = 0.02;
+          _raycaster.far = camBubbleRadius;
+          _hits.length = 0;
+          _raycaster.intersectObjects(_worldRoots, true, _hits);
+
+          for (let h = 0; h < _hits.length; h++) {
+            const hit = _hits[h];
+            if (!hit.object.visible || isCameraIgnoredObject(hit.object) || this.isNoFadeObject(hit.object)) {
+              continue;
+            }
+            const proximityRatio = clamp(hit.distance / camBubbleRadius, 0, 1);
+            const targetAlpha = clamp(this.config.occluderOpacity + proximityRatio * 0.22, 0.14, 0.45);
+            this.fader.markOccluding(hit.object, targetAlpha);
+            _seenOccluders.add(hit.object);
+          }
         }
       }
     }
@@ -400,14 +428,36 @@ export class SceneCameraEnvironment {
     _seenOccluders.clear();
   }
 
-  private collectWorldRoots(scene: THREE.Scene): void {
+  private collectWorldRoots(
+    scene: THREE.Scene,
+    playerPos: Vec3,
+    camPos: Vec3,
+    skipTerrainMesh: boolean,
+  ): void {
     _worldRoots.length = 0;
+    const midX = (playerPos.x + camPos.x) * 0.5;
+    const midZ = (playerPos.z + camPos.z) * 0.5;
+    const maxDistSq = 28 * 28;
     const children = scene.children;
     for (let i = 0; i < children.length; i++) {
       const child = children[i];
       if (!child.visible) continue;
-      if (child.userData?.cameraIgnore === true) continue;
+      if (child.userData?.cameraIgnore === true || child.userData?.cameraEnvIgnore === true) continue;
+      if (skipTerrainMesh && child.name === 'ArenaTerrain') continue;
       if ((child as THREE.Light).isLight) continue;
+
+      // Bounding distance cull against distant zone props/buildings outside camera/player envelope
+      if (
+        child.userData?.cameraFadeUnit === true ||
+        typeof child.userData?.buildingId === 'string'
+      ) {
+        const dx = child.position.x - midX;
+        const dz = child.position.z - midZ;
+        if (dx * dx + dz * dz > maxDistSq) {
+          continue;
+        }
+      }
+
       _worldRoots.push(child);
     }
   }
@@ -416,19 +466,42 @@ export class SceneCameraEnvironment {
     origin: THREE.Vector3,
     dir: THREE.Vector3,
     maxDist: number,
+    zones?: readonly TerrainZone[],
   ): number {
-    _raycaster.set(origin, dir);
-    _raycaster.near = 0.08;
-    _raycaster.far = maxDist;
-    _hits.length = 0;
-    _raycaster.intersectObjects(_worldRoots, true, _hits);
+    let best = maxDist;
+    if (_worldRoots.length > 0) {
+      _raycaster.set(origin, dir);
+      _raycaster.near = 0.08;
+      _raycaster.far = maxDist;
+      _hits.length = 0;
+      _raycaster.intersectObjects(_worldRoots, true, _hits);
 
-    for (let i = 0; i < _hits.length; i++) {
-      const hit = _hits[i];
-      if (!hit.object.visible || isCameraIgnoredObject(hit.object)) continue;
-      return hit.distance;
+      for (let i = 0; i < _hits.length; i++) {
+        const hit = _hits[i];
+        if (!hit.object.visible || isCameraIgnoredObject(hit.object)) continue;
+        best = hit.distance;
+        break;
+      }
     }
-    return maxDist;
+
+    if (zones && zones.length > 0) {
+      const terrainHit = raycastTerrainHeight(
+        origin.x,
+        origin.y,
+        origin.z,
+        dir.x,
+        dir.y,
+        dir.z,
+        best,
+        zones,
+        1.0,
+      );
+      if (terrainHit && terrainHit.distance < best) {
+        best = terrainHit.distance;
+      }
+    }
+
+    return best;
   }
 
   private isNoFadeObject(obj: THREE.Object3D): boolean {

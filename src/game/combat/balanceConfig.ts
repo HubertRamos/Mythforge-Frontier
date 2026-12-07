@@ -49,11 +49,29 @@ export interface RangedWeaponBalance {
   comboSteps: readonly BowComboStep[];
 }
 
+export interface SpecialChargeConfig {
+  minChargeTime: number;
+  maxChargeTime: number;
+  minDamageScale: number;
+  maxDamageScale: number;
+  minRangeScale: number;
+  maxRangeScale: number;
+  minAoeScale: number;
+  maxAoeScale: number;
+  minDurationScale: number;
+  maxDurationScale: number;
+  speedScale: number;
+  moveScaleWhileCharging: number;
+  cancelStartsCooldown: boolean;
+}
+
 export interface BowSpecialBalanceBase {
   key: SpecialAttackKey;
   id: string;
   name: string;
   iconId: AbilityIconId;
+  activationMode: 'instant' | 'chargeable';
+  chargeConfig?: SpecialChargeConfig;
   windup: number;
   activeDuration: number;
   recovery: number;
@@ -268,6 +286,7 @@ export const COMBAT_BALANCE = {
       id: 'bow_special_z',
       name: 'Flecha Explosiva',
       iconId: 'explosive_arrow',
+      activationMode: 'instant',
       windup: 0.22,
       activeDuration: 0.08,
       recovery: 0.24,
@@ -289,6 +308,7 @@ export const COMBAT_BALANCE = {
       id: 'bow_special_x',
       name: 'Chuva de Flechas',
       iconId: 'arrow_rain',
+      activationMode: 'instant',
       windup: 0.28,
       activeDuration: 0.14,
       recovery: 0.28,
@@ -312,7 +332,23 @@ export const COMBAT_BALANCE = {
       id: 'bow_special_c',
       name: 'Flecha Perfurante',
       iconId: 'piercing_arrow',
-      windup: 0.34,
+      activationMode: 'chargeable',
+      chargeConfig: {
+        minChargeTime: 0.14,
+        maxChargeTime: 1.05,
+        minDamageScale: 0.82,
+        maxDamageScale: 1.8,
+        minRangeScale: 0.92,
+        maxRangeScale: 1.35,
+        minAoeScale: 1.0,
+        maxAoeScale: 1.25,
+        minDurationScale: 1.0,
+        maxDurationScale: 1.15,
+        speedScale: 1.32,
+        moveScaleWhileCharging: 0.58,
+        cancelStartsCooldown: false,
+      },
+      windup: 0.22,
       activeDuration: 0.12,
       recovery: 0.32,
       cooldown: 9.0,

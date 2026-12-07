@@ -13,7 +13,7 @@ interface HotbarProps {
 /**
  * Minimalist 7-slot equipment hotbar presentation backed by the existing inventory state.
  */
-export const Hotbar: React.FC<HotbarProps> = ({ slots, selectedIndex, onSelectSlot }) => {
+export const Hotbar: React.FC<HotbarProps> = React.memo(({ slots, selectedIndex, onSelectSlot }) => {
   const visibleSlots = slots.slice(0, VISIBLE_HOTBAR_SLOTS);
 
   return (
@@ -33,4 +33,4 @@ export const Hotbar: React.FC<HotbarProps> = ({ slots, selectedIndex, onSelectSl
       ))}
     </div>
   );
-};
+});

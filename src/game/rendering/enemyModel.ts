@@ -362,3 +362,227 @@ export function buildEnemyRig(
     },
   };
 }
+
+interface SharedPracticeAssets {
+  shadowGeo: THREE.PlaneGeometry;
+  telegraphGeo: THREE.RingGeometry;
+  proxyGeo: THREE.CylinderGeometry;
+  baseGeo: THREE.CylinderGeometry;
+  postGeo: THREE.CylinderGeometry;
+  barrelGeo: THREE.CylinderGeometry;
+  ironBandGeo: THREE.CylinderGeometry;
+  crossBarGeo: THREE.BoxGeometry;
+  helmGeo: THREE.SphereGeometry;
+  crestGeo: THREE.BoxGeometry;
+  boardBackGeo: THREE.CylinderGeometry;
+  boardFaceGeo: THREE.CylinderGeometry;
+  outerRingGeo: THREE.TorusGeometry;
+  bullseyeGeo: THREE.CylinderGeometry;
+  proxyMat: THREE.MeshBasicMaterial;
+  telegraphHiddenMat: THREE.MeshBasicMaterial;
+  shadowMats: WeakMap<THREE.Texture, THREE.MeshBasicMaterial>;
+}
+
+let _sharedPracticeAssets: SharedPracticeAssets | null = null;
+
+function getSharedPracticeAssets(): SharedPracticeAssets {
+  if (_sharedPracticeAssets) return _sharedPracticeAssets;
+  const shadowGeo = new THREE.PlaneGeometry(1.5, 1.5);
+  shadowGeo.rotateX(-Math.PI / 2);
+  _sharedPracticeAssets = {
+    shadowGeo,
+    telegraphGeo: new THREE.RingGeometry(0.6, 0.8, 12),
+    proxyGeo: new THREE.CylinderGeometry(0.75, 0.75, 2.2, 10),
+    baseGeo: new THREE.CylinderGeometry(0.45, 0.55, 0.18, 10),
+    postGeo: new THREE.CylinderGeometry(0.09, 0.11, 1.55, 8),
+    barrelGeo: new THREE.CylinderGeometry(0.32, 0.28, 0.78, 12),
+    ironBandGeo: new THREE.CylinderGeometry(0.335, 0.335, 0.12, 12),
+    crossBarGeo: new THREE.BoxGeometry(1.12, 0.11, 0.11),
+    helmGeo: new THREE.SphereGeometry(0.22, 10, 8),
+    crestGeo: new THREE.BoxGeometry(0.08, 0.16, 0.28),
+    boardBackGeo: new THREE.CylinderGeometry(0.66, 0.66, 0.12, 20),
+    boardFaceGeo: new THREE.CylinderGeometry(0.58, 0.58, 0.06, 20),
+    outerRingGeo: new THREE.TorusGeometry(0.38, 0.055, 8, 20),
+    bullseyeGeo: new THREE.CylinderGeometry(0.15, 0.15, 0.04, 16),
+    proxyMat: new THREE.MeshBasicMaterial({ visible: false }),
+    telegraphHiddenMat: new THREE.MeshBasicMaterial({ visible: false, opacity: 0, transparent: true }),
+    shadowMats: new WeakMap<THREE.Texture, THREE.MeshBasicMaterial>(),
+  };
+  return _sharedPracticeAssets;
+}
+
+/**
+ * Builds distinct visual rigs for Área A (Combat Training Dummy) and Área B (Archery Bullseye Target).
+ * Reuses static BufferGeometries & proxy materials across all target instances.
+ */
+export function buildPracticeTargetRig(
+  enemyId: string,
+  kind: 'combat_dummy' | 'archery_target',
+  label: string,
+  contactShadowTexture: THREE.Texture,
+): EnemyRig {
+  const shared = getSharedPracticeAssets();
+  const materials: THREE.Material[] = [];
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    materials.push(m);
+    return m;
+  };
+
+  const woodMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x6f4e37, roughness: 0.86, metalness: 0.06 }),
+  );
+  const ironMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x5c6470, roughness: 0.42, metalness: 0.72 }),
+  );
+  const targetFaceMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: kind === 'archery_target' ? 0xf4efe6 : 0xb58958,
+      roughness: 0.78,
+      metalness: 0.08,
+    }),
+  );
+  const accentMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: kind === 'archery_target' ? 0xdc2626 : 0xd97706,
+      emissive: kind === 'archery_target' ? 0x7f1d1d : 0x78350f,
+      emissiveIntensity: 0.35,
+      roughness: 0.5,
+      metalness: 0.15,
+    }),
+  );
+
+  const hitFlashMaterials = [woodMat, ironMat, targetFaceMat, accentMat];
+  const baseEmissives = hitFlashMaterials.map((m) => m.emissive.clone());
+
+  const root = new THREE.Group();
+  root.name = `Target_${enemyId}`;
+  root.userData.cameraIgnore = true;
+
+  let shadowMat = shared.shadowMats.get(contactShadowTexture);
+  if (!shadowMat) {
+    shadowMat = new THREE.MeshBasicMaterial({
+      map: contactShadowTexture,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.55,
+    });
+    shared.shadowMats.set(contactShadowTexture, shadowMat);
+  }
+  const contactShadow = new THREE.Mesh(shared.shadowGeo, shadowMat);
+  contactShadow.position.y = 0.02;
+  contactShadow.renderOrder = 2;
+  root.add(contactShadow);
+
+  const telegraphRing = new THREE.Mesh(shared.telegraphGeo, shared.telegraphHiddenMat);
+  root.add(telegraphRing);
+
+  const hitProxy = new THREE.Mesh(shared.proxyGeo, shared.proxyMat);
+  hitProxy.position.y = 1.1;
+  hitProxy.userData = { targetKind: 'enemy', enemyId, label };
+  root.add(hitProxy);
+
+  const bodyPivot = new THREE.Group();
+  root.add(bodyPivot);
+  const hips = new THREE.Group();
+  bodyPivot.add(hips);
+  const torso = new THREE.Group();
+  hips.add(torso);
+  const headGroup = new THREE.Group();
+  torso.add(headGroup);
+
+  const shoulderL = new THREE.Group();
+  const elbowL = new THREE.Group();
+  const shoulderR = new THREE.Group();
+  const elbowR = new THREE.Group();
+  const weaponPivot = new THREE.Group();
+  const hipL = new THREE.Group();
+  const kneeL = new THREE.Group();
+  const hipR = new THREE.Group();
+  const kneeR = new THREE.Group();
+
+  // Base pedestal & timber post
+  const base = new THREE.Mesh(shared.baseGeo, ironMat);
+  base.position.y = 0.09;
+  base.castShadow = true;
+  base.receiveShadow = true;
+  torso.add(base);
+
+  const post = new THREE.Mesh(shared.postGeo, woodMat);
+  post.position.y = 0.82;
+  post.castShadow = true;
+  torso.add(post);
+
+  if (kind === 'combat_dummy') {
+    const barrel = new THREE.Mesh(shared.barrelGeo, targetFaceMat);
+    barrel.position.y = 1.18;
+    barrel.castShadow = true;
+    torso.add(barrel);
+
+    const ironBand = new THREE.Mesh(shared.ironBandGeo, ironMat);
+    ironBand.position.y = 1.18;
+    torso.add(ironBand);
+
+    const crossBar = new THREE.Mesh(shared.crossBarGeo, woodMat);
+    crossBar.position.y = 1.36;
+    crossBar.castShadow = true;
+    torso.add(crossBar);
+
+    const helm = new THREE.Mesh(shared.helmGeo, ironMat);
+    helm.position.y = 1.78;
+    helm.castShadow = true;
+    headGroup.add(helm);
+
+    const crest = new THREE.Mesh(shared.crestGeo, accentMat);
+    crest.position.y = 1.98;
+    headGroup.add(crest);
+  } else {
+    // Circular layered archery bullseye board facing +Z
+    const boardBack = new THREE.Mesh(shared.boardBackGeo, woodMat);
+    boardBack.rotation.x = Math.PI / 2;
+    boardBack.position.set(0, 1.42, -0.02);
+    boardBack.castShadow = true;
+    torso.add(boardBack);
+
+    const boardFace = new THREE.Mesh(shared.boardFaceGeo, targetFaceMat);
+    boardFace.rotation.x = Math.PI / 2;
+    boardFace.position.set(0, 1.42, 0.05);
+    torso.add(boardFace);
+
+    const outerRing = new THREE.Mesh(shared.outerRingGeo, accentMat);
+    outerRing.position.set(0, 1.42, 0.085);
+    torso.add(outerRing);
+
+    const bullseye = new THREE.Mesh(shared.bullseyeGeo, accentMat);
+    bullseye.rotation.x = Math.PI / 2;
+    bullseye.position.set(0, 1.42, 0.085);
+    torso.add(bullseye);
+  }
+
+  return {
+    root,
+    bodyPivot,
+    hips,
+    torso,
+    headGroup,
+    eyeSlitMat: accentMat,
+    shoulderL,
+    elbowL,
+    shoulderR,
+    elbowR,
+    weaponPivot,
+    hipL,
+    kneeL,
+    hipR,
+    kneeR,
+    contactShadow,
+    telegraphRing,
+    telegraphMat: shared.telegraphHiddenMat,
+    hitProxy,
+    hitFlashMaterials,
+    baseEmissives,
+    dispose: () => {
+      materials.forEach((m) => m.dispose());
+    },
+  };
+}
+

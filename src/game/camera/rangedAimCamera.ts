@@ -66,6 +66,7 @@ const _blendedPos = new THREE.Vector3();
 const _blendedQuat = new THREE.Quaternion();
 const _wallRaycaster = new THREE.Raycaster();
 const _wallHits: THREE.Intersection[] = [];
+const _nearbyRoots: THREE.Object3D[] = [];
 
 /**
  * Contextual Over-the-Shoulder Aiming Camera Controller for Ranged Weapons.
@@ -274,25 +275,40 @@ export class RangedAimCameraController {
     _aimPos.set(pose.position.x, pose.position.y, pose.position.z);
     _aimLook.set(pose.lookAt.x, pose.lookAt.y, pose.lookAt.z);
 
-    // Pull shoulder camera smoothly forward if a wall/obstacle sits behind the shoulder
+    // Pull shoulder camera smoothly forward if a nearby wall/obstacle sits behind the shoulder
     if (collisionRoots.length > 0) {
-      _aimDir.subVectors(_aimPos, _aimPivot);
-      const maxDist = _aimDir.length();
-      if (maxDist > 0.2) {
-        _aimDir.divideScalar(maxDist);
-        _wallRaycaster.set(_aimPivot, _aimDir);
-        _wallRaycaster.near = 0.15;
-        _wallRaycaster.far = maxDist + 0.2;
-        _wallHits.length = 0;
-        _wallRaycaster.intersectObjects(collisionRoots as THREE.Object3D[], true, _wallHits);
-        for (let i = 0; i < _wallHits.length; i++) {
-          const hit = _wallHits[i];
-          if (!hit.object.visible || isCameraIgnoredObject(hit.object)) continue;
-          const clampedDist = Math.max(1.05, hit.distance - 0.35);
-          if (clampedDist < maxDist) {
-            _aimPos.copy(_aimPivot).addScaledVector(_aimDir, clampedDist);
+      _nearbyRoots.length = 0;
+      const maxNearSq = 11 * 11;
+      for (let r = 0; r < collisionRoots.length; r++) {
+        const root = collisionRoots[r];
+        if (!root.visible || isCameraIgnoredObject(root)) continue;
+        if (root.position.lengthSq() > 0.001) {
+          const dx = root.position.x - playerPos.x;
+          const dz = root.position.z - playerPos.z;
+          if (dx * dx + dz * dz > maxNearSq) continue;
+        }
+        _nearbyRoots.push(root);
+      }
+
+      if (_nearbyRoots.length > 0) {
+        _aimDir.subVectors(_aimPos, _aimPivot);
+        const maxDist = _aimDir.length();
+        if (maxDist > 0.2) {
+          _aimDir.divideScalar(maxDist);
+          _wallRaycaster.set(_aimPivot, _aimDir);
+          _wallRaycaster.near = 0.15;
+          _wallRaycaster.far = maxDist + 0.2;
+          _wallHits.length = 0;
+          _wallRaycaster.intersectObjects(_nearbyRoots, true, _wallHits);
+          for (let i = 0; i < _wallHits.length; i++) {
+            const hit = _wallHits[i];
+            if (!hit.object.visible || isCameraIgnoredObject(hit.object)) continue;
+            const clampedDist = Math.max(1.05, hit.distance - 0.35);
+            if (clampedDist < maxDist) {
+              _aimPos.copy(_aimPivot).addScaledVector(_aimDir, clampedDist);
+            }
+            break;
           }
-          break;
         }
       }
     }

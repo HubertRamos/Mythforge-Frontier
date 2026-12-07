@@ -135,9 +135,21 @@ export class BuildingManager {
   private scene: THREE.Scene | null = null;
   private modelLib: BuildingModelLibrary | null = null;
   private readonly placedMeshes = new Map<string, THREE.Group>();
+  private placedMeshesArrayCache: THREE.Object3D[] | null = null;
   private previewMesh: THREE.Group | null = null;
   private previewMeshPieceId: BuildingPieceId | null = null;
   private highlightedBuildingId: string | null = null;
+
+  // Performance caches (invalidated only when structures or barSlots change)
+  private structureVersion = 1;
+  private readonly EMPTY_OBSTACLES: ObstacleShape[] = [];
+  private actorObstaclesCache = new Map<string, ObstacleShape[]>();
+  private actorObstaclesCacheVersion = -1;
+  private projectileObstaclesCache: ObstacleShape[] = [];
+  private projectileObstaclesCacheVersion = -1;
+  private barSlotsDirty = true;
+  private cachedBarSlotsView = buildBarHudView(DEFAULT_BUILD_BAR_SLOTS);
+  private readonly animatingDoors = new Map<string, number>();
 
   constructor(environment: GameEnvironmentConfig = DEFAULT_TEST_ARENA_CONFIG) {
     this.environment = { ...environment };
@@ -173,7 +185,10 @@ export class BuildingManager {
   }
 
   public getPlacedMeshObjects(): THREE.Object3D[] {
-    return Array.from(this.placedMeshes.values());
+    if (!this.placedMeshesArrayCache) {
+      this.placedMeshesArrayCache = Array.from(this.placedMeshes.values());
+    }
+    return this.placedMeshesArrayCache;
   }
 
   public setStatusBanner(message: string, duration = 2.6): void {
@@ -188,13 +203,21 @@ export class BuildingManager {
         this.statusBanner = null;
       }
     }
-    if (this.modelLib) {
-      for (const inst of this.structures) {
-        if (inst.pieceId === 'door') {
-          const mesh = this.placedMeshes.get(inst.id);
-          if (mesh) {
-            this.modelLib.setDoorOpenVisual(mesh, Boolean(inst.isOpen), dt);
-          }
+    if (this.modelLib && this.animatingDoors.size > 0) {
+      for (const [doorId, remaining] of this.animatingDoors.entries()) {
+        const inst = this.structures.find((s) => s.id === doorId);
+        const mesh = this.placedMeshes.get(doorId);
+        if (!inst || !mesh) {
+          this.animatingDoors.delete(doorId);
+          continue;
+        }
+        const nextRem = remaining - dt;
+        if (nextRem <= 0) {
+          this.modelLib.setDoorOpenVisual(mesh, Boolean(inst.isOpen), 1);
+          this.animatingDoors.delete(doorId);
+        } else {
+          this.modelLib.setDoorOpenVisual(mesh, Boolean(inst.isOpen), dt);
+          this.animatingDoors.set(doorId, nextRem);
         }
       }
     }
@@ -239,6 +262,7 @@ export class BuildingManager {
       this.selectedBarIndex = existingIdx;
     } else {
       this.barSlots[this.selectedBarIndex] = pieceId;
+      this.barSlotsDirty = true;
     }
     this.placementCancelled = false;
     this.catalogOpen = false;
@@ -454,6 +478,7 @@ export class BuildingManager {
 
     this.structures.push(instance);
     recomputeStructuralIntegrity(this.structures, ctx.zones);
+    this.structureVersion++;
     this.spawnPlacedMesh(instance);
 
     return { placed: true, instance, reason: null };
@@ -486,6 +511,8 @@ export class BuildingManager {
         2.6,
       );
     }
+
+    this.structureVersion++;
 
     if (this.targetBuilding?.id === id) {
       this.targetBuilding = null;
@@ -524,6 +551,8 @@ export class BuildingManager {
     if (!targetDoor) return null;
 
     targetDoor.isOpen = !targetDoor.isOpen;
+    this.structureVersion++;
+    this.animatingDoors.set(targetDoor.id, 0.55);
     if (this.targetBuilding?.id === targetDoor.id) {
       this.targetBuilding = {
         ...this.targetBuilding,
@@ -534,11 +563,35 @@ export class BuildingManager {
   }
 
   public getObstaclesForActor(actorY: number, actorHeight = 1.75): ObstacleShape[] {
-    return buildObstaclesForStructures(this.structures, actorY, actorHeight);
+    if (this.structures.length === 0) {
+      return this.EMPTY_OBSTACLES;
+    }
+    if (this.actorObstaclesCacheVersion !== this.structureVersion) {
+      this.actorObstaclesCache.clear();
+      this.actorObstaclesCacheVersion = this.structureVersion;
+    }
+    const bucketKey = `${Math.round(actorY * 20)}_${Math.round(actorHeight * 20)}`;
+    const cached = this.actorObstaclesCache.get(bucketKey);
+    if (cached) {
+      return cached;
+    }
+    const built = buildObstaclesForStructures(this.structures, actorY, actorHeight);
+    if (this.actorObstaclesCache.size > 12) {
+      this.actorObstaclesCache.clear();
+    }
+    this.actorObstaclesCache.set(bucketKey, built);
+    return built;
   }
 
   public getObstaclesForProjectiles(): ObstacleShape[] {
-    return buildObstaclesForProjectiles(this.structures);
+    if (this.structures.length === 0) {
+      return this.EMPTY_OBSTACLES;
+    }
+    if (this.projectileObstaclesCacheVersion !== this.structureVersion) {
+      this.projectileObstaclesCache = buildObstaclesForProjectiles(this.structures);
+      this.projectileObstaclesCacheVersion = this.structureVersion;
+    }
+    return this.projectileObstaclesCache;
   }
 
   public getWalkableHeightAt(
@@ -555,6 +608,8 @@ export class BuildingManager {
       this.despawnPlacedMesh(id);
     }
     this.structures.length = 0;
+    this.structureVersion++;
+    this.animatingDoors.clear();
     this.nextIdCounter = 1;
     this.active = false;
     this.catalogOpen = false;
@@ -581,6 +636,11 @@ export class BuildingManager {
         : this.freeAngleRad;
     const deg = ((Math.round((activeAngle * 180) / Math.PI) % 360) + 360) % 360;
 
+    if (this.barSlotsDirty) {
+      this.cachedBarSlotsView = buildBarHudView(this.barSlots);
+      this.barSlotsDirty = false;
+    }
+
     return {
       active: this.active,
       catalogOpen: this.catalogOpen,
@@ -606,7 +666,7 @@ export class BuildingManager {
       placedCount: this.structures.length,
       infiniteResources: this.environment.infiniteBuildingResources,
       environmentLabel: this.environment.label,
-      barSlots: buildBarHudView(this.barSlots),
+      barSlots: this.cachedBarSlotsView,
       targetBuilding: this.targetBuilding,
       statusBanner: this.statusBanner,
     };
@@ -625,6 +685,7 @@ export class BuildingManager {
     }
     this.scene.add(group);
     this.placedMeshes.set(inst.id, group);
+    this.placedMeshesArrayCache = null;
   }
 
   private despawnPlacedMesh(id: string): void {
@@ -633,6 +694,8 @@ export class BuildingManager {
       this.scene.remove(group);
     }
     this.placedMeshes.delete(id);
+    this.placedMeshesArrayCache = null;
+    this.animatingDoors.delete(id);
     if (this.highlightedBuildingId === id) {
       this.highlightedBuildingId = null;
     }

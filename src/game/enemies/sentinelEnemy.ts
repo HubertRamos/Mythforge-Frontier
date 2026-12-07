@@ -108,6 +108,9 @@ export interface SentinelEnemy {
   knockbackVz: number;
   distanceTraveled: number;
   deathProgress: number;
+  isPracticeDummy?: boolean;
+  practiceKind?: 'combat_dummy' | 'archery_target';
+  respawnTimer?: number;
   homePos: Vec2;
   targetPosSnapshot: Vec2;
 }
@@ -207,6 +210,42 @@ export function createSentinelEnemy(
     zones,
     radius,
   );
+}
+
+export function createPracticeTargetActor(
+  def: {
+    id: string;
+    kind: 'combat_dummy' | 'archery_target';
+    name: string;
+    x: number;
+    z: number;
+    yaw: number;
+    radius: number;
+    height: number;
+    maxHp: number;
+  },
+  zones: readonly TerrainZone[],
+): SentinelEnemy {
+  const actor = createEnemyFromArchetype(
+    def.id,
+    COMBAT_BALANCE.enemies.skirmisher_light,
+    { x: def.x, z: def.z },
+    zones,
+    def.radius,
+  );
+  actor.name = def.name;
+  actor.height = def.height;
+  actor.yaw = def.yaw;
+  actor.maxHp = def.maxHp;
+  actor.hp = def.maxHp;
+  actor.armorMitigation = 0;
+  actor.knockbackResistance = def.kind === 'archery_target' ? 0.95 : 0.72;
+  actor.detectRange = 0;
+  actor.leashRange = 0;
+  actor.isPracticeDummy = true;
+  actor.practiceKind = def.kind;
+  actor.respawnTimer = 0;
+  return actor;
 }
 
 /**
@@ -482,6 +521,33 @@ export function stepSentinelEnemy(
   if (enemy.state === 'death') {
     enemy.stateTimer += dt;
     enemy.deathProgress = clamp(enemy.stateTimer / 0.85, 0, 1);
+    enemy.y = getTerrainHeightAt(enemy.x, enemy.z, zones);
+    if (enemy.isPracticeDummy) {
+      enemy.respawnTimer = (enemy.respawnTimer ?? 0) + dt;
+      if (enemy.respawnTimer >= 3.2) {
+        enemy.hp = enemy.maxHp;
+        enemy.poise = enemy.maxPoise;
+        enemy.state = 'idle';
+        enemy.stateTimer = 0;
+        enemy.deathProgress = 0;
+        enemy.respawnTimer = 0;
+        enemy.aggroActive = false;
+        enemy.x = enemy.homePos.x;
+        enemy.z = enemy.homePos.z;
+        enemy.y = getTerrainHeightAt(enemy.x, enemy.z, zones);
+        enemy.knockbackVx = 0;
+        enemy.knockbackVz = 0;
+      }
+    }
+    return result;
+  }
+
+  if (enemy.isPracticeDummy) {
+    // Training dummies & archery targets never chase or attack; stay anchored cleanly around homePos
+    enemy.state = 'idle';
+    enemy.aggroActive = false;
+    enemy.x += (enemy.homePos.x - enemy.x) * Math.min(1, dt * 6);
+    enemy.z += (enemy.homePos.z - enemy.z) * Math.min(1, dt * 6);
     enemy.y = getTerrainHeightAt(enemy.x, enemy.z, zones);
     return result;
   }

@@ -4,7 +4,10 @@ import { clamp, expDamp } from '../core/math';
 import { SpecialAttackKey } from '../core/types';
 import { PlayerCharacter } from '../character/playerCharacter';
 import { SENTINEL_ATTACKS, SentinelEnemy } from '../enemies/sentinelEnemy';
-import { getEquippedWeaponDefinition } from '../equipment/equipmentSystem';
+import {
+  buildCharacterArmorVisualState,
+  getEquippedWeaponDefinition,
+} from '../equipment/equipmentSystem';
 import {
   getActiveBowComboStep,
   getBowComboStepByIndex,
@@ -14,7 +17,7 @@ import {
   SPECIAL_ATTACK_SPECS,
 } from '../weapons/specialAttacks';
 import { getActiveComboStep } from '../weapons/swordWeapon';
-import { CharacterRig } from './characterModel';
+import { applyArmorVisualState, CharacterRig } from './characterModel';
 import { EnemyRig } from './enemyModel';
 
 interface ParticleSlot {
@@ -104,6 +107,9 @@ export class AnimationController {
   private particleCursor = 0;
   private playerIdleTime = 0;
   private enemyIdleTime = 0;
+  private lastRigArmorVersion = -1;
+  private lastRigShowBow = false;
+  private readonly flashingRigs = new WeakSet<object>();
 
   constructor(scene: THREE.Scene) {
     // 1. Sword Slash Arc VFX (for Attack 1 Horizontal & Attack 2 Diagonal)
@@ -740,18 +746,23 @@ export class AnimationController {
       player.state === 'death' ? 1.3 : shadowScale,
     );
 
-    // Hit flash & block parry flash feedback
+    // Hit flash & block parry flash feedback (dirty-checked so idle frames touch zero material uniforms)
     const flash = player.hitFlashTimer > 0 ? 0.68 : player.blockFlashTimer > 0 ? 0.55 : 0;
-    const flashCol = player.blockFlashTimer > 0 && player.hitFlashTimer <= 0 ? _blockColor : _flashColor;
-    for (let i = 0; i < rig.hitFlashMaterials.length; i++) {
-      const mat = rig.hitFlashMaterials[i];
-      if (flash > 0) {
+    if (flash > 0) {
+      const flashCol = player.blockFlashTimer > 0 && player.hitFlashTimer <= 0 ? _blockColor : _flashColor;
+      for (let i = 0; i < rig.hitFlashMaterials.length; i++) {
+        const mat = rig.hitFlashMaterials[i];
         mat.emissive.copy(flashCol);
         mat.emissiveIntensity = flash;
-      } else {
+      }
+      this.flashingRigs.add(rig);
+    } else if (this.flashingRigs.has(rig)) {
+      for (let i = 0; i < rig.hitFlashMaterials.length; i++) {
+        const mat = rig.hitFlashMaterials[i];
         mat.emissive.copy(rig.baseEmissives[i]);
         mat.emissiveIntensity = 0;
       }
+      this.flashingRigs.delete(rig);
     }
 
     let hipsY = 0.9;
@@ -801,10 +812,20 @@ export class AnimationController {
 
     rig.swordPivot.visible = showSword;
     rig.bowPivot.visible = showBow;
+    if (
+      player.inventory.version !== this.lastRigArmorVersion ||
+      showBow !== this.lastRigShowBow
+    ) {
+      applyArmorVisualState(rig, buildCharacterArmorVisualState(player.inventory), showBow);
+      this.lastRigArmorVersion = player.inventory.version;
+      this.lastRigShowBow = showBow;
+    }
+
     rig.nockedArrow.visible =
       showBow &&
       (state === 'bowDraw' ||
-        (isBowSpecialActive && player.special.phase === 'windup') ||
+        (isBowSpecialActive &&
+          (player.special.phase === 'windup' || player.special.phase === 'charging')) ||
         state === 'idle' ||
         state === 'walk' ||
         state === 'run');
@@ -812,7 +833,11 @@ export class AnimationController {
     rig.nockedArrowRight.visible = isMultiDraw;
 
     const specialBowDraw =
-      isBowSpecialActive && player.special.phase === 'windup' ? 0.95 : 0;
+      isBowSpecialActive && player.special.phase === 'charging'
+        ? clamp(player.special.chargeRatio, 0.24, 1)
+        : isBowSpecialActive && player.special.phase === 'windup'
+          ? 0.95
+          : 0;
     const bowStringDraw =
       state === 'bowDraw'
         ? clamp(player.bow.chargeRatio, 0.18, 1)
@@ -830,6 +855,10 @@ export class AnimationController {
       const c = clamp(player.bow.chargeRatio, 0, 1);
       rig.bowChargeGlowMat.emissive.setHex(c >= 0.96 ? 0xfde047 : 0x38bdf8);
       rig.bowChargeGlowMat.emissiveIntensity = 0.35 + c * 2.4;
+    } else if (isBowSpecialActive && player.special.phase === 'charging') {
+      const c = clamp(player.special.chargeRatio, 0, 1);
+      rig.bowChargeGlowMat.emissive.setHex(player.special.isFullCharge ? 0xfde047 : 0x67e8f9);
+      rig.bowChargeGlowMat.emissiveIntensity = 0.65 + c * 3.0;
     } else if (isBowSpecialActive && player.special.phase !== 'recovery') {
       rig.bowChargeGlowMat.emissive.setHex(
         state === 'specialZ' ? 0xf97316 : state === 'specialX' ? 0xfbbf24 : 0x67e8f9,
@@ -842,6 +871,21 @@ export class AnimationController {
         12,
         dt,
       );
+    }
+
+    // Sword rune glow ramps brightly while charging Sword special C
+    if (showSword && player.special.isExecuting && player.special.weaponSet === 'sword') {
+      const spC = player.special;
+      if (spC.phase === 'charging') {
+        rig.swordRuneMat.emissive.setHex(spC.isFullCharge ? 0xfde047 : 0x38bdf8);
+        rig.swordRuneMat.emissiveIntensity = 1.6 + spC.chargeRatio * 3.2;
+      } else {
+        rig.swordRuneMat.emissive.setHex(0x67e8f9);
+        rig.swordRuneMat.emissiveIntensity = 2.8;
+      }
+    } else {
+      rig.swordRuneMat.emissive.setHex(0x22d3ee);
+      rig.swordRuneMat.emissiveIntensity = expDamp(rig.swordRuneMat.emissiveIntensity, 1.4, 10, dt);
     }
 
     // Directional locomotion decomposition in character local space (forward & lateral strafe)
@@ -1088,19 +1132,25 @@ export class AnimationController {
           shRZ = -0.25;
           elRX = release ? -0.45 : -1.85;
         } else {
-          // Bow C — Flecha Perfurante: wide heavy overdraw torsion -> high-power lance recoil
-          const drawF = sp.phase === 'windup' ? clamp(sp.phaseElapsed / wDur, 0, 1) : 1;
+          // Bow C — Flecha Perfurante: progressive charge torsion -> high-power lance recoil
+          const drawF =
+            sp.phase === 'charging'
+              ? clamp(sp.chargeRatio, 0.25, 1)
+              : sp.phase === 'windup'
+                ? 1.0
+                : 1;
           const release = sp.phase === 'active' || sp.phase === 'recovery';
-          hipsY = 0.78;
-          spineRotY = release ? 0.48 : 0.96 * drawF;
+          const tremble = sp.phase === 'charging' && sp.isFullCharge ? Math.sin(this.playerIdleTime * 48) * 0.018 : 0;
+          hipsY = 0.78 - 0.04 * drawF;
+          spineRotY = release ? 0.48 : 0.98 * drawF;
           spineRotX = release ? -0.06 : 0.08 - aimPitchRad * 0.45;
-          shLX = -1.52 - aimPitchRad * 0.55;
-          shLY = 0.76;
+          shLX = -1.52 - aimPitchRad * 0.55 + tremble;
+          shLY = 0.76 * drawF;
           elLX = -0.1;
           shRX = release ? -0.96 - aimPitchRad * 0.45 : -1.42 - aimPitchRad * 0.52;
-          shRY = release ? 0.3 : 0.82;
+          shRY = release ? 0.3 : 0.84 * drawF;
           shRZ = -0.34;
-          elRX = release ? -0.24 : -2.08;
+          elRX = release ? -0.24 : -0.6 - 1.48 * drawF + tremble;
         }
 
         if (mov.speed > 0.35 && mov.isGrounded) {
@@ -1157,24 +1207,44 @@ export class AnimationController {
         elLX = -0.85;
         cloakRotX = 0.62;
       } else {
-        // C — Corte de Ruptura: high overhead energy gather -> crushing forward pressure slam
-        const charge = p < 0.3 ? p / 0.3 : 0;
-        const slam = p < 0.3 ? 0 : clamp((p - 0.3) / 0.34, 0, 1);
-        hipsY = p < 0.3 ? 0.9 + charge * 0.08 : 0.88 - slam * 0.16;
-        hipLX = p < 0.3 ? -0.25 : -0.58 * slam;
-        kneeLX = p < 0.3 ? 0.32 : 0.82 * slam;
-        hipRX = p < 0.3 ? 0.22 : 0.52 * slam;
-        spineRotX = p < 0.3 ? -0.34 * charge : -0.34 + 0.84 * slam;
-        spineRotY = p < 0.3 ? -0.25 * charge : -0.25 + 0.4 * slam;
-        shRX = p < 0.3 ? -2.68 * charge : -2.68 + 3.05 * slam;
-        shRY = 0;
-        shRZ = -0.06;
-        elRX = p < 0.3 ? -0.38 : -0.14;
-        swordRotX = Math.PI * 0.36 + slam * 0.28;
-        swordRotZ = 0;
-        shLX = p < 0.3 ? -2.25 * charge : -2.25 + 2.4 * slam;
-        elLX = -0.42;
-        cloakRotX = p < 0.3 ? 0.08 : 0.72;
+        // C — Corte de Ruptura: progressive overhead energy gather -> crushing forward pressure slam
+        if (sp.phase === 'charging') {
+          const ch = clamp(0.28 + sp.chargeRatio * 0.72, 0.28, 1);
+          const tremble = sp.isFullCharge ? Math.sin(this.playerIdleTime * 46) * 0.02 : 0;
+          hipsY = 0.86 + ch * 0.08;
+          hipLX = -0.28;
+          kneeLX = 0.38;
+          hipRX = 0.24;
+          spineRotX = -0.34 * ch;
+          spineRotY = -0.26 * ch;
+          shRX = -2.65 * ch + tremble;
+          shRY = 0;
+          shRZ = -0.06;
+          elRX = -0.38;
+          swordRotX = Math.PI * 0.36;
+          swordRotZ = 0;
+          shLX = -2.2 * ch;
+          elLX = -0.42;
+          cloakRotX = 0.08 + ch * 0.12;
+        } else {
+          const charge = sp.wasReleasedFromCharge ? 1 : p < 0.3 ? p / 0.3 : 0;
+          const slam = p < 0.3 ? 0 : clamp((p - 0.3) / 0.34, 0, 1);
+          hipsY = p < 0.3 ? 0.9 + charge * 0.08 : 0.88 - slam * 0.16;
+          hipLX = p < 0.3 ? -0.25 : -0.58 * slam;
+          kneeLX = p < 0.3 ? 0.32 : 0.82 * slam;
+          hipRX = p < 0.3 ? 0.22 : 0.52 * slam;
+          spineRotX = p < 0.3 ? -0.34 * charge : -0.34 + 0.84 * slam;
+          spineRotY = p < 0.3 ? -0.25 * charge : -0.25 + 0.4 * slam;
+          shRX = p < 0.3 ? -2.68 * charge : -2.68 + 3.05 * slam;
+          shRY = 0;
+          shRZ = -0.06;
+          elRX = p < 0.3 ? -0.38 : -0.14;
+          swordRotX = Math.PI * 0.36 + slam * 0.28;
+          swordRotZ = 0;
+          shLX = p < 0.3 ? -2.25 * charge : -2.25 + 2.4 * slam;
+          elLX = -0.42;
+          cloakRotX = p < 0.3 ? 0.08 : 0.72;
+        }
       }
     } else if (state === 'bowDraw' || state === 'bowRelease' || state === 'bowRecover') {
       const stepSpec =
@@ -1441,15 +1511,69 @@ export class AnimationController {
     rig.root.rotation.set(0, enemy.yaw, 0);
 
     const flash = enemy.hitFlashTimer > 0 ? 0.75 : 0;
-    for (let i = 0; i < rig.hitFlashMaterials.length; i++) {
-      const mat = rig.hitFlashMaterials[i];
-      if (flash > 0) {
+    if (flash > 0) {
+      for (let i = 0; i < rig.hitFlashMaterials.length; i++) {
+        const mat = rig.hitFlashMaterials[i];
         mat.emissive.copy(_flashColor);
         mat.emissiveIntensity = flash;
-      } else {
+      }
+      this.flashingRigs.add(rig);
+    } else if (this.flashingRigs.has(rig)) {
+      for (let i = 0; i < rig.hitFlashMaterials.length; i++) {
+        const mat = rig.hitFlashMaterials[i];
         mat.emissive.copy(rig.baseEmissives[i]);
         mat.emissiveIntensity = 0;
       }
+      this.flashingRigs.delete(rig);
+    }
+
+    rig.hitProxy.visible = enemy.state !== 'death';
+
+    if (enemy.isPracticeDummy) {
+      if (
+        enemy.state === 'idle' &&
+        enemy.flinchTimer <= 0 &&
+        flash === 0 &&
+        rig.root.userData._settledPose === true
+      ) {
+        return;
+      }
+
+      let dRotX = 0;
+      let dRotY = 0;
+      let dY = 0;
+      if (enemy.state === 'death') {
+        const p = enemy.deathProgress;
+        dY = -p * 0.55;
+        dRotX = -p * (Math.PI * 0.45);
+        rig.root.userData._settledPose = false;
+      } else if (enemy.flinchTimer > 0) {
+        const f = clamp(enemy.flinchTimer / Math.max(0.05, enemy.flinchDuration), 0, 1);
+        dRotX = -Math.sin(f * Math.PI) * 0.28;
+        dRotY = Math.sin(f * Math.PI * 2) * 0.16;
+        rig.root.userData._settledPose = false;
+      } else {
+        rig.root.userData._settledPose = false;
+      }
+
+      rig.bodyPivot.position.y = expDamp(rig.bodyPivot.position.y, dY, 18, dt);
+      rig.bodyPivot.rotation.x = expDamp(rig.bodyPivot.rotation.x, dRotX, 18, dt);
+      rig.torso.rotation.y = expDamp(rig.torso.rotation.y, dRotY, 18, dt);
+
+      if (
+        enemy.state === 'idle' &&
+        enemy.flinchTimer <= 0 &&
+        flash === 0 &&
+        Math.abs(rig.bodyPivot.position.y) < 0.001 &&
+        Math.abs(rig.bodyPivot.rotation.x) < 0.001 &&
+        Math.abs(rig.torso.rotation.y) < 0.001
+      ) {
+        rig.bodyPivot.position.y = 0;
+        rig.bodyPivot.rotation.x = 0;
+        rig.torso.rotation.y = 0;
+        rig.root.userData._settledPose = true;
+      }
+      return;
     }
 
     const isHeavy = enemy.attackType === 'heavy';
@@ -1466,8 +1590,6 @@ export class AnimationController {
       rig.telegraphMat.opacity = expDamp(rig.telegraphMat.opacity, 0, 14, dt);
       rig.eyeSlitMat.emissiveIntensity = enemy.state === 'death' ? 0.1 : 1.6;
     }
-
-    rig.hitProxy.visible = enemy.state !== 'death';
 
     let hipsY = 1.0;
     let bodyRotX = 0;

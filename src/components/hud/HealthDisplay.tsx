@@ -9,7 +9,7 @@ interface HealthDisplayProps {
  * Horizontal crimson vitality bar with smooth CSS transitions for both damage and healing,
  * plus a subtle delayed damage-drain trail.
  */
-export const HealthDisplay: React.FC<HealthDisplayProps> = ({ hp, maxHp }) => {
+export const HealthDisplay: React.FC<HealthDisplayProps> = React.memo(({ hp, maxHp }) => {
   const safeMax = Math.max(1, maxHp);
   const clampedHp = Math.max(0, Math.min(safeMax, Math.round(hp)));
   const [trailHp, setTrailHp] = useState(clampedHp);
@@ -45,4 +45,4 @@ export const HealthDisplay: React.FC<HealthDisplayProps> = ({ hp, maxHp }) => {
       </div>
     </div>
   );
-};
+});

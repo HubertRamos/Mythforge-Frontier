@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CharacterArmorVisualState } from '../equipment/equipmentSystem';
 
 export interface CharacterRig {
   root: THREE.Group;
@@ -13,8 +14,10 @@ export interface CharacterRig {
   elbowR: THREE.Group;
   swordPivot: THREE.Group;
   swordBladeMat: THREE.MeshStandardMaterial;
+  swordRuneMat: THREE.MeshStandardMaterial;
   bowPivot: THREE.Group;
   bowString: THREE.Mesh;
+  bowStaveMat: THREE.MeshStandardMaterial;
   bowChargeGlowMat: THREE.MeshStandardMaterial;
   nockedArrow: THREE.Group;
   nockedArrowLeft: THREE.Group;
@@ -23,6 +26,14 @@ export interface CharacterRig {
   kneeL: THREE.Group;
   hipR: THREE.Group;
   kneeR: THREE.Group;
+  // Modular Equipment Visual Groups
+  headArmorGroup: THREE.Group;
+  chestArmorGroup: THREE.Group;
+  glovesArmorGroups: THREE.Group[];
+  legsArmorGroups: THREE.Group[];
+  bootsArmorGroups: THREE.Group[];
+  offHandShieldGroup: THREE.Group;
+  offHandQuiverGroup: THREE.Group;
   contactShadow: THREE.Mesh;
   hitFlashMaterials: THREE.MeshStandardMaterial[];
   baseEmissives: THREE.Color[];
@@ -104,8 +115,15 @@ export function buildCharacterRig(
       metalness: 0.3,
     }),
   );
+  const bowStaveMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x6e472c,
+      roughness: 0.68,
+      metalness: 0.08,
+    }),
+  );
 
-  const hitFlashMaterials = [tunicMat, leatherMat, cloakMat, steelMat, bronzeMat, skinMat];
+  const hitFlashMaterials = [tunicMat, leatherMat, cloakMat, steelMat, bronzeMat, skinMat, bowStaveMat];
   const baseEmissives = hitFlashMaterials.map((m) => m.emissive.clone());
 
   const root = new THREE.Group();
@@ -170,24 +188,26 @@ export function buildCharacterRig(
   torsoMesh.receiveShadow = true;
   spine.add(torsoMesh);
 
-  // Sculpted breastplate front & back
+  // Chest armor group (breastplate + rune crest + shoulder pauldrons)
+  const chestArmorGroup = new THREE.Group();
+  spine.add(chestArmorGroup);
+
   const chestPlate = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.27, 0.22, 0.34, 12)),
+    trackGeo(new THREE.CylinderGeometry(0.275, 0.225, 0.35, 12)),
     steelMat,
   );
   chestPlate.position.set(0, 0.34, 0.02);
-  chestPlate.scale.set(1.05, 1, 0.84);
+  chestPlate.scale.set(1.06, 1, 0.85);
   chestPlate.castShadow = true;
-  spine.add(chestPlate);
+  chestArmorGroup.add(chestPlate);
 
-  // Chest crest accent
   const chestCrest = new THREE.Mesh(
-    trackGeo(new THREE.OctahedronGeometry(0.065, 0)),
+    trackGeo(new THREE.OctahedronGeometry(0.068, 0)),
     runeGlowMat,
   );
-  chestCrest.position.set(0, 0.38, 0.24);
+  chestCrest.position.set(0, 0.38, 0.245);
   chestCrest.scale.set(0.8, 1.3, 0.45);
-  spine.add(chestCrest);
+  chestArmorGroup.add(chestCrest);
 
   // Flowing Cloak attached behind upper shoulders
   const cloakShape = new THREE.Shape();
@@ -211,7 +231,38 @@ export function buildCharacterRig(
   cloak.castShadow = true;
   spine.add(cloak);
 
-  // Head & Hooded Helm
+  // Back Quiver (toggled when hunter_quiver is equipped in offHand)
+  const offHandQuiverGroup = new THREE.Group();
+  offHandQuiverGroup.position.set(-0.18, 0.44, -0.23);
+  offHandQuiverGroup.rotation.set(0.18, 0, 0.38);
+  offHandQuiverGroup.visible = false;
+  spine.add(offHandQuiverGroup);
+
+  const quiverBody = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.068, 0.052, 0.48, 8)),
+    leatherMat,
+  );
+  quiverBody.castShadow = true;
+  offHandQuiverGroup.add(quiverBody);
+
+  const quiverRim = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.068, 0.014, 6, 12)),
+    bronzeMat,
+  );
+  quiverRim.rotation.x = Math.PI / 2;
+  quiverRim.position.y = 0.23;
+  offHandQuiverGroup.add(quiverRim);
+
+  for (let q = -1; q <= 1; q++) {
+    const qShaft = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.008, 0.008, 0.18, 5)),
+      bronzeMat,
+    );
+    qShaft.position.set(q * 0.02, 0.29, q * 0.01);
+    offHandQuiverGroup.add(qShaft);
+  }
+
+  // Head & Hood / Optional Steel Vanguard Helm
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 0.6, 0);
   spine.add(headGroup);
@@ -226,7 +277,7 @@ export function buildCharacterRig(
   headSphere.castShadow = true;
   headGroup.add(headSphere);
 
-  // Hood / Helm crown wrapping back & top of head
+  // Hood crown wrapping back & top of head
   const hoodGeo = trackGeo(
     new THREE.SphereGeometry(0.215, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.68),
   );
@@ -236,7 +287,6 @@ export function buildCharacterRig(
   hoodMesh.castShadow = true;
   headGroup.add(hoodMesh);
 
-  // Hood stitched leather brim & bronze crest
   const hoodBrim = new THREE.Mesh(
     trackGeo(new THREE.TorusGeometry(0.195, 0.026, 6, 16)),
     leatherMat,
@@ -245,21 +295,36 @@ export function buildCharacterRig(
   hoodBrim.rotation.x = Math.PI * 0.42;
   headGroup.add(hoodBrim);
 
-  const helmCrest = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.045, 0.08, 0.22)),
-    bronzeMat,
-  );
-  helmCrest.position.set(0, 0.41, -0.02);
-  headGroup.add(helmCrest);
+  // Head Armor Group (iron_helm: steel dome + bronze crest + brow visor)
+  const headArmorGroup = new THREE.Group();
+  headArmorGroup.userData.hoodParts = [hoodMesh, hoodBrim];
+  headGroup.add(headArmorGroup);
 
-  // Steel browguard visor
-  const visor = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.185, 0.028, 6, 14, Math.PI * 0.85)),
+  const helmShell = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.225, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.64)),
     steelMat,
   );
-  visor.position.set(0, 0.25, 0.03);
+  helmShell.position.set(0, 0.225, -0.01);
+  helmShell.rotation.x = -0.2;
+  helmShell.castShadow = true;
+  headArmorGroup.add(helmShell);
+
+  const helmCrest = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.052, 0.095, 0.25)),
+    bronzeMat,
+  );
+  helmCrest.position.set(0, 0.43, -0.02);
+  headArmorGroup.add(helmCrest);
+
+  const visor = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.192, 0.03, 6, 14, Math.PI * 0.85)),
+    steelMat,
+  );
+  visor.position.set(0, 0.255, 0.035);
   visor.rotation.set(Math.PI * 0.42, 0, Math.PI * 0.075);
-  headGroup.add(visor);
+  headArmorGroup.add(visor);
+
+  const glovesArmorGroups: THREE.Group[] = [];
 
   // Helper to build articulated arms
   const buildArm = (side: -1 | 1) => {
@@ -267,14 +332,15 @@ export function buildCharacterRig(
     shoulder.position.set(side * 0.33, 0.47, 0);
     spine.add(shoulder);
 
-    // Pauldron armor dome
+    // Pauldron armor dome attached to chestArmorGroup visual toggle
     const pauldron = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(0.135, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58)),
+      trackGeo(new THREE.SphereGeometry(0.138, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58)),
       steelMat,
     );
     pauldron.rotation.z = -side * 0.35;
     pauldron.position.y = 0.03;
     pauldron.castShadow = true;
+    // Track pauldron visibility alongside chestArmorGroup via ref stored below
     shoulder.add(pauldron);
 
     const upperArm = new THREE.Mesh(
@@ -289,30 +355,68 @@ export function buildCharacterRig(
     elbow.position.set(0, -0.3, 0);
     shoulder.add(elbow);
 
+    const forearmBase = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.062, 0.052, 0.24, 10)),
+      tunicMat,
+    );
+    forearmBase.position.y = -0.12;
+    forearmBase.castShadow = true;
+    elbow.add(forearmBase);
+
+    const gloveGrp = new THREE.Group();
+    elbow.add(gloveGrp);
+    glovesArmorGroups.push(gloveGrp);
+
     const bracer = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.068, 0.056, 0.24, 10)),
+      trackGeo(new THREE.CylinderGeometry(0.072, 0.06, 0.23, 10)),
       leatherMat,
     );
     bracer.position.y = -0.12;
     bracer.castShadow = true;
-    elbow.add(bracer);
+    gloveGrp.add(bracer);
 
     const gauntletCuff = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.074, 0.07, 0.07, 10)),
+      trackGeo(new THREE.CylinderGeometry(0.078, 0.074, 0.078, 10)),
       bronzeMat,
     );
     gauntletCuff.position.y = -0.22;
-    elbow.add(gauntletCuff);
+    gloveGrp.add(gauntletCuff);
 
     const hand = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.068, 8, 8)), skinMat);
     hand.position.y = -0.27;
     elbow.add(hand);
 
-    return { shoulder, elbow };
+    return { shoulder, elbow, pauldron };
   };
 
   const leftArm = buildArm(-1);
   const rightArm = buildArm(1);
+
+  // Off-hand Vanguard Buckler Shield mounted cleanly on Left Forearm
+  const offHandShieldGroup = new THREE.Group();
+  offHandShieldGroup.position.set(-0.085, -0.15, 0.055);
+  offHandShieldGroup.rotation.set(0.1, -Math.PI * 0.45, 0.12);
+  offHandShieldGroup.visible = false;
+  leftArm.elbow.add(offHandShieldGroup);
+
+  const shieldRim = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.04, 14)),
+    steelMat,
+  );
+  shieldRim.rotation.x = Math.PI / 2;
+  shieldRim.castShadow = true;
+  offHandShieldGroup.add(shieldRim);
+
+  const shieldBoss = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.085, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55)),
+    bronzeMat,
+  );
+  shieldBoss.rotation.x = Math.PI / 2;
+  shieldBoss.position.z = 0.02;
+  offHandShieldGroup.add(shieldBoss);
+
+  // Store pauldron refs on chestArmorGroup userData so both toggle together
+  chestArmorGroup.userData.pauldrons = [leftArm.pauldron, rightArm.pauldron];
 
   // Build Runed Broadsword attached to Right Hand
   const swordPivot = new THREE.Group();
@@ -402,7 +506,7 @@ export function buildCharacterRig(
     new THREE.Vector3(0, 0.66, -0.18),
   ]);
   const bowStaveGeo = trackGeo(new THREE.TubeGeometry(bowCurve, 18, 0.022, 8, false));
-  const bowStave = new THREE.Mesh(bowStaveGeo, leatherMat);
+  const bowStave = new THREE.Mesh(bowStaveGeo, bowStaveMat);
   bowStave.castShadow = true;
   bowPivot.add(bowStave);
 
@@ -477,6 +581,9 @@ export function buildCharacterRig(
   nockedArrowRight.visible = false;
   bowPivot.add(nockedArrowRight);
 
+  const legsArmorGroups: THREE.Group[] = [];
+  const bootsArmorGroups: THREE.Group[] = [];
+
   // Helper to build articulated legs
   const buildLeg = (side: -1 | 1) => {
     const hip = new THREE.Group();
@@ -491,13 +598,28 @@ export function buildCharacterRig(
     thigh.castShadow = true;
     hip.add(thigh);
 
+    // Optional Leg Armor (iron_greaves: thigh plate + knee guard)
+    const legArmorGrp = new THREE.Group();
+    hip.add(legArmorGrp);
+    legsArmorGroups.push(legArmorGrp);
+
+    const thighPlate = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.1, 0.088, 0.2, 8)),
+      steelMat,
+    );
+    thighPlate.position.set(0, -0.17, 0.015);
+    thighPlate.castShadow = true;
+    legArmorGrp.add(thighPlate);
+
     const knee = new THREE.Group();
     knee.position.set(0, -0.36, 0);
     hip.add(knee);
 
-    const kneePad = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.082, 8, 8)), steelMat);
-    kneePad.position.set(0, 0.02, 0.03);
-    knee.add(kneePad);
+    const kneePad = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.086, 8, 8)), steelMat);
+    kneePad.position.set(0, 0.02, 0.035);
+    legArmorGrp.add(kneePad);
+    // Keep kneePad synchronized in local hip space near knee joint
+    kneePad.position.set(0, -0.34, 0.035);
 
     const calf = new THREE.Mesh(
       trackGeo(new THREE.CylinderGeometry(0.075, 0.062, 0.3, 10)),
@@ -507,13 +629,33 @@ export function buildCharacterRig(
     calf.castShadow = true;
     knee.add(calf);
 
-    const boot = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.15, 0.11, 0.25)),
+    const bootBase = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.145, 0.1, 0.24)),
       leatherMat,
     );
-    boot.position.set(0, -0.37, 0.045);
-    boot.castShadow = true;
-    knee.add(boot);
+    bootBase.position.set(0, -0.37, 0.045);
+    bootBase.castShadow = true;
+    knee.add(bootBase);
+
+    // Optional Armored Boots (scout_boots: bronze-trimmed cuffed greaves + reinforced toe)
+    const bootArmorGrp = new THREE.Group();
+    knee.add(bootArmorGrp);
+    bootsArmorGroups.push(bootArmorGrp);
+
+    const bootCuff = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.084, 0.072, 0.24, 10)),
+      bronzeMat,
+    );
+    bootCuff.position.y = -0.2;
+    bootCuff.castShadow = true;
+    bootArmorGrp.add(bootCuff);
+
+    const bootReinforced = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.16, 0.115, 0.27)),
+      steelMat,
+    );
+    bootReinforced.position.set(0, -0.375, 0.05);
+    bootArmorGrp.add(bootReinforced);
 
     return { hip, knee };
   };
@@ -534,8 +676,10 @@ export function buildCharacterRig(
     elbowR: rightArm.elbow,
     swordPivot,
     swordBladeMat,
+    swordRuneMat: runeGlowMat,
     bowPivot,
     bowString,
+    bowStaveMat,
     bowChargeGlowMat,
     nockedArrow,
     nockedArrowLeft,
@@ -544,6 +688,13 @@ export function buildCharacterRig(
     kneeL: leftLeg.knee,
     hipR: rightLeg.hip,
     kneeR: rightLeg.knee,
+    headArmorGroup,
+    chestArmorGroup,
+    glovesArmorGroups,
+    legsArmorGroups,
+    bootsArmorGroups,
+    offHandShieldGroup,
+    offHandQuiverGroup,
     contactShadow,
     hitFlashMaterials,
     baseEmissives,
@@ -552,4 +703,47 @@ export function buildCharacterRig(
       materials.forEach((m) => m.dispose());
     },
   };
+}
+
+export function applyArmorVisualState(
+  rig: CharacterRig,
+  visual: CharacterArmorVisualState,
+  bowEquipped = false,
+): void {
+  rig.headArmorGroup.visible = visual.hasHeadArmor;
+  const hoodParts = rig.headArmorGroup.userData.hoodParts as THREE.Mesh[] | undefined;
+  if (hoodParts) {
+    for (let i = 0; i < hoodParts.length; i++) {
+      hoodParts[i].visible = !visual.hasHeadArmor;
+    }
+  }
+  rig.chestArmorGroup.visible = visual.hasChestArmor;
+  const pauldrons = rig.chestArmorGroup.userData.pauldrons as THREE.Mesh[] | undefined;
+  if (pauldrons) {
+    for (let i = 0; i < pauldrons.length; i++) {
+      pauldrons[i].visible = visual.hasChestArmor;
+    }
+  }
+  for (let i = 0; i < rig.glovesArmorGroups.length; i++) {
+    rig.glovesArmorGroups[i].visible = visual.hasGlovesArmor;
+  }
+  for (let i = 0; i < rig.legsArmorGroups.length; i++) {
+    rig.legsArmorGroups[i].visible = visual.hasLegsArmor;
+  }
+  for (let i = 0; i < rig.bootsArmorGroups.length; i++) {
+    rig.bootsArmorGroups[i].visible = visual.hasBootsArmor;
+  }
+  rig.offHandShieldGroup.visible = visual.hasOffHandShield && !bowEquipped;
+  rig.offHandQuiverGroup.visible = visual.hasOffHandQuiver;
+
+  if (visual.equippedWeaponId === 'runesteel_sword') {
+    rig.swordBladeMat.color.setHex(0xbbe8ff);
+  } else {
+    rig.swordBladeMat.color.setHex(0xdbe5ef);
+  }
+  if (visual.equippedWeaponId === 'ashwood_bow') {
+    rig.bowStaveMat.color.setHex(0xb5864c);
+  } else {
+    rig.bowStaveMat.color.setHex(0x6e472c);
+  }
 }

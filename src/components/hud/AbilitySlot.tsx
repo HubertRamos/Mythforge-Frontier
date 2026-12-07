@@ -148,25 +148,49 @@ const AbilityIconSvg: React.FC<{ iconId: AbilityIconId; ready: boolean }> = ({ i
 };
 
 /**
- * Individual special ability slot synced to equipped weapon capability and live cooldown state.
+ * Individual special ability slot synced to equipped weapon capability, live cooldown state,
+ * and progressive charge gauge for chargeable abilities (e.g. Sword/Bow [C]).
  */
-export const AbilitySlot: React.FC<AbilitySlotProps> = ({ ability }) => {
+export const AbilitySlot: React.FC<AbilitySlotProps> = React.memo(({ ability }) => {
+  const chargePct = Math.round(Math.max(0, Math.min(1, ability.chargeRatio)) * 100);
+  const isChargeable = ability.activationMode === 'chargeable';
+
   return (
     <div
       data-testid={`ability-slot-${ability.key}`}
       data-key={ability.key}
+      data-activation-mode={ability.activationMode}
       data-ready={ability.isReady ? 'true' : 'false'}
       data-active={ability.isActive ? 'true' : 'false'}
+      data-charging={ability.isCharging ? 'true' : 'false'}
+      data-charge-ratio={ability.chargeRatio.toFixed(2)}
       aria-label={`${ability.name} (${ability.key.toUpperCase()})`}
-      className={`relative w-8 h-8 sm:w-10 sm:h-10 md:w-11 md:h-11 flex items-center justify-center border transition-transform duration-150 ${
-        ability.isActive
-          ? 'bg-[#192c3d]/92 border-[#7dd3fc] scale-[1.03]'
-          : ability.isReady
-            ? 'bg-[#141c26]/90 border-[#5c6d82]'
-            : 'bg-[#10151d]/84 border-[#2f3b4b]'
+      className={`relative w-8 h-8 sm:w-10 sm:h-10 md:w-11 md:h-11 flex items-center justify-center border transition-transform duration-150 overflow-hidden ${
+        ability.isCharging
+          ? ability.isFullCharge
+            ? 'bg-[#2a2210]/95 border-[#fde047] scale-[1.06] shadow-[0_0_12px_rgba(253,224,71,0.45)]'
+            : 'bg-[#1f2938]/95 border-[#fbbf24] scale-[1.04] shadow-[0_0_10px_rgba(251,191,36,0.3)]'
+          : ability.isActive
+            ? 'bg-[#192c3d]/92 border-[#7dd3fc] scale-[1.03]'
+            : ability.isReady
+              ? 'bg-[#141c26]/90 border-[#5c6d82]'
+              : 'bg-[#10151d]/84 border-[#2f3b4b]'
       }`}
     >
-      <AbilityIconSvg iconId={ability.iconId} ready={ability.isReady} />
+      {/* Vertical charge fill overlay while charging */}
+      {ability.isCharging && (
+        <div
+          aria-hidden="true"
+          style={{ height: `${chargePct}%` }}
+          className={`absolute bottom-0 left-0 right-0 pointer-events-none transition-[height] duration-75 ${
+            ability.isFullCharge
+              ? 'bg-[#fde047]/35 border-t border-[#fef08a]'
+              : 'bg-[#fbbf24]/30 border-t border-[#fcd34d]'
+          }`}
+        />
+      )}
+
+      <AbilityIconSvg iconId={ability.iconId} ready={ability.isReady || ability.isCharging} />
 
       <CooldownDisplay
         cooldownRemaining={ability.cooldownRemaining}
@@ -174,17 +198,35 @@ export const AbilitySlot: React.FC<AbilitySlotProps> = ({ ability }) => {
         abilityKey={ability.key}
       />
 
+      {/* Discreet top-left indicator for chargeable abilities */}
+      {isChargeable && (
+        <span
+          aria-hidden="true"
+          className={`absolute top-0 left-0 px-1 h-[11px] flex items-center justify-center text-[7px] sm:text-[8px] font-bold uppercase leading-none border-b border-r ${
+            ability.isCharging
+              ? ability.isFullCharge
+                ? 'bg-[#422006]/95 border-[#fde047] text-[#fef08a]'
+                : 'bg-[#271b09]/95 border-[#fbbf24] text-[#fde68a]'
+              : 'bg-[#0b1017]/88 border-[#3b4758] text-[#fbbf24]'
+          }`}
+        >
+          {ability.isCharging ? `${chargePct}%` : 'CARGA'}
+        </span>
+      )}
+
       {/* Crisp Keycap Badge tucked cleanly inside bottom-right */}
       <span
         data-testid={`ability-key-${ability.key}`}
         className={`absolute bottom-0 right-0 px-1 h-[13px] sm:h-[14px] flex items-center justify-center text-[9px] sm:text-[10px] font-extrabold uppercase leading-none border-t border-l ${
-          ability.isReady
-            ? 'bg-[#0c1118]/95 border-[#c79248]/70 text-[#f4efe6]'
-            : 'bg-[#0b0f16]/95 border-[#3b4758] text-[#94a3b8]'
+          ability.isCharging
+            ? 'bg-[#271b09]/95 border-[#fde047] text-[#fef08a]'
+            : ability.isReady
+              ? 'bg-[#0c1118]/95 border-[#c79248]/70 text-[#f4efe6]'
+              : 'bg-[#0b0f16]/95 border-[#3b4758] text-[#94a3b8]'
         }`}
       >
         {ability.key.toUpperCase()}
       </span>
     </div>
   );
-};
+});

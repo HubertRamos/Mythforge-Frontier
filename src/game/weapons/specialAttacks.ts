@@ -1,4 +1,4 @@
-import { COMBAT_BALANCE } from '../combat/balanceConfig';
+import { COMBAT_BALANCE, SpecialChargeConfig } from '../combat/balanceConfig';
 import { ProjectileSpawnRequest } from '../combat/projectileSystem';
 import {
   clamp,
@@ -6,11 +6,13 @@ import {
   getTerrainHeightAt,
   isPointInAttackArc,
   isPointInLinearThrust,
+  lerp,
   resolveCircleObstacles,
 } from '../core/math';
 import {
   ArenaBounds,
   ObstacleShape,
+  SpecialActivationMode,
   SpecialAttackKey,
   TerrainZone,
   Vec2,
@@ -24,6 +26,8 @@ export interface SpecialAttackSpec {
   key: SpecialAttackKey;
   name: string;
   stateName: 'specialZ' | 'specialX' | 'specialC';
+  activationMode: SpecialActivationMode;
+  chargeConfig?: SpecialChargeConfig;
   hitboxShape: 'thrust' | 'arc';
   windup: number;
   activeDuration: number;
@@ -46,6 +50,7 @@ export const SPECIAL_ATTACK_SPECS: Record<SpecialAttackKey, SpecialAttackSpec> =
     key: 'z',
     name: 'Corte Relâmpago',
     stateName: 'specialZ',
+    activationMode: 'instant',
     hitboxShape: 'thrust',
     windup: 0.055,
     activeDuration: 0.1,
@@ -66,6 +71,7 @@ export const SPECIAL_ATTACK_SPECS: Record<SpecialAttackKey, SpecialAttackSpec> =
     key: 'x',
     name: 'Corte Devastador',
     stateName: 'specialX',
+    activationMode: 'instant',
     hitboxShape: 'arc',
     windup: 0.21,
     activeDuration: 0.15,
@@ -86,6 +92,22 @@ export const SPECIAL_ATTACK_SPECS: Record<SpecialAttackKey, SpecialAttackSpec> =
     key: 'c',
     name: 'Corte de Ruptura',
     stateName: 'specialC',
+    activationMode: 'chargeable',
+    chargeConfig: {
+      minChargeTime: 0.14,
+      maxChargeTime: 1.0,
+      minDamageScale: 0.85,
+      maxDamageScale: 1.75,
+      minRangeScale: 0.9,
+      maxRangeScale: 1.45,
+      minAoeScale: 0.9,
+      maxAoeScale: 1.35,
+      minDurationScale: 1.0,
+      maxDurationScale: 1.2,
+      speedScale: 1.35,
+      moveScaleWhileCharging: 0.56,
+      cancelStartsCooldown: false,
+    },
     hitboxShape: 'arc',
     windup: 0.36,
     activeDuration: 0.16,
@@ -103,6 +125,32 @@ export const SPECIAL_ATTACK_SPECS: Record<SpecialAttackKey, SpecialAttackSpec> =
     spawnsWave: true,
   },
 };
+
+export interface SpecialActivationConfig {
+  activationMode: SpecialActivationMode;
+  chargeConfig: SpecialChargeConfig | null;
+}
+
+export function getSpecialActivationConfig(
+  weaponSet: WeaponSpecialSet,
+  key: SpecialAttackKey,
+): SpecialActivationConfig {
+  if (weaponSet === 'bow') {
+    const b = COMBAT_BALANCE.bowSpecials[key] as {
+      activationMode: SpecialActivationMode;
+      chargeConfig?: SpecialChargeConfig;
+    };
+    return {
+      activationMode: b.activationMode,
+      chargeConfig: b.chargeConfig ?? null,
+    };
+  }
+  const s = SPECIAL_ATTACK_SPECS[key];
+  return {
+    activationMode: s.activationMode,
+    chargeConfig: s.chargeConfig ?? null,
+  };
+}
 
 export interface ActiveSpecialTiming {
   key: SpecialAttackKey;
@@ -158,10 +206,16 @@ export interface BowRainZoneState {
 
 export interface SpecialAttackState {
   isExecuting: boolean;
+  isCharging: boolean;
   weaponSet: WeaponSpecialSet;
   activeKey: SpecialAttackKey | null;
-  phase: 'idle' | 'windup' | 'active' | 'recovery';
+  phase: 'idle' | 'charging' | 'windup' | 'active' | 'recovery';
   phaseElapsed: number;
+  chargeElapsed: number;
+  chargeRatio: number;
+  releaseChargeRatio: number;
+  isFullCharge: boolean;
+  wasReleasedFromCharge: boolean;
   swingYaw: number;
   aimTarget3D: Vec3 | null;
   aimRayDir: Vec3 | null;
@@ -177,10 +231,16 @@ export function createSpecialAttackState(): SpecialAttackState {
   const bowCds: Record<SpecialAttackKey, number> = { z: 0, x: 0, c: 0 };
   return {
     isExecuting: false,
+    isCharging: false,
     weaponSet: 'sword',
     activeKey: null,
     phase: 'idle',
     phaseElapsed: 0,
+    chargeElapsed: 0,
+    chargeRatio: 0,
+    releaseChargeRatio: 1,
+    isFullCharge: false,
+    wasReleasedFromCharge: false,
     swingYaw: 0,
     aimTarget3D: null,
     aimRayDir: null,
@@ -205,6 +265,37 @@ export function syncSpecialWeaponSet(
   state.cooldowns = state.cooldownsByWeapon[weaponSet];
 }
 
+export function computeScaledChargeValues(
+  weaponSet: WeaponSpecialSet,
+  key: SpecialAttackKey,
+  chargeRatio: number,
+): {
+  damageScale: number;
+  rangeScale: number;
+  aoeScale: number;
+  durationScale: number;
+  speedScale: number;
+} {
+  const { activationMode, chargeConfig } = getSpecialActivationConfig(weaponSet, key);
+  if (activationMode !== 'chargeable' || !chargeConfig) {
+    return {
+      damageScale: 1,
+      rangeScale: 1,
+      aoeScale: 1,
+      durationScale: 1,
+      speedScale: 1,
+    };
+  }
+  const t = clamp(chargeRatio, 0, 1);
+  return {
+    damageScale: lerp(chargeConfig.minDamageScale, chargeConfig.maxDamageScale, t),
+    rangeScale: lerp(chargeConfig.minRangeScale, chargeConfig.maxRangeScale, t),
+    aoeScale: lerp(chargeConfig.minAoeScale, chargeConfig.maxAoeScale, t),
+    durationScale: lerp(chargeConfig.minDurationScale, chargeConfig.maxDurationScale, t),
+    speedScale: lerp(0.9, chargeConfig.speedScale, t),
+  };
+}
+
 export function getActiveSpecialSpec(state: SpecialAttackState): SpecialAttackSpec | null {
   if (!state.activeKey || state.weaponSet !== 'sword') return null;
   return SPECIAL_ATTACK_SPECS[state.activeKey];
@@ -214,6 +305,10 @@ export function getActiveSpecialTiming(state: SpecialAttackState): ActiveSpecial
   if (!state.activeKey) return null;
   if (state.weaponSet === 'bow') {
     const bowSpec = COMBAT_BALANCE.bowSpecials[state.activeKey];
+    const windup =
+      state.wasReleasedFromCharge && bowSpec.activationMode === 'chargeable'
+        ? Math.min(bowSpec.windup, 0.14)
+        : bowSpec.windup;
     return {
       key: state.activeKey,
       weaponSet: 'bow',
@@ -223,7 +318,7 @@ export function getActiveSpecialTiming(state: SpecialAttackState): ActiveSpecial
           : state.activeKey === 'x'
             ? 'specialX'
             : 'specialC',
-      windup: bowSpec.windup,
+      windup,
       activeDuration: bowSpec.activeDuration,
       recovery: bowSpec.recovery,
       windupMoveScale: bowSpec.windupMoveScale,
@@ -232,11 +327,15 @@ export function getActiveSpecialTiming(state: SpecialAttackState): ActiveSpecial
     };
   }
   const swordSpec = SPECIAL_ATTACK_SPECS[state.activeKey];
+  const windup =
+    state.wasReleasedFromCharge && swordSpec.activationMode === 'chargeable'
+      ? 0.16
+      : swordSpec.windup;
   return {
     key: swordSpec.key,
     weaponSet: 'sword',
     stateName: swordSpec.stateName,
-    windup: swordSpec.windup,
+    windup,
     activeDuration: swordSpec.activeDuration,
     recovery: swordSpec.recovery,
     windupMoveScale: swordSpec.windupMoveScale,
@@ -297,6 +396,97 @@ export function tickSpecialCooldowns(state: SpecialAttackState, dt: number): voi
   }
 }
 
+export function requestSpecialPress(
+  state: SpecialAttackState,
+  key: SpecialAttackKey,
+  aimYaw: number,
+  weaponSet: WeaponSpecialSet = 'sword',
+  aimTarget3D: Vec3 | null = null,
+  aimRayDir: Vec3 | null = null,
+): { started: boolean; mode: SpecialActivationMode } {
+  const cds = state.cooldownsByWeapon[weaponSet];
+  const { activationMode } = getSpecialActivationConfig(weaponSet, key);
+  if (state.isExecuting || cds[key] > 0) {
+    return { started: false, mode: activationMode };
+  }
+
+  if (activationMode === 'instant') {
+    const started = requestSpecialAttack(
+      state,
+      key,
+      aimYaw,
+      weaponSet,
+      aimTarget3D,
+      aimRayDir,
+      1.0,
+    );
+    return { started, mode: 'instant' };
+  }
+
+  state.weaponSet = weaponSet;
+  state.cooldowns = cds;
+  state.isExecuting = true;
+  state.isCharging = true;
+  state.activeKey = key;
+  state.phase = 'charging';
+  state.phaseElapsed = 0;
+  state.chargeElapsed = 0;
+  state.chargeRatio = 0;
+  state.releaseChargeRatio = 0;
+  state.isFullCharge = false;
+  state.wasReleasedFromCharge = false;
+  state.swingYaw = aimYaw;
+  state.aimTarget3D = aimTarget3D ? { ...aimTarget3D } : null;
+  state.aimRayDir = aimRayDir ? { ...aimRayDir } : null;
+  state.hitEnemyIds.clear();
+  return { started: true, mode: 'chargeable' };
+}
+
+export function releaseSpecialCharge(
+  state: SpecialAttackState,
+  key?: SpecialAttackKey,
+): boolean {
+  if (!state.isExecuting || state.phase !== 'charging' || !state.activeKey) {
+    return false;
+  }
+  if (key && state.activeKey !== key) {
+    return false;
+  }
+
+  const activeKey = state.activeKey;
+  const cdDuration =
+    state.weaponSet === 'bow'
+      ? COMBAT_BALANCE.bowSpecials[activeKey].cooldown
+      : SPECIAL_ATTACK_SPECS[activeKey].cooldown;
+
+  state.isCharging = false;
+  state.phase = 'windup';
+  state.phaseElapsed = 0;
+  state.releaseChargeRatio = clamp(state.chargeRatio, 0, 1);
+  state.wasReleasedFromCharge = true;
+  state.cooldownsByWeapon[state.weaponSet][activeKey] = cdDuration;
+  state.cooldowns = state.cooldownsByWeapon[state.weaponSet];
+  return true;
+}
+
+export function cancelSpecialCharge(state: SpecialAttackState): boolean {
+  if (!state.isExecuting || state.phase !== 'charging') {
+    return false;
+  }
+  state.isExecuting = false;
+  state.isCharging = false;
+  state.activeKey = null;
+  state.phase = 'idle';
+  state.phaseElapsed = 0;
+  state.chargeElapsed = 0;
+  state.chargeRatio = 0;
+  state.releaseChargeRatio = 0;
+  state.isFullCharge = false;
+  state.wasReleasedFromCharge = false;
+  state.hitEnemyIds.clear();
+  return true;
+}
+
 export function requestSpecialAttack(
   state: SpecialAttackState,
   key: SpecialAttackKey,
@@ -304,6 +494,7 @@ export function requestSpecialAttack(
   weaponSet: WeaponSpecialSet = 'sword',
   aimTarget3D: Vec3 | null = null,
   aimRayDir: Vec3 | null = null,
+  chargeOverride = 0.5,
 ): boolean {
   const cds = state.cooldownsByWeapon[weaponSet];
   if (state.isExecuting || cds[key] > 0) {
@@ -318,9 +509,15 @@ export function requestSpecialAttack(
   state.weaponSet = weaponSet;
   state.cooldowns = cds;
   state.isExecuting = true;
+  state.isCharging = false;
   state.activeKey = key;
   state.phase = 'windup';
   state.phaseElapsed = 0;
+  state.chargeElapsed = 0;
+  state.chargeRatio = clamp(chargeOverride, 0, 1);
+  state.releaseChargeRatio = clamp(chargeOverride, 0, 1);
+  state.isFullCharge = state.chargeRatio >= 0.999;
+  state.wasReleasedFromCharge = false;
   state.swingYaw = aimYaw;
   state.aimTarget3D = aimTarget3D ? { ...aimTarget3D } : null;
   state.aimRayDir = aimRayDir ? { ...aimRayDir } : null;
@@ -331,9 +528,14 @@ export function requestSpecialAttack(
 
 export function cancelSpecialAttack(state: SpecialAttackState): void {
   state.isExecuting = false;
+  state.isCharging = false;
   state.activeKey = null;
   state.phase = 'idle';
   state.phaseElapsed = 0;
+  state.chargeElapsed = 0;
+  state.chargeRatio = 0;
+  state.isFullCharge = false;
+  state.wasReleasedFromCharge = false;
   state.hitEnemyIds.clear();
 }
 
@@ -344,6 +546,9 @@ export interface SpecialTickEvents {
   spawnedWave: boolean;
   spawnedProjectiles: ProjectileSpawnRequest[];
   finishedSpecial: boolean;
+  justReachedFullCharge: boolean;
+  chargeRatio: number;
+  releaseChargeRatio: number;
   spec: SpecialAttackSpec | null;
   timing: ActiveSpecialTiming | null;
 }
@@ -498,11 +703,38 @@ export function stepSpecialAttack(
     spawnedWave: false,
     spawnedProjectiles,
     finishedSpecial: false,
+    justReachedFullCharge: false,
+    chargeRatio: state.chargeRatio,
+    releaseChargeRatio: state.releaseChargeRatio,
     spec,
     timing,
   };
 
-  if (!state.isExecuting || !timing) {
+  if (!state.isExecuting || !timing || !state.activeKey) {
+    return events;
+  }
+
+  if (state.phase === 'charging') {
+    if (latestAimYaw !== null) {
+      state.swingYaw = latestAimYaw;
+    }
+    if (latestAimTarget3D) {
+      state.aimTarget3D = { ...latestAimTarget3D };
+    }
+    if (latestAimRayDir) {
+      state.aimRayDir = { ...latestAimRayDir };
+    }
+
+    const { chargeConfig } = getSpecialActivationConfig(state.weaponSet, state.activeKey);
+    const maxTime = Math.max(0.1, chargeConfig?.maxChargeTime ?? 1.0);
+    const wasFull = state.isFullCharge;
+    state.chargeElapsed += dt;
+    state.chargeRatio = clamp(state.chargeElapsed / maxTime, 0, 1);
+    state.isFullCharge = state.chargeRatio >= 0.999;
+    events.chargeRatio = state.chargeRatio;
+    if (!wasFull && state.isFullCharge) {
+      events.justReachedFullCharge = true;
+    }
     return events;
   }
 
@@ -526,6 +758,12 @@ export function stepSpecialAttack(
       events.enteredActive = timing.key;
       events.enteredActiveWeaponSet = timing.weaponSet;
 
+      const scaled = computeScaledChargeValues(
+        timing.weaponSet,
+        timing.key,
+        state.releaseChargeRatio,
+      );
+
       if (timing.weaponSet === 'sword' && spec) {
         if (spec.spawnsWave) {
           const dirX = Math.sin(state.swingYaw);
@@ -538,13 +776,13 @@ export function stepSpecialAttack(
             yaw: state.swingYaw,
             dirX,
             dirZ,
-            speed: 19.5,
+            speed: 19.5 * scaled.speedScale,
             distanceTraveled: 0,
-            maxDistance: 8.6,
-            radius: 1.1,
-            damage: spec.damage,
-            knockback: spec.knockback,
-            poiseDamage: spec.poiseDamage,
+            maxDistance: 8.6 * scaled.rangeScale,
+            radius: 1.1 * scaled.aoeScale,
+            damage: Math.round(spec.damage * scaled.damageScale),
+            knockback: spec.knockback * lerp(0.92, 1.25, state.releaseChargeRatio),
+            poiseDamage: spec.poiseDamage * lerp(0.95, 1.35, state.releaseChargeRatio),
           };
           events.spawnedWave = true;
         }
@@ -564,7 +802,7 @@ export function stepSpecialAttack(
             state.swingYaw,
             state.aimTarget3D,
             state.aimRayDir,
-            zSpec.arrowSpeed,
+            zSpec.arrowSpeed * scaled.speedScale,
             zSpec.arrowGravity,
           );
           spawnedProjectiles.push({
@@ -572,8 +810,8 @@ export function stepSpecialAttack(
             kind: 'arrow',
             behavior: 'explosive',
             explosion: {
-              radius: zSpec.explosionRadius,
-              damage: zSpec.explosionDamage,
+              radius: zSpec.explosionRadius * scaled.aoeScale,
+              damage: Math.round(zSpec.explosionDamage * scaled.damageScale),
               knockback: zSpec.knockback,
               poiseDamage: zSpec.poiseDamage,
               critChance: bowCritChance,
@@ -583,10 +821,10 @@ export function stepSpecialAttack(
             velocity: vel,
             gravity: zSpec.arrowGravity,
             radius: zSpec.projectileRadius,
-            maxRange: zSpec.maxRange,
+            maxRange: zSpec.maxRange * scaled.rangeScale,
             pierceCount: 0,
             damage: {
-              baseDamage: zSpec.directDamage,
+              baseDamage: Math.round(zSpec.directDamage * scaled.damageScale),
               attackMultiplier: 1.0,
               attackKind: 'special',
               critChance: bowCritChance,
@@ -605,32 +843,36 @@ export function stepSpecialAttack(
             state.aimTarget3D,
             bounds,
             zones,
-            xSpec.maxCastRange,
+            xSpec.maxCastRange * scaled.rangeScale,
           );
-          const interval = xSpec.volleyDuration / Math.max(1, xSpec.arrowCount);
+          const totalArrows = Math.max(
+            xSpec.arrowCount,
+            Math.round(xSpec.arrowCount * scaled.durationScale),
+          );
+          const totalDuration = xSpec.volleyDuration * scaled.durationScale;
+          const interval = totalDuration / Math.max(1, totalArrows);
           const zone: BowRainZoneState = {
             active: true,
             targetX: targetPt.x,
             targetY: targetPt.y,
             targetZ: targetPt.z,
-            zoneRadius: xSpec.zoneRadius,
+            zoneRadius: xSpec.zoneRadius * scaled.aoeScale,
             spawnHeight: xSpec.spawnHeight,
             arrowSpeed: xSpec.arrowSpeed,
             arrowGravity: xSpec.arrowGravity,
             projectileRadius: xSpec.projectileRadius,
-            arrowDamage: xSpec.arrowDamage,
+            arrowDamage: Math.round(xSpec.arrowDamage * scaled.damageScale),
             knockback: xSpec.knockback,
             poiseDamage: xSpec.poiseDamage,
             critChance: bowCritChance,
             critMultiplier: bowCritMult,
-            totalArrows: xSpec.arrowCount,
+            totalArrows,
             arrowsSpawned: 0,
             spawnInterval: interval,
             spawnTimer: 0.04,
             elapsed: 0,
-            totalDuration: xSpec.volleyDuration,
+            totalDuration,
           };
-          // Immediately emit the first wave arrow so feedback is instantaneous
           spawnedProjectiles.push(createArrowRainProjectile(zone, zone.arrowsSpawned));
           zone.arrowsSpawned++;
           zone.spawnTimer = interval;
@@ -638,14 +880,16 @@ export function stepSpecialAttack(
         } else {
           // C — Flecha Perfurante
           const cSpec = COMBAT_BALANCE.bowSpecials.c;
+          const arrowSpeed = cSpec.arrowSpeed * scaled.speedScale;
           const vel = buildBowSpecialDirection(
             shooterOrigin,
             state.swingYaw,
             state.aimTarget3D,
             state.aimRayDir,
-            cSpec.arrowSpeed,
+            arrowSpeed,
             cSpec.arrowGravity,
           );
+          const extraPierce = state.releaseChargeRatio >= 0.88 ? 2 : 0;
           spawnedProjectiles.push({
             owner: 'player',
             kind: 'arrow',
@@ -653,17 +897,17 @@ export function stepSpecialAttack(
             origin: shooterOrigin,
             velocity: vel,
             gravity: cSpec.arrowGravity,
-            radius: cSpec.projectileRadius,
-            maxRange: cSpec.maxRange,
-            pierceCount: cSpec.pierceCount,
+            radius: cSpec.projectileRadius * (state.releaseChargeRatio >= 0.9 ? 1.18 : 1.0),
+            maxRange: cSpec.maxRange * scaled.rangeScale,
+            pierceCount: cSpec.pierceCount + extraPierce,
             damage: {
-              baseDamage: cSpec.damage,
+              baseDamage: Math.round(cSpec.damage * scaled.damageScale),
               attackMultiplier: 1.0,
               attackKind: 'special',
-              critChance: bowCritChance + 0.06,
+              critChance: bowCritChance + 0.06 + (state.releaseChargeRatio >= 0.9 ? 0.08 : 0),
               critMultiplier: bowCritMult,
-              poiseDamage: cSpec.poiseDamage,
-              knockback: cSpec.knockback,
+              poiseDamage: cSpec.poiseDamage * lerp(0.9, 1.35, state.releaseChargeRatio),
+              knockback: cSpec.knockback * lerp(0.9, 1.25, state.releaseChargeRatio),
             },
           });
         }
@@ -684,9 +928,14 @@ export function stepSpecialAttack(
   if (state.phase === 'recovery') {
     if (state.phaseElapsed >= timing.recovery) {
       state.isExecuting = false;
+      state.isCharging = false;
       state.activeKey = null;
       state.phase = 'idle';
       state.phaseElapsed = 0;
+      state.chargeElapsed = 0;
+      state.chargeRatio = 0;
+      state.isFullCharge = false;
+      state.wasReleasedFromCharge = false;
       events.finishedSpecial = true;
     }
   }

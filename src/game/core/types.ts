@@ -184,6 +184,7 @@ export interface CameraConfig {
 }
 
 export type SpecialAttackKey = 'z' | 'x' | 'c';
+export type SpecialActivationMode = 'instant' | 'chargeable';
 
 export type WeaponIconId = 'ironbrand_sword' | 'oak_longbow' | 'building_bench';
 export type AbilityIconId =
@@ -199,9 +200,10 @@ export interface HotbarSlotHudView {
   slotIndex: number;
   itemId: string | null;
   itemName: string | null;
-  iconId: WeaponIconId | null;
+  iconId: string | null;
   kind: EquipmentKind | null;
   weaponCategory?: WeaponCategory | null;
+  quantity?: number;
 }
 
 export interface EquippedAbilityHudView {
@@ -209,11 +211,15 @@ export interface EquippedAbilityHudView {
   key: SpecialAttackKey;
   name: string;
   iconId: AbilityIconId;
+  activationMode: SpecialActivationMode;
   cooldownRemaining: number;
   maxCooldown: number;
   cooldownRatio: number; // 0 = ready, 1 = just used
   isReady: boolean;
   isActive: boolean;
+  isCharging: boolean;
+  chargeRatio: number;
+  isFullCharge: boolean;
 }
 
 export interface DamagePopupHudView {
@@ -242,6 +248,52 @@ export interface RangedAimHudState {
   targetDistance: number | null;
 }
 
+export type InventoryEquipmentSlotKey =
+  | 'head'
+  | 'chest'
+  | 'gloves'
+  | 'legs'
+  | 'boots'
+  | 'mainHand'
+  | 'offHand'
+  | 'accessory1'
+  | 'accessory2';
+
+export interface InventoryHudStackView {
+  itemId: string;
+  quantity: number;
+}
+
+export interface InventoryStatSummaryView {
+  attackBonus: number;
+  defenseBonus: number;
+  maxHpBonus: number;
+  critChanceBonus: number;
+  moveSpeedBonus: number;
+}
+
+export interface InventoryArmorVisualView {
+  hasHeadArmor: boolean;
+  hasChestArmor: boolean;
+  hasGlovesArmor: boolean;
+  hasLegsArmor: boolean;
+  hasBootsArmor: boolean;
+  hasOffHandShield: boolean;
+  hasOffHandQuiver: boolean;
+  equippedWeaponId: string | null;
+}
+
+export interface InventoryHudSnapshot {
+  backpackSlots: readonly (InventoryHudStackView | null)[];
+  hotbarStacks: readonly (InventoryHudStackView | null)[];
+  equipmentSlots: Record<InventoryEquipmentSlotKey, InventoryHudStackView | null>;
+  usedBackpackSlots: number;
+  backpackCapacity: number;
+  equippedStats: InventoryStatSummaryView;
+  armorVisual: InventoryArmorVisualView;
+  environmentInfiniteCrafting: boolean;
+}
+
 export interface HUDStateSnapshot {
   phase: GamePhase;
   environmentMode: 'test_sandbox' | 'campaign';
@@ -256,6 +308,10 @@ export interface HUDStateSnapshot {
   equippedAbilities: readonly EquippedAbilityHudView[];
   building: BuildingHudSnapshot;
   rangedAim: RangedAimHudState;
+  inventoryOpen: boolean;
+  inventoryVersion: number;
+  inventory: InventoryHudSnapshot;
+  activeZoneLabel: string | null;
   isDefending: boolean;
   comboStep: 0 | 1 | 2 | 3;
   damageDealt: number;

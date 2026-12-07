@@ -5,11 +5,27 @@ import {
   EquipmentKind,
   EquippedAbilityHudView,
   HotbarSlotHudView,
+  InventoryHudSnapshot,
   SpecialAttackKey,
   WeaponCategory,
-  WeaponIconId,
 } from '../core/types';
 import {
+  buildCraftingIngredientStatuses,
+  CraftingRecipeStatusView,
+  getCraftingRecipeById,
+  isCraftingInfiniteForEnvironment,
+  CRAFTING_RECIPES,
+} from '../inventory/craftingRecipes';
+import {
+  EQUIPMENT_SLOT_KEYS,
+  EquipmentSlotKey,
+  getItemDefinition,
+  getMaxStackForItem,
+  InventoryStack,
+  isItemCompatibleWithEquipmentSlot,
+} from '../inventory/itemRegistry';
+import {
+  getSpecialActivationConfig,
   SPECIAL_ATTACK_SPECS,
   SpecialAttackState,
   WeaponSpecialSet,
@@ -22,6 +38,8 @@ import {
 } from '../weapons/weaponRegistry';
 
 export const HOTBAR_SLOT_COUNT = 9;
+export const VISIBLE_HOTBAR_SLOT_COUNT = 7;
+export const BACKPACK_SLOT_COUNT = 27;
 export const BUILDING_BENCH_SLOT_INDEX = 6; // Slot 7 (1-based)
 
 export type { EquipmentKind };
@@ -39,13 +57,42 @@ export interface EquipmentItemDef {
   name: string;
   kind: EquipmentKind;
   weaponCategory?: WeaponCategory;
-  iconId: WeaponIconId;
+  iconId: string;
   specialAbilities: readonly EquipmentSpecialAbilityDef[];
+}
+
+export type InventorySlotLocation =
+  | { area: 'backpack'; index: number }
+  | { area: 'hotbar'; index: number }
+  | { area: 'equipment'; slotKey: EquipmentSlotKey };
+
+export interface EquippedStatSummary {
+  attackBonus: number;
+  defenseBonus: number;
+  maxHpBonus: number;
+  critChanceBonus: number;
+  moveSpeedBonus: number;
+}
+
+export interface CharacterArmorVisualState {
+  hasHeadArmor: boolean;
+  hasChestArmor: boolean;
+  hasGlovesArmor: boolean;
+  hasLegsArmor: boolean;
+  hasBootsArmor: boolean;
+  hasOffHandShield: boolean;
+  hasOffHandQuiver: boolean;
+  equippedWeaponId: string | null;
 }
 
 export interface EquipmentInventoryState {
   slots: (EquipmentItemDef | null)[];
+  hotbarStacks: (InventoryStack | null)[];
+  backpackSlots: (InventoryStack | null)[];
+  equipmentSlots: Record<EquipmentSlotKey, InventoryStack | null>;
   selectedSlotIndex: number;
+  environmentInfiniteCrafting: boolean;
+  version: number;
 }
 
 const ABILITY_ICON_BY_KEY: Record<SpecialAttackKey, AbilityIconId> = {
@@ -94,7 +141,6 @@ export const IRONBRAND_SWORD_ITEM: EquipmentItemDef = {
 
 /**
  * Ranged Bow weapon with 3-step combo and 3 specialized abilities (Z/X/C).
- * Automatically populated in Slot 2 in Test Sandbox environments.
  */
 export const HUNTER_BOW_ITEM: EquipmentItemDef = {
   id: HUNTER_LONGBOW_DEF.id,
@@ -120,25 +166,152 @@ export const BUILDING_BENCH_ITEM: EquipmentItemDef = {
   specialAbilities: [],
 };
 
+export function createEquipmentItemDefFromId(itemId: string): EquipmentItemDef | null {
+  if (itemId === IRONBRAND_SWORD_ITEM.id) return IRONBRAND_SWORD_ITEM;
+  if (itemId === HUNTER_BOW_ITEM.id) return HUNTER_BOW_ITEM;
+  if (itemId === BUILDING_BENCH_ITEM.id) return BUILDING_BENCH_ITEM;
+
+  const reg = getItemDefinition(itemId);
+  if (!reg) return null;
+
+  if (reg.hotbarKind === 'sword' || reg.weaponCategory === 'melee') {
+    return {
+      id: reg.id,
+      name: reg.name,
+      kind: 'sword',
+      weaponCategory: 'melee',
+      iconId: reg.iconId,
+      specialAbilities: [
+        createSwordSpecialDef('z'),
+        createSwordSpecialDef('x'),
+        createSwordSpecialDef('c'),
+      ],
+    };
+  }
+  if (reg.hotbarKind === 'bow' || reg.weaponCategory === 'ranged') {
+    return {
+      id: reg.id,
+      name: reg.name,
+      kind: 'bow',
+      weaponCategory: 'ranged',
+      iconId: reg.iconId,
+      specialAbilities: [
+        createBowSpecialDef('z'),
+        createBowSpecialDef('x'),
+        createBowSpecialDef('c'),
+      ],
+    };
+  }
+  if (reg.hotbarKind === 'consumable' || reg.category === 'consumable') {
+    return {
+      id: reg.id,
+      name: reg.name,
+      kind: 'consumable',
+      iconId: reg.iconId,
+      specialAbilities: [],
+    };
+  }
+  return {
+    id: reg.id,
+    name: reg.name,
+    kind: reg.hotbarKind ?? 'consumable',
+    iconId: reg.iconId,
+    specialAbilities: [],
+  };
+}
+
+function createEmptyEquipmentRecord(): Record<EquipmentSlotKey, InventoryStack | null> {
+  return {
+    head: null,
+    chest: null,
+    gloves: null,
+    legs: null,
+    boots: null,
+    mainHand: null,
+    offHand: null,
+    accessory1: null,
+    accessory2: null,
+  };
+}
+
+function syncHotbarMirrorFromStack(
+  inventory: EquipmentInventoryState,
+  slotIndex: number,
+): void {
+  const st = inventory.hotbarStacks[slotIndex];
+  if (!st || st.quantity <= 0) {
+    inventory.hotbarStacks[slotIndex] = null;
+    inventory.slots[slotIndex] = null;
+    return;
+  }
+  inventory.slots[slotIndex] = createEquipmentItemDefFromId(st.itemId);
+}
+
+function syncMainHandFromActiveHotbar(inventory: EquipmentInventoryState): void {
+  const active = inventory.slots[inventory.selectedSlotIndex];
+  if (active && (active.weaponCategory === 'melee' || active.weaponCategory === 'ranged')) {
+    inventory.equipmentSlots.mainHand = { itemId: active.id, quantity: 1 };
+  }
+}
+
 /**
- * Builds the starting hotbar inventory.
- * When `environment?.freeEquipmentTesting` is true (Test Arena), Slot 2 also carries the Bow
- * so combat archetypes can be tested side-by-side without normal progression unlocks.
+ * Builds the starting hotbar + 27-slot backpack + 9-slot equipment state.
  */
 export function createInitialInventory(
-  environment?: Pick<GameEnvironmentConfig, 'freeEquipmentTesting'>,
+  environment?: Pick<GameEnvironmentConfig, 'freeEquipmentTesting' | 'infiniteBuildingResources'>,
 ): EquipmentInventoryState {
   const slots: (EquipmentItemDef | null)[] = new Array<EquipmentItemDef | null>(
     HOTBAR_SLOT_COUNT,
   ).fill(null);
+  const hotbarStacks: (InventoryStack | null)[] = new Array<InventoryStack | null>(
+    HOTBAR_SLOT_COUNT,
+  ).fill(null);
+  const backpackSlots: (InventoryStack | null)[] = new Array<InventoryStack | null>(
+    BACKPACK_SLOT_COUNT,
+  ).fill(null);
+  const equipmentSlots = createEmptyEquipmentRecord();
+
   slots[0] = IRONBRAND_SWORD_ITEM;
+  hotbarStacks[0] = { itemId: IRONBRAND_SWORD_ITEM.id, quantity: 1 };
+  equipmentSlots.mainHand = { itemId: IRONBRAND_SWORD_ITEM.id, quantity: 1 };
+
   if (environment?.freeEquipmentTesting) {
     slots[1] = HUNTER_BOW_ITEM;
+    hotbarStacks[1] = { itemId: HUNTER_BOW_ITEM.id, quantity: 1 };
+
+    // Test sandbox starter items in backpack so equipping, stacking, splitting, and crafting can be tested right away
+    backpackSlots[0] = { itemId: 'iron_helm', quantity: 1 };
+    backpackSlots[1] = { itemId: 'vanguard_chestplate', quantity: 1 };
+    backpackSlots[2] = { itemId: 'leather_gloves', quantity: 1 };
+    backpackSlots[3] = { itemId: 'iron_greaves', quantity: 1 };
+    backpackSlots[4] = { itemId: 'scout_boots', quantity: 1 };
+    backpackSlots[5] = { itemId: 'vanguard_buckler', quantity: 1 };
+    backpackSlots[6] = { itemId: 'bronze_signet', quantity: 1 };
+    backpackSlots[7] = { itemId: 'sky_amulet', quantity: 1 };
+    backpackSlots[8] = { itemId: 'healing_draught', quantity: 4 };
+    backpackSlots[9] = { itemId: 'hunting_arrows', quantity: 32 };
+    backpackSlots[10] = { itemId: 'raw_iron', quantity: 24 };
+    backpackSlots[11] = { itemId: 'wood_timber', quantity: 32 };
+    backpackSlots[12] = { itemId: 'forged_stone', quantity: 24 };
+    backpackSlots[13] = { itemId: 'arcane_shard', quantity: 12 };
+  } else {
+    // Campaign minimal starter supplies
+    backpackSlots[0] = { itemId: 'healing_draught', quantity: 2 };
+    backpackSlots[1] = { itemId: 'wood_timber', quantity: 6 };
+    backpackSlots[2] = { itemId: 'raw_iron', quantity: 4 };
   }
+
   slots[BUILDING_BENCH_SLOT_INDEX] = BUILDING_BENCH_ITEM;
+  hotbarStacks[BUILDING_BENCH_SLOT_INDEX] = { itemId: BUILDING_BENCH_ITEM.id, quantity: 1 };
+
   return {
     slots,
+    hotbarStacks,
+    backpackSlots,
+    equipmentSlots,
     selectedSlotIndex: 0,
+    environmentInfiniteCrafting: Boolean(environment?.infiniteBuildingResources),
+    version: 1,
   };
 }
 
@@ -171,6 +344,8 @@ export function selectHotbarSlot(inventory: EquipmentInventoryState, slotIndex: 
     return false;
   }
   inventory.selectedSlotIndex = slotIndex;
+  syncMainHandFromActiveHotbar(inventory);
+  inventory.version++;
   return true;
 }
 
@@ -183,7 +358,576 @@ export function equipItemInSlot(
     return false;
   }
   inventory.slots[slotIndex] = item;
+  inventory.hotbarStacks[slotIndex] = item ? { itemId: item.id, quantity: 1 } : null;
+  if (slotIndex === inventory.selectedSlotIndex) {
+    syncMainHandFromActiveHotbar(inventory);
+  }
+  inventory.version++;
   return true;
+}
+
+export function getStackAtLocation(
+  inventory: EquipmentInventoryState,
+  loc: InventorySlotLocation,
+): InventoryStack | null {
+  if (loc.area === 'backpack') {
+    return inventory.backpackSlots[loc.index] ?? null;
+  }
+  if (loc.area === 'hotbar') {
+    const stack = inventory.hotbarStacks[loc.index];
+    if (stack) return stack;
+    const legacy = inventory.slots[loc.index];
+    return legacy ? { itemId: legacy.id, quantity: 1 } : null;
+  }
+  return inventory.equipmentSlots[loc.slotKey] ?? null;
+}
+
+function setStackAtLocation(
+  inventory: EquipmentInventoryState,
+  loc: InventorySlotLocation,
+  stack: InventoryStack | null,
+): void {
+  const clean = stack && stack.quantity > 0 ? { ...stack } : null;
+  if (loc.area === 'backpack') {
+    inventory.backpackSlots[loc.index] = clean;
+    return;
+  }
+  if (loc.area === 'hotbar') {
+    inventory.hotbarStacks[loc.index] = clean;
+    syncHotbarMirrorFromStack(inventory, loc.index);
+    return;
+  }
+  inventory.equipmentSlots[loc.slotKey] = clean;
+}
+
+function isLocationHotbarLocked(loc: InventorySlotLocation): boolean {
+  return loc.area === 'hotbar' && loc.index === BUILDING_BENCH_SLOT_INDEX;
+}
+
+function isHotbarIndexValidForStorage(index: number): boolean {
+  return index >= 0 && index < VISIBLE_HOTBAR_SLOT_COUNT && index !== BUILDING_BENCH_SLOT_INDEX;
+}
+
+export function addItemToBackpack(
+  inventory: EquipmentInventoryState,
+  itemId: string,
+  quantity = 1,
+): { added: number; leftover: number } {
+  const def = getItemDefinition(itemId);
+  if (!def || quantity <= 0) {
+    return { added: 0, leftover: quantity };
+  }
+  const maxStack = getMaxStackForItem(itemId);
+  let remaining = quantity;
+
+  // 1. Merge into existing compatible backpack stacks first
+  if (maxStack > 1) {
+    for (let i = 0; i < inventory.backpackSlots.length && remaining > 0; i++) {
+      const slot = inventory.backpackSlots[i];
+      if (slot && slot.itemId === itemId && slot.quantity < maxStack) {
+        const take = Math.min(remaining, maxStack - slot.quantity);
+        slot.quantity += take;
+        remaining -= take;
+      }
+    }
+  }
+
+  // 2. Fill empty backpack slots
+  for (let i = 0; i < inventory.backpackSlots.length && remaining > 0; i++) {
+    if (!inventory.backpackSlots[i]) {
+      const put = Math.min(remaining, maxStack);
+      inventory.backpackSlots[i] = { itemId, quantity: put };
+      remaining -= put;
+    }
+  }
+
+  const added = quantity - remaining;
+  if (added > 0) {
+    inventory.version++;
+  }
+  return { added, leftover: remaining };
+}
+
+export function canFitItemInBackpack(
+  inventory: EquipmentInventoryState,
+  itemId: string,
+  quantity = 1,
+): boolean {
+  const def = getItemDefinition(itemId);
+  if (!def || quantity <= 0) return false;
+  const maxStack = getMaxStackForItem(itemId);
+  let capacity = 0;
+  for (let i = 0; i < inventory.backpackSlots.length; i++) {
+    const slot = inventory.backpackSlots[i];
+    if (!slot) {
+      capacity += maxStack;
+    } else if (slot.itemId === itemId && slot.quantity < maxStack) {
+      capacity += maxStack - slot.quantity;
+    }
+    if (capacity >= quantity) return true;
+  }
+  return false;
+}
+
+export function moveOrSwapInventorySlots(
+  inventory: EquipmentInventoryState,
+  from: InventorySlotLocation,
+  to: InventorySlotLocation,
+): { moved: boolean; reason?: string } {
+  if (
+    from.area === to.area &&
+    ((from.area === 'backpack' && to.area === 'backpack' && from.index === to.index) ||
+      (from.area === 'hotbar' && to.area === 'hotbar' && from.index === to.index) ||
+      (from.area === 'equipment' && to.area === 'equipment' && from.slotKey === to.slotKey))
+  ) {
+    return { moved: false, reason: 'Mesmo espaço.' };
+  }
+
+  if (isLocationHotbarLocked(from) || isLocationHotbarLocked(to)) {
+    return { moved: false, reason: 'O espaço 7 é reservado para a Mesa de Construção.' };
+  }
+  if (from.area === 'backpack' && (from.index < 0 || from.index >= BACKPACK_SLOT_COUNT)) {
+    return { moved: false, reason: 'Espaço de mochila inválido.' };
+  }
+  if (to.area === 'backpack' && (to.index < 0 || to.index >= BACKPACK_SLOT_COUNT)) {
+    return { moved: false, reason: 'Espaço de mochila inválido.' };
+  }
+  if (from.area === 'hotbar' && !isHotbarIndexValidForStorage(from.index)) {
+    return { moved: false, reason: 'Espaço da hotbar inválido.' };
+  }
+  if (to.area === 'hotbar' && !isHotbarIndexValidForStorage(to.index)) {
+    return { moved: false, reason: 'Espaço da hotbar inválido.' };
+  }
+
+  const fromStack = getStackAtLocation(inventory, from);
+  const toStack = getStackAtLocation(inventory, to);
+  if (!fromStack) {
+    return { moved: false, reason: 'Espaço de origem vazio.' };
+  }
+
+  // Enforce equipment slot compatibility
+  if (to.area === 'equipment' && !isItemCompatibleWithEquipmentSlot(fromStack.itemId, to.slotKey)) {
+    return { moved: false, reason: 'Item incompatível com este espaço de equipamento.' };
+  }
+  if (
+    toStack &&
+    from.area === 'equipment' &&
+    !isItemCompatibleWithEquipmentSlot(toStack.itemId, from.slotKey)
+  ) {
+    return { moved: false, reason: 'Troca incompatível com o espaço de equipamento.' };
+  }
+
+  // Hotbar should only hold combat items, consumables, or tools cleanly (allow stacking/swapping compatible items, or materials/ammo too — keeping flexible Minecraft-style hotbar while weapons/consumables activate!)
+  // Merge compatible stacks when target holds the same stackable item
+  const maxStack = getMaxStackForItem(fromStack.itemId);
+  if (
+    toStack &&
+    toStack.itemId === fromStack.itemId &&
+    maxStack > 1 &&
+    from.area !== 'equipment' &&
+    to.area !== 'equipment'
+  ) {
+    if (toStack.quantity >= maxStack) {
+      return { moved: false, reason: 'Pilha de destino já está cheia.' };
+    }
+    const moveQty = Math.min(fromStack.quantity, maxStack - toStack.quantity);
+    setStackAtLocation(inventory, to, {
+      itemId: toStack.itemId,
+      quantity: toStack.quantity + moveQty,
+    });
+    const remaining = fromStack.quantity - moveQty;
+    setStackAtLocation(
+      inventory,
+      from,
+      remaining > 0 ? { itemId: fromStack.itemId, quantity: remaining } : null,
+    );
+    inventory.version++;
+    return { moved: true };
+  }
+
+  // Standard swap or move into empty slot
+  setStackAtLocation(inventory, to, fromStack);
+  setStackAtLocation(inventory, from, toStack);
+
+  // Keep MainHand weapon synced with active hotbar weapon
+  if (to.area === 'equipment' && to.slotKey === 'mainHand') {
+    const syncSlotIdx =
+      inventory.selectedSlotIndex !== BUILDING_BENCH_SLOT_INDEX
+        ? inventory.selectedSlotIndex
+        : 0;
+    inventory.hotbarStacks[syncSlotIdx] = { itemId: fromStack.itemId, quantity: 1 };
+    syncHotbarMirrorFromStack(inventory, syncSlotIdx);
+    inventory.selectedSlotIndex = syncSlotIdx;
+  } else if (from.area === 'equipment' && from.slotKey === 'mainHand') {
+    const activeItem = inventory.slots[inventory.selectedSlotIndex];
+    if (!toStack && activeItem?.id === fromStack.itemId) {
+      inventory.hotbarStacks[inventory.selectedSlotIndex] = null;
+      syncHotbarMirrorFromStack(inventory, inventory.selectedSlotIndex);
+    } else if (toStack) {
+      syncMainHandFromActiveHotbar(inventory);
+    }
+  } else {
+    syncMainHandFromActiveHotbar(inventory);
+  }
+
+  inventory.version++;
+  return { moved: true };
+}
+
+export function splitInventoryStack(
+  inventory: EquipmentInventoryState,
+  from: InventorySlotLocation,
+  to?: InventorySlotLocation,
+): { split: boolean; movedQuantity: number; reason?: string } {
+  if (from.area === 'equipment') {
+    return { split: false, movedQuantity: 0, reason: 'Equipamentos não formam pilhas.' };
+  }
+  const source = getStackAtLocation(inventory, from);
+  if (!source || source.quantity <= 1) {
+    return { split: false, movedQuantity: 0, reason: 'A pilha precisa ter mais de 1 unidade.' };
+  }
+
+  const splitQty = Math.ceil(source.quantity / 2);
+  const keepQty = source.quantity - splitQty;
+  const maxStack = getMaxStackForItem(source.itemId);
+
+  let targetLoc: InventorySlotLocation | null = to ?? null;
+  if (!targetLoc) {
+    for (let i = 0; i < BACKPACK_SLOT_COUNT; i++) {
+      if (from.area === 'backpack' && from.index === i) continue;
+      if (!inventory.backpackSlots[i]) {
+        targetLoc = { area: 'backpack', index: i };
+        break;
+      }
+    }
+  }
+
+  if (!targetLoc) {
+    return { split: false, movedQuantity: 0, reason: 'Sem espaço livre para dividir a pilha.' };
+  }
+  if (targetLoc.area === 'equipment' || isLocationHotbarLocked(targetLoc)) {
+    return { split: false, movedQuantity: 0, reason: 'Espaço de destino inválido para divisão.' };
+  }
+
+  const dest = getStackAtLocation(inventory, targetLoc);
+  if (!dest) {
+    setStackAtLocation(inventory, targetLoc, { itemId: source.itemId, quantity: splitQty });
+    setStackAtLocation(inventory, from, { itemId: source.itemId, quantity: keepQty });
+    inventory.version++;
+    return { split: true, movedQuantity: splitQty };
+  }
+
+  if (dest.itemId === source.itemId && dest.quantity < maxStack) {
+    const canAdd = Math.min(splitQty, maxStack - dest.quantity);
+    setStackAtLocation(inventory, targetLoc, {
+      itemId: source.itemId,
+      quantity: dest.quantity + canAdd,
+    });
+    setStackAtLocation(inventory, from, {
+      itemId: source.itemId,
+      quantity: source.quantity - canAdd,
+    });
+    inventory.version++;
+    return { split: true, movedQuantity: canAdd };
+  }
+
+  return { split: false, movedQuantity: 0, reason: 'Destino incompatível para dividir pilha.' };
+}
+
+export function quickTransferInventorySlot(
+  inventory: EquipmentInventoryState,
+  from: InventorySlotLocation,
+): { transferred: boolean; reason?: string } {
+  const stack = getStackAtLocation(inventory, from);
+  if (!stack) return { transferred: false, reason: 'Espaço vazio.' };
+
+  if (from.area === 'equipment') {
+    for (let i = 0; i < BACKPACK_SLOT_COUNT; i++) {
+      if (!inventory.backpackSlots[i]) {
+        const res = moveOrSwapInventorySlots(inventory, from, { area: 'backpack', index: i });
+        return { transferred: res.moved, reason: res.reason };
+      }
+    }
+    return { transferred: false, reason: 'Mochila cheia.' };
+  }
+
+  const def = getItemDefinition(stack.itemId);
+  if (from.area === 'backpack') {
+    // 1. If armor/accessory/weapon, try matching equipment slot first
+    if (def && def.compatibleSlots.length > 0) {
+      const emptyCompat = def.compatibleSlots.find((k) => !inventory.equipmentSlots[k]);
+      const targetEquipSlot = emptyCompat ?? def.compatibleSlots[0];
+      if (targetEquipSlot !== 'mainHand' || !inventory.equipmentSlots.mainHand) {
+        const res = moveOrSwapInventorySlots(inventory, from, {
+          area: 'equipment',
+          slotKey: targetEquipSlot,
+        });
+        if (res.moved) return { transferred: true };
+      }
+    }
+
+    // 2. Otherwise transfer into visible hotbar (merging stacks first, then empty slots 0..5)
+    const maxStack = getMaxStackForItem(stack.itemId);
+    if (maxStack > 1) {
+      for (let i = 0; i < VISIBLE_HOTBAR_SLOT_COUNT; i++) {
+        if (i === BUILDING_BENCH_SLOT_INDEX) continue;
+        const h = inventory.hotbarStacks[i];
+        if (h && h.itemId === stack.itemId && h.quantity < maxStack) {
+          const res = moveOrSwapInventorySlots(inventory, from, { area: 'hotbar', index: i });
+          if (res.moved) return { transferred: true };
+        }
+      }
+    }
+    for (let i = 0; i < VISIBLE_HOTBAR_SLOT_COUNT; i++) {
+      if (i === BUILDING_BENCH_SLOT_INDEX) continue;
+      if (!inventory.hotbarStacks[i] && !inventory.slots[i]) {
+        const res = moveOrSwapInventorySlots(inventory, from, { area: 'hotbar', index: i });
+        if (res.moved) return { transferred: true };
+      }
+    }
+    return { transferred: false, reason: 'Sem espaço disponível na hotbar.' };
+  }
+
+  // From hotbar -> move to backpack (merging first, then empty slot)
+  const maxStack = getMaxStackForItem(stack.itemId);
+  if (maxStack > 1) {
+    for (let i = 0; i < BACKPACK_SLOT_COUNT; i++) {
+      const b = inventory.backpackSlots[i];
+      if (b && b.itemId === stack.itemId && b.quantity < maxStack) {
+        const res = moveOrSwapInventorySlots(inventory, from, { area: 'backpack', index: i });
+        if (res.moved) return { transferred: true };
+      }
+    }
+  }
+  for (let i = 0; i < BACKPACK_SLOT_COUNT; i++) {
+    if (!inventory.backpackSlots[i]) {
+      const res = moveOrSwapInventorySlots(inventory, from, { area: 'backpack', index: i });
+      if (res.moved) return { transferred: true };
+    }
+  }
+  return { transferred: false, reason: 'Mochila cheia.' };
+}
+
+export function countItemInInventory(inventory: EquipmentInventoryState, itemId: string): number {
+  let total = 0;
+  for (let i = 0; i < inventory.backpackSlots.length; i++) {
+    const s = inventory.backpackSlots[i];
+    if (s && s.itemId === itemId) total += s.quantity;
+  }
+  for (let i = 0; i < inventory.hotbarStacks.length; i++) {
+    if (i === BUILDING_BENCH_SLOT_INDEX) continue;
+    const s = inventory.hotbarStacks[i];
+    if (s && s.itemId === itemId) total += s.quantity;
+  }
+  return total;
+}
+
+export function consumeItemFromInventory(
+  inventory: EquipmentInventoryState,
+  itemId: string,
+  quantity: number,
+): boolean {
+  if (quantity <= 0) return true;
+  if (countItemInInventory(inventory, itemId) < quantity) {
+    return false;
+  }
+  let remaining = quantity;
+  for (let i = 0; i < inventory.backpackSlots.length && remaining > 0; i++) {
+    const s = inventory.backpackSlots[i];
+    if (s && s.itemId === itemId) {
+      const take = Math.min(remaining, s.quantity);
+      s.quantity -= take;
+      remaining -= take;
+      if (s.quantity <= 0) inventory.backpackSlots[i] = null;
+    }
+  }
+  for (let i = 0; i < inventory.hotbarStacks.length && remaining > 0; i++) {
+    if (i === BUILDING_BENCH_SLOT_INDEX) continue;
+    const s = inventory.hotbarStacks[i];
+    if (s && s.itemId === itemId) {
+      const take = Math.min(remaining, s.quantity);
+      s.quantity -= take;
+      remaining -= take;
+      if (s.quantity <= 0) {
+        inventory.hotbarStacks[i] = null;
+        inventory.slots[i] = null;
+      }
+    }
+  }
+  inventory.version++;
+  return true;
+}
+
+export function getCraftingRecipesStatus(
+  inventory: EquipmentInventoryState,
+  environment?: Pick<GameEnvironmentConfig, 'infiniteBuildingResources'>,
+): CraftingRecipeStatusView[] {
+  const infiniteMaterials =
+    environment !== undefined
+      ? isCraftingInfiniteForEnvironment(environment)
+      : inventory.environmentInfiniteCrafting;
+
+  return CRAFTING_RECIPES.map((recipe) => {
+    const outDef = getItemDefinition(recipe.outputItemId);
+    const ingredients = buildCraftingIngredientStatuses(
+      recipe,
+      (id) => countItemInInventory(inventory, id),
+      infiniteMaterials,
+    );
+    const hasSpaceForOutput = canFitItemInBackpack(
+      inventory,
+      recipe.outputItemId,
+      recipe.outputQuantity,
+    );
+    const allSatisfied = ingredients.every((ing) => ing.satisfied);
+    return {
+      recipe,
+      outputName: outDef?.name ?? recipe.outputItemId,
+      outputDescription: outDef?.description ?? '',
+      infiniteMaterials,
+      canCraft: allSatisfied && hasSpaceForOutput,
+      hasSpaceForOutput,
+      ingredients,
+    };
+  });
+}
+
+export function craftRecipeInInventory(
+  inventory: EquipmentInventoryState,
+  recipeId: string,
+  environment?: Pick<GameEnvironmentConfig, 'infiniteBuildingResources'>,
+): { crafted: boolean; reason?: string; outputItemId?: string; outputQuantity?: number } {
+  const recipe = getCraftingRecipeById(recipeId);
+  if (!recipe) {
+    return { crafted: false, reason: 'Receita desconhecida.' };
+  }
+
+  const infiniteMaterials =
+    environment !== undefined
+      ? isCraftingInfiniteForEnvironment(environment)
+      : inventory.environmentInfiniteCrafting;
+
+  if (!canFitItemInBackpack(inventory, recipe.outputItemId, recipe.outputQuantity)) {
+    return { crafted: false, reason: 'Mochila sem espaço para o item fabricado.' };
+  }
+
+  if (!infiniteMaterials) {
+    for (const ing of recipe.ingredients) {
+      if (countItemInInventory(inventory, ing.itemId) < ing.quantity) {
+        const ingName = getItemDefinition(ing.itemId)?.name ?? ing.itemId;
+        return { crafted: false, reason: `Materiais insuficientes: ${ingName}.` };
+      }
+    }
+    for (const ing of recipe.ingredients) {
+      consumeItemFromInventory(inventory, ing.itemId, ing.quantity);
+    }
+  }
+
+  addItemToBackpack(inventory, recipe.outputItemId, recipe.outputQuantity);
+  return {
+    crafted: true,
+    outputItemId: recipe.outputItemId,
+    outputQuantity: recipe.outputQuantity,
+  };
+}
+
+export function getUsedBackpackSlotCount(inventory: EquipmentInventoryState): number {
+  let count = 0;
+  for (let i = 0; i < inventory.backpackSlots.length; i++) {
+    if (inventory.backpackSlots[i]) count++;
+  }
+  return count;
+}
+
+interface InventoryDerivedCache {
+  statsVersion: number;
+  stats?: EquippedStatSummary;
+  armorVersion: number;
+  armor?: CharacterArmorVisualState;
+  hotbarVersion: number;
+  hotbar?: HotbarSlotHudView[];
+  snapshotVersion: number;
+  snapshot?: InventoryHudSnapshot;
+}
+
+const _inventoryDerivedCache = new WeakMap<EquipmentInventoryState, InventoryDerivedCache>();
+
+function getDerivedCache(inventory: EquipmentInventoryState): InventoryDerivedCache {
+  let entry = _inventoryDerivedCache.get(inventory);
+  if (!entry) {
+    entry = {
+      statsVersion: -1,
+      armorVersion: -1,
+      hotbarVersion: -1,
+      snapshotVersion: -1,
+    };
+    _inventoryDerivedCache.set(inventory, entry);
+  }
+  return entry;
+}
+
+export function computeEquippedStatSummary(
+  inventory: EquipmentInventoryState,
+): EquippedStatSummary {
+  const cache = getDerivedCache(inventory);
+  if (cache.stats && cache.statsVersion === inventory.version) {
+    return cache.stats;
+  }
+
+  const totals: EquippedStatSummary = {
+    attackBonus: 0,
+    defenseBonus: 0,
+    maxHpBonus: 0,
+    critChanceBonus: 0,
+    moveSpeedBonus: 0,
+  };
+
+  for (let i = 0; i < EQUIPMENT_SLOT_KEYS.length; i++) {
+    const key = EQUIPMENT_SLOT_KEYS[i];
+    if (key === 'mainHand') continue; // Main hand weapon stats come from WeaponDefinition directly
+    const stack = inventory.equipmentSlots[key];
+    if (!stack) continue;
+    const def = getItemDefinition(stack.itemId);
+    if (!def) continue;
+    totals.attackBonus += def.stats.attackBonus ?? 0;
+    totals.defenseBonus += def.stats.defenseBonus ?? 0;
+    totals.maxHpBonus += def.stats.maxHpBonus ?? 0;
+    totals.critChanceBonus += def.stats.critChanceBonus ?? 0;
+    totals.moveSpeedBonus += def.stats.moveSpeedBonus ?? 0;
+  }
+
+  totals.defenseBonus = Math.min(0.65, Math.max(0, totals.defenseBonus));
+  cache.stats = totals;
+  cache.statsVersion = inventory.version;
+  return totals;
+}
+
+export function buildCharacterArmorVisualState(
+  inventory: EquipmentInventoryState,
+): CharacterArmorVisualState {
+  const cache = getDerivedCache(inventory);
+  if (cache.armor && cache.armorVersion === inventory.version) {
+    return cache.armor;
+  }
+
+  const offHandId = inventory.equipmentSlots.offHand?.itemId ?? null;
+  const activeSlot = getEquippedItem(inventory);
+  const visual: CharacterArmorVisualState = {
+    hasHeadArmor: Boolean(inventory.equipmentSlots.head),
+    hasChestArmor: Boolean(inventory.equipmentSlots.chest),
+    hasGlovesArmor: Boolean(inventory.equipmentSlots.gloves),
+    hasLegsArmor: Boolean(inventory.equipmentSlots.legs),
+    hasBootsArmor: Boolean(inventory.equipmentSlots.boots),
+    hasOffHandShield: offHandId === 'vanguard_buckler',
+    hasOffHandQuiver: offHandId === 'hunter_quiver',
+    equippedWeaponId:
+      activeSlot?.weaponCategory === 'melee' || activeSlot?.weaponCategory === 'ranged'
+        ? activeSlot.id
+        : null,
+  };
+  cache.armor = visual;
+  cache.armorVersion = inventory.version;
+  return visual;
 }
 
 export function equippedItemHasSpecial(
@@ -196,19 +940,28 @@ export function equippedItemHasSpecial(
 }
 
 export function buildHotbarHudView(inventory: EquipmentInventoryState): HotbarSlotHudView[] {
-  return inventory.slots.map((item, slotIndex) => ({
+  const cache = getDerivedCache(inventory);
+  if (cache.hotbar && cache.hotbarVersion === inventory.version) {
+    return cache.hotbar;
+  }
+
+  const view = inventory.slots.map((item, slotIndex) => ({
     slotIndex,
     itemId: item?.id ?? null,
     itemName: item?.name ?? null,
     iconId: item?.iconId ?? null,
     kind: item?.kind ?? null,
     weaponCategory: item?.weaponCategory ?? null,
+    quantity: inventory.hotbarStacks[slotIndex]?.quantity ?? (item ? 1 : 0),
   }));
+  cache.hotbar = view;
+  cache.hotbarVersion = inventory.version;
+  return view;
 }
 
 /**
  * Projects the currently equipped item's special abilities combined with live per-weapon cooldowns
- * into HUD view models. Returns [] if the equipped slot is empty or has no specials.
+ * and active chargeable-skill preparation ratio into HUD view models.
  */
 export function buildEquippedAbilitiesHudView(
   inventory: EquipmentInventoryState,
@@ -228,17 +981,69 @@ export function buildEquippedAbilitiesHudView(
     const cooldownRemaining = Math.max(0, Number(rawRemaining.toFixed(1)));
     const maxCooldown = Math.max(0.1, ability.cooldown);
     const cooldownRatio = Math.min(1, Math.max(0, rawRemaining / maxCooldown));
+    const activationCfg = getSpecialActivationConfig(weaponSet, ability.key);
+    const isThisCharging =
+      specialState.isExecuting &&
+      specialState.isCharging &&
+      specialState.weaponSet === weaponSet &&
+      specialState.activeKey === ability.key;
+    const isThisActive =
+      specialState.isExecuting &&
+      !specialState.isCharging &&
+      specialState.weaponSet === weaponSet &&
+      specialState.activeKey === ability.key;
 
     return {
       id: ability.id,
       key: ability.key,
       name: ability.name,
       iconId: ability.iconId,
+      activationMode: activationCfg.activationMode,
       cooldownRemaining,
       maxCooldown,
       cooldownRatio,
-      isReady: rawRemaining <= 0.04,
-      isActive: specialState.isExecuting && specialState.weaponSet === weaponSet && specialState.activeKey === ability.key,
+      isReady: rawRemaining <= 0.04 && !isThisCharging,
+      isActive: isThisActive,
+      isCharging: isThisCharging,
+      chargeRatio: isThisCharging ? specialState.chargeRatio : 0,
+      isFullCharge: isThisCharging && specialState.isFullCharge,
     };
   });
 }
+
+export function buildInventoryHudSnapshot(
+  inventory: EquipmentInventoryState,
+): InventoryHudSnapshot {
+  const cache = getDerivedCache(inventory);
+  if (cache.snapshot && cache.snapshotVersion === inventory.version) {
+    return cache.snapshot;
+  }
+
+  const cloneStack = (s: InventoryStack | null) =>
+    s ? { itemId: s.itemId, quantity: s.quantity } : null;
+
+  const snap: InventoryHudSnapshot = {
+    backpackSlots: inventory.backpackSlots.map(cloneStack),
+    hotbarStacks: inventory.hotbarStacks.slice(0, VISIBLE_HOTBAR_SLOT_COUNT).map(cloneStack),
+    equipmentSlots: {
+      head: cloneStack(inventory.equipmentSlots.head),
+      chest: cloneStack(inventory.equipmentSlots.chest),
+      gloves: cloneStack(inventory.equipmentSlots.gloves),
+      legs: cloneStack(inventory.equipmentSlots.legs),
+      boots: cloneStack(inventory.equipmentSlots.boots),
+      mainHand: cloneStack(inventory.equipmentSlots.mainHand),
+      offHand: cloneStack(inventory.equipmentSlots.offHand),
+      accessory1: cloneStack(inventory.equipmentSlots.accessory1),
+      accessory2: cloneStack(inventory.equipmentSlots.accessory2),
+    },
+    usedBackpackSlots: getUsedBackpackSlotCount(inventory),
+    backpackCapacity: BACKPACK_SLOT_COUNT,
+    equippedStats: computeEquippedStatSummary(inventory),
+    armorVisual: buildCharacterArmorVisualState(inventory),
+    environmentInfiniteCrafting: inventory.environmentInfiniteCrafting,
+  };
+  cache.snapshot = snap;
+  cache.snapshotVersion = inventory.version;
+  return snap;
+}
+

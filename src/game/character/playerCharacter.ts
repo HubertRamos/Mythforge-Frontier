@@ -12,11 +12,15 @@ import {
   Vec3,
 } from '../core/types';
 import {
+  computeEquippedStatSummary,
+  consumeItemFromInventory,
   createInitialInventory,
   EquipmentInventoryState,
   equippedItemHasSpecial,
+  getEquippedItem,
   getEquippedWeaponDefinition,
 } from '../equipment/equipmentSystem';
+import { getItemDefinition } from '../inventory/itemRegistry';
 import {
   createMovementState,
   DEFAULT_AIR_DODGE_CONFIG,
@@ -42,8 +46,12 @@ import {
 } from '../weapons/bowWeapon';
 import {
   cancelSpecialAttack,
+  cancelSpecialCharge,
   createSpecialAttackState,
+  getSpecialActivationConfig,
+  releaseSpecialCharge,
   requestSpecialAttack,
+  requestSpecialPress,
   SpecialAttackState,
   SpecialTickEvents,
   stepSpecialAttack,
@@ -104,16 +112,19 @@ export interface PlayerDamageResult {
   finalDamage: number;
 }
 
+const BASE_PLAYER_MAX_HP = 100;
+const BASE_MOVE_SPEED = 6.4;
+
 export function createPlayerCharacter(
   spawn: Vec2,
   yaw: number,
   radius: number,
   zones: readonly TerrainZone[],
-  environment?: Pick<GameEnvironmentConfig, 'freeEquipmentTesting'>,
+  environment?: Pick<GameEnvironmentConfig, 'freeEquipmentTesting' | 'infiniteBuildingResources'>,
 ): PlayerCharacter {
-  return {
-    hp: 100,
-    maxHp: 100,
+  const player: PlayerCharacter = {
+    hp: BASE_PLAYER_MAX_HP,
+    maxHp: BASE_PLAYER_MAX_HP,
     alive: true,
     state: 'idle',
     progression: null,
@@ -133,6 +144,48 @@ export function createPlayerCharacter(
     knockbackVx: 0,
     knockbackVz: 0,
   };
+  syncPlayerEquipmentStats(player);
+  return player;
+}
+
+export function syncPlayerEquipmentStats(player: PlayerCharacter): void {
+  const stats = computeEquippedStatSummary(player.inventory);
+  const prevMax = player.maxHp;
+  const nextMax = BASE_PLAYER_MAX_HP + stats.maxHpBonus;
+  player.maxHp = nextMax;
+  if (player.alive && nextMax > prevMax && player.hp === prevMax) {
+    player.hp = nextMax;
+  } else {
+    player.hp = Math.min(nextMax, player.hp);
+  }
+  player.movement.maxMoveSpeed = BASE_MOVE_SPEED * (1 + stats.moveSpeedBonus);
+}
+
+export function healPlayerCharacter(player: PlayerCharacter, amount: number): number {
+  if (!player.alive || amount <= 0) return 0;
+  const prevHp = player.hp;
+  player.hp = Math.min(player.maxHp, player.hp + Math.round(amount));
+  return Math.max(0, player.hp - prevHp);
+}
+
+export function commandUseEquippedConsumable(player: PlayerCharacter): {
+  used: boolean;
+  healedAmount: number;
+} {
+  const item = getEquippedItem(player.inventory);
+  if (!item || item.kind !== 'consumable' || !player.alive) {
+    return { used: false, healedAmount: 0 };
+  }
+  const def = getItemDefinition(item.id);
+  const healAmt = def?.stats.healAmount ?? 0;
+  if (healAmt <= 0 || player.hp >= player.maxHp) {
+    return { used: false, healedAmount: 0 };
+  }
+  if (!consumeItemFromInventory(player.inventory, item.id, 1)) {
+    return { used: false, healedAmount: 0 };
+  }
+  const healedAmount = healPlayerCharacter(player, healAmt);
+  return { used: true, healedAmount };
 }
 
 export function commandSetMoveDirection(player: PlayerCharacter, dirX: number, dirZ: number): void {
@@ -171,6 +224,8 @@ export function cancelActiveWeaponActions(player: PlayerCharacter, resetCombo = 
   cancelBowAttack(player.bow, resetCombo);
   if (resetCombo) {
     cancelSpecialAttack(player.special);
+  } else {
+    cancelSpecialCharge(player.special);
   }
 }
 
@@ -231,6 +286,74 @@ export function commandCancelRangedAim(player: PlayerCharacter): boolean {
 }
 
 /**
+ * Handles keydown for Z/X/C special abilities:
+ * - Instant abilities execute immediately
+ * - Chargeable abilities enter 'charging' state until keyup or cancel
+ */
+export function commandSpecialPress(
+  player: PlayerCharacter,
+  key: SpecialAttackKey,
+): { started: boolean; isCharging: boolean } {
+  if (
+    !equippedItemHasSpecial(player.inventory, key) ||
+    !player.alive ||
+    player.hurtTimer > 0 ||
+    player.movement.isDodging ||
+    !player.movement.isGrounded ||
+    player.defendHeld ||
+    player.isDefending ||
+    player.special.isExecuting
+  ) {
+    return { started: false, isCharging: false };
+  }
+  if (player.sword.isAttacking && player.sword.phase !== 'recovery') {
+    return { started: false, isCharging: false };
+  }
+  const weapon = getEquippedWeaponDefinition(player.inventory);
+  const weaponSet: WeaponSpecialSet = weapon?.category === 'ranged' ? 'bow' : 'sword';
+  if (weaponSet === 'sword' && player.bow.isAttacking && player.bow.phase !== 'recovery') {
+    return { started: false, isCharging: false };
+  }
+  if (weaponSet === 'bow' && player.bow.isAttacking && player.bow.phase === 'active') {
+    return { started: false, isCharging: false };
+  }
+  if (player.sword.isAttacking) {
+    cancelSwordAttack(player.sword, true);
+  }
+  if (player.bow.isAttacking) {
+    cancelBowAttack(player.bow, false);
+  }
+  player.movement.landTimer = 0;
+  player.movement.dashRecoveryTimer = 0;
+  const aimYaw = player.movement.aimYaw ?? player.movement.yaw;
+  const res = requestSpecialPress(
+    player.special,
+    key,
+    aimYaw,
+    weaponSet,
+    player.aimTarget3D,
+    player.aimRayDir,
+  );
+  if (res.started) {
+    player.state = key === 'z' ? 'specialZ' : key === 'x' ? 'specialX' : 'specialC';
+  }
+  return { started: res.started, isCharging: res.started && res.mode === 'chargeable' };
+}
+
+export function commandSpecialRelease(player: PlayerCharacter, key?: SpecialAttackKey): boolean {
+  if (!player.alive) return false;
+  return releaseSpecialCharge(player.special, key);
+}
+
+export function commandCancelSpecialCharge(player: PlayerCharacter): boolean {
+  const cancelled = cancelSpecialCharge(player.special);
+  if (cancelled) {
+    player.state = player.movement.speed > 0.25 ? 'walk' : 'idle';
+  }
+  return cancelled;
+}
+
+/**
  * Executes one of the Special Attacks (Z, X, C) granted by the currently equipped item
  * toward center-screen aim. Respects individual per-weapon cooldowns and never runs two specials simultaneously.
  */
@@ -285,6 +408,9 @@ export function commandSpecialAttack(player: PlayerCharacter, key: SpecialAttack
  * Holds or releases defensive guard stance (RMB) when the equipped weapon supports defense.
  */
 export function commandSetDefending(player: PlayerCharacter, held: boolean): void {
+  if (held && player.special.phase === 'charging') {
+    commandCancelSpecialCharge(player);
+  }
   const weapon = getEquippedWeaponDefinition(player.inventory);
   if (!player.alive || !weapon || !weapon.supportsDefense) {
     player.defendHeld = false;
@@ -339,10 +465,16 @@ export function commandJump(player: PlayerCharacter): boolean {
 
 export function commandDodge(player: PlayerCharacter, overrideDir: Vec2 | null = null): boolean {
   if (!player.alive || player.hurtTimer > 0) return false;
-  // Never interrupt committed windup/active frames; recovery can smoothly dash-cancel
+  // Never interrupt committed windup/active frames; charging or recovery can cleanly dash-cancel
   if (player.sword.isAttacking && player.sword.phase !== 'recovery') return false;
   if (player.bow.isAttacking && player.bow.phase === 'active') return false;
-  if (player.special.isExecuting && player.special.phase !== 'recovery') return false;
+  if (
+    player.special.isExecuting &&
+    player.special.phase !== 'recovery' &&
+    player.special.phase !== 'charging'
+  ) {
+    return false;
+  }
 
   const started = tryStartDodge(player.movement, overrideDir, DEFAULT_DODGE_CONFIG);
   if (started) {
@@ -400,7 +532,9 @@ export function applyDamageToPlayer(
     !player.movement.isDodging &&
     isAttackFromFront({ x: player.movement.x, z: player.movement.z }, player.movement.yaw, attackerPos);
 
-  const finalDamage = frontalBlock ? Math.max(1, Math.round(amount * 0.2)) : amount;
+  const equipStats = computeEquippedStatSummary(player.inventory);
+  const armorMitigated = Math.max(1, Math.round(amount * (1 - equipStats.defenseBonus)));
+  const finalDamage = frontalBlock ? Math.max(1, Math.round(armorMitigated * 0.2)) : armorMitigated;
 
   player.hp = Math.max(0, player.hp - finalDamage);
   player.hitFlashTimer = frontalBlock ? 0.08 : 0.16;
@@ -478,6 +612,8 @@ export function stepPlayerCharacter(
   if (player.hurtTimer > 0) {
     player.hurtTimer = Math.max(0, player.hurtTimer - dt);
   }
+
+  syncPlayerEquipmentStats(player);
 
   const equippedWeapon = getEquippedWeaponDefinition(player.inventory);
   syncSpecialWeaponSet(
@@ -609,7 +745,14 @@ export function stepPlayerCharacter(
     moveSpeedScale = 0.55;
     canTurn = true;
   } else if (player.special.isExecuting && specialEvents.timing) {
-    if (player.special.phase === 'recovery') {
+    if (player.special.phase === 'charging' && player.special.activeKey) {
+      const { chargeConfig } = getSpecialActivationConfig(
+        player.special.weaponSet,
+        player.special.activeKey,
+      );
+      moveSpeedScale = chargeConfig?.moveScaleWhileCharging ?? 0.56;
+      canTurn = true;
+    } else if (player.special.phase === 'recovery') {
       moveSpeedScale = specialEvents.timing.recoveryMoveScale;
       canTurn = true;
     } else if (player.special.phase === 'windup') {

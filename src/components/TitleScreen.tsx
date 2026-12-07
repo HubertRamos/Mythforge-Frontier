@@ -91,7 +91,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onStart }) => {
 
       {/* Single Flat Control Hint Line in Bottom Safe Margin */}
       <div className="text-xs md:text-sm tracking-wide text-[#cbd5e1] font-medium">
-        WASD Move · Mouse Orbit & Aim · LMB Combo · Z/X/C Specials · RMB Defend · Q Dash / Air Dash · Space Jump · Shift Hold · E Interact · Esc Pause
+        WASD Move · Mouse Orbit & Aim · LMB Combo · Z/X/C Specials · RMB Defend · Q Dash / Air Dash · Space Jump · Shift Hold · E Inventory · F Interact · Esc Pause
       </div>
     </div>
   );

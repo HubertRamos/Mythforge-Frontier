@@ -12,7 +12,7 @@ interface PlayerStatusProps {
  * Compact left-side player status dock containing strictly Level and Vitality (HP).
  * Styled to align seamlessly beside the 7-slot hotbar.
  */
-export const PlayerStatus: React.FC<PlayerStatusProps> = ({ hp, maxHp, level }) => {
+export const PlayerStatus: React.FC<PlayerStatusProps> = React.memo(({ hp, maxHp, level }) => {
   const safeMax = Math.max(1, Math.round(maxHp));
   const safeHp = Math.max(0, Math.min(safeMax, Math.round(hp)));
 
@@ -34,4 +34,4 @@ export const PlayerStatus: React.FC<PlayerStatusProps> = ({ hp, maxHp, level }) 
       <HealthDisplay hp={safeHp} maxHp={safeMax} />
     </div>
   );
-};
+});

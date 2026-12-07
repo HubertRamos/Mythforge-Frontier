@@ -43,6 +43,14 @@ export const IRONBRAND_SWORD_DEF: WeaponDefinition = {
   specialKeys: ['z', 'x', 'c'],
 };
 
+export const RUNESTEEL_SWORD_DEF: WeaponDefinition = {
+  ...IRONBRAND_SWORD_DEF,
+  id: 'runesteel_sword',
+  name: 'Lâmina Rúnica Temperada',
+  baseDamage: COMBAT_BALANCE.weapons.sword.baseDamage + 4,
+  critChance: COMBAT_BALANCE.weapons.sword.critChance + 0.05,
+};
+
 export const HUNTER_LONGBOW_DEF: WeaponDefinition = {
   id: 'oak_longbow',
   name: 'Arco de Caça',
@@ -58,9 +66,19 @@ export const HUNTER_LONGBOW_DEF: WeaponDefinition = {
   specialKeys: ['z', 'x', 'c'],
 };
 
+export const ASHWOOD_BOW_DEF: WeaponDefinition = {
+  ...HUNTER_LONGBOW_DEF,
+  id: 'ashwood_bow',
+  name: 'Arco Composto de Freixo',
+  baseDamage: COMBAT_BALANCE.weapons.bow.baseDamage + 5,
+  critChance: COMBAT_BALANCE.weapons.bow.critChance + 0.05,
+};
+
 export const WEAPON_REGISTRY: Record<string, WeaponDefinition> = {
   [IRONBRAND_SWORD_DEF.id]: IRONBRAND_SWORD_DEF,
+  [RUNESTEEL_SWORD_DEF.id]: RUNESTEEL_SWORD_DEF,
   [HUNTER_LONGBOW_DEF.id]: HUNTER_LONGBOW_DEF,
+  [ASHWOOD_BOW_DEF.id]: ASHWOOD_BOW_DEF,
 };
 
 export function getWeaponDefinition(weaponId: string | null | undefined): WeaponDefinition | null {

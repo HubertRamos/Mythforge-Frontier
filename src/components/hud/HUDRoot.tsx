@@ -1,6 +1,8 @@
 import React from 'react';
 import { BuildingPieceId } from '../../game/building/buildingTypes';
 import { HUDStateSnapshot } from '../../game/core/types';
+import { InventorySlotLocation } from '../../game/equipment/equipmentSystem';
+import { InventoryModal } from '../inventory/InventoryModal';
 import { AbilityBar } from './AbilityBar';
 import { BuildingBar } from './BuildingBar';
 import { BuildingCatalogModal } from './BuildingCatalogModal';
@@ -16,6 +18,14 @@ interface HUDRootProps {
   onCloseCatalog: () => void;
   onToggleSnap: () => void;
   onExitBuildMode: () => void;
+  onToggleInventory: () => void;
+  onCloseInventory: () => void;
+  onMoveInventorySlot: (from: InventorySlotLocation, to: InventorySlotLocation) => void;
+  onSplitInventoryStack: (from: InventorySlotLocation, to?: InventorySlotLocation) => void;
+  onQuickTransferInventorySlot: (from: InventorySlotLocation) => void;
+  onUseOrEquipInventorySlot: (loc: InventorySlotLocation) => void;
+  onCraftInventoryRecipe: (recipeId: string) => void;
+  onOpenBuildingFromInventory: () => void;
 }
 
 /**
@@ -34,8 +44,17 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
   onCloseCatalog,
   onToggleSnap,
   onExitBuildMode,
+  onToggleInventory,
+  onCloseInventory,
+  onMoveInventorySlot,
+  onSplitInventoryStack,
+  onQuickTransferInventorySlot,
+  onUseOrEquipInventorySlot,
+  onCraftInventoryRecipe,
+  onOpenBuildingFromInventory,
 }) => {
   const inBuildMode = hud.building.active;
+  const anyModalOpen = hud.building.catalogOpen || hud.inventoryOpen;
   const crosshairStroke = inBuildMode
     ? hud.building.placementCancelled
       ? '#cbd5e1'
@@ -53,6 +72,29 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
       data-testid="hud-root"
       className="fixed inset-0 z-10 pointer-events-none select-none"
     >
+      {/* Top-left discreet Zone & Inventory quick access */}
+      {hud.phase === 'playing' && !hud.inventoryOpen && (
+        <div className="fixed top-3 left-3 flex items-center gap-2 pointer-events-auto">
+          {hud.activeZoneLabel && (
+            <div
+              data-testid="arena-zone-badge"
+              className="px-2.5 py-1 bg-[#0b1017]/84 border border-[#364457]/90 text-[11px] font-semibold text-[#e2e8f0]"
+            >
+              {hud.activeZoneLabel}
+            </div>
+          )}
+          <button
+            type="button"
+            data-testid="hud-inventory-button"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={onToggleInventory}
+            className="px-2.5 py-1 bg-[#141c27]/90 hover:bg-[#1e2938] border border-[#c79248]/75 text-[11px] font-bold text-[#f4d799] cursor-pointer"
+          >
+            [E] Inventário
+          </button>
+        </div>
+      )}
+
       {/* Top-center transient building status toast */}
       {hud.phase === 'playing' && hud.building.statusBanner && (
         <div
@@ -64,7 +106,7 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
       )}
 
       {/* Discrete Fixed Center-Screen 3D Aiming Reticle */}
-      {hud.phase === 'playing' && !hud.building.catalogOpen && (
+      {hud.phase === 'playing' && !anyModalOpen && (
         <div
           data-testid="center-crosshair"
           className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
@@ -176,7 +218,7 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
       )}
 
       {/* Target Structure / Door Interaction Prompt below reticle */}
-      {hud.phase === 'playing' && !hud.building.catalogOpen && hud.building.targetBuilding && (
+      {hud.phase === 'playing' && !anyModalOpen && hud.building.targetBuilding && (
         <div
           data-testid="building-target-prompt"
           className="fixed left-1/2 top-[calc(50%+24px)] -translate-x-1/2 px-2.5 py-1 bg-[#0b1017]/90 border border-[#455365]/85 text-[11px] text-[#f4efe6] whitespace-nowrap shadow-[0_6px_18px_rgba(0,0,0,0.5)]"
@@ -184,9 +226,9 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
           <span className="font-semibold text-[#f4d799]">
             {hud.building.targetBuilding.name}
           </span>
-          {hud.building.targetBuilding.isDoor && (
+          {hud.building.targetBuilding.isDoor && !inBuildMode && (
             <span className="ml-2 text-[#7dd3fc]">
-              [E] {hud.building.targetBuilding.isDoorOpen ? 'Fechar' : 'Abrir'}
+              [F] {hud.building.targetBuilding.isDoorOpen ? 'Fechar' : 'Abrir'}
             </span>
           )}
           {inBuildMode && (
@@ -203,6 +245,20 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
           onClose={onCloseCatalog}
           onToggleSnap={onToggleSnap}
           onExitBuildMode={onExitBuildMode}
+        />
+      )}
+
+      {/* Full Character Inventory Modal (E) */}
+      {hud.phase === 'playing' && hud.inventoryOpen && (
+        <InventoryModal
+          hud={hud}
+          onClose={onCloseInventory}
+          onMoveSlot={onMoveInventorySlot}
+          onSplitStack={onSplitInventoryStack}
+          onQuickTransfer={onQuickTransferInventorySlot}
+          onUseOrEquipSlot={onUseOrEquipInventorySlot}
+          onCraftRecipe={onCraftInventoryRecipe}
+          onOpenBuildingFromInventory={onOpenBuildingFromInventory}
         />
       )}
 

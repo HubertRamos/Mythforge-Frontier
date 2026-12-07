@@ -4,6 +4,7 @@ import {
   ARENA_BOUNDS,
   ARENA_INTERACTABLES,
   ARENA_OBSTACLES,
+  ARENA_TEST_ZONES,
   TERRAIN_ZONES,
 } from '../world/arenaData';
 import { ProceduralTextureSet } from './materials';
@@ -17,7 +18,13 @@ export interface ArenaSceneHandles {
   waystoneCrystal: THREE.Mesh;
   waystoneLight: THREE.PointLight;
   triggerClickRipple: (x: number, y: number, z: number, colorHex: number) => void;
-  update: (dt: number, elapsed: number, waystoneActive: boolean) => void;
+  update: (
+    dt: number,
+    elapsed: number,
+    waystoneActive: boolean,
+    shadowFocusX?: number,
+    shadowFocusZ?: number,
+  ) => void;
   dispose: () => void;
 }
 
@@ -34,11 +41,19 @@ export function buildArenaScene(
   isSoftwareGl: boolean,
 ): ArenaSceneHandles {
   const geometries: THREE.BufferGeometry[] = [];
+  const sharedGeoMap = new Map<string, THREE.BufferGeometry>();
   const materials: THREE.Material[] = [];
   const obstacleMeshes: THREE.Object3D[] = [];
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
     return g;
+  };
+  const getSharedGeo = <T extends THREE.BufferGeometry>(key: string, create: () => T): T => {
+    const existing = sharedGeoMap.get(key);
+    if (existing) return existing as T;
+    const built = trackGeo(create());
+    sharedGeoMap.set(key, built);
+    return built;
   };
   const trackMat = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
@@ -70,13 +85,14 @@ export function buildArenaScene(
     sunLight.shadow.normalBias = 0.025;
   }
   scene.add(sunLight);
+  scene.add(sunLight.target);
 
   const rimLight = new THREE.DirectionalLight(0x74a9db, 0.55);
   rimLight.position.set(-18, 12, -16);
   scene.add(rimLight);
 
-  // 1. Sculpted Continuous Terrain Mesh (playable arena + outer natural hills)
-  const terrainGeo = trackGeo(new THREE.PlaneGeometry(86, 86, 96, 96));
+  // 1. Sculpted Continuous Terrain Mesh (playable 62m-radius arena + outer natural hills; 96x96 = 18.4k smooth tris)
+  const terrainGeo = trackGeo(new THREE.PlaneGeometry(168, 168, 96, 96));
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(posAttr.count * 3);
@@ -86,7 +102,20 @@ export function buildArenaScene(
   const cTerrace = new THREE.Color(0x8b9088);
   const cBasin = new THREE.Color(0x3e5942);
   const cRidge = new THREE.Color(0x3d4739);
+  const cPath = new THREE.Color(0x74766b);
+  const cBuildPad = new THREE.Color(0x7c7464);
   const tmpColor = new THREE.Color();
+
+  const isOnPathSegment = (px: number, pz: number, ax: number, az: number, bx: number, bz: number, halfW: number): boolean => {
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    if (lenSq < 1e-4) return false;
+    const t = Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / lenSq));
+    const cx = ax + abx * t;
+    const cz = az + abz * t;
+    return Math.hypot(px - cx, pz - cz) <= halfW;
+  };
 
   for (let i = 0; i < posAttr.count; i++) {
     const x = posAttr.getX(i);
@@ -94,22 +123,36 @@ export function buildArenaScene(
     let y = getTerrainHeightAt(x, z, TERRAIN_ZONES);
 
     const radial = Math.hypot(x, z);
-    if (radial > ARENA_BOUNDS.radius + 0.6) {
-      const over = radial - (ARENA_BOUNDS.radius + 0.6);
+    if (radial > ARENA_BOUNDS.radius + 1.0) {
+      const over = radial - (ARENA_BOUNDS.radius + 1.0);
       // Natural rising rim/hills outside playable boundary
-      y += Math.min(4.8, over * 0.28 + Math.sin(x * 0.35) * Math.cos(z * 0.35) * 0.55);
+      y += Math.min(5.5, over * 0.28 + Math.sin(x * 0.25) * Math.cos(z * 0.25) * 0.65);
     }
 
     posAttr.setY(i, y);
 
+    const onConnectorPath =
+      isOnPathSegment(x, z, 11, 0, 34, -4, 2.3) || // East -> Area A
+      isOnPathSegment(x, z, 0, -14, 0, -34, 2.3) || // North -> Area B
+      isOnPathSegment(x, z, -11, 2, -32, 6, 2.3) || // West -> Area C
+      isOnPathSegment(x, z, 10, 10, 24, 22, 2.1) || // SE -> Area D
+      isOnPathSegment(x, z, -12, -12, -26, -26, 2.1) || // NW -> Area E
+      isOnPathSegment(x, z, -2, 12, -8, 36, 2.3); // South -> Area F
+
+    const inBuildPad = x >= -48.5 && x <= -23.5 && z >= -6.5 && z <= 18.5;
+
     if (radial > ARENA_BOUNDS.radius) {
       tmpColor.copy(cRidge);
+    } else if (inBuildPad) {
+      tmpColor.copy(cBuildPad);
     } else if (y > 0.2) {
       tmpColor.copy(cTerrace);
     } else if (y < -0.1) {
       tmpColor.copy(cBasin);
     } else if (Math.abs(x) < 6.8 && z > -12 && z < 11) {
       tmpColor.copy(cCourtyard);
+    } else if (onConnectorPath) {
+      tmpColor.copy(cPath);
     } else {
       tmpColor.copy(cGrass);
     }
@@ -136,9 +179,10 @@ export function buildArenaScene(
   terrainMesh.receiveShadow = true;
   terrainMesh.name = 'ArenaTerrain';
   terrainMesh.userData.cameraNoFade = true;
+  terrainMesh.userData.cameraEnvIgnore = true;
   scene.add(terrainMesh);
 
-  // Subtle carved stone perimeter curb markers showing clear arena bounds
+  // Subtle carved stone perimeter curb markers showing clear arena bounds (outer perimeter, no shadow cast)
   const curbMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.stoneAlbedo,
@@ -149,17 +193,17 @@ export function buildArenaScene(
       metalness: 0.08,
     }),
   );
-  const curbGeo = trackGeo(new THREE.BoxGeometry(1.75, 0.38, 0.68));
-  const curbCount = 34;
+  const curbGeo = trackGeo(new THREE.BoxGeometry(2.3, 0.42, 0.78));
+  const curbCount = 64;
   const curbInst = new THREE.InstancedMesh(curbGeo, curbMat, curbCount);
   curbInst.receiveShadow = true;
-  curbInst.castShadow = true;
+  curbInst.castShadow = false;
   const dummy = new THREE.Object3D();
   for (let i = 0; i < curbCount; i++) {
     const angle = (i / curbCount) * Math.PI * 2;
     const rx = Math.sin(angle) * (ARENA_BOUNDS.radius + 0.15);
     const rz = Math.cos(angle) * (ARENA_BOUNDS.radius + 0.15);
-    dummy.position.set(rx, getTerrainHeightAt(rx, rz, TERRAIN_ZONES) + 0.12, rz);
+    dummy.position.set(rx, getTerrainHeightAt(rx, rz, TERRAIN_ZONES) + 0.14, rz);
     dummy.rotation.set(0, angle, 0);
     dummy.scale.set(1, 0.85 + (i % 3) * 0.15, 1);
     dummy.updateMatrix();
@@ -167,15 +211,51 @@ export function buildArenaScene(
   }
   curbInst.computeBoundingSphere();
   curbInst.userData.cameraNoFade = true;
+  curbInst.userData.cameraEnvIgnore = true;
+  curbInst.userData.cameraIgnore = true;
   scene.add(curbInst);
 
-  // Terrace stone retaining trim (non-ramp sides)
+  // Terrace stone retaining trim (courtyard + outer test zone edge signposts)
   const terraceEdgeGeo = trackGeo(new THREE.BoxGeometry(11.1, 0.78, 0.4));
   const terraceNorthTrim = new THREE.Mesh(terraceEdgeGeo, curbMat);
   terraceNorthTrim.position.set(-7.5, 0.38, -13.4);
   terraceNorthTrim.receiveShadow = true;
   terraceNorthTrim.userData.cameraFadeUnit = true;
   scene.add(terraceNorthTrim);
+
+  // Subtle carved zone beacons at the threshold of Areas A–F (shared post & gem geometries)
+  const beaconPostGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.24, 1.5, 8));
+  const beaconGemGeo = trackGeo(new THREE.OctahedronGeometry(0.24, 0));
+  for (let zIdx = 1; zIdx < ARENA_TEST_ZONES.length; zIdx++) {
+    const zone = ARENA_TEST_ZONES[zIdx];
+    const dirLen = Math.max(1, Math.hypot(zone.centerX, zone.centerZ));
+    const entryDist = Math.max(16, dirLen - zone.radius * 0.65);
+    const mx = (zone.centerX / dirLen) * entryDist;
+    const mz = (zone.centerZ / dirLen) * entryDist;
+    const my = getTerrainHeightAt(mx, mz, TERRAIN_ZONES);
+    const beaconGroup = new THREE.Group();
+    beaconGroup.position.set(mx + (zone.centerZ / dirLen) * 2.8, my, mz - (zone.centerX / dirLen) * 2.8);
+    beaconGroup.userData.cameraFadeUnit = true;
+
+    const post = new THREE.Mesh(beaconPostGeo, curbMat);
+    post.position.y = 0.75;
+    post.castShadow = true;
+    beaconGroup.add(post);
+
+    const gemMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: zone.accentHex,
+        emissive: zone.accentHex,
+        emissiveIntensity: 1.25,
+        roughness: 0.25,
+        metalness: 0.3,
+      }),
+    );
+    const gem = new THREE.Mesh(beaconGemGeo, gemMat);
+    gem.position.y = 1.72;
+    beaconGroup.add(gem);
+    scene.add(beaconGroup);
+  }
 
   // 2. Arena Obstacles (Composite Multi-Part Pillars, Parapet Walls, and Boulders)
   const pillarCapMat = trackMat(
@@ -218,12 +298,13 @@ export function buildArenaScene(
     const groundY = getTerrainHeightAt(obs.x, obs.z, TERRAIN_ZONES);
 
     if (obs.kind === 'circle' && obs.label.includes('Boulder')) {
-      // Composite 3-part boulder cluster
+      // Composite 3-part boulder cluster (shared geometry per radius)
+      const rKey = obs.radius.toFixed(2);
       const group = new THREE.Group();
       group.position.set(obs.x, groundY, obs.z);
       group.userData.cameraFadeUnit = true;
       const mainRock = new THREE.Mesh(
-        trackGeo(new THREE.DodecahedronGeometry(obs.radius * 0.92, 1)),
+        getSharedGeo(`boulder_main_${rKey}`, () => new THREE.DodecahedronGeometry(obs.radius * 0.92, 1)),
         boulderMat,
       );
       mainRock.scale.set(1.05, obs.height / (obs.radius * 1.8), 0.95);
@@ -233,7 +314,7 @@ export function buildArenaScene(
       group.add(mainRock);
 
       const sideRock = new THREE.Mesh(
-        trackGeo(new THREE.DodecahedronGeometry(obs.radius * 0.48, 0)),
+        getSharedGeo(`boulder_side_${rKey}`, () => new THREE.DodecahedronGeometry(obs.radius * 0.48, 0)),
         boulderMat,
       );
       sideRock.position.set(obs.radius * 0.52, obs.radius * 0.24, obs.radius * 0.35);
@@ -241,7 +322,10 @@ export function buildArenaScene(
       group.add(sideRock);
 
       const mossCap = new THREE.Mesh(
-        trackGeo(new THREE.SphereGeometry(obs.radius * 0.55, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.45)),
+        getSharedGeo(
+          `boulder_moss_${rKey}`,
+          () => new THREE.SphereGeometry(obs.radius * 0.55, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.45),
+        ),
         mossTrimMat,
       );
       mossCap.position.y = obs.height * 0.72;
@@ -250,13 +334,15 @@ export function buildArenaScene(
       scene.add(group);
       obstacleMeshes.push(group);
     } else if (obs.kind === 'circle') {
-      // Composite 4-part Ruined Stone Pillar (plinth + fluted shaft + moss collar + capital)
+      // Composite 4-part Ruined Stone Pillar (shared geometry per dimensions)
+      const pKey = `${obs.radius.toFixed(2)}_${obs.height.toFixed(2)}`;
+      const rKey = obs.radius.toFixed(2);
       const group = new THREE.Group();
       group.position.set(obs.x, groundY, obs.z);
       group.userData.cameraFadeUnit = true;
 
       const plinth = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(obs.radius * 2.05, 0.42, obs.radius * 2.05)),
+        getSharedGeo(`pillar_plinth_${rKey}`, () => new THREE.BoxGeometry(obs.radius * 2.05, 0.42, obs.radius * 2.05)),
         pillarCapMat,
       );
       plinth.position.y = 0.21;
@@ -265,7 +351,10 @@ export function buildArenaScene(
       group.add(plinth);
 
       const shaft = new THREE.Mesh(
-        trackGeo(new THREE.CylinderGeometry(obs.radius * 0.78, obs.radius * 0.86, obs.height - 0.7, 10)),
+        getSharedGeo(
+          `pillar_shaft_${pKey}`,
+          () => new THREE.CylinderGeometry(obs.radius * 0.78, obs.radius * 0.86, obs.height - 0.7, 10),
+        ),
         curbMat,
       );
       shaft.position.y = 0.42 + (obs.height - 0.7) * 0.5;
@@ -274,7 +363,7 @@ export function buildArenaScene(
       group.add(shaft);
 
       const cap = new THREE.Mesh(
-        trackGeo(new THREE.CylinderGeometry(obs.radius * 1.02, obs.radius * 0.82, 0.34, 8)),
+        getSharedGeo(`pillar_cap_${rKey}`, () => new THREE.CylinderGeometry(obs.radius * 1.02, obs.radius * 0.82, 0.34, 8)),
         pillarCapMat,
       );
       cap.position.y = obs.height - 0.17;
@@ -282,7 +371,7 @@ export function buildArenaScene(
       group.add(cap);
 
       const ringBand = new THREE.Mesh(
-        trackGeo(new THREE.TorusGeometry(obs.radius * 0.8, 0.045, 6, 14)),
+        getSharedGeo(`pillar_ring_${rKey}`, () => new THREE.TorusGeometry(obs.radius * 0.8, 0.045, 6, 14)),
         runeAccentMat,
       );
       ringBand.rotation.x = Math.PI / 2;
@@ -292,13 +381,14 @@ export function buildArenaScene(
       scene.add(group);
       obstacleMeshes.push(group);
     } else {
-      // Composite Carved Parapet / Sanctum Wall segment
+      // Composite Carved Parapet / Sanctum Wall segment (shared geometry per dimensions)
+      const wKey = `${obs.halfWidth.toFixed(2)}_${obs.halfDepth.toFixed(2)}_${obs.height.toFixed(2)}`;
       const group = new THREE.Group();
       group.position.set(obs.x, groundY, obs.z);
       group.userData.cameraFadeUnit = true;
 
       const base = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(obs.halfWidth * 2, obs.height * 0.85, obs.halfDepth * 2)),
+        getSharedGeo(`wall_base_${wKey}`, () => new THREE.BoxGeometry(obs.halfWidth * 2, obs.height * 0.85, obs.halfDepth * 2)),
         curbMat,
       );
       base.position.y = obs.height * 0.425;
@@ -307,7 +397,7 @@ export function buildArenaScene(
       group.add(base);
 
       const coping = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(obs.halfWidth * 2.08, 0.28, obs.halfDepth * 2.15)),
+        getSharedGeo(`wall_coping_${wKey}`, () => new THREE.BoxGeometry(obs.halfWidth * 2.08, 0.28, obs.halfDepth * 2.15)),
         pillarCapMat,
       );
       coping.position.y = obs.height * 0.88;
@@ -315,7 +405,7 @@ export function buildArenaScene(
       group.add(coping);
 
       const runeInset = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(obs.halfWidth * 1.1, 0.14, obs.halfDepth * 2.04)),
+        getSharedGeo(`wall_rune_${wKey}`, () => new THREE.BoxGeometry(obs.halfWidth * 1.1, 0.14, obs.halfDepth * 2.04)),
         runeAccentMat,
       );
       runeInset.position.y = obs.height * 0.5;
@@ -387,31 +477,36 @@ export function buildArenaScene(
   scene.add(wsGroup);
   obstacleMeshes.push(wsDais, wsPedestal, waystoneCrystal);
 
-  // 4. Outer Pine Grove Perimeter (InstancedMesh trunks + layered foliage cones with tint variation)
-  const treeCount = 34;
-  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.22, 0.34, 2.2, 7));
+  // 4. Outer Pine Grove Perimeter (InstancedMesh trunks + layered foliage cones outside 62m radius)
+  const treeCount = 68;
+  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.38, 2.4, 7));
   const trunkMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x543c2b, roughness: 0.9, metalness: 0.02 }),
   );
-  const foliageGeo = trackGeo(new THREE.ConeGeometry(1.55, 3.6, 8));
+  const foliageGeo = trackGeo(new THREE.ConeGeometry(1.75, 4.0, 8));
   const foliageMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0.02 }),
   );
 
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
   const foliage = new THREE.InstancedMesh(foliageGeo, foliageMat, treeCount);
-  trunks.castShadow = true;
-  foliage.castShadow = true;
-  foliage.receiveShadow = true;
+  // Outer forest ring sits outside playable bounds (>65m): exclude from shadow map & camera occlusion rays
+  trunks.castShadow = false;
+  foliage.castShadow = false;
+  foliage.receiveShadow = false;
+  trunks.userData.cameraIgnore = true;
+  trunks.userData.cameraEnvIgnore = true;
+  foliage.userData.cameraIgnore = true;
+  foliage.userData.cameraEnvIgnore = true;
 
   const treeColor = new THREE.Color();
   for (let i = 0; i < treeCount; i++) {
     const angle = (i / treeCount) * Math.PI * 2 + 0.14;
-    const dist = ARENA_BOUNDS.radius + 3.2 + (i % 3) * 2.4;
+    const dist = ARENA_BOUNDS.radius + 3.8 + (i % 4) * 2.6;
     const tx = Math.sin(angle) * dist;
     const tz = Math.cos(angle) * dist;
-    const ty = getTerrainHeightAt(tx, tz, TERRAIN_ZONES) + 0.7;
-    const s = 0.85 + ((i * 17) % 10) * 0.032;
+    const ty = getTerrainHeightAt(tx, tz, TERRAIN_ZONES) + 0.9;
+    const s = 0.9 + ((i * 17) % 10) * 0.036;
 
     dummy.position.set(tx, ty + 1.0 * s, tz);
     dummy.rotation.set(0, angle, 0);
@@ -469,7 +564,23 @@ export function buildArenaScene(
       clickRippleMesh.visible = true;
       rippleTimer = 0.36;
     },
-    update: (dt: number, elapsed: number, waystoneActive: boolean) => {
+    update: (
+      dt: number,
+      elapsed: number,
+      waystoneActive: boolean,
+      shadowFocusX = 0,
+      shadowFocusZ = 0,
+    ) => {
+      if (!isSoftwareGl) {
+        // Texel-snap directional shadow frustum to keep shadows crisp across Areas A-F without swimming
+        const texel = 48 / 1024;
+        const sx = Math.round(shadowFocusX / texel) * texel;
+        const sz = Math.round(shadowFocusZ / texel) * texel;
+        sunLight.target.position.set(sx, 0, sz);
+        sunLight.position.set(sx + 16, 26, sz + 14);
+        sunLight.target.updateMatrixWorld();
+      }
+
       waystoneCrystal.rotation.y = elapsed * 1.4;
       waystoneCrystal.position.y = 1.85 + Math.sin(elapsed * 2.5) * 0.1;
       waystoneLight.intensity = waystoneActive ? 3.2 + Math.sin(elapsed * 4) * 0.4 : 1.6;

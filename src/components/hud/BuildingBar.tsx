@@ -14,7 +14,7 @@ interface BuildingBarProps {
  * Contextual 9-slot Building Bar seated flush atop the Hotbar whenever
  * the Mesa de Construção (Slot 7) is equipped, replacing the Combat AbilityBar.
  */
-export const BuildingBar: React.FC<BuildingBarProps> = ({
+export const BuildingBar: React.FC<BuildingBarProps> = React.memo(({
   building,
   interactive,
   onSelectBarSlot,
@@ -175,4 +175,4 @@ export const BuildingBar: React.FC<BuildingBarProps> = ({
       </div>
     </div>
   );
-};
+});

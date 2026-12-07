@@ -6,6 +6,10 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+export function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
 export function expDamp(current: number, target: number, lambda: number, dt: number): number {
   return current + (target - current) * (1 - Math.exp(-lambda * dt));
 }
@@ -336,3 +340,177 @@ export function getTerrainHeightAt(x: number, z: number, zones: readonly Terrain
 
   return height;
 }
+
+export interface TerrainRayHit {
+  distance: number;
+  x: number;
+  y: number;
+  z: number;
+  normalX: number;
+  normalY: number;
+  normalZ: number;
+}
+
+/**
+ * Analytical ray-vs-heightfield intersection against `getTerrainHeightAt` (zero triangle meshes).
+ * Uses early elevation culling + uniform march + 7-step bisection for sub-millimeter precision.
+ */
+export function raycastTerrainHeight(
+  originX: number,
+  originY: number,
+  originZ: number,
+  dirX: number,
+  dirY: number,
+  dirZ: number,
+  maxDist: number,
+  zones: readonly TerrainZone[],
+  stepSize = 1.25,
+): TerrainRayHit | null {
+  if (maxDist <= 0) return null;
+  const dirLen = Math.hypot(dirX, dirY, dirZ);
+  if (dirLen < 1e-6) return null;
+  const dx = dirX / dirLen;
+  const dy = dirY / dirLen;
+  const dz = dirZ / dirLen;
+
+  let maxZoneY = 0.25;
+  for (let i = 0; i < zones.length; i++) {
+    if (zones[i].elevation + 0.1 > maxZoneY) {
+      maxZoneY = zones[i].elevation + 0.1;
+    }
+  }
+
+  // Upward/flat rays starting strictly above the highest plateau cannot intersect terrain
+  if (originY > maxZoneY && dy >= -1e-5) {
+    return null;
+  }
+
+  let tStart = 0;
+  if (originY > maxZoneY && dy < -1e-5) {
+    tStart = Math.max(0, (maxZoneY - originY) / dy);
+    if (tStart > maxDist) return null;
+  }
+
+  let prevT = tStart;
+  let prevD = originY + dy * prevT - getTerrainHeightAt(originX + dx * prevT, originZ + dz * prevT, zones);
+
+  if (prevD <= 0 && prevD >= -0.05 && dy < 0) {
+    const hy = originY + dy * prevT - prevD;
+    return {
+      distance: prevT,
+      x: originX + dx * prevT,
+      y: hy,
+      z: originZ + dz * prevT,
+      normalX: 0,
+      normalY: 1,
+      normalZ: 0,
+    };
+  }
+
+  const step = Math.max(0.25, stepSize);
+  let t = prevT;
+  while (t < maxDist) {
+    t = Math.min(maxDist, t + step);
+    const px = originX + dx * t;
+    const py = originY + dy * t;
+    const pz = originZ + dz * t;
+    const currD = py - getTerrainHeightAt(px, pz, zones);
+
+    if (prevD >= 0 && currD <= 0) {
+      let lo = prevT;
+      let hi = t;
+      for (let b = 0; b < 7; b++) {
+        const mid = (lo + hi) * 0.5;
+        const md =
+          originY +
+          dy * mid -
+          getTerrainHeightAt(originX + dx * mid, originZ + dz * mid, zones);
+        if (md > 0) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      const hx = originX + dx * hi;
+      const pzHit = originZ + dz * hi;
+      const hy = getTerrainHeightAt(hx, pzHit, zones);
+
+      const eps = 0.25;
+      const hL = getTerrainHeightAt(hx - eps, pzHit, zones);
+      const hR = getTerrainHeightAt(hx + eps, pzHit, zones);
+      const hD = getTerrainHeightAt(hx, pzHit - eps, zones);
+      const hU = getTerrainHeightAt(hx, pzHit + eps, zones);
+      const nx = hL - hR;
+      const ny = 2 * eps;
+      const nz = hD - hU;
+      const nLen = Math.hypot(nx, ny, nz) || 1;
+
+      return {
+        distance: hi,
+        x: hx,
+        y: hy,
+        z: pzHit,
+        normalX: nx / nLen,
+        normalY: ny / nLen,
+        normalZ: nz / nLen,
+      };
+    }
+
+    prevT = t;
+    prevD = currD;
+  }
+
+  return null;
+}
+
+export const FIXED_SIM_DT = 1 / 60;
+
+export interface FixedStepAdvance {
+  steps: number;
+  accumulator: number;
+  alpha: number;
+  fixedDt: number;
+}
+
+/**
+ * Separates deterministic simulation ticks (`fixedDt`, default 60Hz) from variable render rates
+ * (60Hz/120Hz/144Hz/software fallback) with 60Hz vsync snap & spiral-of-death clamp.
+ */
+export function advanceFixedAccumulator(
+  accumulator: number,
+  frameDt: number,
+  fixedDt = FIXED_SIM_DT,
+  maxSubsteps = 3,
+): FixedStepAdvance {
+  const safeFrameDt = clamp(Number.isFinite(frameDt) ? frameDt : fixedDt, 0, maxSubsteps * fixedDt);
+
+  // Cleanly snap near-60Hz vsync jitter so 60Hz monitors execute 1 deterministic step without stutter
+  if (accumulator < 0.002 && Math.abs(safeFrameDt - fixedDt) <= 0.0018) {
+    return {
+      steps: 1,
+      accumulator: 0,
+      alpha: 0,
+      fixedDt,
+    };
+  }
+
+  let nextAcc = accumulator + safeFrameDt;
+  let steps = 0;
+  while (nextAcc >= fixedDt && steps < maxSubsteps) {
+    nextAcc -= fixedDt;
+    steps++;
+  }
+
+  // Prevent residual overflow buildup if capped by maxSubsteps
+  if (steps === maxSubsteps && nextAcc > fixedDt) {
+    nextAcc = fixedDt * 0.5;
+  }
+
+  return {
+    steps,
+    accumulator: nextAcc,
+    alpha: clamp(nextAcc / fixedDt, 0, 1),
+    fixedDt,
+  };
+}
+
