@@ -93,13 +93,14 @@ function evaluateTileSample(
 
   switch (tileIdx) {
     case 0: {
-      // Grass / Highland turf blades
-      const blades = Math.sin((u * 18 + f1 * 2.2) * Math.PI * 2) * 0.5 + 0.5;
-      const h = f1 * 0.58 + blades * 0.25 + f2 * 0.17;
+      // Grass / Highland turf tufts (organic multi-frequency noise without directional stripes)
+      const tufts = tileFbm(u + 0.13, v + 0.41, 8, 17, 3);
+      const micro = tileFbm(u + 0.67, v + 0.23, 20, 43, 2);
+      const h = f1 * 0.42 + tufts * 0.38 + micro * 0.2;
       return {
-        r: 138 + h * 46,
-        g: 178 + h * 54,
-        b: 122 + h * 36,
+        r: 146 + h * 42,
+        g: 184 + h * 48,
+        b: 128 + h * 34,
         height: h,
         roughness: 0.88 - h * 0.08,
       };
@@ -555,7 +556,7 @@ function buildTerrainMaterialVariant(
         float t = clamp(floor(tileIndex + 0.5), 0.0, 15.0);
         float col = mod(t, 4.0);
         float row = floor(t * 0.25);
-        vec2 pad = vec2(1.5 / 512.0);
+        vec2 pad = vec2(2.0 / 512.0);
         vec2 span = vec2(0.25) - pad * 2.0;
         return vec2(col * 0.25, row * 0.25) + pad + fract(tiledUv) * span;
       }`,
@@ -573,23 +574,27 @@ function buildTerrainMaterialVariant(
           : ''
       }
       #include <color_fragment>
+      vec3 dPosDx = dFdx(vWorldPos);
+      vec3 dPosDy = dFdy(vWorldPos);
       vec3 absWNorm = abs(vWorldNorm);
-      vec2 baseTileUv = vWorldPos.xz * 0.16;
-      if (absWNorm.x > absWNorm.y && absWNorm.x > absWNorm.z) {
-        baseTileUv = vWorldPos.zy * 0.16;
-      } else if (absWNorm.z > absWNorm.y && absWNorm.z >= absWNorm.x) {
-        baseTileUv = vWorldPos.xy * 0.16;
-      }
+      bool useXFace = absWNorm.x > absWNorm.y && absWNorm.x > absWNorm.z;
+      bool useZFace = !useXFace && absWNorm.z > absWNorm.y && absWNorm.z >= absWNorm.x;
+      vec2 baseTileUv = (useXFace ? vWorldPos.zy : (useZFace ? vWorldPos.xy : vWorldPos.xz)) * 0.16;
+      vec2 baseDx = (useXFace ? dPosDx.zy : (useZFace ? dPosDx.xy : dPosDx.xz)) * 0.16;
+      vec2 baseDy = (useXFace ? dPosDy.zy : (useZFace ? dPosDy.xy : dPosDy.xz)) * 0.16;
+      vec2 atlasSpan = vec2(0.25) - vec2(2.0 / 512.0) * 2.0;
+      vec2 dUvDx = baseDx * atlasSpan;
+      vec2 dUvDy = baseDy * atlasSpan;
 
       float camTerrainDist = length(vWorldPos - uCamPos);
       float detailFade = 1.0 - smoothstep(85.0, 420.0, camTerrainDist);
 
       vec2 uvP = terrainAtlasUv(vTerrainData.x, baseTileUv);
       vec2 uvS = terrainAtlasUv(vTerrainData.y, baseTileUv);
-      vec3 albP = texture2D(uAlbedoAtlas, uvP).rgb;
-      vec3 albS = texture2D(uAlbedoAtlas, uvS).rgb;
-      vec4 datP = texture2D(uDataAtlas, uvP);
-      vec4 datS = texture2D(uDataAtlas, uvS);
+      vec3 albP = textureGrad(uAlbedoAtlas, uvP, dUvDx, dUvDy).rgb;
+      vec3 albS = textureGrad(uAlbedoAtlas, uvS, dUvDx, dUvDy).rgb;
+      vec4 datP = textureGrad(uDataAtlas, uvP, dUvDx, dUvDy);
+      vec4 datS = textureGrad(uDataAtlas, uvS, dUvDx, dUvDy);
 
       float matBlend = clamp(vTerrainData.z, 0.0, 1.0);
       vec3 atlasAlb = mix(albP, albS, matBlend);
@@ -600,10 +605,10 @@ function buildTerrainMaterialVariant(
       float emissiveAmp = extraData > 1.0 ? max(0.0, extraData - 1.0) : 0.0;
 
       // Preserve crisp stylized vertex tint while layering high-frequency geological grain
-      vec3 grainMod = mix(vec3(1.0), atlasAlb * 1.28, 0.58 * detailFade + 0.18);
+      vec3 grainMod = mix(vec3(1.0), atlasAlb * 1.24, 0.64 * detailFade + 0.20);
       diffuseColor.rgb *= grainMod;
       diffuseColor.rgb *= (1.0 - wetness * 0.16);
-      diffuseColor.rgb *= mix(1.0, 0.78 + atlasDat.a * 0.36, detailFade);`,
+      diffuseColor.rgb *= mix(1.0, 0.78 + atlasDat.a * 0.38, detailFade);`,
     );
 
     frag = frag
@@ -617,8 +622,11 @@ function buildTerrainMaterialVariant(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         if (detailFade > 0.02) {
-          vec2 tNorm = (atlasDat.rg * 2.0 - 1.0) * 0.28 * detailFade;
-          vec3 worldPert = normalize(vWorldNorm + vec3(tNorm.x, 0.0, tNorm.y));
+          vec2 tNorm = (atlasDat.rg * 2.0 - 1.0) * 0.34 * detailFade;
+          vec3 normOffset = useXFace
+            ? vec3(0.0, tNorm.y, tNorm.x)
+            : (useZFace ? vec3(tNorm.x, tNorm.y, 0.0) : vec3(tNorm.x, 0.0, tNorm.y));
+          vec3 worldPert = normalize(vWorldNorm + normOffset);
           normal = normalize((viewMatrix * vec4(worldPert, 0.0)).xyz);
         }`,
       )
@@ -649,7 +657,7 @@ function buildTerrainMaterialVariant(
   };
 
   material.customProgramCacheKey = () =>
-    `mythforge-terrain-${mode}-${isTransition ? 'bayer' : 'steady'}-v1`;
+    `mythforge-terrain-${mode}-${isTransition ? 'bayer' : 'steady'}-v2`;
 
   if (isTransition) {
     material.onBeforeRender = (_renderer, _scene, _camera, _geo, object) => {

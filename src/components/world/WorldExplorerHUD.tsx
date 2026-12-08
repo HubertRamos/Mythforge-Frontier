@@ -11,6 +11,7 @@ interface WorldExplorerHUDProps {
   onFocusContinent: (index: number) => void;
   onRegenerateSeed: (seed: string) => void;
   onToggleExploreMode: () => void;
+  onToggleMap: () => void;
   onToggleRecoveryMode: () => void;
   onToggleDiagnostics: () => void;
   onSelectQuality: (selection: AtmosphereQualityPreset | 'auto') => void;
@@ -36,6 +37,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
   onFocusContinent,
   onRegenerateSeed,
   onToggleExploreMode,
+  onToggleMap,
   onToggleRecoveryMode,
   onToggleDiagnostics,
   onSelectQuality,
@@ -123,6 +125,20 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
           }`}
         >
           {isCharacterMode ? 'Visão Aérea [V]' : 'Explorar Personagem [V]'}
+        </button>
+
+        <button
+          type="button"
+          data-testid="world-map-toggle"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={onToggleMap}
+          className={`px-2.5 py-1.5 border text-xs font-bold cursor-pointer ${
+            snapshot.mapOpen
+              ? 'bg-[#c79248] border-[#f4d799] text-[#0c1118]'
+              : 'bg-[#111822]/92 hover:bg-[#1a2433] border-[#c79248]/60 text-[#f4d799]'
+          }`}
+        >
+          Mapa [M]
         </button>
 
         <button
@@ -288,7 +304,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
           </div>
 
           <div className="text-[10px] text-[#94a3b8] tracking-wide">
-            WASD Mover · Arrastar Mouse Olhar (360° / Inclinação) · Scroll Zoom Progressivo · Space/E Subir · C/Q Descer · Shift Acelerar · V Explorar Personagem
+            WASD Mover · Arrastar Mouse Olhar (360° / Inclinação) · Scroll Zoom Progressivo · Space/E Subir · C/Q Descer · Shift Acelerar · V Explorar Personagem · M Mapa
           </div>
         </div>
       </div>

@@ -976,11 +976,13 @@ export function buildSectionMeshGeometry(
         const rBase = isNativeSurface ? chunk.surfaceTintRgb[colIdx * 3] : matProf.baseRgb[0];
         const gBase = isNativeSurface ? chunk.surfaceTintRgb[colIdx * 3 + 1] : matProf.baseRgb[1];
         const bBase = isNativeSurface ? chunk.surfaceTintRgb[colIdx * 3 + 2] : matProf.baseRgb[2];
-        const microHash = hash3i(wx0 + lx, wy, wz, seedNum);
-        const microShift = (microHash - 0.5) * 0.065;
+        const wx = wx0 + lx;
+        const microHash = hash3i(wx, wy, wz, seedNum);
+        const macroStrataWave = Math.sin(wx * 0.17 + wz * 0.13 + wy * 0.21) * 0.016;
+        const microShift = (microHash - 0.5) * 0.026 + macroStrataWave;
         const microR = microShift * 1.04;
-        const microG = microShift * 0.96 + (hash3i(wx0 + lx, wy + 7, wz, seedNum) - 0.5) * 0.022;
-        const microBChan = microShift * 0.84 - (microHash - 0.5) * 0.018;
+        const microG = microShift * 0.96 + (hash3i(wx, wy + 7, wz, seedNum) - 0.5) * 0.010;
+        const microBChan = microShift * 0.84 - (microHash - 0.5) * 0.008;
 
         const tdPrimary = isNativeSurface
           ? chunk.surfaceBlendData[colIdx * 4]

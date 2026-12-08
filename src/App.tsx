@@ -6,6 +6,7 @@ import { HUDRoot } from './components/hud/HUDRoot';
 import { StatusModal } from './components/StatusModal';
 import { TitleScreen } from './components/TitleScreen';
 import { WorldExplorerHUD } from './components/world/WorldExplorerHUD';
+import { WorldMapModal } from './components/world/WorldMapModal';
 import { createInitialBuildingHudSnapshot } from './game/building/buildingManager';
 import { DEFAULT_TEST_ARENA_CONFIG } from './game/core/environmentConfig';
 import { GameEngine } from './game/core/gameEngine';
@@ -23,6 +24,7 @@ import { PLAYER_SPAWN, resolveArenaZoneAt } from './game/world/arenaData';
 import { DEFAULT_WORLD_SEED } from './game/world/worldConfig';
 import { AtmosphereQualityPreset } from './game/world/worldAtmosphere';
 import { WorldEngine, WorldExplorerHudSnapshot } from './game/world/worldEngine';
+import { MapLayerMode, MapMarkerCategory } from './game/world/worldMapSystem';
 
 type ActiveExperience = 'title' | 'world' | 'arena';
 
@@ -133,6 +135,33 @@ const INITIAL_WORLD_SNAPSHOT: WorldExplorerHudSnapshot = {
   recoveryMode: false,
   recoveryFallbackReason: null,
   debugRenderStage: null,
+  mapOpen: false,
+  mapStats: {
+    surfaceExploredCells: 0,
+    subterraneanExploredCells: 0,
+    totalGridCells: 65536,
+    surfacePercent: 0,
+    subterraneanPercent: 0,
+    discoveredEntranceCount: 0,
+    discoveredHallCount: 0,
+    discoveredShaftCount: 0,
+    markerCount: 0,
+  },
+  mapTelemetry: {
+    x: 0,
+    y: 4450,
+    z: 3650,
+    yawDeg: 0,
+    surfaceElevation: 0,
+    depthBelowSurface: 0,
+    isUnderground: false,
+    continentName: null,
+    biomeLabel: 'Oceano Aberto',
+    landformLabel: 'Planície Abissal',
+    subterraneanLayer: null,
+    subterraneanLayerLabel: null,
+  },
+  mapMarkers: [],
   perf: {
     drawCalls: 0,
     triangles: 0,
@@ -277,6 +306,43 @@ export default function App() {
     worldEngineRef.current?.toggleExploreMode();
   }, []);
 
+  const handleToggleMap = useCallback(() => {
+    worldEngineRef.current?.toggleMap();
+  }, []);
+
+  const handleCloseMap = useCallback(() => {
+    worldEngineRef.current?.closeMap();
+  }, []);
+
+  const handleCreateMapMarker = useCallback(
+    (input: {
+      name: string;
+      category: MapMarkerCategory;
+      layer: MapLayerMode;
+      x: number;
+      y: number;
+      z: number;
+    }) => {
+      worldEngineRef.current?.createMapMarker(input);
+    },
+    [],
+  );
+
+  const handleRenameMapMarker = useCallback((id: string, nextName: string) => {
+    worldEngineRef.current?.renameMapMarker(id, nextName);
+  }, []);
+
+  const handleUpdateMapMarkerCategory = useCallback(
+    (id: string, category: MapMarkerCategory) => {
+      worldEngineRef.current?.updateMapMarkerCategory(id, category);
+    },
+    [],
+  );
+
+  const handleDeleteMapMarker = useCallback((id: string) => {
+    worldEngineRef.current?.deleteMapMarker(id);
+  }, []);
+
   const handleToggleRecoveryMode = useCallback(() => {
     worldEngineRef.current?.toggleVisualRecoveryMode();
   }, []);
@@ -395,11 +461,27 @@ export default function App() {
           onFocusContinent={handleFocusContinent}
           onRegenerateSeed={handleRegenerateSeed}
           onToggleExploreMode={handleToggleExploreMode}
+          onToggleMap={handleToggleMap}
           onToggleRecoveryMode={handleToggleRecoveryMode}
           onToggleDiagnostics={handleToggleDiagnostics}
           onSelectQuality={handleSelectQuality}
           onEnterArena={handleStartArena}
           onReturnTitle={handleReturnTitle}
+        />
+      )}
+
+      {experience === 'world' && (
+        <WorldMapModal
+          open={worldSnapshot.mapOpen}
+          mapSystem={worldEngineRef.current?.getMapSystem() ?? null}
+          telemetry={worldSnapshot.mapTelemetry}
+          stats={worldSnapshot.mapStats}
+          markers={worldSnapshot.mapMarkers}
+          onClose={handleCloseMap}
+          onCreateMarker={handleCreateMapMarker}
+          onRenameMarker={handleRenameMapMarker}
+          onUpdateMarkerCategory={handleUpdateMapMarkerCategory}
+          onDeleteMarker={handleDeleteMapMarker}
         />
       )}
 

@@ -35,6 +35,8 @@ export interface InputCallbacks {
   onBuildSnapToggle?: () => void;
   onBuildRemovePressed?: () => void;
   onBuildExitToggle?: () => void;
+  onMapToggle?: () => void;
+  onMapClose?: () => void;
 }
 
 const MAX_MOUSE_DELTA_PX = 140;
@@ -61,6 +63,7 @@ export class InputManager {
   private buildingActive = false;
   private catalogOpen = false;
   private inventoryOpen = false;
+  private mapOpen = false;
   private chargingSpecialActive = false;
   private placementCancelled = false;
   private rangedAimActive = false;
@@ -144,7 +147,7 @@ export class InputManager {
   }
 
   public isUiModalOpen(): boolean {
-    return this.catalogOpen || this.inventoryOpen;
+    return this.catalogOpen || this.inventoryOpen || this.mapOpen;
   }
 
   public setChargingSpecialActive(active: boolean): void {
@@ -156,11 +159,11 @@ export class InputManager {
   }
 
   public isShiftHeldDown(): boolean {
-    return this.gameActive && !this.inventoryOpen && this.isShiftHeld;
+    return this.gameActive && !this.inventoryOpen && !this.mapOpen && this.isShiftHeld;
   }
 
   public getSwimVerticalInput(): number {
-    if (!this.gameActive || this.inventoryOpen) return 0;
+    if (!this.gameActive || this.inventoryOpen || this.mapOpen) return 0;
     const up = this.keysHeld.has('Space') ? 1 : 0;
     const down =
       this.keysHeld.has('ControlLeft') ||
@@ -178,7 +181,21 @@ export class InputManager {
       this.setRangedAimActive(false);
       this.exitPointerLock();
       this.domElement.style.cursor = 'default';
-    } else if (this.gameActive && !this.catalogOpen) {
+    } else if (this.gameActive && !this.catalogOpen && !this.mapOpen) {
+      this.domElement.style.cursor = 'none';
+      this.requestPointerLock();
+    }
+  }
+
+  public setMapOpen(open: boolean): void {
+    if (this.mapOpen === open) return;
+    this.mapOpen = open;
+    if (open) {
+      this.clearHeldInputs();
+      this.setRangedAimActive(false);
+      this.exitPointerLock();
+      this.domElement.style.cursor = 'default';
+    } else if (this.gameActive && !this.catalogOpen && !this.inventoryOpen) {
       this.domElement.style.cursor = 'none';
       this.requestPointerLock();
     }
@@ -285,7 +302,7 @@ export class InputManager {
   }
 
   public getMoveAxes(): MoveInputAxes {
-    if (!this.gameActive || this.inventoryOpen) {
+    if (!this.gameActive || this.inventoryOpen || this.mapOpen) {
       return { forward: 0, right: 0 };
     }
     const w = this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp') ? 1 : 0;
@@ -443,6 +460,14 @@ export class InputManager {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+    ) {
+      return;
+    }
+
     if (this.titleActive && (e.code === 'Enter' || e.code === 'Space')) {
       e.preventDefault();
       this.callbacks.onTitleStartKey();
@@ -450,11 +475,24 @@ export class InputManager {
     }
 
     if (e.code === 'KeyM' && !e.repeat) {
+      if (this.callbacks.onMapToggle) {
+        if (this.gameActive) {
+          e.preventDefault();
+          this.callbacks.onMapToggle();
+        }
+        return;
+      }
       this.callbacks.onMuteToggle();
       return;
     }
 
-    if (e.code === 'KeyE' && !e.repeat && this.gameActive) {
+    if (e.code === 'Escape' && !e.repeat && this.gameActive && this.mapOpen) {
+      e.preventDefault();
+      this.callbacks.onMapClose?.();
+      return;
+    }
+
+    if (e.code === 'KeyE' && !e.repeat && this.gameActive && !this.mapOpen) {
       e.preventDefault();
       this.callbacks.onInventoryToggle?.();
       return;
@@ -482,7 +520,7 @@ export class InputManager {
       return;
     }
 
-    if (!this.gameActive || this.inventoryOpen) return;
+    if (!this.gameActive || this.inventoryOpen || this.mapOpen) return;
 
     if (
       e.code === 'ArrowUp' ||

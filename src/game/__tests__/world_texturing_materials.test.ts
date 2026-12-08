@@ -296,3 +296,27 @@ test('Chunk mesh generation emits aTerrainData and ChunkStreamingManager excavat
   assert.equal(mgr2.isSolidVoxel(borderIx, sy, borderIz), false, 'Persisted excavation must survive chunk reload');
   mgr2.dispose();
 });
+
+test('Terrain shader prevents mipmap wrap seams with textureGrad and preserves ±X/±Z triplanar normal axes', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const matSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/game/rendering/worldTerrainMaterial.ts'),
+    'utf8',
+  );
+  assert.ok(
+    matSource.includes('textureGrad(uAlbedoAtlas, uvP, dUvDx, dUvDy)'),
+    'Albedo atlas must sample via textureGrad with continuous dFdx/dFdy derivatives to eliminate 6.25m wrap seam lines',
+  );
+  assert.ok(
+    matSource.includes('textureGrad(uDataAtlas, uvP, dUvDx, dUvDy)'),
+    'Data atlas must sample via textureGrad to eliminate wrap seam normal/AO artifacts',
+  );
+  assert.ok(
+    matSource.includes('useXFace') &&
+      matSource.includes('vec3(0.0, tNorm.y, tNorm.x)') &&
+      matSource.includes('vec3(tNorm.x, tNorm.y, 0.0)'),
+    'Triplanar normal perturbation must map tangent XY onto ±X (ZY) and ±Z (XY) vertical wall axes',
+  );
+});
+

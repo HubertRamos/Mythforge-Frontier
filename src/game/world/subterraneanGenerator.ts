@@ -241,12 +241,12 @@ function distSqPointToSegment2D(
 }
 
 /**
- * Evaluates minimum distance squared from point (px, py, pz) to a quadratic spline sampled into
- * 8 segments. Also returns closest floorY, closest parameter t, and horizontal perpDistSq.
+ * Evaluates minimum horizontal distance squared from `(px, pz)` to a quadratic spline sampled into
+ * 12 horizontal segments. Returning `cy` purely from horizontal `(px, pz)` projection guarantees
+ * `floorY` is strictly single-valued per `(wx, wz)` column (eliminating height-dependent floor pits).
  */
-function distanceToTunnelSpline(
+function distanceToTunnelSpline2D(
   px: number,
-  py: number,
   pz: number,
   seg: TunnelSegment,
 ): { t: number; cx: number; cy: number; cz: number; horizDistSq: number } {
@@ -256,7 +256,7 @@ function distanceToTunnelSpline(
   let bestCy = seg.y0;
   let bestCz = seg.z0;
 
-  const steps = 8;
+  const steps = 12;
   let prevX = seg.x0;
   let prevY = seg.y0;
   let prevZ = seg.z0;
@@ -268,26 +268,23 @@ function distanceToTunnelSpline(
     const curZ = evalQuadBezier(seg.z0, seg.cz, seg.z1, t1);
 
     const sx = curX - prevX;
-    const sy = curY - prevY;
     const sz = curZ - prevZ;
-    const segLenSq = sx * sx + sy * sy + sz * sz;
+    const segLenSq = sx * sx + sz * sz;
     const localT =
       segLenSq > 1e-6
-        ? clamp(((px - prevX) * sx + (py - prevY) * sy + (pz - prevZ) * sz) / segLenSq, 0, 1)
+        ? clamp(((px - prevX) * sx + (pz - prevZ) * sz) / segLenSq, 0, 1)
         : 0;
     const qx = prevX + sx * localT;
-    const qy = prevY + sy * localT;
     const qz = prevZ + sz * localT;
     const dx = px - qx;
-    const dy = py - qy;
     const dz = pz - qz;
-    const dSq = dx * dx + dy * dy * 0.65 + dz * dz;
+    const dSq = dx * dx + dz * dz;
 
     if (dSq < bestDistSq) {
       bestDistSq = dSq;
       bestT = ((i - 1) + localT) / steps;
       bestCx = qx;
-      bestCy = qy;
+      bestCy = prevY + (curY - prevY) * localT;
       bestCz = qz;
     }
 
@@ -296,14 +293,12 @@ function distanceToTunnelSpline(
     prevZ = curZ;
   }
 
-  const hdx = px - bestCx;
-  const hdz = pz - bestCz;
   return {
     t: bestT,
     cx: bestCx,
     cy: bestCy,
     cz: bestCz,
-    horizDistSq: hdx * hdx + hdz * hdz,
+    horizDistSq: bestDistSq,
   };
 }
 
@@ -327,7 +322,7 @@ function makeTunnelSegment(
   const padY = heightY + 4;
   const minX = Math.min(x0, cx, x1) - padXZ;
   const maxX = Math.max(x0, cx, x1) + padXZ;
-  const minY = Math.min(y0, cy, y1) - 4;
+  const minY = Math.min(y0, cy, y1) - 6;
   const maxY = Math.max(y0, cy, y1) + padY;
   const minZ = Math.min(z0, cz, z1) - padXZ;
   const maxZ = Math.max(z0, cz, z1) + padXZ;
@@ -1275,6 +1270,71 @@ export function collectSubterraneanCrystalAnchors(
   return result;
 }
 
+export function getMacroSubterraneanCell(
+  gx: number,
+  gz: number,
+  tectonics: MacroTectonicModel,
+): MacroSubterraneanCell {
+  const cache = getOrBuildSubterraneanCache(tectonics);
+  return buildMacroSubterraneanCell(gx, gz, cache);
+}
+
+export function querySubterraneanFeaturesInBounds(
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  tectonics: MacroTectonicModel,
+): {
+  tunnels: TunnelSegment[];
+  halls: GrandHallFeature[];
+  shafts: VerticalShaftFeature[];
+  rifts: VerticalRiftFeature[];
+  entrances: SurfaceCaveEntrance[];
+} {
+  const cache = getOrBuildSubterraneanCache(tectonics);
+  const minGx = Math.floor(minX / SUB_CELL_SIZE) - 1;
+  const maxGx = Math.floor(maxX / SUB_CELL_SIZE) + 1;
+  const minGz = Math.floor(minZ / SUB_CELL_SIZE) - 1;
+  const maxGz = Math.floor(maxZ / SUB_CELL_SIZE) + 1;
+
+  const tunnels: TunnelSegment[] = [];
+  const halls: GrandHallFeature[] = [];
+  const shafts: VerticalShaftFeature[] = [];
+  const rifts: VerticalRiftFeature[] = [];
+  const entrances: SurfaceCaveEntrance[] = [];
+
+  for (let gz = minGz; gz <= maxGz; gz++) {
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      const cell = buildMacroSubterraneanCell(gx, gz, cache);
+      for (let i = 0; i < cell.tunnels.length; i++) {
+        const t = cell.tunnels[i];
+        if (t.maxX >= minX && t.minX <= maxX && t.maxZ >= minZ && t.minZ <= maxZ) tunnels.push(t);
+      }
+      for (let i = 0; i < cell.halls.length; i++) {
+        const h = cell.halls[i];
+        if (h.maxX >= minX && h.minX <= maxX && h.maxZ >= minZ && h.minZ <= maxZ) halls.push(h);
+      }
+      for (let i = 0; i < cell.shafts.length; i++) {
+        const sh = cell.shafts[i];
+        if (sh.maxX >= minX && sh.minX <= maxX && sh.maxZ >= minZ && sh.minZ <= maxZ) shafts.push(sh);
+      }
+      for (let i = 0; i < cell.rifts.length; i++) {
+        const rf = cell.rifts[i];
+        if (rf.maxX >= minX && rf.minX <= maxX && rf.maxZ >= minZ && rf.minZ <= maxZ) rifts.push(rf);
+      }
+      for (let i = 0; i < cell.entrances.length; i++) {
+        const ent = cell.entrances[i];
+        if (ent.maxX >= minX && ent.minX <= maxX && ent.maxZ >= minZ && ent.minZ <= maxZ) {
+          entrances.push(ent);
+        }
+      }
+    }
+  }
+
+  return { tunnels, halls, shafts, rifts, entrances };
+}
+
 /**
  * Evaluates raw 3D volumetric organic cave density at global 4m lattice nodes.
  * Positive values > threshold indicate hollow cavern space; bedrock & shallow roof masks are applied after.
@@ -1287,21 +1347,21 @@ function sampleOrganicCavernDensityAtNode(
 ): number {
   // Warped 3D fields create organic winding chambers rather than repetitive spheres
   const warpX = noise3D(wx * 0.018, wy * 0.022, wz * 0.018, seedNum + 1901) * 14;
-  const warpY = noise3D(wx * 0.022, wy * 0.028, wz * 0.022, seedNum + 1933) * 8;
+  const warpY = noise3D(wx * 0.022, wy * 0.024, wz * 0.022, seedNum + 1933) * 6.5;
   const warpZ = noise3D(wx * 0.018, wy * 0.022, wz * 0.018, seedNum + 1979) * 14;
 
   const qx = wx + warpX;
   const qy = wy + warpY;
   const qz = wz + warpZ;
 
-  // Dual ridge-tunnel intersection (values close to 0 form interconnected winding cheese/swiss-tubes)
-  const nA = noise3D(qx * 0.024, qy * 0.036, qz * 0.024, seedNum + 2011);
-  const nB = noise3D(qx * 0.031 + 17.3, qy * 0.044, qz * 0.031 - 11.7, seedNum + 2063);
+  // Dual ridge-tunnel intersection (values close to 0 form interconnected winding caverns)
+  const nA = noise3D(qx * 0.024, qy * 0.032, qz * 0.024, seedNum + 2011);
+  const nB = noise3D(qx * 0.031 + 17.3, qy * 0.038, qz * 0.031 - 11.7, seedNum + 2063);
   const tubeScore = 1 - Math.hypot(nA, nB) * 1.45;
 
-  // Pocket chambers (large organic voids modulated by depth)
-  const pocket = noise3D(qx * 0.016, qy * 0.024, qz * 0.016, seedNum + 2113);
-  const strataMod = noise3D(wx * 0.008, wy * 0.04, wz * 0.008, seedNum + 2153) * 0.25;
+  // Pocket chambers (large organic voids modulated gently by geological strata)
+  const pocket = noise3D(qx * 0.016, qy * 0.022, qz * 0.016, seedNum + 2113);
+  const strataMod = noise3D(wx * 0.008, wy * 0.024, wz * 0.008, seedNum + 2153) * 0.16;
 
   return Math.max(tubeScore, pocket - 0.34) + strataMod;
 }
@@ -1431,24 +1491,26 @@ function sampleLatticeTrilinear(lattice: Float32Array, lx: number, ly: number, l
   const ty = (ly & 3) * 0.25;
   const tz = (lz & 3) * 0.25;
 
+  // Packing in buildSectionDensityLattice is (gy * 5 + gz) * 5 + gx:
+  // +1 = +X, +5 = +Z, +25 = +Y
   const base = (gy * 5 + gz) * 5 + gx;
   const c000 = lattice[base];
   const c100 = lattice[base + 1];
-  const c010 = lattice[base + 5];
-  const c110 = lattice[base + 6];
-  const c001 = lattice[base + 25];
-  const c101 = lattice[base + 26];
+  const c001 = lattice[base + 5];
+  const c101 = lattice[base + 6];
+  const c010 = lattice[base + 25];
+  const c110 = lattice[base + 26];
   const c011 = lattice[base + 30];
   const c111 = lattice[base + 31];
 
-  const x00 = c000 + (c100 - c000) * tx;
-  const x10 = c010 + (c110 - c010) * tx;
-  const x01 = c001 + (c101 - c001) * tx;
-  const x11 = c011 + (c111 - c011) * tx;
+  const xY0Z0 = c000 + (c100 - c000) * tx;
+  const xY0Z1 = c001 + (c101 - c001) * tx;
+  const xY1Z0 = c010 + (c110 - c010) * tx;
+  const xY1Z1 = c011 + (c111 - c011) * tx;
 
-  const y0 = x00 + (x10 - x00) * ty;
-  const y1 = x01 + (x11 - x01) * ty;
-  return y0 + (y1 - y0) * tz;
+  const y0 = xY0Z0 + (xY0Z1 - xY0Z0) * tz;
+  const y1 = xY1Z0 + (xY1Z1 - xY1Z0) * tz;
+  return y0 + (y1 - y0) * ty;
 }
 
 function sampleSingleVoxelLatticeDensity(
@@ -1470,21 +1532,21 @@ function sampleSingleVoxelLatticeDensity(
 
   const c000 = sampleOrganicCavernDensityAtNode(x0, y0, z0, seedNum);
   const c100 = sampleOrganicCavernDensityAtNode(x0 + 4, y0, z0, seedNum);
-  const c010 = sampleOrganicCavernDensityAtNode(x0, y0, z0 + 4, seedNum);
-  const c110 = sampleOrganicCavernDensityAtNode(x0 + 4, y0, z0 + 4, seedNum);
-  const c001 = sampleOrganicCavernDensityAtNode(x0, y0 + 4, z0, seedNum);
-  const c101 = sampleOrganicCavernDensityAtNode(x0 + 4, y0 + 4, z0, seedNum);
+  const c001 = sampleOrganicCavernDensityAtNode(x0, y0, z0 + 4, seedNum);
+  const c101 = sampleOrganicCavernDensityAtNode(x0 + 4, y0, z0 + 4, seedNum);
+  const c010 = sampleOrganicCavernDensityAtNode(x0, y0 + 4, z0, seedNum);
+  const c110 = sampleOrganicCavernDensityAtNode(x0 + 4, y0 + 4, z0, seedNum);
   const c011 = sampleOrganicCavernDensityAtNode(x0, y0 + 4, z0 + 4, seedNum);
   const c111 = sampleOrganicCavernDensityAtNode(x0 + 4, y0 + 4, z0 + 4, seedNum);
 
-  const x00 = c000 + (c100 - c000) * tx;
-  const x10 = c010 + (c110 - c010) * tx;
-  const x01 = c001 + (c101 - c001) * tx;
-  const x11 = c011 + (c111 - c011) * tx;
+  const xY0Z0 = c000 + (c100 - c000) * tx;
+  const xY0Z1 = c001 + (c101 - c001) * tx;
+  const xY1Z0 = c010 + (c110 - c010) * tx;
+  const xY1Z1 = c011 + (c111 - c011) * tx;
 
-  const y0v = x00 + (x10 - x00) * ty;
-  const y1v = x01 + (x11 - x01) * ty;
-  return y0v + (y1v - y0v) * tz;
+  const y0v = xY0Z0 + (xY0Z1 - xY0Z0) * tz;
+  const y1v = xY1Z0 + (xY1Z1 - xY1Z0) * tz;
+  return y0v + (y1v - y0v) * ty;
 }
 
 /**
@@ -1862,6 +1924,9 @@ export function evaluateSubterraneanVoxel(
   }
 
   // 5. Continuous Winding Spline Tunnel Networks
+  // Evaluate all airways first, while tracking whether any tunnel floor collar sits right above (ix, iy, iz)
+  // so intersecting tunnels never plug each other, yet organic caverns underneath never punch floor holes.
+  let inTunnelFloorCollar = false;
   for (let i = 0; i < features.tunnels.length; i++) {
     const seg = features.tunnels[i];
     if (
@@ -1875,11 +1940,13 @@ export function evaluateSubterraneanVoxel(
       continue;
     }
 
-    const hit = distanceToTunnelSpline(wx, iy, wz, seg);
-    const rough = Math.sin(wx * 0.22 + iy * 0.27) * Math.cos(wz * 0.22 - iy * 0.21) * 0.65;
+    const hit = distanceToTunnelSpline2D(wx, wz, seg);
+    const floorY = Math.round(hit.cy);
+    const roughRaw = Math.sin(wx * 0.22 + iy * 0.27) * Math.cos(wz * 0.22 - iy * 0.21) * 0.58;
+    const rough = iy <= floorY + 1 ? roughRaw * 0.22 : roughRaw;
     let rXZ = seg.radiusXZ + rough;
 
-    // Optional natural rockfall constriction on one side while preserving >= 2.2m walkable pass
+    // Optional natural rockfall constriction on one side while preserving >= 2.3m walkable pass
     if (seg.hasConstriction) {
       const cDist = Math.abs(hit.t - seg.constrictionT);
       if (cDist < 0.14) {
@@ -1890,33 +1957,45 @@ export function evaluateSubterraneanVoxel(
 
     const hDist = Math.sqrt(hit.horizDistSq);
     if (hDist <= rXZ) {
-      const floorY = Math.round(hit.cy);
       const radialFrac = hDist / Math.max(0.6, rXZ);
-      const ceilH = Math.max(2.6, seg.heightY * Math.sqrt(Math.max(0, 1 - radialFrac * radialFrac * 0.75)));
+      const ceilH = Math.max(2.8, seg.heightY * Math.sqrt(Math.max(0, 1 - radialFrac * radialFrac * 0.72)));
       if (iy >= floorY && iy <= floorY + ceilH) {
         return { solid: false, material: 0, layer, cavityKind: 'tunnel' };
       }
     }
+    if (hDist <= rXZ + 0.65 && iy >= floorY - 2 && iy < floorY) {
+      inTunnelFloorCollar = true;
+    }
   }
 
-  // 6. Volumetric 3D Organic Cavern Field (gradual density increase across shallow -> deep -> abyssal)
+  if (inTunnelFloorCollar) {
+    const mat = classifySubterraneanVoxel(
+      ix,
+      iy,
+      iz,
+      surfaceY,
+      surfaceMat,
+      subsurfaceMat,
+      geo,
+      seedNum,
+      'rock',
+    );
+    return { solid: true, material: mat, layer, cavityKind: 'solid' };
+  }
+
+  // 6. Volumetric 3D Organic Cavern Field (smooth gradual transition across depth & strata without sudden shelves)
   // Uses exact 4m world lattice trilinear interpolation
   const rawDensity = densityLattice
     ? sampleLatticeTrilinear(densityLattice, lx, ly, lz)
     : sampleSingleVoxelLatticeDensity(ix, iy, iz, seedNum);
 
-  const layerThreshold =
-    layer === 'superficial'
-      ? 0.64
-      : layer === 'intermediaria'
-        ? 0.56
-        : layer === 'profunda'
-          ? 0.52
-          : 0.58;
+  const depthBlend = lerp(0.64, 0.56, smoothstep(12, 46, depth));
+  const interBlend = lerp(depthBlend, 0.52, smoothstep(-84, -106, iy));
+  const smoothThreshold = lerp(interBlend, 0.58, smoothstep(-146, -168, iy));
 
   // Slightly increase tectonic cavern prevalence under cordilleras & volcanic hotspots
   const stressBonus = geo.tectonicStress * 0.06 + (geo.volcanicActivity > 0.45 ? 0.05 : 0);
-  if (rawDensity + stressBonus > layerThreshold) {
+  if (rawDensity + stressBonus > smoothThreshold) {
     return { solid: false, material: 0, layer, cavityKind: 'organic_cavern' };
   }
 

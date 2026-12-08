@@ -12,6 +12,7 @@ import {
   evaluateSubterraneanVoxel,
   isNearSurfaceCaveOpening,
   prepareChunkSubterraneanFeatures,
+  querySubterraneanFeaturesInBounds,
 } from '../world/subterraneanGenerator';
 import {
   createAtmosphereFrameOutput,
@@ -434,3 +435,151 @@ test('Real character physics walks underground in Grand Hall & Abyssal Vault wit
 
   streamer.dispose();
 });
+
+test('Tunnel floor collar prevents mid-tunnel dropouts and keeps chunk/single-voxel subterranean density aligned across chunk borders', () => {
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const scene = makeNoopScene();
+  const streamer = new ChunkStreamingManager(world, scene, 1);
+  const lm = world.getSubterraneanLandmarks();
+
+  // Preload entrance -> tunnel corridor
+  streamer.preloadPatchSync(lm.surfaceEntrance.outsideX, lm.surfaceEntrance.outsideZ, 2, lm.surfaceEntrance.outsideY);
+  streamer.preloadPatchSync(lm.superficialTunnel.x, lm.superficialTunnel.z, 2, lm.superficialTunnel.y);
+
+  const feat = querySubterraneanFeaturesInBounds(
+    lm.superficialTunnel.x - 128,
+    lm.superficialTunnel.x + 128,
+    lm.superficialTunnel.z - 128,
+    lm.superficialTunnel.z + 128,
+    world.tectonics,
+  );
+  const ent = feat.entrances[0];
+  if (ent) {
+    streamer.preloadPatchSync(ent.mouthX, ent.mouthZ, 2, ent.mouthY);
+    for (let i = 0; i <= 8; i++) {
+      const t = i / 8;
+      const px = ent.mouthX + (ent.endX - ent.mouthX) * t;
+      const pz = ent.mouthZ + (ent.endZ - ent.mouthZ) * t;
+      const refY = Math.round(ent.mouthY + (ent.endY - ent.mouthY) * t);
+      const groundY = findVoxelGroundHeight(px, pz, refY + 4, 0.36, streamer, 0.65);
+      assert.ok(
+        Number.isFinite(groundY) && Math.abs(groundY - refY) <= 5,
+        `Entrance step ${i} at (${px.toFixed(1)}, ${pz.toFixed(1)}) has discontinuous floorY=${groundY} vs expected ~${refY}`,
+      );
+    }
+  }
+
+  const tunnel = feat.tunnels[0];
+  assert.ok(tunnel, 'Expected at least one TunnelSegment near superficialTunnel landmark');
+  const steps = 16;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    const px = u * u * tunnel.x0 + 2 * u * t * tunnel.cx + t * t * tunnel.x1;
+    const pz = u * u * tunnel.z0 + 2 * u * t * tunnel.cz + t * t * tunnel.z1;
+    const refY = Math.round(u * u * tunnel.y0 + 2 * u * t * tunnel.cy + t * t * tunnel.y1);
+    streamer.preloadPatchSync(px, pz, 1, refY);
+    const groundY = findVoxelGroundHeight(px, pz, refY + 4, 0.36, streamer, 0.65);
+    assert.ok(
+      Number.isFinite(groundY) && Math.abs(groundY - refY) <= 5,
+      `Tunnel step ${i} at (${px.toFixed(1)}, ${pz.toFixed(1)}) has discontinuous floorY=${groundY} vs expected ~${refY}`,
+    );
+  }
+
+  // Verify lattice chunk generation & unloaded single-voxel evaluation match 1:1 on chunk boundary
+  const testCx = Math.floor(lm.superficialTunnel.x / CHUNK_SIZE_X);
+  const testCz = Math.floor(lm.superficialTunnel.z / CHUNK_SIZE_Z);
+  const chunk = generateVoxelChunkData(testCx, testCz, world, lm.superficialTunnel.y);
+  const secY = Math.floor(lm.superficialTunnel.y / SECTION_SIZE);
+  const sec = chunk.sections.get(secY);
+  assert.ok(sec, 'Expected tunnel section to exist');
+
+  for (let lz = 0; lz < 16; lz += 5) {
+    const wx = testCx * 16; // exact chunk border lx = 0
+    const wz = testCz * 16 + lz;
+    const wy = secY * 16 + 7;
+    const chunkSolid: boolean = sec.voxels[(7 * 16 + lz) * 16 + 0] > 1;
+    const geo = world.sampleAt(wx + 0.5, wz + 0.5);
+    const borderFeat = prepareChunkSubterraneanFeatures(testCx, testCz, world.tectonics);
+    const singleEval = evaluateSubterraneanVoxel(
+      wx,
+      wy,
+      wz,
+      Math.round(geo.elevation),
+      geo.surfaceMaterial,
+      geo.subsurfaceMaterial,
+      geo,
+      world.tectonics,
+      false,
+      borderFeat,
+    );
+    assert.equal(chunkSolid, singleEval.solid, `Border solidity mismatch at (${wx}, ${wy}, ${wz})`);
+  }
+
+  streamer.dispose();
+});
+
+test('Aerial free-flight enters cave openings smoothly using 3D spatial query while blocking solid walls', async () => {
+  const { FreeWorldCameraController } = await import('../camera/freeWorldCamera');
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const scene = makeNoopScene();
+  const streamer = new ChunkStreamingManager(world, scene, 1);
+  const lm = world.getSubterraneanLandmarks();
+
+  streamer.preloadPatchSync(lm.surfaceEntrance.outsideX, lm.surfaceEntrance.outsideZ, 2, lm.surfaceEntrance.outsideY);
+  streamer.preloadPatchSync(lm.surfaceEntrance.insideX, lm.surfaceEntrance.insideZ, 2, lm.surfaceEntrance.insideY);
+
+  const camCtrl = new FreeWorldCameraController(16 / 9);
+  const dx = lm.surfaceEntrance.insideX - lm.surfaceEntrance.outsideX;
+  const dz = lm.surfaceEntrance.insideZ - lm.surfaceEntrance.outsideZ;
+  const yawDeg = (Math.atan2(-dx, -dz) * 180) / Math.PI;
+
+  const startY = lm.surfaceEntrance.outsideY + 1.6;
+  camCtrl.snapToPose({
+    x: lm.surfaceEntrance.outsideX,
+    y: startY,
+    z: lm.surfaceEntrance.outsideZ,
+    yawDeg,
+    pitchDeg: -5,
+  });
+
+  const spatialQuery = {
+    isSolidAt: (x: number, y: number, z: number) =>
+      streamer.isSolidVoxel(Math.floor(x), Math.floor(y), Math.floor(z)),
+  };
+
+  for (let i = 0; i < 45; i++) {
+    const pos = camCtrl.getPosition();
+    const groundElev = world.getElevationAt(pos.x, pos.z);
+    camCtrl.updateFreeFlight(1 / 30, { forward: 1, right: 0, vertical: 0, boost: false }, groundElev, spatialQuery);
+  }
+
+  const after = camCtrl.getPosition();
+  const hillElevAtInside = world.getElevationAt(after.x, after.z);
+  const distToInside = Math.hypot(
+    after.x - lm.surfaceEntrance.insideX,
+    after.z - lm.surfaceEntrance.insideZ,
+  );
+  const startDistToInside = Math.hypot(dx, dz);
+  assert.ok(
+    distToInside < startDistToInside - 2,
+    `Aerial flight should enter cave mouth instead of stalling outside (startDist=${startDistToInside.toFixed(1)}, endDist=${distToInside.toFixed(1)})`,
+  );
+  assert.ok(
+    after.y < hillElevAtInside + 2.0,
+    `Aerial flight should stay inside cave airway (y=${after.y.toFixed(1)}) instead of bouncing onto hillside roof (${hillElevAtInside.toFixed(1)})`,
+  );
+
+  // Confirm flying straight into a guaranteed solid wall is blocked cleanly
+  camCtrl.snapToPose({ x: 0, y: -50, z: 0, yawDeg: 0, pitchDeg: 0 });
+  const solidWallQuery = {
+    isSolidAt: (_x: number, _y: number, z: number) => z <= -3,
+  };
+  for (let i = 0; i < 20; i++) {
+    camCtrl.updateFreeFlight(1 / 30, { forward: 1, right: 0, vertical: 0, boost: false }, 20, solidWallQuery);
+  }
+  assert.ok(camCtrl.getPosition().z > -3.5, 'Aerial spatial query must still block solid rock walls');
+
+  streamer.dispose();
+});
+

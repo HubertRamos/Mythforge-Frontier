@@ -11,6 +11,7 @@ import { BuildingPieceId } from '../building/buildingTypes';
 import { SceneCameraEnvironment } from '../camera/cameraEnvironment';
 import {
   FreeCameraPose,
+  FreeFlightSpatialQuery,
   FreeWorldCameraController,
   WorldCameraScalePreset,
 } from '../camera/freeWorldCamera';
@@ -160,6 +161,14 @@ import {
   WORLD_HALF_SIZE,
 } from './worldConfig';
 import { WorldGeographicModel } from './worldData';
+import {
+  MapExplorationStats,
+  MapLayerMode,
+  MapMarker,
+  MapMarkerCategory,
+  MapPlayerTelemetry,
+  WorldMapSystem,
+} from './worldMapSystem';
 
 const WATER_BODY_LABELS: Record<WaterBodyType, string> = {
   none: '',
@@ -241,6 +250,10 @@ export interface WorldExplorerHudSnapshot {
   recoveryMode: boolean;
   recoveryFallbackReason: string | null;
   debugRenderStage: number | null;
+  mapOpen: boolean;
+  mapStats: MapExplorationStats;
+  mapTelemetry: MapPlayerTelemetry;
+  mapMarkers: readonly MapMarker[];
   perf: WorldExplorerPerfHudSnapshot;
 }
 
@@ -588,6 +601,11 @@ export class WorldEngine {
   private activeLodDistanceScale = 1;
   private initialInspectCave: string | null = null;
   private diagnosticsVisible = false;
+  private mapSystem: WorldMapSystem;
+  private mapOpen = false;
+  private lastMapProbeX = Number.NaN;
+  private lastMapProbeY = Number.NaN;
+  private lastMapProbeZ = Number.NaN;
   private disposed = false;
   private frameId = 0;
   private lastSnapshotTime = 0;
@@ -608,12 +626,28 @@ export class WorldEngine {
   private readonly boundKeyDown: (e: KeyboardEvent) => void;
   private readonly boundKeyUp: (e: KeyboardEvent) => void;
   private readonly boundBlur: () => void;
+  private readonly boundBeforeUnload: () => void;
 
   private readonly terrainHeightAt = (x: number, z: number, refY: number): number =>
     findVoxelGroundHeight(x, z, refY, 0.36, this.chunkStreamer, 0.65);
 
   private readonly walkableHeightAt = (x: number, z: number, actorY: number): number =>
     this.buildingManager.getWalkableHeightAt(x, z, actorY, EMPTY_TERRAIN_ZONES, this.terrainHeightAt);
+
+  private readonly aerialSpatialQuery: FreeFlightSpatialQuery = {
+    isSolidAt: (x: number, y: number, z: number): boolean => {
+      const pad = 0.58;
+      return (
+        this.chunkStreamer.isSolidVoxel(Math.floor(x), Math.floor(y), Math.floor(z)) ||
+        this.chunkStreamer.isSolidVoxel(Math.floor(x + pad), Math.floor(y), Math.floor(z)) ||
+        this.chunkStreamer.isSolidVoxel(Math.floor(x - pad), Math.floor(y), Math.floor(z)) ||
+        this.chunkStreamer.isSolidVoxel(Math.floor(x), Math.floor(y + pad), Math.floor(z)) ||
+        this.chunkStreamer.isSolidVoxel(Math.floor(x), Math.floor(y - pad), Math.floor(z)) ||
+        this.chunkStreamer.isSolidVoxel(Math.floor(x), Math.floor(y), Math.floor(z + pad)) ||
+        this.chunkStreamer.isSolidVoxel(Math.floor(x), Math.floor(y), Math.floor(z - pad))
+      );
+    },
+  };
 
   constructor(
     container: HTMLElement,
@@ -732,6 +766,7 @@ export class WorldEngine {
     this.textures = createProceduralTextures(maxAniso);
 
     this.world = new WorldGeographicModel(initialSeed);
+    this.mapSystem = new WorldMapSystem(this.world);
     this.oceanMatHandle = createWorldOceanMaterial();
     this.inlandWater = new WorldInlandWaterRenderer(this.world, this.scene);
     this.chunkStreamer = new ChunkStreamingManager(this.world, this.scene, maxAniso);
@@ -859,11 +894,13 @@ export class WorldEngine {
       onBuildSnapToggle: () => this.toggleBuildingSnap(),
       onBuildRemovePressed: () => this.handleBuildRemove(),
       onBuildExitToggle: () => this.handleBuildExitToggle(),
+      onMapToggle: () => this.toggleMap(),
+      onMapClose: () => this.closeMap(),
     });
     this.input.setPhaseState(false, false);
 
     this.boundPointerDown = (e: PointerEvent) => {
-      if (this.titleOrbitMode || this.exploreMode === 'character') return;
+      if (this.titleOrbitMode || this.exploreMode === 'character' || this.mapOpen) return;
       if (e.button === 0 || e.button === 2) {
         this.isDragging = true;
         this.lastPointerX = e.clientX;
@@ -902,21 +939,43 @@ export class WorldEngine {
     };
 
     this.boundWheel = (e: WheelEvent) => {
-      if (this.titleOrbitMode || this.exploreMode === 'character') return;
+      if (this.titleOrbitMode || this.exploreMode === 'character' || this.mapOpen) return;
       e.preventDefault();
-      this.cameraController.zoomByWheel(e.deltaY);
+      this.cameraController.zoomByWheel(e.deltaY, this.aerialSpatialQuery);
     };
 
     this.boundKeyDown = (e: KeyboardEvent) => {
       if (this.titleOrbitMode) return;
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+      ) {
         return;
       }
 
       if (e.code === 'F3' && !e.repeat) {
         e.preventDefault();
         this.toggleDiagnostics();
+        return;
+      }
+
+      if (e.code === 'KeyM' && !e.repeat) {
+        // In Character Mode, InputManager routes KeyM; handle Aerial Mode (and closing) here
+        if (this.exploreMode === 'aerial') {
+          e.preventDefault();
+          this.toggleMap();
+        }
+        return;
+      }
+
+      if (e.code === 'Escape' && !e.repeat && this.mapOpen && this.exploreMode === 'aerial') {
+        e.preventDefault();
+        this.closeMap();
+        return;
+      }
+
+      if (this.mapOpen) {
         return;
       }
 
@@ -956,8 +1015,12 @@ export class WorldEngine {
       this.keysHeld.clear();
       this.isDragging = false;
       if (this.exploreMode === 'aerial') {
-        dom.style.cursor = this.titleOrbitMode ? 'default' : 'grab';
+        dom.style.cursor = this.titleOrbitMode || this.mapOpen ? 'default' : 'grab';
       }
+    };
+
+    this.boundBeforeUnload = () => {
+      this.mapSystem.flushPersistence();
     };
 
     dom.addEventListener('pointerdown', this.boundPointerDown);
@@ -967,6 +1030,7 @@ export class WorldEngine {
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
     window.addEventListener('blur', this.boundBlur);
+    window.addEventListener('beforeunload', this.boundBeforeUnload);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
@@ -989,6 +1053,11 @@ export class WorldEngine {
     this.isDragging = false;
     this.inventoryOpen = false;
     this.input.setInventoryOpen(false);
+    if (orbit) {
+      this.mapSystem.flushPersistence();
+      this.mapOpen = false;
+      this.input.setMapOpen(false);
+    }
     this.exitRangedAimMode(false);
     if (this.buildingManager.catalogOpen) {
       this.buildingManager.toggleCatalog(false);
@@ -1077,7 +1146,25 @@ export class WorldEngine {
       this.phase = 'playing';
       this.input.setPhaseState(false, false);
       this.syncBuildingInputState();
-      this.restoreAerialOnExit = restoreAerial;
+      const charUnderground =
+        this.characterSpawned &&
+        this.player.movement.y <
+          this.world.getElevationAt(this.player.movement.x, this.player.movement.z) - 2.2;
+      const detachNearCharacter =
+        restoreAerial && (charUnderground || this.preservedAerialPose.y > 4000);
+      if (detachNearCharacter && this.characterSpawned) {
+        const isoPos = this.isoCamera.camera.position;
+        this.cameraController.snapToPose({
+          x: isoPos.x,
+          y: Math.max(this.player.movement.y + 1.4, isoPos.y),
+          z: isoPos.z,
+          yawDeg: this.isoCamera.getAzimuthDeg(),
+          pitchDeg: -8,
+        });
+        this.restoreAerialOnExit = false;
+      } else {
+        this.restoreAerialOnExit = restoreAerial;
+      }
       this.exploreMode = 'aerial';
       this.renderer.domElement.style.cursor = 'grab';
       this.setBodyDatasetKey('state', 'world_aerial');
@@ -1206,7 +1293,25 @@ export class WorldEngine {
       y: this.player.movement.y,
       z: this.player.movement.z,
     });
+    if (this.initialInspectCave) {
+      const isoPos = this.isoCamera.camera.position;
+      this.preservedAerialPose = {
+        x: isoPos.x,
+        y: Math.max(this.player.movement.y + 1.4, isoPos.y),
+        z: isoPos.z,
+        yawDeg: this.isoCamera.getAzimuthDeg(),
+        pitchDeg: -8,
+      };
+      this.cameraController.snapToPose(this.preservedAerialPose);
+    }
     this.atmosphere.markShadowDirty();
+    this.recordMapExplorationNow(
+      this.player.movement.x,
+      this.player.movement.y,
+      this.player.movement.z,
+      'character',
+      true,
+    );
   }
 
   public restartCharacter(): void {
@@ -1234,6 +1339,12 @@ export class WorldEngine {
     const clean = newSeed.trim() || DEFAULT_WORLD_SEED;
     if (clean === this.world.getSeed()) return;
 
+    this.mapSystem.flushPersistence();
+    this.setMapOpen(false);
+    this.lastMapProbeX = Number.NaN;
+    this.lastMapProbeY = Number.NaN;
+    this.lastMapProbeZ = Number.NaN;
+
     this.faunaRenderer.clear();
     this.localLights.dispose();
     this.sunShafts.dispose();
@@ -1246,6 +1357,7 @@ export class WorldEngine {
     this.activeDamagePopups = [];
 
     this.world = new WorldGeographicModel(clean);
+    this.mapSystem = new WorldMapSystem(this.world);
     this.inlandWater.rebuild(this.world);
     const nextSpawn = this.world.findCharacterSpawnPoint();
     const maxAniso = this.isSoftwareGl ? 1 : this.renderer.capabilities.getMaxAnisotropy();
@@ -1404,6 +1516,125 @@ export class WorldEngine {
 
   public getWorldModel(): WorldGeographicModel {
     return this.world;
+  }
+
+  public getMapSystem(): WorldMapSystem {
+    return this.mapSystem;
+  }
+
+  public isMapOpen(): boolean {
+    return this.mapOpen;
+  }
+
+  public toggleMap(): void {
+    if (this.titleOrbitMode) return;
+    if (this.exploreMode === 'character' && this.phase !== 'playing') return;
+    this.setMapOpen(!this.mapOpen);
+  }
+
+  public closeMap(): void {
+    if (!this.mapOpen) return;
+    this.setMapOpen(false);
+  }
+
+  private setMapOpen(open: boolean): void {
+    if (this.mapOpen === open) return;
+    this.mapOpen = open;
+    this.keysHeld.clear();
+    this.isDragging = false;
+    if (open) {
+      if (this.inventoryOpen) {
+        this.inventoryOpen = false;
+        this.input.setInventoryOpen(false);
+      }
+      if (this.buildingManager.catalogOpen) {
+        this.buildingManager.toggleCatalog(false);
+        this.syncBuildingInputState();
+      }
+      this.exitRangedAimMode(true);
+      cancelActiveWeaponActions(this.player, false);
+      commandSetDefending(this.player, false);
+      commandSetMoveDirection(this.player, 0, 0);
+      this.input.setChargingSpecialActive(false);
+      this.input.setMapOpen(true);
+      this.renderer.domElement.style.cursor = 'default';
+      if (this.exploreMode === 'character' && this.characterSpawned) {
+        this.recordMapExplorationNow(
+          this.player.movement.x,
+          this.player.movement.y,
+          this.player.movement.z,
+          'character',
+          true,
+        );
+      } else {
+        const cp = this.cameraController.getPosition();
+        this.recordMapExplorationNow(cp.x, cp.y, cp.z, 'aerial', true);
+      }
+      this.mapSystem.flushPersistence();
+    } else {
+      this.input.setMapOpen(false);
+      this.renderer.domElement.style.cursor =
+        this.exploreMode === 'character' ? 'none' : 'grab';
+      this.clock.getDelta();
+    }
+    this.syncBodyDataset();
+    this.emitSnapshot(true);
+    this.emitHud(true);
+  }
+
+  public createMapMarker(input: {
+    name: string;
+    category: MapMarkerCategory;
+    layer: MapLayerMode;
+    x: number;
+    y: number;
+    z: number;
+  }): MapMarker {
+    const marker = this.mapSystem.createMarker(input);
+    this.emitSnapshot(true);
+    return marker;
+  }
+
+  public renameMapMarker(id: string, nextName: string): void {
+    if (this.mapSystem.renameMarker(id, nextName)) {
+      this.emitSnapshot(true);
+    }
+  }
+
+  public updateMapMarkerCategory(id: string, category: MapMarkerCategory): void {
+    if (this.mapSystem.updateMarkerCategory(id, category)) {
+      this.emitSnapshot(true);
+    }
+  }
+
+  public deleteMapMarker(id: string): void {
+    if (this.mapSystem.deleteMarker(id)) {
+      this.emitSnapshot(true);
+    }
+  }
+
+  private recordMapExplorationNow(
+    x: number,
+    y: number,
+    z: number,
+    mode: 'character' | 'aerial',
+    force = false,
+  ): boolean {
+    if (!force && Number.isFinite(this.lastMapProbeX)) {
+      const dh = Math.hypot(x - this.lastMapProbeX, z - this.lastMapProbeZ);
+      const dv = Math.abs(y - this.lastMapProbeY);
+      if (dh < 8 && dv < 3) return false;
+    }
+    this.lastMapProbeX = x;
+    this.lastMapProbeY = y;
+    this.lastMapProbeZ = z;
+    return this.mapSystem.recordObserverPosition({
+      x,
+      y,
+      z,
+      mode,
+      surfaceElevation: this.world.getElevationAt(x, z),
+    });
   }
 
   public getAtmosphereState(): AtmosphereStatusSnapshot {
@@ -1635,6 +1866,10 @@ export class WorldEngine {
   public togglePause(): void {
     if (this.exploreMode !== 'character' || this.titleOrbitMode) return;
     if (this.phase === 'playing') {
+      if (this.mapOpen) {
+        this.setMapOpen(false);
+        return;
+      }
       if (this.inventoryOpen) {
         this.setInventoryOpen(false);
         return;
@@ -1666,6 +1901,9 @@ export class WorldEngine {
 
   public toggleInventory(): void {
     if (this.exploreMode !== 'character' || this.phase !== 'playing') return;
+    if (this.mapOpen) {
+      this.setMapOpen(false);
+    }
     this.setInventoryOpen(!this.inventoryOpen);
   }
 
@@ -3101,6 +3339,7 @@ export class WorldEngine {
             dt,
             this.getAerialMovementAxes(),
             this.world.getElevationAt(curCamPos.x, curCamPos.z),
+            this.aerialSpatialQuery,
           );
         }
         if (this.modeBlend === 0) {
@@ -3118,9 +3357,17 @@ export class WorldEngine {
       if (this.exploreMode === 'aerial' && this.modeBlend === 0) {
         const camPosBefore = this.cameraController.getPosition();
         const groundBelow = this.world.getElevationAt(camPosBefore.x, camPosBefore.z);
-        this.cameraController.updateFreeFlight(dt, this.getAerialMovementAxes(), groundBelow);
+        this.cameraController.updateFreeFlight(
+          dt,
+          this.mapOpen
+            ? { forward: 0, right: 0, vertical: 0, boost: false }
+            : this.getAerialMovementAxes(),
+          groundBelow,
+          this.aerialSpatialQuery,
+        );
 
         const camPos = this.cameraController.getPosition();
+        this.recordMapExplorationNow(camPos.x, camPos.y, camPos.z, 'aerial');
         const focus = this.cameraController.getFocusGroundPoint(groundBelow);
         const showHeroFromAerial = this.characterSpawned && camPos.y < 320;
         this.heroRig.root.visible = showHeroFromAerial;
@@ -3141,7 +3388,12 @@ export class WorldEngine {
           camFwd = this.isoCamera.getGroundForward();
         }
 
-        if (this.exploreMode === 'character' && this.phase === 'playing' && !this.inventoryOpen) {
+        if (
+          this.exploreMode === 'character' &&
+          this.phase === 'playing' &&
+          !this.inventoryOpen &&
+          !this.mapOpen
+        ) {
           this.updateCenterAim(false);
           this.buildingManager.stepTimers(dt);
 
@@ -3150,6 +3402,12 @@ export class WorldEngine {
           for (let stepIdx = 0; stepIdx < adv.steps; stepIdx++) {
             this.stepPlayingSimulation(adv.fixedDt, camFwd);
           }
+          this.recordMapExplorationNow(
+            this.player.movement.x,
+            this.player.movement.y,
+            this.player.movement.z,
+            'character',
+          );
         }
 
         for (let i = this.activeDamagePopups.length - 1; i >= 0; i--) {
@@ -3735,7 +3993,11 @@ export class WorldEngine {
         ? 1
         : clamp((geoSample.hydrologyPotential - 0.12) * 2.5, 0, 0.85);
     const focusY =
-      isCharActive && this.characterSpawned ? this.player.movement.y + 1.0 : geoSample.elevation;
+      isCharActive && this.characterSpawned
+        ? this.player.movement.y + 1.0
+        : camPos.y < geoSample.elevation - 2.0
+          ? camPos.y
+          : geoSample.elevation;
     const vegStreamRadius = this.vegetationStreamer.getEffectiveStreamRadius(
       this.isSoftwareGl,
       isCharActive,
@@ -4206,6 +4468,21 @@ export class WorldEngine {
       recoveryMode: this.isVisualRecoveryMode(),
       recoveryFallbackReason: this.postProcessing.stats.recoveryFallbackReason,
       debugRenderStage: this.debugRenderStage,
+      mapOpen: this.mapOpen,
+      mapStats: this.mapSystem.getStats(),
+      mapTelemetry: this.mapSystem.sampleTelemetryAt(
+        this.exploreMode === 'character' && this.characterSpawned
+          ? this.player.movement.x
+          : cam.position.x,
+        this.exploreMode === 'character' && this.characterSpawned
+          ? this.player.movement.y
+          : cam.position.y,
+        this.exploreMode === 'character' && this.characterSpawned
+          ? this.player.movement.z
+          : cam.position.z,
+        yawDeg,
+      ),
+      mapMarkers: this.mapSystem.getMarkers(),
       perf: {
         drawCalls: this.renderer.info.render.calls,
         triangles: this.renderer.info.render.triangles,
@@ -4232,6 +4509,7 @@ export class WorldEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.mapSystem.flushPersistence();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.resizeObserver.disconnect();
@@ -4244,6 +4522,7 @@ export class WorldEngine {
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
     window.removeEventListener('blur', this.boundBlur);
+    window.removeEventListener('beforeunload', this.boundBeforeUnload);
 
     this.input.dispose();
     this.sound.dispose();
