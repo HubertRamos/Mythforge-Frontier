@@ -4,7 +4,13 @@ import { clamp, lerp } from '../core/math';
 import { EcosystemType } from './ecosystemGenerator';
 import { SEA_LEVEL } from './worldConfig';
 
-export type AtmosphereQualityPreset = 'high' | 'balanced' | 'software';
+export type AtmosphereQualityPreset =
+  | 'low'
+  | 'balanced'
+  | 'high'
+  | 'ultra'
+  | 'software'
+  | 'recovery';
 export type DayNightPhase = 'night' | 'dawn' | 'day' | 'dusk';
 export type ShadowCasterKind = 'sun' | 'moon' | 'none';
 
@@ -27,13 +33,20 @@ export interface AtmosphereQualityConfig {
   readonly indirectFillScale: number;
   readonly ssaoEnabled: boolean;
   readonly ssaoIntensity: number;
+  readonly ssaoTaps: number;
   readonly sunRaysEnabled: boolean;
   readonly sunRaysIntensity: number;
+  readonly sunRaySteps: number;
   readonly bloomEnabled: boolean;
   readonly bloomIntensity: number;
+  readonly bloomResolutionScale: number;
+  readonly postProcessScale: number;
   readonly groundMistDensity: number;
   readonly groundMistHeight: number;
   readonly chunkConcealmentMs: number;
+  readonly chunkRadius: number;
+  readonly vegetationRadiusScale: number;
+  readonly lodDistanceScale: number;
   readonly waterReflectionQuality: number;
   readonly maxLocalGpuLights: number;
   readonly lookaheadStrength: number;
@@ -43,6 +56,43 @@ export const ATMOSPHERE_QUALITY_PRESETS: Record<
   AtmosphereQualityPreset,
   AtmosphereQualityConfig
 > = {
+  ultra: {
+    preset: 'ultra',
+    shadowsEnabled: true,
+    csmCascades: 3,
+    csmMaxFar: 280,
+    shadowMapSize: 2048,
+    shadowRadius: 3.0,
+    shadowBias: -0.00026,
+    shadowNormalBias: 0.02,
+    shadowFrustumHalfExtent: 72,
+    shadowDepthRange: 250,
+    shadowUpdateIntervalMs: 16,
+    shadowMoveThresholdMeters: 0.14,
+    shadowMaxAltitude: 380,
+    faunaShadowRadius: 84,
+    environmentIntensity: 0.28,
+    indirectFillScale: 1.0,
+    ssaoEnabled: true,
+    ssaoIntensity: 0.78,
+    ssaoTaps: 8,
+    sunRaysEnabled: true,
+    sunRaysIntensity: 0.45,
+    sunRaySteps: 10,
+    bloomEnabled: true,
+    bloomIntensity: 0.2,
+    bloomResolutionScale: 0.5,
+    postProcessScale: 1.0,
+    groundMistDensity: 1.0,
+    groundMistHeight: 11.5,
+    chunkConcealmentMs: 360,
+    chunkRadius: 6,
+    vegetationRadiusScale: 1.15,
+    lodDistanceScale: 1.15,
+    waterReflectionQuality: 1.0,
+    maxLocalGpuLights: 6,
+    lookaheadStrength: 1.0,
+  },
   high: {
     preset: 'high',
     shadowsEnabled: true,
@@ -54,21 +104,28 @@ export const ATMOSPHERE_QUALITY_PRESETS: Record<
     shadowNormalBias: 0.022,
     shadowFrustumHalfExtent: 64,
     shadowDepthRange: 230,
-    shadowUpdateIntervalMs: 16,
-    shadowMoveThresholdMeters: 0.15,
+    shadowUpdateIntervalMs: 24,
+    shadowMoveThresholdMeters: 0.18,
     shadowMaxAltitude: 340,
     faunaShadowRadius: 72,
     environmentIntensity: 0.28,
     indirectFillScale: 1.0,
     ssaoEnabled: true,
     ssaoIntensity: 0.72,
+    ssaoTaps: 8,
     sunRaysEnabled: true,
     sunRaysIntensity: 0.42,
+    sunRaySteps: 8,
     bloomEnabled: true,
-    bloomIntensity: 0.26,
+    bloomIntensity: 0.18,
+    bloomResolutionScale: 0.5,
+    postProcessScale: 1.0,
     groundMistDensity: 1.0,
     groundMistHeight: 11.5,
     chunkConcealmentMs: 340,
+    chunkRadius: 5,
+    vegetationRadiusScale: 1.0,
+    lodDistanceScale: 1.0,
     waterReflectionQuality: 1.0,
     maxLocalGpuLights: 6,
     lookaheadStrength: 1.0,
@@ -84,24 +141,68 @@ export const ATMOSPHERE_QUALITY_PRESETS: Record<
     shadowNormalBias: 0.028,
     shadowFrustumHalfExtent: 46,
     shadowDepthRange: 190,
-    shadowUpdateIntervalMs: 32,
-    shadowMoveThresholdMeters: 0.28,
+    shadowUpdateIntervalMs: 36,
+    shadowMoveThresholdMeters: 0.3,
     shadowMaxAltitude: 260,
     faunaShadowRadius: 48,
     environmentIntensity: 0.3,
     indirectFillScale: 0.96,
     ssaoEnabled: true,
     ssaoIntensity: 0.56,
+    ssaoTaps: 6,
     sunRaysEnabled: true,
     sunRaysIntensity: 0.32,
+    sunRaySteps: 6,
     bloomEnabled: true,
     bloomIntensity: 0.2,
+    bloomResolutionScale: 0.5,
+    postProcessScale: 0.85,
     groundMistDensity: 0.9,
     groundMistHeight: 10.5,
     chunkConcealmentMs: 300,
+    chunkRadius: 4,
+    vegetationRadiusScale: 0.94,
+    lodDistanceScale: 0.9,
     waterReflectionQuality: 0.8,
     maxLocalGpuLights: 4,
     lookaheadStrength: 0.85,
+  },
+  low: {
+    preset: 'low',
+    shadowsEnabled: true,
+    csmCascades: 1,
+    csmMaxFar: 110,
+    shadowMapSize: 1024,
+    shadowRadius: 1.8,
+    shadowBias: -0.00042,
+    shadowNormalBias: 0.032,
+    shadowFrustumHalfExtent: 38,
+    shadowDepthRange: 150,
+    shadowUpdateIntervalMs: 48,
+    shadowMoveThresholdMeters: 0.45,
+    shadowMaxAltitude: 190,
+    faunaShadowRadius: 32,
+    environmentIntensity: 0.32,
+    indirectFillScale: 0.96,
+    ssaoEnabled: false,
+    ssaoIntensity: 0,
+    ssaoTaps: 4,
+    sunRaysEnabled: false,
+    sunRaysIntensity: 0,
+    sunRaySteps: 5,
+    bloomEnabled: true,
+    bloomIntensity: 0.16,
+    bloomResolutionScale: 0.35,
+    postProcessScale: 0.75,
+    groundMistDensity: 0.72,
+    groundMistHeight: 9.5,
+    chunkConcealmentMs: 240,
+    chunkRadius: 3,
+    vegetationRadiusScale: 0.78,
+    lodDistanceScale: 0.78,
+    waterReflectionQuality: 0.65,
+    maxLocalGpuLights: 2,
+    lookaheadStrength: 0.75,
   },
   software: {
     preset: 'software',
@@ -122,16 +223,60 @@ export const ATMOSPHERE_QUALITY_PRESETS: Record<
     indirectFillScale: 1.05,
     ssaoEnabled: false,
     ssaoIntensity: 0,
+    ssaoTaps: 4,
     sunRaysEnabled: false,
     sunRaysIntensity: 0,
+    sunRaySteps: 5,
     bloomEnabled: false,
     bloomIntensity: 0,
+    bloomResolutionScale: 0.5,
+    postProcessScale: 1.0,
     groundMistDensity: 0.82,
     groundMistHeight: 9.5,
     chunkConcealmentMs: 220,
+    chunkRadius: 3,
+    vegetationRadiusScale: 1.0,
+    lodDistanceScale: 1.0,
     waterReflectionQuality: 0.6,
     maxLocalGpuLights: 2,
     lookaheadStrength: 0.75,
+  },
+  recovery: {
+    preset: 'recovery',
+    shadowsEnabled: false,
+    csmCascades: 0,
+    csmMaxFar: 0,
+    shadowMapSize: 0,
+    shadowRadius: 0,
+    shadowBias: -0.0005,
+    shadowNormalBias: 0.03,
+    shadowFrustumHalfExtent: 0,
+    shadowDepthRange: 120,
+    shadowUpdateIntervalMs: 9999,
+    shadowMoveThresholdMeters: 999,
+    shadowMaxAltitude: 0,
+    faunaShadowRadius: 0,
+    environmentIntensity: 0.44,
+    indirectFillScale: 1.15,
+    ssaoEnabled: false,
+    ssaoIntensity: 0,
+    ssaoTaps: 4,
+    sunRaysEnabled: false,
+    sunRaysIntensity: 0,
+    sunRaySteps: 5,
+    bloomEnabled: false,
+    bloomIntensity: 0,
+    bloomResolutionScale: 0.5,
+    postProcessScale: 1.0,
+    groundMistDensity: 0.35,
+    groundMistHeight: 8.5,
+    chunkConcealmentMs: 140,
+    chunkRadius: 3,
+    vegetationRadiusScale: 1.0,
+    lodDistanceScale: 1.0,
+    waterReflectionQuality: 0.45,
+    maxLocalGpuLights: 2,
+    lookaheadStrength: 0.8,
   },
 };
 
@@ -644,6 +789,24 @@ export function evaluateAtmosphereFrame(
     out.groundMistColor.lerp(_cBiomeSkyTint, 0.35);
   }
 
+  // Visual Recovery Mode guarantees readable ambient + directional illumination and finite exposure
+  if (quality.preset === 'recovery') {
+    out.hemiIntensity = Math.max(out.hemiIntensity, 0.58);
+    if (out.sunIntensity < 1.25 && out.phase !== 'night') {
+      out.sunIntensity = 1.45;
+    } else if (out.phase === 'night') {
+      out.moonIntensity = Math.max(out.moonIntensity, 0.92);
+      out.hemiIntensity = Math.max(out.hemiIntensity, 0.48);
+    }
+    out.environmentIntensity = Math.max(out.environmentIntensity, 0.36);
+    out.exposure = Math.max(out.exposure, 1.05);
+  }
+
+  if (!Number.isFinite(out.exposure)) out.exposure = 1.04;
+  if (!Number.isFinite(out.sunIntensity)) out.sunIntensity = 1.5;
+  if (!Number.isFinite(out.hemiIntensity)) out.hemiIntensity = 0.5;
+  if (!Number.isFinite(out.environmentIntensity)) out.environmentIntensity = 0.3;
+
   return out;
 }
 
@@ -813,6 +976,31 @@ export class WorldAtmosphereController {
   };
 
   private readonly output: AtmosphereFrameOutput = createAtmosphereFrameOutput();
+  private readonly _fullInputReuse: AtmosphereFrameInput = {
+    elapsed: 0,
+    timeOfDay: 0,
+    camX: 0,
+    camY: 0,
+    camZ: 0,
+    focusX: 0,
+    focusY: 0,
+    focusZ: 0,
+    altitudeAboveTerrain: 0,
+    terrainElevation: 0,
+    ecosystem: 'temperate_forest',
+    moisture: 0.5,
+    temperature: 0.5,
+    waterProximity: 0,
+    underwater: false,
+    submersionDepth: 0,
+    waterSample: null,
+    confinementScore: 0,
+    fpBlend: 0,
+    isRangedAim: false,
+    isCharacterMode: false,
+    effectiveVegetationRadius: 0,
+    effectiveChunkRadius: 0,
+  };
   private readonly _snappedTarget = new THREE.Vector3();
   private readonly _lastShadowTarget = new THREE.Vector3(Number.NaN, Number.NaN, Number.NaN);
   private readonly _lastShadowDir = new THREE.Vector3(0, 1, 0);
@@ -835,9 +1023,12 @@ export class WorldAtmosphereController {
     this.scene = scene;
     this.activeCamera = activeCamera;
 
-    const chosenPreset: AtmosphereQualityPreset = isSoftwareGl
-      ? 'software'
-      : initialPreset ?? 'high';
+    const chosenPreset: AtmosphereQualityPreset =
+      initialPreset === 'recovery'
+        ? 'recovery'
+        : isSoftwareGl
+          ? 'software'
+          : initialPreset ?? 'high';
     this.qualityConfig = ATMOSPHERE_QUALITY_PRESETS[chosenPreset];
 
     this.hemiLight = new THREE.HemisphereLight(0x9fd0f8, 0x455c37, 0.62);
@@ -998,7 +1189,7 @@ export class WorldAtmosphereController {
 
     this.renderer.shadowMap.enabled = q.shadowsEnabled;
     if (q.shadowsEnabled) {
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
       this.renderer.shadowMap.autoUpdate = false;
 
       if (this.activeCamera && q.csmCascades > 0) {
@@ -1018,7 +1209,8 @@ export class WorldAtmosphereController {
           lightFar: 1800,
           lightMargin: 180,
         });
-        this.csm.fade = true;
+        // Keep CSM fade disabled: Three.js CSMShader divides by margin = 0.25 * pow(0.0, 2.0) in cascade 0 when fade=true
+        this.csm.fade = false;
         for (let i = 0; i < this.csm.lights.length; i++) {
           const l = this.csm.lights[i];
           const cascadeScale = 1 + i * 0.45;
@@ -1032,6 +1224,7 @@ export class WorldAtmosphereController {
         this.lastCsmFov = this.activeCamera.fov;
         this.lastCsmAspect = this.activeCamera.aspect;
         this.lastCsmMaxFar = q.csmMaxFar;
+        this.activeCamera.updateMatrixWorld();
         this.csm.updateFrustums();
 
         for (const mat of this.registeredMaterials) {
@@ -1057,10 +1250,30 @@ export class WorldAtmosphereController {
       );
     }
 
-    const fullInput: AtmosphereFrameInput = {
-      ...inputNoTod,
-      timeOfDay: this.timeOfDay,
-    };
+    const fullInput = this._fullInputReuse;
+    fullInput.elapsed = inputNoTod.elapsed;
+    fullInput.timeOfDay = this.timeOfDay;
+    fullInput.camX = inputNoTod.camX;
+    fullInput.camY = inputNoTod.camY;
+    fullInput.camZ = inputNoTod.camZ;
+    fullInput.focusX = inputNoTod.focusX;
+    fullInput.focusY = inputNoTod.focusY;
+    fullInput.focusZ = inputNoTod.focusZ;
+    fullInput.altitudeAboveTerrain = inputNoTod.altitudeAboveTerrain;
+    fullInput.terrainElevation = inputNoTod.terrainElevation;
+    fullInput.ecosystem = inputNoTod.ecosystem;
+    fullInput.moisture = inputNoTod.moisture;
+    fullInput.temperature = inputNoTod.temperature;
+    fullInput.waterProximity = inputNoTod.waterProximity;
+    fullInput.underwater = inputNoTod.underwater;
+    fullInput.submersionDepth = inputNoTod.submersionDepth;
+    fullInput.waterSample = inputNoTod.waterSample;
+    fullInput.confinementScore = inputNoTod.confinementScore;
+    fullInput.fpBlend = inputNoTod.fpBlend;
+    fullInput.isRangedAim = inputNoTod.isRangedAim;
+    fullInput.isCharacterMode = inputNoTod.isCharacterMode;
+    fullInput.effectiveVegetationRadius = inputNoTod.effectiveVegetationRadius;
+    fullInput.effectiveChunkRadius = inputNoTod.effectiveChunkRadius;
 
     evaluateAtmosphereFrame(fullInput, this.qualityConfig, this.celestialEvent, this.output);
 
@@ -1162,6 +1375,7 @@ export class WorldAtmosphereController {
           l.shadow.intensity = clamp(out.shadowStrength, 0, 1);
         }
 
+        this.activeCamera?.updateMatrixWorld();
         this.csm.update();
 
         const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();

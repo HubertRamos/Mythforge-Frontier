@@ -652,5 +652,32 @@ test('Ground mist wisps, water atmosphere uniforms, pooled <=6 GPU local lights,
   postProc.setSize(1920, 1080, 1);
   postProc.render(0.016);
   postProc.dispose();
+
+  // 5. Visual Recovery Mode disables CSM/HDR post-processing and guarantees readable illumination day & night
+  const recDay = createAtmosphereFrameOutput();
+  evaluateAtmosphereFrame(
+    makeBaseAtmosphereInput({ timeOfDay: 0.25 }),
+    ATMOSPHERE_QUALITY_PRESETS.recovery,
+    { eclipseStrength: 0, tintHex: 0, tintStrength: 0 },
+    recDay,
+  );
+  assert.equal(ATMOSPHERE_QUALITY_PRESETS.recovery.shadowsEnabled, false);
+  assert.equal(ATMOSPHERE_QUALITY_PRESETS.recovery.csmCascades, 0);
+  assert.equal(ATMOSPHERE_QUALITY_PRESETS.recovery.bloomEnabled, false);
+  assert.equal(ATMOSPHERE_QUALITY_PRESETS.recovery.ssaoEnabled, false);
+  assert.ok(recDay.sunIntensity >= 1.45);
+  assert.ok(recDay.hemiIntensity >= 0.58);
+  assert.ok(recDay.exposure >= 1.05);
+
+  const recNight = createAtmosphereFrameOutput();
+  evaluateAtmosphereFrame(
+    makeBaseAtmosphereInput({ timeOfDay: 0.0 }),
+    ATMOSPHERE_QUALITY_PRESETS.recovery,
+    { eclipseStrength: 0, tintHex: 0, tintStrength: 0 },
+    recNight,
+  );
+  assert.ok(recNight.moonIntensity >= 0.9);
+  assert.ok(recNight.hemiIntensity >= 0.48);
 });
+
 

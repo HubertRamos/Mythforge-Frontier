@@ -79,6 +79,14 @@ interface NearOccluderUnit {
   folMesh: THREE.InstancedMesh | null;
 }
 
+interface NeededSlotBuild {
+  slot: SuperChunkSlot;
+  targetTier: SuperChunkTier;
+  distSq: number;
+  priorityScore: number;
+  useVoxel: boolean;
+}
+
 interface SuperChunkSlot {
   key: string;
   scx: number;
@@ -305,6 +313,7 @@ export class VegetationStreamingManager {
   private readonly nearOccludersGroup = new THREE.Group();
   private readonly superChunks = new Map<string, SuperChunkSlot>();
   private readonly nearOccluders = new Map<string, NearOccluderUnit>();
+  private readonly nearOccluderPool: NearOccluderUnit[] = [];
   private readonly pendingQueue: {
     key: string;
     scx: number;
@@ -313,8 +322,14 @@ export class VegetationStreamingManager {
     priorityScore: number;
   }[] = [];
   private readonly pendingSet = new Set<string>();
+  private readonly scratchNeededBuilds: NeededSlotBuild[] = [];
+  private readonly scratchBySpecies = new Map<VegetationSpeciesId, VegetationInstanceRecord[]>();
+  private readonly scratchSpeciesArrays = new Map<VegetationSpeciesId, VegetationInstanceRecord[]>();
+  private readonly dummyEmptyGeo = new THREE.BufferGeometry();
   private spawnExclusion: { x: number; z: number; radius: number } | undefined;
   private concealmentDurationMs = 280;
+  private streamRadiusScale = 1;
+  private lodDistanceScale = 1;
   private lastElapsedSeconds = 0;
 
   public stats: VegetationStreamingStats = {
@@ -359,6 +374,11 @@ export class VegetationStreamingManager {
 
   public setConcealmentDurationMs(ms: number): void {
     this.concealmentDurationMs = Math.max(0, ms);
+  }
+
+  public setQualityScale(streamRadiusScale: number, lodDistanceScale: number): void {
+    this.streamRadiusScale = Math.max(0.55, Math.min(1.3, streamRadiusScale));
+    this.lodDistanceScale = Math.max(0.6, Math.min(1.3, lodDistanceScale));
   }
 
   public setSpawnExclusion(exclusion?: { x: number; z: number; radius: number }): void {
@@ -500,8 +520,8 @@ export class VegetationStreamingManager {
   }
 
   public getEffectiveStreamRadius(isSoftwareGl: boolean, isCharacterActive: boolean): number {
-    const lod2Radius = isSoftwareGl ? 360 : 540;
-    return isCharacterActive ? lod2Radius : Math.min(lod2Radius, 460);
+    const lod2Radius = (isSoftwareGl ? 360 : 540) * this.streamRadiusScale;
+    return isCharacterActive ? lod2Radius : Math.min(lod2Radius, 460 * this.streamRadiusScale);
   }
 
   /**
@@ -536,21 +556,19 @@ export class VegetationStreamingManager {
       }
       this.pendingQueue.length = 0;
       this.pendingSet.clear();
-      this.stats = {
-        loadedSuperChunks: 0,
-        pendingSuperChunks: 0,
-        activeTrees: 0,
-        activeUnderstory: 0,
-        activeProps: 0,
-        activeInstancedMeshes: 0,
-        activeNearOccluders: 0,
-        lastBuildMs: 0,
-      };
+      this.stats.loadedSuperChunks = 0;
+      this.stats.pendingSuperChunks = 0;
+      this.stats.activeTrees = 0;
+      this.stats.activeUnderstory = 0;
+      this.stats.activeProps = 0;
+      this.stats.activeInstancedMeshes = 0;
+      this.stats.activeNearOccluders = 0;
+      this.stats.lastBuildMs = 0;
       return;
     }
 
-    const lod0Radius = isSoftwareGl ? 68 : 94;
-    const lod1Radius = isSoftwareGl ? 195 : 275;
+    const lod0Radius = (isSoftwareGl ? 68 : 94) * this.lodDistanceScale;
+    const lod1Radius = (isSoftwareGl ? 195 : 275) * this.lodDistanceScale;
     const lod0DemoteRadius = lod0Radius + 16;
     const lod1DemoteRadius = lod1Radius + 24;
     const streamRadiusMeters = this.getEffectiveStreamRadius(isSoftwareGl, isCharacterActive);
@@ -604,13 +622,8 @@ export class VegetationStreamingManager {
     }
 
     // 2. Discover desired super-chunks & target LOD tiers (with tier-downgrade hysteresis + directional priority)
-    const neededBuilds: {
-      slot: SuperChunkSlot;
-      targetTier: SuperChunkTier;
-      distSq: number;
-      priorityScore: number;
-      useVoxel: boolean;
-    }[] = [];
+    const neededBuilds = this.scratchNeededBuilds;
+    neededBuilds.length = 0;
 
     for (let dz = -streamRadSc; dz <= streamRadSc; dz++) {
       for (let dx = -streamRadSc; dx <= streamRadSc; dx++) {
@@ -708,7 +721,9 @@ export class VegetationStreamingManager {
         const fDot = d > 4 && (dirX !== 0 || dirZ !== 0) ? (ddx * dirX + ddz * dirZ) / d : 0;
         it.priorityScore = dSq * (1 - Math.max(-0.15, fDot) * 0.42);
       }
-      this.pendingQueue.sort((a, b) => a.priorityScore - b.priorityScore);
+      if (this.pendingQueue.length > 1) {
+        this.pendingQueue.sort((a, b) => a.priorityScore - b.priorityScore);
+      }
     }
 
     const useConceal = this.concealmentDurationMs > 1;
@@ -727,7 +742,9 @@ export class VegetationStreamingManager {
     }
 
     if (neededBuilds.length > 0 && actions < maxActions) {
-      neededBuilds.sort((a, b) => a.priorityScore - b.priorityScore);
+      if (neededBuilds.length > 1) {
+        neededBuilds.sort((a, b) => a.priorityScore - b.priorityScore);
+      }
       for (let i = 0; i < neededBuilds.length && actions < maxActions; i++) {
         if (actions > 0 && performance.now() - startMs > budgetMs) break;
         const job = neededBuilds[i];
@@ -795,16 +812,14 @@ export class VegetationStreamingManager {
       }
     }
 
-    this.stats = {
-      loadedSuperChunks: this.superChunks.size,
-      pendingSuperChunks: this.pendingQueue.length,
-      activeTrees,
-      activeUnderstory,
-      activeProps,
-      activeInstancedMeshes,
-      activeNearOccluders: this.nearOccluders.size,
-      lastBuildMs: Number(buildMs.toFixed(2)),
-    };
+    this.stats.loadedSuperChunks = this.superChunks.size;
+    this.stats.pendingSuperChunks = this.pendingQueue.length;
+    this.stats.activeTrees = activeTrees;
+    this.stats.activeUnderstory = activeUnderstory;
+    this.stats.activeProps = activeProps;
+    this.stats.activeInstancedMeshes = activeInstancedMeshes;
+    this.stats.activeNearOccluders = this.nearOccluders.size;
+    this.stats.lastBuildMs = Number(buildMs.toFixed(2));
   }
 
   private syncNearOccluders(focusX: number, focusZ: number, isCharacterActive: boolean): void {
@@ -854,6 +869,16 @@ export class VegetationStreamingManager {
     });
   }
 
+  private recycleNearUnit(unit: NearOccluderUnit): void {
+    this.nearOccludersGroup.remove(unit.group);
+    if (this.nearOccluderPool.length < 72) {
+      this.nearOccluderPool.push(unit);
+    } else {
+      unit.barkMesh?.dispose();
+      unit.folMesh?.dispose();
+    }
+  }
+
   private promoteNearUnit(slot: SuperChunkSlot, rec: VegetationInstanceRecord): void {
     const binding = slot.batchBindings.get(rec.id);
     if (!binding) return;
@@ -883,7 +908,27 @@ export class VegetationStreamingManager {
             ? this.lib.foliageMaterial
             : this.lib.staticFoliageMaterial;
 
-    const group = new THREE.Group();
+    let unit = this.nearOccluderPool.pop();
+    if (!unit) {
+      const group = new THREE.Group();
+      group.userData.cameraFadeUnit = true;
+      unit = {
+        id: rec.id,
+        slotKey: slot.key,
+        rec,
+        anchoredToVoxels: slot.anchoredToVoxels,
+        group,
+        barkMesh: null,
+        folMesh: null,
+      };
+    } else {
+      unit.id = rec.id;
+      unit.slotKey = slot.key;
+      unit.rec = rec;
+      unit.anchoredToVoxels = slot.anchoredToVoxels;
+    }
+
+    const group = unit.group;
     group.name = `VegOccluder_${rec.id}`;
     group.userData.cameraFadeUnit = true;
     group.userData.vegetationId = rec.id;
@@ -896,60 +941,65 @@ export class VegetationStreamingManager {
 
     const castsShadow = shouldVegetationCastShadow(rec.speciesId, spDef.category);
 
-    let barkMesh: THREE.InstancedMesh | null = null;
     if (geoSet.lod0Bark) {
-      barkMesh = new THREE.InstancedMesh(geoSet.lod0Bark, barkMat, 1);
-      barkMesh.frustumCulled = false;
+      let barkMesh = unit.barkMesh;
+      if (!barkMesh) {
+        barkMesh = new THREE.InstancedMesh(geoSet.lod0Bark, barkMat, 1);
+        barkMesh.frustumCulled = false;
+        barkMesh.receiveShadow = true;
+        barkMesh.userData.cameraNoConfinement = true;
+        unit.barkMesh = barkMesh;
+      } else {
+        barkMesh.geometry = geoSet.lod0Bark;
+        barkMesh.material = barkMat;
+      }
       barkMesh.castShadow = castsShadow;
-      barkMesh.receiveShadow = true;
       barkMesh.setMatrixAt(0, _identityMatrix);
-
       applyVegetationInstanceColor(rec, true, this.world, _tmpColor);
       barkMesh.setColorAt(0, _tmpColor);
       barkMesh.instanceMatrix.needsUpdate = true;
       if (barkMesh.instanceColor) barkMesh.instanceColor.needsUpdate = true;
+      barkMesh.boundingSphere = null;
       barkMesh.computeBoundingSphere();
-
-      // Natural vegetation (trees/shrubs/boulders) fades on LOS without falsely forcing interior 1P room mode;
-      // slender non-solid stems also ignore RangedAim physical pull-in.
-      barkMesh.userData.cameraNoConfinement = true;
-      if (!spDef.collision.cameraSolidStop) {
-        barkMesh.userData.cameraAimIgnore = true;
+      barkMesh.userData.cameraAimIgnore = !spDef.collision.cameraSolidStop;
+      if (barkMesh.parent !== group) {
+        group.add(barkMesh);
       }
-      group.add(barkMesh);
+    } else if (unit.barkMesh && unit.barkMesh.parent === group) {
+      group.remove(unit.barkMesh);
     }
 
-    let folMesh: THREE.InstancedMesh | null = null;
     if (geoSet.lod0Foliage) {
-      folMesh = new THREE.InstancedMesh(geoSet.lod0Foliage, folMat, 1);
-      folMesh.frustumCulled = false;
+      let folMesh = unit.folMesh;
+      if (!folMesh) {
+        folMesh = new THREE.InstancedMesh(geoSet.lod0Foliage, folMat, 1);
+        folMesh.frustumCulled = false;
+        folMesh.receiveShadow = true;
+        folMesh.userData.cameraNoConfinement = true;
+        folMesh.userData.cameraAimIgnore = true;
+        unit.folMesh = folMesh;
+      } else {
+        folMesh.geometry = geoSet.lod0Foliage;
+        folMesh.material = folMat;
+      }
       folMesh.castShadow = castsShadow;
-      folMesh.receiveShadow = true;
       folMesh.setMatrixAt(0, _identityMatrix);
-
       applyVegetationInstanceColor(rec, false, this.world, _tmpColor);
       folMesh.setColorAt(0, _tmpColor);
       folMesh.instanceMatrix.needsUpdate = true;
       if (folMesh.instanceColor) folMesh.instanceColor.needsUpdate = true;
+      folMesh.boundingSphere = null;
       folMesh.computeBoundingSphere();
-
-      // Canopies/leaves fade smoothly on LOS rays but never falsely trigger interior 1P mode or jerky aim pull-in
-      folMesh.userData.cameraNoConfinement = true;
-      folMesh.userData.cameraAimIgnore = true;
-      group.add(folMesh);
+      if (folMesh.parent !== group) {
+        group.add(folMesh);
+      }
+    } else if (unit.folMesh && unit.folMesh.parent === group) {
+      group.remove(unit.folMesh);
     }
 
     group.updateMatrixWorld(true);
     this.nearOccludersGroup.add(group);
-    this.nearOccluders.set(rec.id, {
-      id: rec.id,
-      slotKey: slot.key,
-      rec,
-      anchoredToVoxels: slot.anchoredToVoxels,
-      group,
-      barkMesh,
-      folMesh,
-    });
+    this.nearOccluders.set(rec.id, unit);
   }
 
   private demoteNearUnit(unit: NearOccluderUnit, slot?: SuperChunkSlot): void {
@@ -959,18 +1009,14 @@ export class VegetationStreamingManager {
         this.setBatchBindingHidden(binding, false, slot.anchoredToVoxels);
       }
     }
-    this.nearOccludersGroup.remove(unit.group);
-    unit.barkMesh?.dispose();
-    unit.folMesh?.dispose();
+    this.recycleNearUnit(unit);
     this.nearOccluders.delete(unit.id);
   }
 
   private clearSlotNearOccluders(slot: SuperChunkSlot): void {
     for (const [id, unit] of this.nearOccluders) {
       if (unit.slotKey === slot.key) {
-        this.nearOccludersGroup.remove(unit.group);
-        unit.barkMesh?.dispose();
-        unit.folMesh?.dispose();
+        this.recycleNearUnit(unit);
         this.nearOccluders.delete(id);
       }
     }
@@ -985,9 +1031,7 @@ export class VegetationStreamingManager {
           this.setBatchBindingHidden(binding, false, slot.anchoredToVoxels);
         }
       }
-      this.nearOccludersGroup.remove(unit.group);
-      unit.barkMesh?.dispose();
-      unit.folMesh?.dispose();
+      this.recycleNearUnit(unit);
     }
     this.nearOccluders.clear();
   }
@@ -1103,8 +1147,9 @@ export class VegetationStreamingManager {
 
     if (tier === 'none' || slot.records.length === 0) return;
 
-    // Group records cleanly by speciesId for minimal InstancedMesh draw calls
-    const bySpecies = new Map<VegetationSpeciesId, VegetationInstanceRecord[]>();
+    // Group records cleanly by speciesId for minimal InstancedMesh draw calls (reusing scratch maps/arrays)
+    const bySpecies = this.scratchBySpecies;
+    bySpecies.clear();
     for (let i = 0; i < slot.records.length; i++) {
       const rec = slot.records[i];
       if (tier === 'lod2' && rec.category !== 'tree' && rec.speciesId !== 'mangrove_root') continue;
@@ -1117,7 +1162,13 @@ export class VegetationStreamingManager {
       }
       let arr = bySpecies.get(rec.speciesId);
       if (!arr) {
-        arr = [];
+        arr = this.scratchSpeciesArrays.get(rec.speciesId);
+        if (!arr) {
+          arr = [];
+          this.scratchSpeciesArrays.set(rec.speciesId, arr);
+        } else {
+          arr.length = 0;
+        }
         bySpecies.set(rec.speciesId, arr);
       }
       arr.push(rec);
@@ -1250,7 +1301,16 @@ export class VegetationStreamingManager {
   public dispose(): void {
     this.pendingQueue.length = 0;
     this.pendingSet.clear();
+    this.scratchNeededBuilds.length = 0;
+    this.scratchBySpecies.clear();
     this.clearAllNearOccluders();
+    for (let i = 0; i < this.nearOccluderPool.length; i++) {
+      const u = this.nearOccluderPool[i];
+      u.barkMesh?.dispose();
+      u.folMesh?.dispose();
+    }
+    this.nearOccluderPool.length = 0;
+    this.dummyEmptyGeo.dispose();
     this.unloadAll();
     this.lib.dispose();
     if (this.rootGroup.parent) {

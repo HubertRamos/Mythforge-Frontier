@@ -261,6 +261,7 @@ export class FreeWorldCameraController {
     this.camera.position.set(this.posX, this.posY, this.posZ);
     _lookTarget.copy(this.camera.position).add(_fwd);
     this.camera.lookAt(_lookTarget);
+    this.camera.updateMatrixWorld();
     void _right;
   }
 }

@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { WorldCameraScalePreset } from '../../game/camera/freeWorldCamera';
+import { AtmosphereQualityPreset } from '../../game/world/worldAtmosphere';
 import { LANDFORM_LABELS } from '../../game/world/worldConfig';
 import { WorldExplorerHudSnapshot } from '../../game/world/worldEngine';
+import { WorldDiagnosticsPanel } from './WorldDiagnosticsPanel';
 
 interface WorldExplorerHUDProps {
   snapshot: WorldExplorerHudSnapshot;
@@ -9,6 +11,9 @@ interface WorldExplorerHUDProps {
   onFocusContinent: (index: number) => void;
   onRegenerateSeed: (seed: string) => void;
   onToggleExploreMode: () => void;
+  onToggleRecoveryMode: () => void;
+  onToggleDiagnostics: () => void;
+  onSelectQuality: (selection: AtmosphereQualityPreset | 'auto') => void;
   onEnterArena: () => void;
   onReturnTitle: () => void;
 }
@@ -31,6 +36,9 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
   onFocusContinent,
   onRegenerateSeed,
   onToggleExploreMode,
+  onToggleRecoveryMode,
+  onToggleDiagnostics,
+  onSelectQuality,
   onEnterArena,
   onReturnTitle,
 }) => {
@@ -115,6 +123,40 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
           }`}
         >
           {isCharacterMode ? 'Visão Aérea [V]' : 'Explorar Personagem [V]'}
+        </button>
+
+        <button
+          type="button"
+          data-testid="world-recovery-toggle"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={onToggleRecoveryMode}
+          title={
+            snapshot.recoveryFallbackReason
+              ? `Fallback automático: ${snapshot.recoveryFallbackReason}`
+              : 'Alternar renderização segura sem HDR/pós-processamento'
+          }
+          className={`px-2.5 py-1.5 border text-xs font-bold cursor-pointer ${
+            snapshot.recoveryMode
+              ? 'bg-[#78350f]/95 hover:bg-[#92400e] border-[#f59e0b] text-[#fef3c7]'
+              : 'bg-[#111822]/92 hover:bg-[#1a2433] border-[#3a4a5e] text-[#cbd5e1]'
+          }`}
+        >
+          {snapshot.recoveryMode ? 'Recuperação Visual: ON' : 'Recuperação Visual'}
+        </button>
+
+        <button
+          type="button"
+          data-testid="world-diagnostics-toggle"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={onToggleDiagnostics}
+          title="Alternar painel de desempenho e perfis gráficos [F3]"
+          className={`px-2.5 py-1.5 border text-xs font-bold cursor-pointer ${
+            snapshot.diagnosticsVisible
+              ? 'bg-[#0e3a52]/95 hover:bg-[#134e6f] border-[#38bdf8] text-[#e0f2fe]'
+              : 'bg-[#111822]/92 hover:bg-[#1a2433] border-[#3a4a5e] text-[#cbd5e1]'
+          }`}
+        >
+          Perf [F3]
         </button>
 
         <button
@@ -250,6 +292,14 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
           </div>
         </div>
       </div>
+      )}
+
+      {snapshot.diagnosticsVisible && (
+        <WorldDiagnosticsPanel
+          snapshot={snapshot}
+          onSelectQuality={onSelectQuality}
+          onClose={onToggleDiagnostics}
+        />
       )}
     </div>
   );

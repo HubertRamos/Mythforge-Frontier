@@ -21,6 +21,7 @@ import {
 import { createSpecialAttackState } from './game/weapons/specialAttacks';
 import { PLAYER_SPAWN, resolveArenaZoneAt } from './game/world/arenaData';
 import { DEFAULT_WORLD_SEED } from './game/world/worldConfig';
+import { AtmosphereQualityPreset } from './game/world/worldAtmosphere';
 import { WorldEngine, WorldExplorerHudSnapshot } from './game/world/worldEngine';
 
 type ActiveExperience = 'title' | 'world' | 'arena';
@@ -126,6 +127,33 @@ const INITIAL_WORLD_SNAPSHOT: WorldExplorerHudSnapshot = {
     flyingCount: 0,
   },
   fps: 60,
+  atmospherePreset: 'high',
+  autoQualityEnabled: false,
+  diagnosticsVisible: false,
+  recoveryMode: false,
+  recoveryFallbackReason: null,
+  debugRenderStage: null,
+  perf: {
+    drawCalls: 0,
+    triangles: 0,
+    geometries: 0,
+    textures: 0,
+    jsHeapMb: null,
+    renderedVoxelChunks: 0,
+    renderedVoxelSections: 0,
+    timings: {
+      frameMs: 16.6,
+      cpuUpdateMs: 0,
+      terrainMs: 0,
+      chunkGenMs: 0,
+      meshBuildMs: 0,
+      vegetationMs: 0,
+      faunaMs: 0,
+      waterMs: 0,
+      atmosphereMs: 0,
+      renderMs: 0,
+    },
+  },
 };
 
 function resolveInitialExperience(): {
@@ -249,6 +277,21 @@ export default function App() {
     worldEngineRef.current?.toggleExploreMode();
   }, []);
 
+  const handleToggleRecoveryMode = useCallback(() => {
+    worldEngineRef.current?.toggleVisualRecoveryMode();
+  }, []);
+
+  const handleToggleDiagnostics = useCallback(() => {
+    worldEngineRef.current?.toggleDiagnostics();
+  }, []);
+
+  const handleSelectQuality = useCallback(
+    (selection: AtmosphereQualityPreset | 'auto') => {
+      worldEngineRef.current?.setQualitySelection(selection);
+    },
+    [],
+  );
+
   const getActiveGameplayEngine = useCallback(() => {
     return experienceRef.current === 'arena' ? arenaEngineRef.current : worldEngineRef.current;
   }, []);
@@ -352,6 +395,9 @@ export default function App() {
           onFocusContinent={handleFocusContinent}
           onRegenerateSeed={handleRegenerateSeed}
           onToggleExploreMode={handleToggleExploreMode}
+          onToggleRecoveryMode={handleToggleRecoveryMode}
+          onToggleDiagnostics={handleToggleDiagnostics}
+          onSelectQuality={handleSelectQuality}
           onEnterArena={handleStartArena}
           onReturnTitle={handleReturnTitle}
         />

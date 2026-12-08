@@ -45,6 +45,7 @@ export interface QuadtreeTerrainStats {
   renderedOceanMeshes: number;
   frustumCulledNodes: number;
   pendingTileBuilds: number;
+  lastBuildMs?: number;
 }
 
 export interface TerrainMotionHint {
@@ -54,6 +55,71 @@ export interface TerrainMotionHint {
   fwdZ: number;
   lookaheadStrength?: number;
 }
+
+const _tileN = QUADTREE_GRID_RES;
+const _tileCols = _tileN + 1;
+const _tileMainVertCount = _tileCols * _tileCols;
+const _tileSkirtVertCount = _tileCols * 4;
+const _tileTotalVerts = _tileMainVertCount + _tileSkirtVertCount;
+
+const _tileSamplesScratch: GeoSample[] = new Array(_tileMainVertCount);
+const _tileElevScratch = new Float32Array(_tileMainVertCount);
+const _tileWaterIdxScratch = new Uint16Array((Math.floor(_tileN / 2) * Math.floor(_tileN / 2)) * 6);
+
+// Single shared Uint16 index buffer for all QUADTREE_GRID_RES tiles (1221 verts < 65535)
+const SHARED_QUAD_INDEX_ATTR = (() => {
+  const N = _tileN;
+  const cols = _tileCols;
+  const mainVertCount = _tileMainVertCount;
+  const indices = new Uint16Array((N * N + N * 4) * 6);
+  let ptr = 0;
+
+  for (let iz = 0; iz < N; iz++) {
+    for (let ix = 0; ix < N; ix++) {
+      const a = iz * cols + ix;
+      const b = a + 1;
+      const c = a + cols;
+      const d = c + 1;
+      indices[ptr++] = a;
+      indices[ptr++] = c;
+      indices[ptr++] = b;
+      indices[ptr++] = b;
+      indices[ptr++] = c;
+      indices[ptr++] = d;
+    }
+  }
+
+  const writeEdgeIdx = (skirtOffset: number, getGridIndex: (k: number) => number, flipWinding: boolean) => {
+    for (let k = 0; k < N; k++) {
+      const topA = getGridIndex(k);
+      const topB = getGridIndex(k + 1);
+      const botA = mainVertCount + skirtOffset + k;
+      const botB = botA + 1;
+      if (!flipWinding) {
+        indices[ptr++] = topA;
+        indices[ptr++] = botA;
+        indices[ptr++] = topB;
+        indices[ptr++] = topB;
+        indices[ptr++] = botA;
+        indices[ptr++] = botB;
+      } else {
+        indices[ptr++] = topA;
+        indices[ptr++] = topB;
+        indices[ptr++] = botA;
+        indices[ptr++] = topB;
+        indices[ptr++] = botB;
+        indices[ptr++] = botA;
+      }
+    }
+  };
+
+  writeEdgeIdx(0, (k) => k, true);
+  writeEdgeIdx(cols, (k) => N * cols + k, false);
+  writeEdgeIdx(cols * 2, (k) => k * cols, false);
+  writeEdgeIdx(cols * 3, (k) => k * cols + N, true);
+
+  return new THREE.BufferAttribute(indices, 1);
+})();
 
 /**
  * Builds a skirted terrain BufferGeometry (plus matching ocean BufferGeometry if seabed < SEA_LEVEL)
@@ -72,12 +138,10 @@ function buildTileGeometries(
   minY: number;
   maxY: number;
 } {
-  const N = QUADTREE_GRID_RES;
-  const cols = N + 1;
-  const mainVertCount = cols * cols;
-  // Add 4-edge skirt vertices (4 * cols) so LOD transitions never show cracks
-  const skirtVertCount = cols * 4;
-  const totalVerts = mainVertCount + skirtVertCount;
+  const N = _tileN;
+  const cols = _tileCols;
+  const mainVertCount = _tileMainVertCount;
+  const totalVerts = _tileTotalVerts;
 
   const positions = new Float32Array(totalVerts * 3);
   const normals = new Float32Array(totalVerts * 3);
@@ -85,13 +149,12 @@ function buildTileGeometries(
   const terrainData = new Float32Array(totalVerts * 4);
 
   const step = size / N;
-  const eps = Math.max(1.5, step * 0.45);
   const skirtDrop = Math.max(10, size * 0.045);
 
   let minY = Infinity;
   let maxY = -Infinity;
-  const samples: GeoSample[] = new Array(mainVertCount);
-  const elevGrid = new Float32Array(mainVertCount);
+  const samples = _tileSamplesScratch;
+  const elevGrid = _tileElevScratch;
 
   for (let iz = 0; iz <= N; iz++) {
     const wz = z0 + iz * step;
@@ -164,33 +227,7 @@ function buildTileGeometries(
     }
   }
 
-  // Indices for main grid + 4 vertical edge skirts
-  const mainQuadCount = N * N;
-  const skirtQuadCount = N * 4;
-  const indices = new Uint32Array((mainQuadCount + skirtQuadCount) * 6);
-  let ptr = 0;
-
-  for (let iz = 0; iz < N; iz++) {
-    for (let ix = 0; ix < N; ix++) {
-      const a = iz * cols + ix;
-      const b = a + 1;
-      const c = a + cols;
-      const d = c + 1;
-      indices[ptr++] = a;
-      indices[ptr++] = c;
-      indices[ptr++] = b;
-      indices[ptr++] = b;
-      indices[ptr++] = c;
-      indices[ptr++] = d;
-    }
-  }
-
-  // Helper to copy a boundary vertex into the skirt ring and drop Y by `skirtDrop`
-  const writeSkirtEdge = (
-    skirtOffset: number,
-    getGridIndex: (k: number) => number,
-    flipWinding: boolean,
-  ) => {
+  const writeSkirtVerts = (skirtOffset: number, getGridIndex: (k: number) => number) => {
     for (let k = 0; k < cols; k++) {
       const src = getGridIndex(k);
       const dst = mainVertCount + skirtOffset + k;
@@ -208,41 +245,20 @@ function buildTileGeometries(
       terrainData[dst * 4 + 2] = terrainData[src * 4 + 2];
       terrainData[dst * 4 + 3] = terrainData[src * 4 + 3];
     }
-    for (let k = 0; k < N; k++) {
-      const topA = getGridIndex(k);
-      const topB = getGridIndex(k + 1);
-      const botA = mainVertCount + skirtOffset + k;
-      const botB = botA + 1;
-      if (!flipWinding) {
-        indices[ptr++] = topA;
-        indices[ptr++] = botA;
-        indices[ptr++] = topB;
-        indices[ptr++] = topB;
-        indices[ptr++] = botA;
-        indices[ptr++] = botB;
-      } else {
-        indices[ptr++] = topA;
-        indices[ptr++] = topB;
-        indices[ptr++] = botA;
-        indices[ptr++] = topB;
-        indices[ptr++] = botB;
-        indices[ptr++] = botA;
-      }
-    }
   };
 
   // North (iz=0), South (iz=N), West (ix=0), East (ix=N)
-  writeSkirtEdge(0, (k) => k, true);
-  writeSkirtEdge(cols, (k) => N * cols + k, false);
-  writeSkirtEdge(cols * 2, (k) => k * cols, false);
-  writeSkirtEdge(cols * 3, (k) => k * cols + N, true);
+  writeSkirtVerts(0, (k) => k);
+  writeSkirtVerts(cols, (k) => N * cols + k);
+  writeSkirtVerts(cols * 2, (k) => k * cols);
+  writeSkirtVerts(cols * 3, (k) => k * cols + N);
 
   const terrainGeo = new THREE.BufferGeometry();
   terrainGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   terrainGeo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   terrainGeo.setAttribute('aTerrainData', new THREE.BufferAttribute(terrainData, 4));
-  terrainGeo.setIndex(new THREE.BufferAttribute(indices, 1));
+  terrainGeo.setIndex(SHARED_QUAD_INDEX_ATTR);
   terrainGeo.computeBoundingBox();
   terrainGeo.computeBoundingSphere();
 
@@ -283,7 +299,7 @@ function buildTileGeometries(
       }
     }
 
-    const wIdx: number[] = [];
+    let wIdxCount = 0;
     for (let iz = 0; iz < waterN; iz++) {
       for (let ix = 0; ix < waterN; ix++) {
         const a = iz * wCols + ix;
@@ -294,16 +310,21 @@ function buildTileGeometries(
         if (wDepth[a] <= 0.01 && wDepth[b] <= 0.01 && wDepth[c] <= 0.01 && wDepth[d] <= 0.01) {
           continue;
         }
-        wIdx.push(a, c, b, b, c, d);
+        _tileWaterIdxScratch[wIdxCount++] = a;
+        _tileWaterIdxScratch[wIdxCount++] = c;
+        _tileWaterIdxScratch[wIdxCount++] = b;
+        _tileWaterIdxScratch[wIdxCount++] = b;
+        _tileWaterIdxScratch[wIdxCount++] = c;
+        _tileWaterIdxScratch[wIdxCount++] = d;
       }
     }
 
-    if (wIdx.length > 0) {
+    if (wIdxCount > 0) {
       const oceanGeo = new THREE.BufferGeometry();
       oceanGeo.setAttribute('position', new THREE.BufferAttribute(wPos, 3));
       oceanGeo.setAttribute('normal', new THREE.BufferAttribute(wNorm, 3));
       oceanGeo.setAttribute('aDepth', new THREE.BufferAttribute(wDepth, 1));
-      oceanGeo.setIndex(wIdx);
+      oceanGeo.setIndex(new THREE.BufferAttribute(_tileWaterIdxScratch.slice(0, wIdxCount), 1));
       oceanGeo.computeBoundingBox();
       oceanGeo.computeBoundingSphere();
 
@@ -314,9 +335,6 @@ function buildTileGeometries(
       oceanMesh.name = `OceanTile_${Math.round(x0)}_${Math.round(z0)}_${Math.round(size)}`;
     }
   }
-
-  // Silence unused variable lint if eps isn't referenced
-  void eps;
 
   return { terrainMesh, oceanMesh, minY, maxY };
 }
@@ -350,6 +368,7 @@ export class WorldQuadtreeTerrain {
     renderedOceanMeshes: 0,
     frustumCulledNodes: 0,
     pendingTileBuilds: 0,
+    lastBuildMs: 0,
   };
 
   constructor(
@@ -655,6 +674,7 @@ export class WorldQuadtreeTerrain {
     isSoftwareGl: boolean,
     splitAnchor: { x: number; y: number; z: number } | null = null,
     motionHint: TerrainMotionHint | null = null,
+    lodDistanceScale = 1,
   ): void {
     this._tmpCamVec.copy(camera.position);
     if (splitAnchor) {
@@ -685,23 +705,26 @@ export class WorldQuadtreeTerrain {
 
     // 1. Process budgeted tile build queue (nearest & forward of movement/view first)
     const queueRef = splitAnchor ? this._tmpAnchorVec : this._tmpCamVec;
+    let tileBuildMs = 0;
     if (this.pendingBuildQueue.length > 0) {
-      this.pendingBuildQueue.sort((a, b) => {
-        const ax = a.x0 + a.size * 0.5 - queueRef.x;
-        const az = a.z0 + a.size * 0.5 - queueRef.z;
-        const bx = b.x0 + b.size * 0.5 - queueRef.x;
-        const bz = b.z0 + b.size * 0.5 - queueRef.z;
-        const aDistSq = ax * ax + az * az;
-        const bDistSq = bx * bx + bz * bz;
-        if (dirX === 0 && dirZ === 0) return aDistSq - bDistSq;
-        const aDist = Math.sqrt(aDistSq);
-        const bDist = Math.sqrt(bDistSq);
-        const aDot = aDist > 2 ? (ax * dirX + az * dirZ) / aDist : 0;
-        const bDot = bDist > 2 ? (bx * dirX + bz * dirZ) / bDist : 0;
-        const aScore = aDistSq * (1 - Math.max(-0.15, aDot) * 0.38);
-        const bScore = bDistSq * (1 - Math.max(-0.15, bDot) * 0.38);
-        return aScore - bScore;
-      });
+      if (this.pendingBuildQueue.length > 1) {
+        this.pendingBuildQueue.sort((a, b) => {
+          const ax = a.x0 + a.size * 0.5 - queueRef.x;
+          const az = a.z0 + a.size * 0.5 - queueRef.z;
+          const bx = b.x0 + b.size * 0.5 - queueRef.x;
+          const bz = b.z0 + b.size * 0.5 - queueRef.z;
+          const aDistSq = ax * ax + az * az;
+          const bDistSq = bx * bx + bz * bz;
+          if (dirX === 0 && dirZ === 0) return aDistSq - bDistSq;
+          const aDist = Math.sqrt(aDistSq);
+          const bDist = Math.sqrt(bDistSq);
+          const aDot = aDist > 2 ? (ax * dirX + az * dirZ) / aDist : 0;
+          const bDot = bDist > 2 ? (bx * dirX + bz * dirZ) / bDist : 0;
+          const aScore = aDistSq * (1 - Math.max(-0.15, aDot) * 0.38);
+          const bScore = bDistSq * (1 - Math.max(-0.15, bDot) * 0.38);
+          return aScore - bScore;
+        });
+      }
 
       const startMs = performance.now();
       const maxTiles = splitAnchor ? (isSoftwareGl ? 8 : 10) : (isSoftwareGl ? 4 : 6);
@@ -716,6 +739,7 @@ export class WorldQuadtreeTerrain {
           built++;
         }
       }
+      tileBuildMs = performance.now() - startMs;
     }
 
     const nowMs = performance.now();
@@ -748,7 +772,7 @@ export class WorldQuadtreeTerrain {
       const distToFocus = splitAnchor
         ? Math.min(distToCam, this._tmpAnchorVec.distanceTo(center))
         : distToCam;
-      const splitDist = node.size * (splitAnchor ? 2.35 : 2.12);
+      const splitDist = node.size * (splitAnchor ? 2.35 : 2.12) * lodDistanceScale;
 
       const wantsSplit = node.depth < node.maxDepth && distToFocus < splitDist;
 
@@ -781,7 +805,7 @@ export class WorldQuadtreeTerrain {
           }
           return;
         }
-      } else if (node.children && node.depth >= minDepth && distToFocus > node.size * 2.9) {
+      } else if (node.children && node.depth >= minDepth && distToFocus > node.size * 2.9 * lodDistanceScale) {
         // Collapse distant deep children with hysteresis margin to prevent LOD thrashing
         for (let i = 0; i < 4; i++) {
           this.disposeNodeMeshes(node.children[i]);
@@ -846,13 +870,12 @@ export class WorldQuadtreeTerrain {
 
     visit(this.rootNode);
 
-    this.stats = {
-      activeLeafNodes,
-      renderedTerrainMeshes: renderedTerrain,
-      renderedOceanMeshes: renderedOcean,
-      frustumCulledNodes: frustumCulled,
-      pendingTileBuilds: this.pendingBuildQueue.length,
-    };
+    this.stats.activeLeafNodes = activeLeafNodes;
+    this.stats.renderedTerrainMeshes = renderedTerrain;
+    this.stats.renderedOceanMeshes = renderedOcean;
+    this.stats.frustumCulledNodes = frustumCulled;
+    this.stats.pendingTileBuilds = this.pendingBuildQueue.length;
+    this.stats.lastBuildMs = Number(tileBuildMs.toFixed(2));
   }
 
   public updateMaterialTime(elapsed: number): void {

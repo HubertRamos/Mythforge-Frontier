@@ -20,6 +20,8 @@ export const FAUNA_NEAR_RADIUS = 72;
 export const FAUNA_MID_RADIUS = 152;
 export const FAUNA_FAR_RADIUS = 256;
 
+const TERRESTRIAL_PROBE_OFFSETS = [0, 0.55, -0.55, 1.15, -1.15, 2.0, -2.0, Math.PI] as const;
+
 export interface FaunaPlayerPerception {
   active: boolean;
   x: number;
@@ -77,6 +79,9 @@ export class FaunaManager {
   private lastRegionRadius = -1;
   private farTickAccum = 0;
   private midTickAccum = 0;
+  private readonly reusableAttacks: FaunaAttackEvent[] = [];
+  private readonly reusableNearPool: FaunaActor[] = [];
+  private readonly reusableStepResult: FaunaStepResult = { attacks: this.reusableAttacks };
 
   public stats: FaunaSimulationStats = {
     loadedRegions: 0,
@@ -243,7 +248,8 @@ export class FaunaManager {
     voxelGroundLookup?: GroundHeightSampler,
     isSoftwareGl = false,
   ): FaunaStepResult {
-    const attacks: FaunaAttackEvent[] = [];
+    const attacks = this.reusableAttacks;
+    attacks.length = 0;
     const safeDt = clamp(dt, 0.001, 0.08);
     const crx = Math.floor(focusX / FAUNA_REGION_SIZE);
     const crz = Math.floor(focusZ / FAUNA_REGION_SIZE);
@@ -260,13 +266,16 @@ export class FaunaManager {
     if (stepFar) this.farTickAccum = 0;
 
     // Collect nearby actors for predator/prey & schooling checks cleanly
-    const nearPool: FaunaActor[] = [];
+    const nearPool = this.reusableNearPool;
+    nearPool.length = 0;
     let nearCount = 0;
     let midCount = 0;
     let farCount = 0;
     let terrestrialCount = 0;
     let aquaticCount = 0;
     let flyingCount = 0;
+    const nearRadSq = FAUNA_NEAR_RADIUS * FAUNA_NEAR_RADIUS;
+    const midRadSq = FAUNA_MID_RADIUS * FAUNA_MID_RADIUS;
 
     for (const actor of this.actorsById.values()) {
       if (actor.domain === 'terrestrial') terrestrialCount++;
@@ -277,11 +286,11 @@ export class FaunaManager {
       const dz = actor.z - focusZ;
       const distSq = dx * dx + dz * dz;
 
-      if (distSq <= FAUNA_NEAR_RADIUS * FAUNA_NEAR_RADIUS) {
+      if (distSq <= nearRadSq) {
         actor.tier = 'near';
         nearCount++;
         nearPool.push(actor);
-      } else if (distSq <= FAUNA_MID_RADIUS * FAUNA_MID_RADIUS) {
+      } else if (distSq <= midRadSq) {
         actor.tier = 'mid';
         midCount++;
       } else {
@@ -334,18 +343,16 @@ export class FaunaManager {
       );
     }
 
-    this.stats = {
-      loadedRegions: this.regions.size,
-      totalActors: this.actorsById.size,
-      nearCount,
-      midCount,
-      farCount,
-      terrestrialCount,
-      aquaticCount,
-      flyingCount,
-    };
+    this.stats.loadedRegions = this.regions.size;
+    this.stats.totalActors = this.actorsById.size;
+    this.stats.nearCount = nearCount;
+    this.stats.midCount = midCount;
+    this.stats.farCount = farCount;
+    this.stats.terrestrialCount = terrestrialCount;
+    this.stats.aquaticCount = aquaticCount;
+    this.stats.flyingCount = flyingCount;
 
-    return { attacks };
+    return this.reusableStepResult;
   }
 
   private stepLightweightDrift(actor: FaunaActor, dt: number, elapsed: number): void {
@@ -719,17 +726,17 @@ export class FaunaManager {
     // Probe ahead for impassable water, steep cliffs, and solid tree trunks
     const probeDist = Math.max(1.8, desiredSpeed * 0.45);
     let resolvedAngleOffset = 0;
-    const candidateOffsets = [0, 0.55, -0.55, 1.15, -1.15, 2.0, -2.0, Math.PI];
 
-    for (let c = 0; c < candidateOffsets.length; c++) {
-      const testYaw = desiredYaw + candidateOffsets[c];
+    for (let c = 0; c < TERRESTRIAL_PROBE_OFFSETS.length; c++) {
+      const offset = TERRESTRIAL_PROBE_OFFSETS[c];
+      const testYaw = desiredYaw + offset;
       const px = actor.x + Math.sin(testYaw) * probeDist;
       const pz = actor.z + Math.cos(testYaw) * probeDist;
       if (this.canTerrestrialStepTo(px, pz, sp)) {
-        resolvedAngleOffset = candidateOffsets[c];
+        resolvedAngleOffset = offset;
         break;
       }
-      if (c === candidateOffsets.length - 1) {
+      if (c === TERRESTRIAL_PROBE_OFFSETS.length - 1) {
         actor.wanderTargetX = actor.homeX;
         actor.wanderTargetZ = actor.homeZ;
         actor.state = 'idle';
@@ -762,16 +769,6 @@ export class FaunaManager {
   }
 
   private canTerrestrialStepTo(x: number, z: number, sp: FaunaSpeciesDef): boolean {
-    const geo = this.world.sampleAt(x, z);
-    if (geo.isOcean) return false;
-    const water = this.world.sampleWaterAt(x, z, 0, geo.elevation);
-    if (water.hasWater && water.depth > Math.max(0.32, sp.maxWaterDepth)) {
-      return false;
-    }
-    const slope = estimateTerrainSlope(x, z, this.world.tectonics, 1.5);
-    if (slope > Math.max(0.72, sp.maxSlope + 0.12)) {
-      return false;
-    }
     const cx = Math.floor(x / CHUNK_SIZE_X);
     const cz = Math.floor(z / CHUNK_SIZE_Z);
     const obs = this.getChunkObstacles(cx, cz);
@@ -781,6 +778,16 @@ export class FaunaManager {
       const dx = x - o.x;
       const dz = z - o.z;
       if (dx * dx + dz * dz < minD * minD) return false;
+    }
+    const geo = this.world.sampleAt(x, z);
+    if (geo.isOcean) return false;
+    const water = this.world.sampleWaterAt(x, z, 0, geo.elevation);
+    if (water.hasWater && water.depth > Math.max(0.32, sp.maxWaterDepth)) {
+      return false;
+    }
+    const slope = estimateTerrainSlope(x, z, this.world.tectonics, 1.5);
+    if (slope > Math.max(0.72, sp.maxSlope + 0.12)) {
+      return false;
     }
     return true;
   }

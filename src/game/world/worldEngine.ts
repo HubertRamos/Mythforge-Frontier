@@ -136,11 +136,17 @@ import { ECOSYSTEM_LABELS, EcosystemType } from './ecosystemGenerator';
 import { WaterBodyType } from './hydrologyGenerator';
 import { WaterSamplerFn } from '../movement/movementSystem';
 import {
+  AtmosphereFrameInput,
   AtmosphereQualityPreset,
   AtmosphereStatusSnapshot,
   CelestialEventState,
   WorldAtmosphereController,
 } from './worldAtmosphere';
+import {
+  AdaptiveQualityController,
+  QUALITY_LADDER,
+  QualityLadderTier,
+} from './worldQualityController';
 import { WorldLocalLightManager } from './worldLocalLights';
 import {
   findVoxelGroundHeight,
@@ -177,6 +183,30 @@ export interface WorldContinentHudInfo {
   baseScale: number;
 }
 
+export interface WorldPerfTimingsSnapshot {
+  frameMs: number;
+  cpuUpdateMs: number;
+  terrainMs: number;
+  chunkGenMs: number;
+  meshBuildMs: number;
+  vegetationMs: number;
+  faunaMs: number;
+  waterMs: number;
+  atmosphereMs: number;
+  renderMs: number;
+}
+
+export interface WorldExplorerPerfHudSnapshot {
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  jsHeapMb: number | null;
+  renderedVoxelChunks: number;
+  renderedVoxelSections: number;
+  timings: WorldPerfTimingsSnapshot;
+}
+
 export interface WorldExplorerHudSnapshot {
   seed: string;
   exploreMode: WorldExploreMode;
@@ -205,6 +235,13 @@ export interface WorldExplorerHudSnapshot {
   vegetationStats: VegetationStreamingStats;
   faunaStats: FaunaSimulationStats;
   fps: number;
+  atmospherePreset: AtmosphereQualityPreset;
+  autoQualityEnabled: boolean;
+  diagnosticsVisible: boolean;
+  recoveryMode: boolean;
+  recoveryFallbackReason: string | null;
+  debugRenderStage: number | null;
+  perf: WorldExplorerPerfHudSnapshot;
 }
 
 export interface WorldEnginePerfMetrics {
@@ -214,9 +251,13 @@ export interface WorldEnginePerfMetrics {
   drawCalls: number;
   triangles: number;
   geometries: number;
+  textures: number;
+  jsHeapMb: number | null;
   activeLeafNodes: number;
   loadedVoxelChunks: number;
   loadedVoxelSections: number;
+  renderedVoxelChunks: number;
+  renderedVoxelSections: number;
   activeTrees: number;
   activeUnderstory: number;
   activeProps: number;
@@ -228,14 +269,22 @@ export interface WorldEnginePerfMetrics {
   playerIsGrounded: boolean | null;
   seed: string;
   timeOfDay?: number;
+  atmospherePreset?: AtmosphereQualityPreset;
+  autoQualityEnabled?: boolean;
   shadowsEnabled?: boolean;
   csmCascades?: number;
   groundMistActiveWisps?: number;
   activeLocalLights?: number;
   postProcessingEnabled?: boolean;
+  ssaoActive?: boolean;
+  sunRaysActive?: boolean;
+  bloomActive?: boolean;
+  recoveryFallbackReason?: string | null;
+  debugRenderStage?: number | null;
   distanceFogEnabled?: boolean;
   fogNear?: number;
   fogFar?: number;
+  timings?: WorldPerfTimingsSnapshot;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -285,6 +334,10 @@ export class WorldEngine {
   private readonly onSnapshot: (snap: WorldExplorerHudSnapshot) => void;
   private readonly onHudUpdate?: (snapshot: HUDStateSnapshot) => void;
   private readonly isSoftwareGl: boolean;
+  private readonly useSoftwareThrottle: boolean;
+  private debugRenderStage: number | null = null;
+  private presetBeforeRecovery: AtmosphereQualityPreset;
+  private stage1BasicMat: THREE.MeshBasicMaterial | null = null;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly cameraController: FreeWorldCameraController;
@@ -422,12 +475,112 @@ export class WorldEngine {
   private readonly _camFwdReuse = { x: 0, z: -1 };
   private readonly _playerProbePos = { x: 0, y: 0, z: 0 };
   private readonly _playerFocusPos = { x: 0, y: 0, z: 0 };
+  private readonly _pinReuse = { x: 0, z: 0, protectedRadiusChunks: 3 };
+  private readonly _splitAnchorReuse = { x: 0, y: 0, z: 0 };
+  private readonly _renderedCountsReuse = { chunks: 0, sections: 0 };
+  private readonly _inlandPlayerPosReuse = { x: 0, y: 0, z: 0 };
+  private readonly _aerialFaunaPlayerStub = {
+    active: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    speed: 0,
+    isAttacking: false,
+    isUnderwater: false,
+  };
+  private readonly _charFaunaPlayerStub = {
+    active: true,
+    x: 0,
+    y: 0,
+    z: 0,
+    speed: 0,
+    isAttacking: false,
+    isUnderwater: false,
+  };
+  private readonly _atmoInputReuse: Omit<AtmosphereFrameInput, 'timeOfDay'> = {
+    elapsed: 0,
+    camX: 0,
+    camY: 0,
+    camZ: 0,
+    focusX: 0,
+    focusY: 0,
+    focusZ: 0,
+    altitudeAboveTerrain: 0,
+    terrainElevation: 0,
+    ecosystem: 'temperate_forest',
+    moisture: 0.5,
+    temperature: 0.5,
+    waterProximity: 0,
+    underwater: false,
+    submersionDepth: 0,
+    waterSample: null,
+    confinementScore: 0,
+    fpBlend: 0,
+    isRangedAim: false,
+    isCharacterMode: false,
+    effectiveVegetationRadius: 0,
+    effectiveChunkRadius: 0,
+  };
+  private readonly _timingsEma: WorldPerfTimingsSnapshot = {
+    frameMs: 16.6,
+    cpuUpdateMs: 0,
+    terrainMs: 0,
+    chunkGenMs: 0,
+    meshBuildMs: 0,
+    vegetationMs: 0,
+    faunaMs: 0,
+    waterMs: 0,
+    atmosphereMs: 0,
+    renderMs: 0,
+  };
+  private _stepFaunaCpuMs = 0;
+  private readonly _perfPlayerPosReuse = { x: 0, y: 0, z: 0 };
+  private readonly _perfMetricsReuse: WorldEnginePerfMetrics = {
+    environment: 'hardware-webgl',
+    exploreMode: 'aerial',
+    fps: 60,
+    drawCalls: 0,
+    triangles: 0,
+    geometries: 0,
+    textures: 0,
+    jsHeapMb: null,
+    activeLeafNodes: 0,
+    loadedVoxelChunks: 0,
+    loadedVoxelSections: 0,
+    renderedVoxelChunks: 0,
+    renderedVoxelSections: 0,
+    activeTrees: 0,
+    activeUnderstory: 0,
+    activeProps: 0,
+    activeFauna: 0,
+    renderedFaunaRigs: 0,
+    frustumCulledTotal: 0,
+    playerPos: null,
+    playerAnimState: null,
+    playerIsGrounded: null,
+    seed: DEFAULT_WORLD_SEED,
+    timings: {
+      frameMs: 16.6,
+      cpuUpdateMs: 0,
+      terrainMs: 0,
+      chunkGenMs: 0,
+      meshBuildMs: 0,
+      vegetationMs: 0,
+      faunaMs: 0,
+      waterMs: 0,
+      atmosphereMs: 0,
+      renderMs: 0,
+    },
+  };
   private readonly reusableNearbyFauna: FaunaActor[] = [];
   private readonly faunaHitThisSwing = new Set<string>();
   private lastFaunaSwingKey = '';
   private lastFaunaAerialElapsed = 0;
   private readonly bodyDatasetCache: Record<string, string> = Object.create(null);
 
+  private readonly qualityController: AdaptiveQualityController;
+  private activeLodDistanceScale = 1;
+  private diagnosticsVisible = false;
   private disposed = false;
   private frameId = 0;
   private lastSnapshotTime = 0;
@@ -466,7 +619,48 @@ export class WorldEngine {
     this.titleOrbitMode = titleOrbitMode;
     this.onSnapshot = onSnapshot;
     this.onHudUpdate = onHudUpdate;
-    this.isSoftwareGl = detectSoftwareWebGL();
+    const urlParams =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const forceGpuPipeline = urlParams?.get('forceGpuPipeline') === '1';
+    const recoveryParam = urlParams?.get('recovery') === '1';
+    const qualityParam = urlParams?.get('quality');
+    const todParam = urlParams?.get('tod');
+    const debugStageParam = urlParams?.get('debugStage');
+    const autoQualityParam = urlParams?.get('autoQuality') === '1';
+    const parsedStage = debugStageParam ? Number(debugStageParam) : Number.NaN;
+    if (Number.isInteger(parsedStage) && parsedStage >= 1 && parsedStage <= 10) {
+      this.debugRenderStage = parsedStage;
+    }
+
+    this.useSoftwareThrottle = detectSoftwareWebGL();
+    this.isSoftwareGl = forceGpuPipeline ? false : this.useSoftwareThrottle;
+    const requestedPreset: AtmosphereQualityPreset =
+      recoveryParam || qualityParam === 'recovery'
+        ? 'recovery'
+        : qualityParam === 'low' ||
+            qualityParam === 'balanced' ||
+            qualityParam === 'high' ||
+            qualityParam === 'ultra' ||
+            qualityParam === 'software'
+          ? qualityParam
+          : this.isSoftwareGl
+            ? 'software'
+            : 'high';
+    this.presetBeforeRecovery =
+      requestedPreset === 'recovery'
+        ? this.isSoftwareGl
+          ? 'software'
+          : 'high'
+        : requestedPreset;
+    const initialLadderTier: QualityLadderTier =
+      QUALITY_LADDER.includes(requestedPreset as QualityLadderTier)
+        ? (requestedPreset as QualityLadderTier)
+        : 'high';
+    this.qualityController = new AdaptiveQualityController({
+      initialPreset: initialLadderTier,
+      autoEnabled: autoQualityParam && !this.isSoftwareGl && requestedPreset !== 'recovery',
+      targetFps: 50,
+    });
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -496,6 +690,7 @@ export class WorldEngine {
 
     this.cameraController = new FreeWorldCameraController(w / h);
     this.cameraController.snapToPose(this.preservedAerialPose);
+    this.cameraController.camera.updateMatrixWorld();
     this.isoCamera = new IsometricCameraController(w / h, DEFAULT_CAMERA_CONFIG, 24000);
     this.cameraEnv = new SceneCameraEnvironment(this.isoCamera.getTargetDistance());
 
@@ -503,9 +698,16 @@ export class WorldEngine {
       this.renderer,
       this.scene,
       this.isSoftwareGl,
-      undefined,
+      requestedPreset,
       this.cameraController.camera,
     );
+    if (todParam !== null) {
+      const todNum = Number(todParam);
+      if (Number.isFinite(todNum)) {
+        this.atmosphere.setTimeOfDay(todNum);
+        this.atmosphere.setDayCycleSpeed(0);
+      }
+    }
     const initialQualityCfg = this.atmosphere.getQualityConfig();
     this.postProcessing = new WorldPostProcessingPipeline(
       this.renderer,
@@ -563,6 +765,9 @@ export class WorldEngine {
 
     this.registerWorldMaterialsWithAtmosphere();
     this.applyQualityToStreamers(initialQualityCfg);
+    if (this.debugRenderStage !== null) {
+      this.applyDebugRenderStage(this.debugRenderStage);
+    }
 
     // Prepare initial player record cleanly (positioned on real terrain when entering character mode)
     this.player = createPlayerCharacter(
@@ -574,6 +779,7 @@ export class WorldEngine {
     );
 
     if (!this.isSoftwareGl) {
+      this.cameraController.camera.updateMatrixWorld();
       this.renderer.compile(this.scene, this.cameraController.camera);
     }
 
@@ -694,6 +900,12 @@ export class WorldEngine {
       if (this.titleOrbitMode) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
+
+      if (e.code === 'F3' && !e.repeat) {
+        e.preventDefault();
+        this.toggleDiagnostics();
         return;
       }
 
@@ -980,6 +1192,9 @@ export class WorldEngine {
 
     this.registerWorldMaterialsWithAtmosphere();
     this.applyQualityToStreamers(this.atmosphere.getQualityConfig());
+    if (this.debugRenderStage !== null) {
+      this.applyDebugRenderStage(this.debugRenderStage);
+    }
 
     this.characterSpawned = false;
 
@@ -1132,11 +1347,164 @@ export class WorldEngine {
     this.atmosphere.setCelestialEvent(event);
   }
 
+  public isDiagnosticsVisible(): boolean {
+    return this.diagnosticsVisible;
+  }
+
+  public setDiagnosticsVisible(visible: boolean): void {
+    if (this.diagnosticsVisible === visible) return;
+    this.diagnosticsVisible = visible;
+    this.emitSnapshot(true);
+  }
+
+  public toggleDiagnostics(): void {
+    this.setDiagnosticsVisible(!this.diagnosticsVisible);
+  }
+
+  public isAutoQualityEnabled(): boolean {
+    return this.qualityController.isAutoEnabled();
+  }
+
+  public setQualitySelection(selection: AtmosphereQualityPreset | 'auto'): void {
+    if (selection === 'auto') {
+      const current = this.atmosphere.getQualityConfig().preset;
+      const tier: QualityLadderTier = QUALITY_LADDER.includes(current as QualityLadderTier)
+        ? (current as QualityLadderTier)
+        : 'high';
+      this.qualityController.setAutoEnabled(true, tier);
+      if (current === 'recovery' || current === 'software') {
+        this.applyPresetInternal(tier, false);
+      } else {
+        this.emitSnapshot(true);
+      }
+      return;
+    }
+
+    if (QUALITY_LADDER.includes(selection as QualityLadderTier)) {
+      this.qualityController.setManualPreset(selection as QualityLadderTier);
+    } else {
+      this.qualityController.setAutoEnabled(false);
+    }
+    this.applyPresetInternal(selection, false);
+  }
+
   public setAtmosphereQuality(preset: AtmosphereQualityPreset): void {
+    if (QUALITY_LADDER.includes(preset as QualityLadderTier)) {
+      this.qualityController.setManualPreset(preset as QualityLadderTier);
+    }
+    this.applyPresetInternal(preset, false);
+  }
+
+  private applyPresetInternal(preset: AtmosphereQualityPreset, fromAuto: boolean): void {
+    if (preset !== 'recovery') {
+      this.presetBeforeRecovery = preset;
+      this.postProcessing.clearRuntimeFallback();
+    }
+    if (!fromAuto && preset === 'recovery') {
+      this.qualityController.setAutoEnabled(false);
+    }
     this.atmosphere.setQualityPreset(preset);
     const cfg = this.atmosphere.getQualityConfig();
     this.postProcessing.applyQualityConfig(cfg);
     this.applyQualityToStreamers(cfg);
+    this.emitSnapshot(true);
+  }
+
+  public isVisualRecoveryMode(): boolean {
+    return this.atmosphere.getQualityConfig().preset === 'recovery';
+  }
+
+  public setVisualRecoveryMode(enabled: boolean): void {
+    if (enabled) {
+      const current = this.atmosphere.getQualityConfig().preset;
+      if (current !== 'recovery') {
+        this.presetBeforeRecovery = current;
+      }
+      this.debugRenderStage = null;
+      this.applyDebugRenderStage(null);
+      this.setAtmosphereQuality('recovery');
+    } else {
+      const restore =
+        this.presetBeforeRecovery === 'recovery'
+          ? this.isSoftwareGl
+            ? 'software'
+            : 'high'
+          : this.presetBeforeRecovery;
+      this.setAtmosphereQuality(restore);
+    }
+  }
+
+  public toggleVisualRecoveryMode(): void {
+    this.setVisualRecoveryMode(!this.isVisualRecoveryMode());
+  }
+
+  public setDebugRenderStage(stage: number | null): void {
+    if (stage !== null && (!Number.isInteger(stage) || stage < 1 || stage > 10)) {
+      return;
+    }
+    this.debugRenderStage = stage;
+    this.applyDebugRenderStage(stage);
+    this.emitSnapshot(true);
+  }
+
+  private applyDebugRenderStage(stage: number | null): void {
+    if (stage === null) {
+      this.scene.overrideMaterial = null;
+      const vegRoot = this.scene.getObjectByName('ProceduralVegetationRoot');
+      if (vegRoot) vegRoot.visible = true;
+      const faunaRoot = this.scene.getObjectByName('FaunaRoot');
+      if (faunaRoot) faunaRoot.visible = true;
+      this.oceanMatHandle.material.visible = true;
+      for (const m of this.inlandWater.getMaterials()) {
+        m.visible = true;
+      }
+      this.postProcessing.setStageOverrides({});
+      return;
+    }
+
+    // Stage 1: raw terrain geometry with unshaded vertex colors; Stage 2+: stylized terrain materials & textures
+    if (stage === 1) {
+      if (!this.stage1BasicMat) {
+        this.stage1BasicMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+      }
+      this.scene.overrideMaterial = this.stage1BasicMat;
+    } else {
+      this.scene.overrideMaterial = null;
+    }
+
+    const showVegAndFauna = stage >= 6;
+    const vegRoot = this.scene.getObjectByName('ProceduralVegetationRoot');
+    if (vegRoot) vegRoot.visible = showVegAndFauna;
+    const faunaRoot = this.scene.getObjectByName('FaunaRoot');
+    if (faunaRoot) faunaRoot.visible = showVegAndFauna;
+
+    const showWater = stage >= 7;
+    this.oceanMatHandle.material.visible = showWater;
+    for (const m of this.inlandWater.getMaterials()) {
+      m.visible = showWater;
+    }
+
+    // Preset baseline for stage >= 5 (CSM) vs < 5 (no shadows)
+    const targetPreset: AtmosphereQualityPreset =
+      stage >= 5 ? (this.isSoftwareGl ? 'software' : 'high') : 'recovery';
+    this.atmosphere.setQualityPreset(targetPreset);
+    const cfg = this.atmosphere.getQualityConfig();
+    this.applyQualityToStreamers(cfg);
+
+    if (stage >= 8) {
+      this.postProcessing.setStageOverrides({
+        ssao: true,
+        sunRays: stage >= 9,
+        bloom: stage >= 10,
+      });
+    } else {
+      this.postProcessing.setStageOverrides({
+        ssao: false,
+        sunRays: false,
+        bloom: false,
+      });
+    }
+    this.postProcessing.applyQualityConfig(cfg);
   }
 
   private registerWorldMaterialsWithAtmosphere(): void {
@@ -1165,10 +1533,20 @@ export class WorldEngine {
     this.faunaRenderer.setOnRigCreated((root) => this.atmosphere.registerObjectMaterials(root));
   }
 
-  private applyQualityToStreamers(cfg: { chunkConcealmentMs: number }): void {
+  private applyQualityToStreamers(cfg: {
+    chunkConcealmentMs: number;
+    chunkRadius: number;
+    vegetationRadiusScale: number;
+    lodDistanceScale: number;
+  }): void {
     this.chunkStreamer.setConcealmentDurationMs(cfg.chunkConcealmentMs);
+    this.chunkStreamer.setStreamRadiusOverride(
+      this.isSoftwareGl ? Math.min(3, cfg.chunkRadius) : cfg.chunkRadius,
+    );
     this.quadTerrain.setConcealmentDurationMs(cfg.chunkConcealmentMs);
     this.vegetationStreamer.setConcealmentDurationMs(cfg.chunkConcealmentMs);
+    this.vegetationStreamer.setQualityScale(cfg.vegetationRadiusScale, cfg.lodDistanceScale);
+    this.activeLodDistanceScale = cfg.lodDistanceScale;
   }
 
   public togglePause(): void {
@@ -2182,6 +2560,7 @@ export class WorldEngine {
         cam.far = targetFar;
         cam.updateProjectionMatrix();
       }
+      cam.updateMatrixWorld();
       return;
     }
 
@@ -2227,6 +2606,7 @@ export class WorldEngine {
       cam.far = targetFar;
       cam.updateProjectionMatrix();
     }
+    cam.updateMatrixWorld();
   }
 
   private stepPlayingSimulation(simDt: number, camFwd: { x: number; z: number }): void {
@@ -2281,23 +2661,26 @@ export class WorldEngine {
     this.input.setChargingSpecialActive(this.player.special.isCharging);
     this.input.setSwimmingActive(this.player.movement.water.isSwimming);
 
+    const faunaT0 = performance.now();
+    this._charFaunaPlayerStub.active = this.player.alive;
+    this._charFaunaPlayerStub.x = this.player.movement.x;
+    this._charFaunaPlayerStub.y = this.player.movement.y;
+    this._charFaunaPlayerStub.z = this.player.movement.z;
+    this._charFaunaPlayerStub.speed = this.player.movement.speed;
+    this._charFaunaPlayerStub.isAttacking =
+      this.player.sword.isAttacking || this.player.bow.isDrawing || this.player.special.isExecuting;
+    this._charFaunaPlayerStub.isUnderwater = this.player.movement.water.isUnderwater;
+
     const faunaStep = this.faunaManager.step(
       simDt,
       this.player.movement.x,
       this.player.movement.z,
-      {
-        active: this.player.alive,
-        x: this.player.movement.x,
-        y: this.player.movement.y,
-        z: this.player.movement.z,
-        speed: this.player.movement.speed,
-        isAttacking: this.player.sword.isAttacking || this.player.bow.isDrawing || this.player.special.isExecuting,
-        isUnderwater: this.player.movement.water.isUnderwater,
-      },
+      this._charFaunaPlayerStub,
       this.elapsedSeconds,
       this.terrainHeightAt,
       this.isSoftwareGl,
     );
+    this._stepFaunaCpuMs += performance.now() - faunaT0;
 
     for (let i = 0; i < faunaStep.attacks.length; i++) {
       const atk = faunaStep.attacks[i];
@@ -2555,12 +2938,14 @@ export class WorldEngine {
   private tick = (): void => {
     if (this.disposed) return;
 
-    const now = performance.now();
+    const frameCpuStart = performance.now();
+    let frameDeltaMs = 16.6;
     if (this.lastFrameTs > 0) {
-      const frameMs = Math.max(1, now - this.lastFrameTs);
-      this.fpsAvg = this.fpsAvg * 0.9 + (1000 / frameMs) * 0.1;
+      frameDeltaMs = Math.max(1, frameCpuStart - this.lastFrameTs);
+      this.fpsAvg = this.fpsAvg * 0.9 + (1000 / frameDeltaMs) * 0.1;
     }
-    this.lastFrameTs = now;
+    this.lastFrameTs = frameCpuStart;
+    this._stepFaunaCpuMs = 0;
 
     const isTransitioning =
       (this.exploreMode === 'character' && this.modeBlend < 1) ||
@@ -2769,24 +3154,20 @@ export class WorldEngine {
 
         this.applyBlendedCameraPose(cam, this.modeBlend);
 
-        const pin = {
-          x: this.player.movement.x,
-          z: this.player.movement.z,
-          protectedRadiusChunks: 3,
-        };
-        const splitAnchor = {
-          x: this.player.movement.x,
-          y: this.player.movement.visualY,
-          z: this.player.movement.z,
-        };
+        this._pinReuse.x = this.player.movement.x;
+        this._pinReuse.z = this.player.movement.z;
+        this._pinReuse.protectedRadiusChunks = 3;
+        this._splitAnchorReuse.x = this.player.movement.x;
+        this._splitAnchorReuse.y = this.player.movement.visualY;
+        this._splitAnchorReuse.z = this.player.movement.z;
         this.syncSceneFrame(
           elapsed,
           cam.position,
           this.player.movement.x,
           this.player.movement.z,
           10,
-          pin,
-          splitAnchor,
+          this._pinReuse,
+          this._splitAnchorReuse,
         );
 
         if (this.exploreMode === 'character') {
@@ -2795,51 +3176,107 @@ export class WorldEngine {
       }
     }
 
+    const beforeRenderMs = performance.now();
     this.postProcessing.render(dt);
+    const afterRenderMs = performance.now();
+
+    const cpuUpdateMs = beforeRenderMs - frameCpuStart;
+    const renderMs = afterRenderMs - beforeRenderMs;
+    this._timingsEma.frameMs = this._timingsEma.frameMs * 0.85 + frameDeltaMs * 0.15;
+    this._timingsEma.cpuUpdateMs = this._timingsEma.cpuUpdateMs * 0.85 + cpuUpdateMs * 0.15;
+    this._timingsEma.renderMs = this._timingsEma.renderMs * 0.85 + renderMs * 0.15;
+
+    if (
+      this.postProcessing.stats.recoveryFallbackReason &&
+      this.atmosphere.getQualityConfig().preset !== 'recovery'
+    ) {
+      this.applyPresetInternal('recovery', true);
+    } else if (
+      this.qualityController.isAutoEnabled() &&
+      !this.isSoftwareGl &&
+      this.debugRenderStage === null &&
+      this.atmosphere.getQualityConfig().preset !== 'recovery'
+    ) {
+      const stepRes = this.qualityController.update(frameDeltaMs, dt);
+      if (stepRes.changed) {
+        this.applyPresetInternal(stepRes.activePreset, true);
+      }
+    }
+
+    this.chunkStreamer.getRenderedCounts(this._renderedCountsReuse);
+    const memPerf = performance as unknown as { memory?: { usedJSHeapSize?: number } };
+    const jsHeapMb =
+      typeof memPerf.memory?.usedJSHeapSize === 'number'
+        ? Number((memPerf.memory.usedJSHeapSize / (1024 * 1024)).toFixed(1))
+        : null;
 
     const atmoSnap = this.atmosphere.getLastOutput();
     const animState = this.characterSpawned ? this.resolveSimpleAnimState() : null;
-    const perf: WorldEnginePerfMetrics = {
-      environment: this.isSoftwareGl ? 'software-webgl' : 'hardware-webgl',
-      exploreMode: this.exploreMode,
-      fps: Number(this.fpsAvg.toFixed(1)),
-      drawCalls: this.renderer.info.render.calls,
-      triangles: this.renderer.info.render.triangles,
-      geometries: this.renderer.info.memory.geometries,
-      activeLeafNodes: this.quadTerrain.stats.activeLeafNodes,
-      loadedVoxelChunks: this.chunkStreamer.stats.loadedChunks,
-      loadedVoxelSections: this.chunkStreamer.stats.loadedSections,
-      activeTrees: this.vegetationStreamer.stats.activeTrees,
-      activeUnderstory: this.vegetationStreamer.stats.activeUnderstory,
-      activeProps: this.vegetationStreamer.stats.activeProps,
-      activeFauna: this.faunaManager.stats.totalActors,
-      renderedFaunaRigs: this.faunaRenderer.stats.renderedRigs,
-      frustumCulledTotal:
-        this.quadTerrain.stats.frustumCulledNodes + this.chunkStreamer.stats.frustumCulledSections,
-      playerPos: this.characterSpawned
-        ? {
-            x: Number(this.player.movement.x.toFixed(2)),
-            y: Number(this.player.movement.y.toFixed(2)),
-            z: Number(this.player.movement.z.toFixed(2)),
-          }
-        : null,
-      playerAnimState: animState,
-      playerIsGrounded: this.characterSpawned ? this.player.movement.isGrounded : null,
-      seed: this.world.getSeed(),
-      timeOfDay: Number(atmoSnap.timeOfDay.toFixed(3)),
-      shadowsEnabled: this.renderer.shadowMap.enabled,
-      csmCascades: this.atmosphere.getSnapshot().csmCascades,
-      groundMistActiveWisps: this.groundMist.activeWispCount,
-      activeLocalLights: this.localLights.activeGpuLightCount,
-      postProcessingEnabled: this.postProcessing.stats.composerActive,
-      distanceFogEnabled: atmoSnap.distanceFogEnabled,
-      fogNear: Math.round(atmoSnap.fogNear),
-      fogFar: Math.round(atmoSnap.fogFar),
-    };
+    const perf = this._perfMetricsReuse;
+    perf.environment = this.isSoftwareGl ? 'software-webgl' : 'hardware-webgl';
+    perf.exploreMode = this.exploreMode;
+    perf.fps = Number(this.fpsAvg.toFixed(1));
+    perf.drawCalls = this.renderer.info.render.calls;
+    perf.triangles = this.renderer.info.render.triangles;
+    perf.geometries = this.renderer.info.memory.geometries;
+    perf.textures = this.renderer.info.memory.textures;
+    perf.jsHeapMb = jsHeapMb;
+    perf.activeLeafNodes = this.quadTerrain.stats.activeLeafNodes;
+    perf.loadedVoxelChunks = this.chunkStreamer.stats.loadedChunks;
+    perf.loadedVoxelSections = this.chunkStreamer.stats.loadedSections;
+    perf.renderedVoxelChunks = this._renderedCountsReuse.chunks;
+    perf.renderedVoxelSections = this._renderedCountsReuse.sections;
+    perf.activeTrees = this.vegetationStreamer.stats.activeTrees;
+    perf.activeUnderstory = this.vegetationStreamer.stats.activeUnderstory;
+    perf.activeProps = this.vegetationStreamer.stats.activeProps;
+    perf.activeFauna = this.faunaManager.stats.totalActors;
+    perf.renderedFaunaRigs = this.faunaRenderer.stats.renderedRigs;
+    perf.frustumCulledTotal =
+      this.quadTerrain.stats.frustumCulledNodes + this.chunkStreamer.stats.frustumCulledSections;
+    if (this.characterSpawned) {
+      this._perfPlayerPosReuse.x = Number(this.player.movement.x.toFixed(2));
+      this._perfPlayerPosReuse.y = Number(this.player.movement.y.toFixed(2));
+      this._perfPlayerPosReuse.z = Number(this.player.movement.z.toFixed(2));
+      perf.playerPos = this._perfPlayerPosReuse;
+    } else {
+      perf.playerPos = null;
+    }
+    perf.playerAnimState = animState;
+    perf.playerIsGrounded = this.characterSpawned ? this.player.movement.isGrounded : null;
+    perf.seed = this.world.getSeed();
+    perf.timeOfDay = Number(atmoSnap.timeOfDay.toFixed(3));
+    perf.atmospherePreset = this.atmosphere.getQualityConfig().preset;
+    perf.autoQualityEnabled = this.qualityController.isAutoEnabled();
+    perf.shadowsEnabled = this.renderer.shadowMap.enabled;
+    perf.csmCascades = this.atmosphere.getSnapshot().csmCascades;
+    perf.groundMistActiveWisps = this.groundMist.activeWispCount;
+    perf.activeLocalLights = this.localLights.activeGpuLightCount;
+    perf.postProcessingEnabled = this.postProcessing.stats.composerActive;
+    perf.ssaoActive = this.postProcessing.stats.ssaoActive;
+    perf.sunRaysActive = this.postProcessing.stats.sunRaysActive;
+    perf.bloomActive = this.postProcessing.stats.bloomActive;
+    perf.recoveryFallbackReason = this.postProcessing.stats.recoveryFallbackReason;
+    perf.debugRenderStage = this.debugRenderStage;
+    perf.distanceFogEnabled = atmoSnap.distanceFogEnabled;
+    perf.fogNear = Math.round(atmoSnap.fogNear);
+    perf.fogFar = Math.round(atmoSnap.fogFar);
+    if (perf.timings) {
+      perf.timings.frameMs = Number(this._timingsEma.frameMs.toFixed(2));
+      perf.timings.cpuUpdateMs = Number(this._timingsEma.cpuUpdateMs.toFixed(2));
+      perf.timings.terrainMs = Number(this._timingsEma.terrainMs.toFixed(2));
+      perf.timings.chunkGenMs = Number(this._timingsEma.chunkGenMs.toFixed(2));
+      perf.timings.meshBuildMs = Number(this._timingsEma.meshBuildMs.toFixed(2));
+      perf.timings.vegetationMs = Number(this._timingsEma.vegetationMs.toFixed(2));
+      perf.timings.faunaMs = Number(this._timingsEma.faunaMs.toFixed(2));
+      perf.timings.waterMs = Number(this._timingsEma.waterMs.toFixed(2));
+      perf.timings.atmosphereMs = Number(this._timingsEma.atmosphereMs.toFixed(2));
+      perf.timings.renderMs = Number(this._timingsEma.renderMs.toFixed(2));
+    }
     (window as unknown as { __mythforgeWorldPerf?: WorldEnginePerfMetrics }).__mythforgeWorldPerf =
       perf;
 
-    if (now - this.lastSnapshotTime >= 140) {
+    const nowPostRender = afterRenderMs;
+    if (nowPostRender - this.lastSnapshotTime >= 140) {
       this.emitSnapshot(false);
     }
 
@@ -2855,12 +3292,12 @@ export class WorldEngine {
       this.hadActiveCooldown = anyCooldownActive;
 
       const pushIntervalMs = anyCooldownActive || this.activeDamagePopups.length > 0 ? 50 : 90;
-      if (cooldownJustFinished || now - this.lastHudPushTime >= pushIntervalMs) {
+      if (cooldownJustFinished || nowPostRender - this.lastHudPushTime >= pushIntervalMs) {
         this.emitHud(cooldownJustFinished);
       }
     }
 
-    if (this.isSoftwareGl) {
+    if (this.useSoftwareThrottle) {
       this.afterDraw(this.tick);
     } else {
       this.frameId = requestAnimationFrame(this.tick);
@@ -3124,6 +3561,7 @@ export class WorldEngine {
     splitAnchor: { x: number; y: number; z: number } | null,
   ): void {
     const cam = this.cameraController.camera;
+    cam.updateMatrixWorld();
     const syncDt =
       this.lastSceneSyncTime > 0
         ? clamp(elapsed - this.lastSceneSyncTime, 0.001, 0.14)
@@ -3174,36 +3612,44 @@ export class WorldEngine {
       isCharActive,
     );
     const chunkStreamRadius = this.chunkStreamer.getEffectiveStreamRadius(this.isSoftwareGl);
+    const atmoT0 = performance.now();
     const atmoDt =
       this.phase === 'paused' ? 0 : this.titleOrbitMode ? syncDt * 0.35 : syncDt;
 
-    const atmoOut = this.atmosphere.update(
-      {
-        elapsed,
-        camX: camPos.x,
-        camY: camPos.y,
-        camZ: camPos.z,
-        focusX,
-        focusY,
-        focusZ,
-        altitudeAboveTerrain,
-        terrainElevation: geoSample.elevation,
-        ecosystem: ecoSample.primary,
-        moisture: ecoSample.moisture,
-        temperature: ecoSample.temperature,
-        waterProximity,
-        underwater,
-        submersionDepth: camSubmersion,
-        waterSample: camWater,
-        confinementScore: isCharActive ? this.cameraEnv.state.confinementScore : 0,
-        fpBlend: isCharActive ? this.cameraEnv.state.fpBlend : 0,
-        isRangedAim: isCharActive && this.rangedAimCam.isActive(),
-        isCharacterMode: isCharActive,
-        effectiveVegetationRadius: vegStreamRadius,
-        effectiveChunkRadius: chunkStreamRadius,
-      },
-      atmoDt,
-    );
+    const atmoIn = this._atmoInputReuse;
+    atmoIn.elapsed = elapsed;
+    atmoIn.camX = camPos.x;
+    atmoIn.camY = camPos.y;
+    atmoIn.camZ = camPos.z;
+    atmoIn.focusX = focusX;
+    atmoIn.focusY = focusY;
+    atmoIn.focusZ = focusZ;
+    atmoIn.altitudeAboveTerrain = altitudeAboveTerrain;
+    atmoIn.terrainElevation = geoSample.elevation;
+    atmoIn.ecosystem = ecoSample.primary;
+    atmoIn.moisture = ecoSample.moisture;
+    atmoIn.temperature = ecoSample.temperature;
+    atmoIn.waterProximity = waterProximity;
+    atmoIn.underwater = underwater;
+    atmoIn.submersionDepth = camSubmersion;
+    atmoIn.waterSample = camWater;
+    atmoIn.confinementScore = isCharActive ? this.cameraEnv.state.confinementScore : 0;
+    atmoIn.fpBlend = isCharActive ? this.cameraEnv.state.fpBlend : 0;
+    atmoIn.isRangedAim = isCharActive && this.rangedAimCam.isActive();
+    atmoIn.isCharacterMode = isCharActive;
+    atmoIn.effectiveVegetationRadius = vegStreamRadius;
+    atmoIn.effectiveChunkRadius = chunkStreamRadius;
+
+    const atmoOut = this.atmosphere.update(atmoIn, atmoDt);
+
+    if (this.debugRenderStage !== null && this.debugRenderStage <= 3) {
+      // Stages 1-3 isolate terrain & ambient light without directional sunlight
+      this.scene.traverse((obj) => {
+        if ((obj as THREE.DirectionalLight).isDirectionalLight) {
+          (obj as THREE.DirectionalLight).intensity = 0;
+        }
+      });
+    }
 
     this._terrainAtmoStateReuse.cameraPosition.copy(camPos);
     this._terrainAtmoStateReuse.sunDirection.copy(atmoOut.sunDirection);
@@ -3212,7 +3658,9 @@ export class WorldEngine {
     this._terrainAtmoStateReuse.indirectGroundColor.copy(atmoOut.hemiGroundColor);
     this._terrainAtmoStateReuse.groundMistColor.copy(atmoOut.groundMistColor);
     this._terrainAtmoStateReuse.groundMistIntensity =
-      atmoOut.groundMistIntensity * qualityCfg.groundMistDensity;
+      this.debugRenderStage !== null && this.debugRenderStage < 7
+        ? 0
+        : atmoOut.groundMistIntensity * qualityCfg.groundMistDensity;
     this._terrainAtmoStateReuse.groundMistMaxElevation = atmoOut.groundMistMaxElevation;
     this._terrainAtmoStateReuse.groundMistThickness = atmoOut.groundMistThickness;
     this._terrainAtmoStateReuse.indirectFillScale = qualityCfg.indirectFillScale * 0.34;
@@ -3238,7 +3686,7 @@ export class WorldEngine {
       camPos,
       altitudeAboveTerrain,
       atmoOut,
-      qualityCfg.groundMistDensity,
+      this.debugRenderStage !== null && this.debugRenderStage < 7 ? 0 : qualityCfg.groundMistDensity,
     );
     this.sunShafts.update(
       syncDt,
@@ -3247,7 +3695,7 @@ export class WorldEngine {
       focusZ,
       altitudeAboveTerrain,
       atmoOut,
-      qualityCfg.sunRaysIntensity,
+      this.debugRenderStage !== null && this.debugRenderStage < 9 ? 0 : qualityCfg.sunRaysIntensity,
     );
     this.localLights.setHeroEmitter(
       this.characterSpawned && (this.exploreMode === 'character' || camPos.y < 140),
@@ -3266,20 +3714,23 @@ export class WorldEngine {
       cam,
       altitudeAboveTerrain,
       atmoOut.dayFactor,
-      qualityCfg.maxLocalGpuLights,
+      this.debugRenderStage !== null && this.debugRenderStage <= 3 ? 0 : qualityCfg.maxLocalGpuLights,
     );
     this.postProcessing.update(atmoOut);
+    const atmosphereMs = performance.now() - atmoT0;
 
+    const waterT0 = performance.now();
+    let inlandPlayerArg: { x: number; y: number; z: number } | null = null;
+    if (this.characterSpawned) {
+      this._inlandPlayerPosReuse.x = this.player.movement.x;
+      this._inlandPlayerPosReuse.y = this.player.movement.y;
+      this._inlandPlayerPosReuse.z = this.player.movement.z;
+      inlandPlayerArg = this._inlandPlayerPosReuse;
+    }
     this.inlandWater.update(
       elapsed,
       syncDt,
-      this.characterSpawned
-        ? {
-            x: this.player.movement.x,
-            y: this.player.movement.y,
-            z: this.player.movement.z,
-          }
-        : null,
+      inlandPlayerArg,
       camPos,
       underwater,
       this.characterSpawned && this.player.movement.water.isSwimming,
@@ -3287,11 +3738,12 @@ export class WorldEngine {
       this.characterSpawned ? this.player.movement.speed : 0,
       this.characterSpawned ? this.player.movement.water.waterSurfaceY : SEA_LEVEL,
     );
+    const waterMs = performance.now() - waterT0;
 
-    cam.updateMatrixWorld();
     _projScreenMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_projScreenMatrix);
 
+    const terrainT0 = performance.now();
     this.chunkStreamer.update(
       focusX,
       focusZ,
@@ -3307,7 +3759,11 @@ export class WorldEngine {
       this.isSoftwareGl,
       splitAnchor,
       this._motionHintReuse,
+      this.activeLodDistanceScale,
     );
+    const terrainMs = performance.now() - terrainT0;
+
+    const vegT0 = performance.now();
     this.vegetationStreamer.update(
       elapsed,
       focusX,
@@ -3318,7 +3774,9 @@ export class WorldEngine {
       isCharActive,
       this._motionHintReuse,
     );
+    const vegetationMs = performance.now() - vegT0;
 
+    const faunaT0 = performance.now();
     if (!this.titleOrbitMode && (this.exploreMode === 'aerial' || this.phase !== 'playing')) {
       const aerialDt = this.lastFaunaAerialElapsed > 0 ? clamp(elapsed - this.lastFaunaAerialElapsed, 0.001, 0.08) : 0.016;
       this.lastFaunaAerialElapsed = elapsed;
@@ -3327,7 +3785,7 @@ export class WorldEngine {
           aerialDt,
           focusX,
           focusZ,
-          { active: false, x: 0, y: 0, z: 0, speed: 0, isAttacking: false, isUnderwater: false },
+          this._aerialFaunaPlayerStub,
           elapsed,
           undefined,
           this.isSoftwareGl,
@@ -3342,6 +3800,19 @@ export class WorldEngine {
       this.isSoftwareGl,
       qualityCfg.faunaShadowRadius,
     );
+    const faunaMs = performance.now() - faunaT0 + this._stepFaunaCpuMs;
+
+    const chunkGenMs = this.chunkStreamer.stats.lastChunkGenMs ?? 0;
+    const meshBuildMs =
+      (this.chunkStreamer.stats.lastMeshBuildMs ?? 0) + (this.quadTerrain.stats.lastBuildMs ?? 0);
+
+    this._timingsEma.atmosphereMs = this._timingsEma.atmosphereMs * 0.85 + atmosphereMs * 0.15;
+    this._timingsEma.waterMs = this._timingsEma.waterMs * 0.85 + waterMs * 0.15;
+    this._timingsEma.terrainMs = this._timingsEma.terrainMs * 0.85 + terrainMs * 0.15;
+    this._timingsEma.chunkGenMs = this._timingsEma.chunkGenMs * 0.85 + chunkGenMs * 0.15;
+    this._timingsEma.meshBuildMs = this._timingsEma.meshBuildMs * 0.85 + meshBuildMs * 0.15;
+    this._timingsEma.vegetationMs = this._timingsEma.vegetationMs * 0.85 + vegetationMs * 0.15;
+    this._timingsEma.faunaMs = this._timingsEma.faunaMs * 0.85 + faunaMs * 0.15;
   }
 
   private resolvePlayerCombatAgainstFauna(): void {
@@ -3488,7 +3959,8 @@ export class WorldEngine {
         this.frameId = window.setTimeout(poll, 5);
       } else {
         if (sync) gl.deleteSync(sync);
-        this.frameId = window.setTimeout(cb, 80);
+        const restMs = !this.isSoftwareGl && this.renderer.shadowMap.enabled ? 220 : 80;
+        this.frameId = window.setTimeout(cb, restMs);
       }
     };
     this.frameId = window.setTimeout(poll, 5);
@@ -3531,6 +4003,13 @@ export class WorldEngine {
     const camWaterSnap = this.world.sampleWaterAt(cam.position.x, cam.position.z, this.clock.elapsedTime);
     const camIsUnderwater = camWaterSnap.hasWater && cam.position.y < camWaterSnap.surfaceY - 0.16;
 
+    this.chunkStreamer.getRenderedCounts(this._renderedCountsReuse);
+    const memPerf = performance as unknown as { memory?: { usedJSHeapSize?: number } };
+    const jsHeapMb =
+      typeof memPerf.memory?.usedJSHeapSize === 'number'
+        ? Number((memPerf.memory.usedJSHeapSize / (1024 * 1024)).toFixed(1))
+        : null;
+
     this.onSnapshot({
       seed: this.world.getSeed(),
       exploreMode: this.exploreMode,
@@ -3571,6 +4050,33 @@ export class WorldEngine {
       vegetationStats: { ...this.vegetationStreamer.stats },
       faunaStats: { ...this.faunaManager.stats },
       fps: Math.round(this.fpsAvg),
+      atmospherePreset: this.atmosphere.getQualityConfig().preset,
+      autoQualityEnabled: this.qualityController.isAutoEnabled(),
+      diagnosticsVisible: this.diagnosticsVisible,
+      recoveryMode: this.isVisualRecoveryMode(),
+      recoveryFallbackReason: this.postProcessing.stats.recoveryFallbackReason,
+      debugRenderStage: this.debugRenderStage,
+      perf: {
+        drawCalls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        geometries: this.renderer.info.memory.geometries,
+        textures: this.renderer.info.memory.textures,
+        jsHeapMb,
+        renderedVoxelChunks: this._renderedCountsReuse.chunks,
+        renderedVoxelSections: this._renderedCountsReuse.sections,
+        timings: {
+          frameMs: Number(this._timingsEma.frameMs.toFixed(1)),
+          cpuUpdateMs: Number(this._timingsEma.cpuUpdateMs.toFixed(2)),
+          terrainMs: Number(this._timingsEma.terrainMs.toFixed(2)),
+          chunkGenMs: Number(this._timingsEma.chunkGenMs.toFixed(2)),
+          meshBuildMs: Number(this._timingsEma.meshBuildMs.toFixed(2)),
+          vegetationMs: Number(this._timingsEma.vegetationMs.toFixed(2)),
+          faunaMs: Number(this._timingsEma.faunaMs.toFixed(2)),
+          waterMs: Number(this._timingsEma.waterMs.toFixed(2)),
+          atmosphereMs: Number(this._timingsEma.atmosphereMs.toFixed(2)),
+          renderMs: Number(this._timingsEma.renderMs.toFixed(2)),
+        },
+      },
     });
   }
 
@@ -3606,6 +4112,7 @@ export class WorldEngine {
     this.oceanMatHandle.dispose();
     this.postProcessing.dispose();
     this.atmosphere.dispose();
+    this.stage1BasicMat?.dispose();
     Object.values(this.textures).forEach((t) => t.dispose());
     this.renderer.dispose();
     if (dom.parentNode === this.container) {

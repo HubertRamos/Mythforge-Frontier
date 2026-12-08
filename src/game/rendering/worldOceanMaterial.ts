@@ -105,6 +105,8 @@ export function createWorldOceanMaterial(): WorldOceanMaterialHandle {
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+        vec3 camToSurf = vWorldPos - uCamPos;
+        float oceanCamDist = length(camToSurf);
         float d = max(0.0, vDepth);
         float lagoonShift = sin(vWorldPos.x * 0.0018 + vWorldPos.z * 0.0014) * 0.5 + 0.5;
         vec3 cShallow = mix(vec3(0.08, 0.74, 0.68), vec3(0.12, 0.80, 0.80), lagoonShift);
@@ -120,11 +122,14 @@ export function createWorldOceanMaterial(): WorldOceanMaterialHandle {
         waterCol = mix(waterCol, cDeep, tDeep);
         waterCol = mix(waterCol, cTrench, tTrench);
 
-        // Non-orthogonal diagonal capillary swells (eliminates grid/checker patterns)
-        float p1 = dot(vWorldPos.xz, vec2(0.072, 0.061));
-        float p2 = dot(vWorldPos.xz, vec2(-0.049, 0.081));
-        float shimmer = sin(p1 + uTime * 1.45) * 0.5 + sin(p2 - uTime * 1.15) * 0.5;
-        waterCol += vec3(0.020, 0.044, 0.056) * shimmer * (1.0 - tDeep * 0.65);
+        // Non-orthogonal diagonal capillary swells (attenuated over distance to prevent far striping)
+        float shimmerDistFade = 1.0 - smoothstep(140.0, 520.0, oceanCamDist);
+        if (shimmerDistFade > 0.005) {
+          float p1 = dot(vWorldPos.xz, vec2(0.072, 0.061));
+          float p2 = dot(vWorldPos.xz, vec2(-0.049, 0.081));
+          float shimmer = sin(p1 + uTime * 1.45) * 0.5 + sin(p2 - uTime * 1.15) * 0.5;
+          waterCol += vec3(0.014, 0.032, 0.042) * shimmer * shimmerDistFade * (1.0 - tDeep * 0.65);
+        }
 
         // Coastal surf & foam band along natural irregular shorelines
         float foamPhase = sin(vWorldPos.x * 0.055 + vWorldPos.z * 0.047) * 1.8;
@@ -147,41 +152,48 @@ export function createWorldOceanMaterial(): WorldOceanMaterialHandle {
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
-        float waveDistFade = 1.0 - smoothstep(140.0, 950.0, length(vWorldPos - uCamPos));
-        float capAmp = mix(0.06, 0.16, uReflectionQuality) * waveDistFade * smoothstep(0.0, 2.2, d);
-        float cw1 = cos(dot(vWorldPos.xz, vec2(0.37, 0.29)) + uTime * 2.2);
-        float cw2 = sin(dot(vWorldPos.xz, vec2(-0.51, 0.43)) - uTime * 2.7);
-        float cw3 = cos(dot(vWorldPos.xz, vec2(0.84, -0.68)) + uTime * 3.5);
-        vec3 oceanPertWorld = normalize(vec3(
-          (cw1 * 0.45 + cw2 * 0.35 + cw3 * 0.2) * capAmp,
-          1.0,
-          (cw2 * 0.45 - cw1 * 0.3 + cw3 * 0.25) * capAmp
-        ));
+        float waveDistFade = 1.0 - smoothstep(140.0, 950.0, oceanCamDist);
+        vec3 oceanPertWorld = vec3(0.0, 1.0, 0.0);
+        if (waveDistFade > 0.005) {
+          float capAmp = mix(0.06, 0.16, uReflectionQuality) * waveDistFade * smoothstep(0.0, 2.2, d);
+          float cw1 = cos(dot(vWorldPos.xz, vec2(0.37, 0.29)) + uTime * 2.2);
+          float cw2 = sin(dot(vWorldPos.xz, vec2(-0.51, 0.43)) - uTime * 2.7);
+          float cw3 = cos(dot(vWorldPos.xz, vec2(0.84, -0.68)) + uTime * 3.5);
+          oceanPertWorld = normalize(vec3(
+            (cw1 * 0.45 + cw2 * 0.35 + cw3 * 0.2) * capAmp,
+            1.0,
+            (cw2 * 0.45 - cw1 * 0.3 + cw3 * 0.25) * capAmp
+          ));
+        }
         normal = normalize((viewMatrix * vec4(oceanPertWorld, 0.0)).xyz);`,
       )
       .replace(
         '#include <opaque_fragment>',
         `#include <opaque_fragment>
         if (uUnderwater < 0.5 && uReflectionQuality > 0.02) {
-          vec3 camToSurf = vWorldPos - uCamPos;
-          float camDist = length(camToSurf);
-          vec3 V = camDist > 0.001 ? -camToSurf / camDist : vec3(0.0, 1.0, 0.0);
-          vec3 wN = normalize(oceanPertWorld);
+          vec3 V = oceanCamDist > 0.001 ? -camToSurf / oceanCamDist : vec3(0.0, 1.0, 0.0);
+          vec3 wN = oceanPertWorld;
           float ndotv = max(dot(wN, V), 0.02);
-          float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 4.6);
+          float fresnel = 0.04 + 0.96 * pow(max(1.0 - ndotv, 0.0001), 4.6);
           vec3 reflDir = reflect(-V, wN);
           vec3 skyRefl = mix(uHorizonColor, uSkyColor, smoothstep(0.0, 0.55, max(0.0, reflDir.y)));
-          float sunVis = smoothstep(-0.02, 0.16, uSunDir.y);
-          float specGlint = pow(max(dot(reflDir, normalize(uSunDir)), 0.0), 140.0) * sunVis;
-          float specBroad = pow(max(dot(reflDir, normalize(uSunDir)), 0.0), 24.0) * sunVis;
           float reflMask = (1.0 - foam * 0.82) * uReflectionQuality;
           gl_FragColor.rgb = mix(gl_FragColor.rgb, skyRefl, clamp(fresnel * 0.72 * reflMask, 0.0, 0.68));
-          gl_FragColor.rgb += uSunColor * (specGlint * 1.45 + specBroad * 0.14) * reflMask;
+          if (oceanCamDist < 720.0) {
+            float sunLen = length(uSunDir);
+            vec3 sunN = sunLen > 0.0001 ? uSunDir / sunLen : vec3(0.0, 1.0, 0.0);
+            float sunVis = smoothstep(-0.02, 0.16, sunN.y);
+            float specBase = max(dot(reflDir, sunN), 0.0001);
+            float glintFade = 1.0 - smoothstep(420.0, 620.0, oceanCamDist);
+            float specGlint = oceanCamDist < 620.0 ? pow(specBase, 140.0) * sunVis * glintFade : 0.0;
+            float specBroad = pow(specBase, 24.0) * sunVis * (1.0 - smoothstep(460.0, 720.0, oceanCamDist));
+            gl_FragColor.rgb += uSunColor * (specGlint * 1.45 + specBroad * 0.14) * reflMask;
+          }
         }`,
       );
   };
 
-  material.customProgramCacheKey = () => 'mythforge-ocean-v2';
+  material.customProgramCacheKey = () => 'mythforge-ocean-v3';
 
   return {
     material,

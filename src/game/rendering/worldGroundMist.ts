@@ -99,6 +99,7 @@ export class WorldGroundMistRenderer {
   private readonly slots: MistWispSlot[] = [];
 
   private readonly _dummy = new THREE.Object3D();
+  private readonly _candidates: { score: number; slot: MistWispSlot }[] = [];
   private lastSampleX = Number.NaN;
   private lastSampleZ = Number.NaN;
   private lastSampleElevMax = Number.NaN;
@@ -165,7 +166,9 @@ export class WorldGroundMistRenderer {
           float a = texAlpha * vAlpha * uGlobalOpacity * nearFade * farFade;
           if (a < 0.004) discard;
           vec3 viewDir = camDist > 0.001 ? camToFrag / camDist : vec3(0.0, 0.0, 1.0);
-          float forwardScatter = pow(max(dot(viewDir, normalize(uSunDir)), 0.0), 4.0);
+          float sunLen = length(uSunDir);
+          vec3 sunN = sunLen > 0.0001 ? uSunDir / sunLen : vec3(0.0, 1.0, 0.0);
+          float forwardScatter = pow(max(dot(viewDir, sunN), 0.0001), 4.0);
           vec3 col = uMistColor + uSunColor * (forwardScatter * 0.22);
           gl_FragColor = vec4(col, clamp(a, 0.0, 0.42));
         }
@@ -264,7 +267,8 @@ export class WorldGroundMistRenderer {
     const baseIz = Math.round(focusZ / step);
     const gridRadius = 6; // +/- 84m around focus
 
-    const candidates: { score: number; slot: MistWispSlot }[] = [];
+    const candidates = this._candidates;
+    candidates.length = 0;
 
     for (let dz = -gridRadius; dz <= gridRadius; dz++) {
       for (let dx = -gridRadius; dx <= gridRadius; dx++) {
@@ -414,8 +418,11 @@ export class WorldSunShaftRenderer {
         varying float vAlpha;
         void main() {
           float verticalFade = smoothstep(0.0, 0.28, vUv.y) * (1.0 - smoothstep(0.62, 1.0, vUv.y));
-          vec3 vDir = normalize(vViewPos);
-          float edgeSoft = pow(abs(dot(normalize(vNormalView), vDir)), 1.6);
+          float vLen = length(vViewPos);
+          vec3 vDir = vLen > 0.0001 ? vViewPos / vLen : vec3(0.0, 0.0, 1.0);
+          float nLen = length(vNormalView);
+          vec3 nView = nLen > 0.0001 ? vNormalView / nLen : vec3(0.0, 1.0, 0.0);
+          float edgeSoft = pow(max(abs(dot(nView, vDir)), 0.0001), 1.6);
           float a = verticalFade * edgeSoft * vAlpha * uStrength;
           if (a < 0.002) discard;
           gl_FragColor = vec4(uShaftColor * a, a);

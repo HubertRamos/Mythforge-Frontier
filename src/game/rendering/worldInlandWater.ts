@@ -39,10 +39,8 @@ export class WorldInlandWaterRenderer {
     uReflectionQuality: { value: 1.0 },
   };
 
-  private riverMesh: THREE.Mesh | null = null;
-  private lakeMesh: THREE.Mesh | null = null;
-  private waterfallMesh: THREE.Mesh | null = null;
-  private plungeFoamMesh: THREE.Mesh | null = null;
+  private readonly sectorMeshes: THREE.Mesh[] = [];
+  private static readonly SECTOR_SIZE = 256;
 
   private readonly riverMat: THREE.MeshStandardMaterial;
   private readonly lakeMat: THREE.MeshStandardMaterial;
@@ -133,54 +131,62 @@ export class WorldInlandWaterRenderer {
     return [this.riverMat, this.lakeMat, this.waterfallMat, this.plungeFoamMat];
   }
 
+  public getSectorMeshCount(): number {
+    return this.sectorMeshes.length;
+  }
+
   public rebuild(world: WorldGeographicModel): void {
     this.clearMeshes();
     const hydro = world.getHydrology();
     this.waterfalls = hydro.waterfalls;
 
     if (hydro.rivers.length > 0) {
-      const geo = this.buildRiversGeometry(hydro.rivers);
-      if (geo) {
-        this.riverMesh = new THREE.Mesh(geo, this.riverMat);
-        this.riverMesh.frustumCulled = false;
-        this.riverMesh.renderOrder = 2;
-        this.riverMesh.userData.cameraIgnore = true;
-        this.riverMesh.userData.cameraEnvIgnore = true;
-        this.root.add(this.riverMesh);
+      const geos = this.buildRiversSectorGeometries(hydro.rivers);
+      for (let i = 0; i < geos.length; i++) {
+        const mesh = new THREE.Mesh(geos[i], this.riverMat);
+        mesh.frustumCulled = true;
+        mesh.renderOrder = 2;
+        mesh.userData.cameraIgnore = true;
+        mesh.userData.cameraEnvIgnore = true;
+        this.root.add(mesh);
+        this.sectorMeshes.push(mesh);
       }
     }
 
     if (hydro.lakes.length > 0) {
-      const geo = this.buildLakesGeometry(hydro.lakes);
-      if (geo) {
-        this.lakeMesh = new THREE.Mesh(geo, this.lakeMat);
-        this.lakeMesh.frustumCulled = false;
-        this.lakeMesh.renderOrder = 2;
-        this.lakeMesh.userData.cameraIgnore = true;
-        this.lakeMesh.userData.cameraEnvIgnore = true;
-        this.root.add(this.lakeMesh);
+      const geos = this.buildLakesSectorGeometries(hydro.lakes);
+      for (let i = 0; i < geos.length; i++) {
+        const mesh = new THREE.Mesh(geos[i], this.lakeMat);
+        mesh.frustumCulled = true;
+        mesh.renderOrder = 2;
+        mesh.userData.cameraIgnore = true;
+        mesh.userData.cameraEnvIgnore = true;
+        this.root.add(mesh);
+        this.sectorMeshes.push(mesh);
       }
     }
 
     if (hydro.waterfalls.length > 0) {
-      const wfGeo = this.buildWaterfallsGeometry(hydro.waterfalls);
-      if (wfGeo) {
-        this.waterfallMesh = new THREE.Mesh(wfGeo, this.waterfallMat);
-        this.waterfallMesh.frustumCulled = false;
-        this.waterfallMesh.renderOrder = 3;
-        this.waterfallMesh.userData.cameraIgnore = true;
-        this.waterfallMesh.userData.cameraEnvIgnore = true;
-        this.root.add(this.waterfallMesh);
+      const wfGeos = this.buildWaterfallsSectorGeometries(hydro.waterfalls);
+      for (let i = 0; i < wfGeos.length; i++) {
+        const mesh = new THREE.Mesh(wfGeos[i], this.waterfallMat);
+        mesh.frustumCulled = true;
+        mesh.renderOrder = 3;
+        mesh.userData.cameraIgnore = true;
+        mesh.userData.cameraEnvIgnore = true;
+        this.root.add(mesh);
+        this.sectorMeshes.push(mesh);
       }
 
-      const foamGeo = this.buildPlungeFoamGeometry(hydro.waterfalls);
-      if (foamGeo) {
-        this.plungeFoamMesh = new THREE.Mesh(foamGeo, this.plungeFoamMat);
-        this.plungeFoamMesh.frustumCulled = false;
-        this.plungeFoamMesh.renderOrder = 3;
-        this.plungeFoamMesh.userData.cameraIgnore = true;
-        this.plungeFoamMesh.userData.cameraEnvIgnore = true;
-        this.root.add(this.plungeFoamMesh);
+      const foamGeos = this.buildPlungeFoamSectorGeometries(hydro.waterfalls);
+      for (let i = 0; i < foamGeos.length; i++) {
+        const mesh = new THREE.Mesh(foamGeos[i], this.plungeFoamMat);
+        mesh.frustumCulled = true;
+        mesh.renderOrder = 3;
+        mesh.userData.cameraIgnore = true;
+        mesh.userData.cameraEnvIgnore = true;
+        this.root.add(mesh);
+        this.sectorMeshes.push(mesh);
       }
     }
   }
@@ -221,33 +227,35 @@ export class WorldInlandWaterRenderer {
     this.uniforms.uUnderwater.value = isCamUnderwater ? 1 : 0;
 
     // 1. Waterfall mist & spray near active observer
-    this.mistTimer += dt;
-    if (this.mistTimer >= 0.09) {
-      this.mistTimer = 0;
-      const refX = playerPos ? playerPos.x : camPos.x;
-      const refZ = playerPos ? playerPos.z : camPos.z;
-      for (let i = 0; i < this.waterfalls.length; i++) {
-        const wf = this.waterfalls[i];
-        const dx = wf.bottomX - refX;
-        const dz = wf.bottomZ - refZ;
-        if (dx * dx + dz * dz > 260 * 260) continue;
+    if (this.waterfalls.length > 0) {
+      this.mistTimer += dt;
+      if (this.mistTimer >= 0.09) {
+        this.mistTimer = 0;
+        const refX = playerPos ? playerPos.x : camPos.x;
+        const refZ = playerPos ? playerPos.z : camPos.z;
+        for (let i = 0; i < this.waterfalls.length; i++) {
+          const wf = this.waterfalls[i];
+          const dx = wf.bottomX - refX;
+          const dz = wf.bottomZ - refZ;
+          if (dx * dx + dz * dz > 260 * 260) continue;
 
-        const spread = wf.plungeRadius * 0.72;
-        const ang = Math.random() * Math.PI * 2;
-        const r = Math.random() * spread;
-        this.emitParticle(
-          'mist',
-          wf.bottomX + Math.cos(ang) * r,
-          wf.bottomY + 0.2 + Math.random() * 0.8,
-          wf.bottomZ + Math.sin(ang) * r,
-          wf.dirX * (0.8 + Math.random() * 1.4) + (Math.random() - 0.5) * 1.2,
-          1.2 + Math.random() * 2.1,
-          wf.dirZ * (0.8 + Math.random() * 1.4) + (Math.random() - 0.5) * 1.2,
-          0.95 + Math.random() * 0.65,
-          0.86,
-          0.94,
-          0.99,
-        );
+          const spread = wf.plungeRadius * 0.72;
+          const ang = Math.random() * Math.PI * 2;
+          const r = Math.random() * spread;
+          this.emitParticle(
+            'mist',
+            wf.bottomX + Math.cos(ang) * r,
+            wf.bottomY + 0.2 + Math.random() * 0.8,
+            wf.bottomZ + Math.sin(ang) * r,
+            wf.dirX * (0.8 + Math.random() * 1.4) + (Math.random() - 0.5) * 1.2,
+            1.2 + Math.random() * 2.1,
+            wf.dirZ * (0.8 + Math.random() * 1.4) + (Math.random() - 0.5) * 1.2,
+            0.95 + Math.random() * 0.65,
+            0.86,
+            0.94,
+            0.99,
+          );
+        }
       }
     }
 
@@ -372,31 +380,99 @@ export class WorldInlandWaterRenderer {
     this.particleColors[idx * 3 + 2] = b;
   }
 
-  private buildRiversGeometry(rivers: readonly HydrologyRiver[]): THREE.BufferGeometry | null {
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const flows: number[] = [];
-    const edges: number[] = [];
-    const turbidities: number[] = [];
-    const rapids: number[] = [];
-    const dists: number[] = [];
-    const indices: number[] = [];
+  private sectorKey(x: number, z: number): string {
+    const sx = Math.floor(x / WorldInlandWaterRenderer.SECTOR_SIZE);
+    const sz = Math.floor(z / WorldInlandWaterRenderer.SECTOR_SIZE);
+    return `${sx},${sz}`;
+  }
+
+  private buildRiversSectorGeometries(rivers: readonly HydrologyRiver[]): THREE.BufferGeometry[] {
+    interface RiverSectorBuf {
+      positions: number[];
+      normals: number[];
+      flows: number[];
+      edges: number[];
+      turbidities: number[];
+      rapids: number[];
+      dists: number[];
+      indices: number[];
+    }
+    const sectors = new Map<string, RiverSectorBuf>();
+    const getSector = (x: number, z: number): RiverSectorBuf => {
+      const key = this.sectorKey(x, z);
+      let buf = sectors.get(key);
+      if (!buf) {
+        buf = {
+          positions: [],
+          normals: [],
+          flows: [],
+          edges: [],
+          turbidities: [],
+          rapids: [],
+          dists: [],
+          indices: [],
+        };
+        sectors.set(key, buf);
+      }
+      return buf;
+    };
+
+    const pushRow = (
+      buf: RiverSectorBuf,
+      px: number,
+      py: number,
+      pz: number,
+      nx: number,
+      nz: number,
+      halfW: number,
+      fx: number,
+      fz: number,
+      turb: number,
+      rapid: number,
+      dist: number,
+    ): number => {
+      const idx = buf.positions.length / 3;
+      const offsets = [-halfW, 0, halfW];
+      const edgeVals = [0, 1, 0];
+      for (let k = 0; k < 3; k++) {
+        buf.positions.push(px + nx * offsets[k], py, pz + nz * offsets[k]);
+        buf.normals.push(0, 1, 0);
+        buf.flows.push(fx, fz);
+        buf.edges.push(edgeVals[k]);
+        buf.turbidities.push(turb);
+        buf.rapids.push(rapid);
+        buf.dists.push(dist);
+      }
+      return idx;
+    };
+
     for (const river of rivers) {
       const segs = river.segments;
       if (segs.length === 0) continue;
-      const vertOffset = positions.length / 3;
+
+      const ringCount = segs.length + 1;
+      const ringPx = new Float64Array(ringCount);
+      const ringPy = new Float64Array(ringCount);
+      const ringPz = new Float64Array(ringCount);
+      const ringHalfW = new Float64Array(ringCount);
+      const ringNx = new Float64Array(ringCount);
+      const ringNz = new Float64Array(ringCount);
+      const ringFx = new Float64Array(ringCount);
+      const ringFz = new Float64Array(ringCount);
+      const ringTurb = new Float64Array(ringCount);
+      const ringRapid = new Float64Array(ringCount);
+      const ringDist = new Float64Array(ringCount);
 
       let cumDist = 0;
-      const ringCount = segs.length + 1;
       for (let i = 0; i < ringCount; i++) {
         const segPrev = segs[Math.max(0, i - 1)];
         const segNext = segs[Math.min(segs.length - 1, i)];
         const segRef = i < segs.length ? segNext : segPrev;
 
-        const px = i === 0 ? segNext.x0 : segPrev.x1;
-        const pz = i === 0 ? segNext.z0 : segPrev.z1;
-        const py = (i === 0 ? segNext.surfaceY0 : segPrev.surfaceY1) + 0.04;
-        const halfW = (i === 0 ? segNext.width0 : segPrev.width1) * 1.16;
+        ringPx[i] = i === 0 ? segNext.x0 : segPrev.x1;
+        ringPz[i] = i === 0 ? segNext.z0 : segPrev.z1;
+        ringPy[i] = (i === 0 ? segNext.surfaceY0 : segPrev.surfaceY1) + 0.04;
+        ringHalfW[i] = (i === 0 ? segNext.width0 : segPrev.width1) * 1.16;
 
         let tx = segPrev.dirX + segNext.dirX;
         let tz = segPrev.dirZ + segNext.dirZ;
@@ -404,27 +480,13 @@ export class WorldInlandWaterRenderer {
         tx /= tLen;
         tz /= tLen;
 
-        // Right-hand bank normal
-        const nx = -tz;
-        const nz = tx;
-
-        const fx = tx * segRef.flowSpeed;
-        const fz = tz * segRef.flowSpeed;
-        const turb = segRef.turbidity;
-        const rapid = segRef.isRapid || segRef.isWaterfall ? 1 : 0;
-
-        // 3 vertices per cross-section: Left bank, Centerline, Right bank
-        const offsets = [-halfW, 0, halfW];
-        const edgeVals = [0, 1, 0];
-        for (let k = 0; k < 3; k++) {
-          positions.push(px + nx * offsets[k], py, pz + nz * offsets[k]);
-          normals.push(0, 1, 0);
-          flows.push(fx, fz);
-          edges.push(edgeVals[k]);
-          turbidities.push(turb);
-          rapids.push(rapid);
-          dists.push(cumDist);
-        }
+        ringNx[i] = -tz;
+        ringNz[i] = tx;
+        ringFx[i] = tx * segRef.flowSpeed;
+        ringFz[i] = tz * segRef.flowSpeed;
+        ringTurb[i] = segRef.turbidity;
+        ringRapid[i] = segRef.isRapid || segRef.isWaterfall ? 1 : 0;
+        ringDist[i] = cumDist;
 
         if (i < segs.length) {
           cumDist += segs[i].length;
@@ -433,106 +495,152 @@ export class WorldInlandWaterRenderer {
 
       for (let i = 0; i < segs.length; i++) {
         const s = segs[i];
-        const r0 = vertOffset + i * 3;
-        const r1 = vertOffset + (i + 1) * 3;
+        const buf = getSector((s.x0 + s.x1) * 0.5, (s.z0 + s.z1) * 0.5);
+        const r0 = pushRow(
+          buf,
+          ringPx[i],
+          ringPy[i],
+          ringPz[i],
+          ringNx[i],
+          ringNz[i],
+          ringHalfW[i],
+          ringFx[i],
+          ringFz[i],
+          ringTurb[i],
+          ringRapid[i],
+          ringDist[i],
+        );
+        const r1 = pushRow(
+          buf,
+          ringPx[i + 1],
+          ringPy[i + 1],
+          ringPz[i + 1],
+          ringNx[i + 1],
+          ringNz[i + 1],
+          ringHalfW[i + 1],
+          ringFx[i + 1],
+          ringFz[i + 1],
+          ringTurb[i + 1],
+          ringRapid[i + 1],
+          ringDist[i + 1],
+        );
+
         if (s.isWaterfall) {
-          // Render upper approach to waterfall lip (0..0.38) and lower tail out of plunge pool (0.54..1.0)
           const lipFrac = 0.38;
           const tailFrac = 0.54;
           const nx = -s.dirZ;
           const nz = s.dirX;
           const topW = s.width0 * (1 - lipFrac) + s.width1 * lipFrac;
           const botW = s.width0 * (1 - tailFrac) + s.width1 * tailFrac;
-          const lipIdx = positions.length / 3;
-          const offsetsL = [-topW * 1.16, 0, topW * 1.16];
-          const edgeVals = [0, 1, 0];
-          for (let k = 0; k < 3; k++) {
-            positions.push(
-              s.x0 + s.dx * lipFrac + nx * offsetsL[k],
-              s.surfaceY0 + 0.04,
-              s.z0 + s.dz * lipFrac + nz * offsetsL[k],
-            );
-            normals.push(0, 1, 0);
-            flows.push(s.dirX * s.flowSpeed, s.dirZ * s.flowSpeed);
-            edges.push(edgeVals[k]);
-            turbidities.push(s.turbidity);
-            rapids.push(1);
-            dists.push(0);
-          }
-          const tailIdx = positions.length / 3;
-          const offsetsB = [-botW * 1.16, 0, botW * 1.16];
-          for (let k = 0; k < 3; k++) {
-            positions.push(
-              s.x0 + s.dx * tailFrac + nx * offsetsB[k],
-              s.surfaceY1 + 0.04,
-              s.z0 + s.dz * tailFrac + nz * offsetsB[k],
-            );
-            normals.push(0, 1, 0);
-            flows.push(s.dirX * s.flowSpeed, s.dirZ * s.flowSpeed);
-            edges.push(edgeVals[k]);
-            turbidities.push(s.turbidity);
-            rapids.push(1);
-            dists.push(s.length * tailFrac);
-          }
-          // Approach quads (r0 -> lipIdx)
-          indices.push(r0, lipIdx, r0 + 1);
-          indices.push(r0 + 1, lipIdx, lipIdx + 1);
-          indices.push(r0 + 1, lipIdx + 1, r0 + 2);
-          indices.push(r0 + 2, lipIdx + 1, lipIdx + 2);
-          // Tail quads (tailIdx -> r1)
-          indices.push(tailIdx, r1, tailIdx + 1);
-          indices.push(tailIdx + 1, r1, r1 + 1);
-          indices.push(tailIdx + 1, r1 + 1, tailIdx + 2);
-          indices.push(tailIdx + 2, r1 + 1, r1 + 2);
+          const lipIdx = pushRow(
+            buf,
+            s.x0 + s.dx * lipFrac,
+            s.surfaceY0 + 0.04,
+            s.z0 + s.dz * lipFrac,
+            nx,
+            nz,
+            topW * 1.16,
+            s.dirX * s.flowSpeed,
+            s.dirZ * s.flowSpeed,
+            s.turbidity,
+            1,
+            0,
+          );
+          const tailIdx = pushRow(
+            buf,
+            s.x0 + s.dx * tailFrac,
+            s.surfaceY1 + 0.04,
+            s.z0 + s.dz * tailFrac,
+            nx,
+            nz,
+            botW * 1.16,
+            s.dirX * s.flowSpeed,
+            s.dirZ * s.flowSpeed,
+            s.turbidity,
+            1,
+            s.length * tailFrac,
+          );
+          buf.indices.push(r0, lipIdx, r0 + 1);
+          buf.indices.push(r0 + 1, lipIdx, lipIdx + 1);
+          buf.indices.push(r0 + 1, lipIdx + 1, r0 + 2);
+          buf.indices.push(r0 + 2, lipIdx + 1, lipIdx + 2);
+          buf.indices.push(tailIdx, r1, tailIdx + 1);
+          buf.indices.push(tailIdx + 1, r1, r1 + 1);
+          buf.indices.push(tailIdx + 1, r1 + 1, tailIdx + 2);
+          buf.indices.push(tailIdx + 2, r1 + 1, r1 + 2);
           continue;
         }
-        // Left half
-        indices.push(r0, r1, r0 + 1);
-        indices.push(r0 + 1, r1, r1 + 1);
-        // Right half
-        indices.push(r0 + 1, r1 + 1, r0 + 2);
-        indices.push(r0 + 2, r1 + 1, r1 + 2);
+        buf.indices.push(r0, r1, r0 + 1);
+        buf.indices.push(r0 + 1, r1, r1 + 1);
+        buf.indices.push(r0 + 1, r1 + 1, r0 + 2);
+        buf.indices.push(r0 + 2, r1 + 1, r1 + 2);
       }
     }
 
-    if (indices.length === 0) return null;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    geo.setAttribute('aFlow', new THREE.Float32BufferAttribute(flows, 2));
-    geo.setAttribute('aEdge', new THREE.Float32BufferAttribute(edges, 1));
-    geo.setAttribute('aTurbidity', new THREE.Float32BufferAttribute(turbidities, 1));
-    geo.setAttribute('aRapid', new THREE.Float32BufferAttribute(rapids, 1));
-    geo.setAttribute('aDistAlong', new THREE.Float32BufferAttribute(dists, 1));
-    geo.setIndex(indices);
-    return geo;
+    const result: THREE.BufferGeometry[] = [];
+    for (const buf of sectors.values()) {
+      if (buf.indices.length === 0) continue;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.positions, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.normals, 3));
+      geo.setAttribute('aFlow', new THREE.Float32BufferAttribute(buf.flows, 2));
+      geo.setAttribute('aEdge', new THREE.Float32BufferAttribute(buf.edges, 1));
+      geo.setAttribute('aTurbidity', new THREE.Float32BufferAttribute(buf.turbidities, 1));
+      geo.setAttribute('aRapid', new THREE.Float32BufferAttribute(buf.rapids, 1));
+      geo.setAttribute('aDistAlong', new THREE.Float32BufferAttribute(buf.dists, 1));
+      geo.setIndex(buf.indices);
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+      result.push(geo);
+    }
+    return result;
   }
 
-  private buildLakesGeometry(lakes: readonly HydrologyLake[]): THREE.BufferGeometry | null {
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const depths: number[] = [];
-    const turbidities: number[] = [];
-    const isMarshes: number[] = [];
-    const radials: number[] = [];
-    const indices: number[] = [];
+  private buildLakesSectorGeometries(lakes: readonly HydrologyLake[]): THREE.BufferGeometry[] {
+    interface LakeSectorBuf {
+      positions: number[];
+      normals: number[];
+      depths: number[];
+      turbidities: number[];
+      isMarshes: number[];
+      radials: number[];
+      indices: number[];
+    }
+    const sectors = new Map<string, LakeSectorBuf>();
+    const getSector = (x: number, z: number): LakeSectorBuf => {
+      const key = this.sectorKey(x, z);
+      let buf = sectors.get(key);
+      if (!buf) {
+        buf = {
+          positions: [],
+          normals: [],
+          depths: [],
+          turbidities: [],
+          isMarshes: [],
+          radials: [],
+          indices: [],
+        };
+        sectors.set(key, buf);
+      }
+      return buf;
+    };
 
     const SLICES = 48;
     const RINGS = 4;
-    let vertOffset = 0;
 
     for (let li = 0; li < lakes.length; li++) {
       const lake = lakes[li];
+      const buf = getSector(lake.centerX, lake.centerZ);
+      const vertOffset = buf.positions.length / 3;
       const y = lake.surfaceY + 0.04;
       const marshFlag = lake.waterType === 'marsh' ? 1 : 0;
 
-      // Center vertex
-      positions.push(lake.centerX, y, lake.centerZ);
-      normals.push(0, 1, 0);
-      depths.push(lake.maxDepth);
-      turbidities.push(lake.turbidity);
-      isMarshes.push(marshFlag);
-      radials.push(0);
+      buf.positions.push(lake.centerX, y, lake.centerZ);
+      buf.normals.push(0, 1, 0);
+      buf.depths.push(lake.maxDepth);
+      buf.turbidities.push(lake.turbidity);
+      buf.isMarshes.push(marshFlag);
+      buf.radials.push(0);
 
       for (let ring = 1; ring <= RINGS; ring++) {
         const rf = ring / RINGS;
@@ -545,59 +653,74 @@ export class WorldInlandWaterRenderer {
           const wx = lake.centerX + lx * lake.cosRot - lz * lake.sinRot;
           const wz = lake.centerZ + lx * lake.sinRot + lz * lake.cosRot;
 
-          positions.push(wx, y, wz);
-          normals.push(0, 1, 0);
-          depths.push(depthAtRing);
-          turbidities.push(lake.turbidity);
-          isMarshes.push(marshFlag);
-          radials.push(rf);
+          buf.positions.push(wx, y, wz);
+          buf.normals.push(0, 1, 0);
+          buf.depths.push(depthAtRing);
+          buf.turbidities.push(lake.turbidity);
+          buf.isMarshes.push(marshFlag);
+          buf.radials.push(rf);
         }
       }
 
-      // Inner fan
       for (let s = 0; s < SLICES; s++) {
         const nextS = (s + 1) % SLICES;
-        indices.push(vertOffset, vertOffset + 1 + nextS, vertOffset + 1 + s);
+        buf.indices.push(vertOffset, vertOffset + 1 + nextS, vertOffset + 1 + s);
       }
 
-      // Outer rings
       for (let ring = 1; ring < RINGS; ring++) {
         const ring0 = vertOffset + 1 + (ring - 1) * SLICES;
         const ring1 = vertOffset + 1 + ring * SLICES;
         for (let s = 0; s < SLICES; s++) {
           const nextS = (s + 1) % SLICES;
-          indices.push(ring0 + s, ring0 + nextS, ring1 + s);
-          indices.push(ring0 + nextS, ring1 + nextS, ring1 + s);
+          buf.indices.push(ring0 + s, ring0 + nextS, ring1 + s);
+          buf.indices.push(ring0 + nextS, ring1 + nextS, ring1 + s);
         }
       }
-
-      vertOffset += 1 + RINGS * SLICES;
     }
 
-    if (indices.length === 0) return null;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    geo.setAttribute('aDepth', new THREE.Float32BufferAttribute(depths, 1));
-    geo.setAttribute('aTurbidity', new THREE.Float32BufferAttribute(turbidities, 1));
-    geo.setAttribute('aIsMarsh', new THREE.Float32BufferAttribute(isMarshes, 1));
-    geo.setAttribute('aRadial', new THREE.Float32BufferAttribute(radials, 1));
-    geo.setIndex(indices);
-    return geo;
+    const result: THREE.BufferGeometry[] = [];
+    for (const buf of sectors.values()) {
+      if (buf.indices.length === 0) continue;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.positions, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.normals, 3));
+      geo.setAttribute('aDepth', new THREE.Float32BufferAttribute(buf.depths, 1));
+      geo.setAttribute('aTurbidity', new THREE.Float32BufferAttribute(buf.turbidities, 1));
+      geo.setAttribute('aIsMarsh', new THREE.Float32BufferAttribute(buf.isMarshes, 1));
+      geo.setAttribute('aRadial', new THREE.Float32BufferAttribute(buf.radials, 1));
+      geo.setIndex(buf.indices);
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+      result.push(geo);
+    }
+    return result;
   }
 
-  private buildWaterfallsGeometry(waterfalls: readonly HydrologyWaterfall[]): THREE.BufferGeometry | null {
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const falls: number[] = [];
-    const across: number[] = [];
-    const indices: number[] = [];
+  private buildWaterfallsSectorGeometries(waterfalls: readonly HydrologyWaterfall[]): THREE.BufferGeometry[] {
+    interface WfSectorBuf {
+      positions: number[];
+      normals: number[];
+      falls: number[];
+      across: number[];
+      indices: number[];
+    }
+    const sectors = new Map<string, WfSectorBuf>();
+    const getSector = (x: number, z: number): WfSectorBuf => {
+      const key = this.sectorKey(x, z);
+      let buf = sectors.get(key);
+      if (!buf) {
+        buf = { positions: [], normals: [], falls: [], across: [], indices: [] };
+        sectors.set(key, buf);
+      }
+      return buf;
+    };
 
     const ROWS = 12;
     const COLS = 7;
-    let vertOffset = 0;
 
     for (const wf of waterfalls) {
+      const buf = getSector(wf.topX, wf.topZ);
+      const vertOffset = buf.positions.length / 3;
       const rx = -wf.dirZ;
       const rz = wf.dirX;
       const spanX = wf.bottomX - wf.topX;
@@ -608,7 +731,6 @@ export class WorldInlandWaterRenderer {
 
       for (let r = 0; r < ROWS; r++) {
         const v = r / (ROWS - 1);
-        // Parabolic water curtain arc: starts flush at river lip (v=0) and leaps clear of cliff face mid-drop
         const forwardT = Math.pow(v, 0.65);
         const dropT = Math.pow(v, 1.55);
         const cliffClearance = Math.sin(v * Math.PI) * 2.1;
@@ -626,15 +748,15 @@ export class WorldInlandWaterRenderer {
         nrmH /= nrmLen;
 
         for (let c = 0; c < COLS; c++) {
-          const u = (c / (COLS - 1)) * 2 - 1; // -1..+1
+          const u = (c / (COLS - 1)) * 2 - 1;
           const bowForward = (1 - u * u) * 0.65 * Math.sin(v * Math.PI);
           const wx = cx + rx * (u * widthAtRow) + nx * bowForward;
           const wz = cz + rz * (u * widthAtRow) + nz * bowForward;
 
-          positions.push(wx, cy, wz);
-          normals.push(nx * nrmH, nrmY, nz * nrmH);
-          falls.push(v);
-          across.push(u);
+          buf.positions.push(wx, cy, wz);
+          buf.normals.push(nx * nrmH, nrmY, nz * nrmH);
+          buf.falls.push(v);
+          buf.across.push(u);
         }
       }
 
@@ -644,61 +766,83 @@ export class WorldInlandWaterRenderer {
           const b = a + 1;
           const d = a + COLS;
           const e = d + 1;
-          indices.push(a, d, b);
-          indices.push(b, d, e);
+          buf.indices.push(a, d, b);
+          buf.indices.push(b, d, e);
         }
       }
-
-      vertOffset += ROWS * COLS;
     }
 
-    if (indices.length === 0) return null;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    geo.setAttribute('aFall', new THREE.Float32BufferAttribute(falls, 1));
-    geo.setAttribute('aAcross', new THREE.Float32BufferAttribute(across, 1));
-    geo.setIndex(indices);
-    return geo;
+    const result: THREE.BufferGeometry[] = [];
+    for (const buf of sectors.values()) {
+      if (buf.indices.length === 0) continue;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.positions, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.normals, 3));
+      geo.setAttribute('aFall', new THREE.Float32BufferAttribute(buf.falls, 1));
+      geo.setAttribute('aAcross', new THREE.Float32BufferAttribute(buf.across, 1));
+      geo.setIndex(buf.indices);
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+      result.push(geo);
+    }
+    return result;
   }
 
-  private buildPlungeFoamGeometry(waterfalls: readonly HydrologyWaterfall[]): THREE.BufferGeometry | null {
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const radials: number[] = [];
-    const indices: number[] = [];
+  private buildPlungeFoamSectorGeometries(waterfalls: readonly HydrologyWaterfall[]): THREE.BufferGeometry[] {
+    interface FoamSectorBuf {
+      positions: number[];
+      normals: number[];
+      radials: number[];
+      indices: number[];
+    }
+    const sectors = new Map<string, FoamSectorBuf>();
+    const getSector = (x: number, z: number): FoamSectorBuf => {
+      const key = this.sectorKey(x, z);
+      let buf = sectors.get(key);
+      if (!buf) {
+        buf = { positions: [], normals: [], radials: [], indices: [] };
+        sectors.set(key, buf);
+      }
+      return buf;
+    };
 
     const SLICES = 20;
-    let vertOffset = 0;
 
     for (const wf of waterfalls) {
+      const buf = getSector(wf.bottomX, wf.bottomZ);
+      const vertOffset = buf.positions.length / 3;
       const y = wf.bottomY + 0.08;
-      positions.push(wf.bottomX, y, wf.bottomZ);
-      normals.push(0, 1, 0);
-      radials.push(0);
+      buf.positions.push(wf.bottomX, y, wf.bottomZ);
+      buf.normals.push(0, 1, 0);
+      buf.radials.push(0);
 
       for (let s = 0; s < SLICES; s++) {
         const a = (s / SLICES) * Math.PI * 2;
         const r = wf.plungeRadius * 0.88;
-        positions.push(wf.bottomX + Math.cos(a) * r, y, wf.bottomZ + Math.sin(a) * r);
-        normals.push(0, 1, 0);
-        radials.push(1);
+        buf.positions.push(wf.bottomX + Math.cos(a) * r, y, wf.bottomZ + Math.sin(a) * r);
+        buf.normals.push(0, 1, 0);
+        buf.radials.push(1);
       }
 
       for (let s = 0; s < SLICES; s++) {
         const nextS = (s + 1) % SLICES;
-        indices.push(vertOffset, vertOffset + 1 + nextS, vertOffset + 1 + s);
+        buf.indices.push(vertOffset, vertOffset + 1 + nextS, vertOffset + 1 + s);
       }
-      vertOffset += 1 + SLICES;
     }
 
-    if (indices.length === 0) return null;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    geo.setAttribute('aRadial', new THREE.Float32BufferAttribute(radials, 1));
-    geo.setIndex(indices);
-    return geo;
+    const result: THREE.BufferGeometry[] = [];
+    for (const buf of sectors.values()) {
+      if (buf.indices.length === 0) continue;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(buf.positions, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(buf.normals, 3));
+      geo.setAttribute('aRadial', new THREE.Float32BufferAttribute(buf.radials, 1));
+      geo.setIndex(buf.indices);
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+      result.push(geo);
+    }
+    return result;
   }
 
   private createRiverMaterial(): THREE.MeshStandardMaterial {
@@ -772,6 +916,8 @@ export class WorldInlandWaterRenderer {
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
+          vec3 camToRiver = vWorldPos - uCamPos;
+          float riverCamDist = length(camToRiver);
           float speed = length(vFlow);
           float scroll = vDistAlong - uTime * (1.8 + speed * 1.15);
           float streak1 = sin(scroll * 0.85 + sin(vWorldPos.x * 0.35 + vWorldPos.z * 0.28) * 1.4);
@@ -800,33 +946,40 @@ export class WorldInlandWaterRenderer {
         .replace(
           '#include <normal_fragment_maps>',
           `#include <normal_fragment_maps>
-          float rivCapAmp = (0.07 + vRapid * 0.09) * uReflectionQuality;
-          float rw1 = cos(scroll * 1.9 + vWorldPos.x * 0.72);
-          float rw2 = sin(scroll * 2.5 - vWorldPos.z * 0.85);
-          vec3 riverPertWorld = normalize(vec3((rw1 * 0.6 + rw2 * 0.4) * rivCapAmp, 1.0, (rw2 * 0.6 - rw1 * 0.4) * rivCapAmp));
+          float rivDistFade = 1.0 - smoothstep(140.0, 380.0, riverCamDist);
+          vec3 riverPertWorld = vec3(0.0, 1.0, 0.0);
+          if (rivDistFade > 0.005) {
+            float rivCapAmp = (0.07 + vRapid * 0.09) * uReflectionQuality * rivDistFade;
+            float rw1 = cos(scroll * 1.9 + vWorldPos.x * 0.72);
+            float rw2 = sin(scroll * 2.5 - vWorldPos.z * 0.85);
+            riverPertWorld = normalize(vec3((rw1 * 0.6 + rw2 * 0.4) * rivCapAmp, 1.0, (rw2 * 0.6 - rw1 * 0.4) * rivCapAmp));
+          }
           normal = normalize((viewMatrix * vec4(riverPertWorld, 0.0)).xyz);`,
         )
         .replace(
           '#include <opaque_fragment>',
           `#include <opaque_fragment>
           if (uUnderwater < 0.5 && uReflectionQuality > 0.02) {
-            vec3 camToR = vWorldPos - uCamPos;
-            float rDist = length(camToR);
-            vec3 V = rDist > 0.001 ? -camToR / rDist : vec3(0.0, 1.0, 0.0);
-            vec3 wN = normalize(riverPertWorld);
+            vec3 V = riverCamDist > 0.001 ? -camToRiver / riverCamDist : vec3(0.0, 1.0, 0.0);
+            vec3 wN = riverPertWorld;
             float ndotv = max(dot(wN, V), 0.03);
-            float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 4.5);
+            float fresnel = 0.04 + 0.96 * pow(max(1.0 - ndotv, 0.0001), 4.5);
             vec3 reflDir = reflect(-V, wN);
             vec3 skyRefl = mix(uHorizonColor, uSkyColor, smoothstep(0.0, 0.55, max(0.0, reflDir.y)));
-            float sunVis = smoothstep(-0.02, 0.16, uSunDir.y);
-            float specGlint = pow(max(dot(reflDir, normalize(uSunDir)), 0.0), 110.0) * sunVis;
             float reflMask = (1.0 - foam * 0.85) * edgeFeather * uReflectionQuality;
             gl_FragColor.rgb = mix(gl_FragColor.rgb, skyRefl, clamp(fresnel * 0.62 * reflMask, 0.0, 0.60));
-            gl_FragColor.rgb += uSunColor * (specGlint * 1.15) * reflMask;
+            if (riverCamDist < 420.0) {
+              float sunLen = length(uSunDir);
+              vec3 sunN = sunLen > 0.0001 ? uSunDir / sunLen : vec3(0.0, 1.0, 0.0);
+              float sunVis = smoothstep(-0.02, 0.16, sunN.y);
+              float glintFade = 1.0 - smoothstep(240.0, 420.0, riverCamDist);
+              float specGlint = pow(max(dot(reflDir, sunN), 0.0001), 110.0) * sunVis * glintFade;
+              gl_FragColor.rgb += uSunColor * (specGlint * 1.15) * reflMask;
+            }
           }`,
         );
     };
-    mat.customProgramCacheKey = () => 'mythforge-river-v2';
+    mat.customProgramCacheKey = () => 'mythforge-river-v3';
     return mat;
   }
 
@@ -898,6 +1051,8 @@ export class WorldInlandWaterRenderer {
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
+          vec3 camToLake = vWorldPos - uCamPos;
+          float lakeCamDist = length(camToLake);
           float dT = smoothstep(0.4, 9.0, vDepth);
           vec3 lakeShallow = vec3(0.11, 0.61, 0.66);
           vec3 lakeDeep    = vec3(0.02, 0.23, 0.44);
@@ -926,33 +1081,40 @@ export class WorldInlandWaterRenderer {
         .replace(
           '#include <normal_fragment_maps>',
           `#include <normal_fragment_maps>
-          float lakeAmp = mix(0.04, 0.11, uReflectionQuality) * (1.0 - vIsMarsh * 0.55);
-          float lw1 = cos(vWorldPos.x * 0.48 + vWorldPos.z * 0.32 + uTime * 1.65);
-          float lw2 = sin(vWorldPos.z * 0.56 - vWorldPos.x * 0.41 - uTime * 1.45);
-          vec3 lakePertWorld = normalize(vec3((lw1 * 0.55 + lw2 * 0.45) * lakeAmp, 1.0, (lw2 * 0.55 - lw1 * 0.45) * lakeAmp));
+          float lakeDistFade = 1.0 - smoothstep(140.0, 380.0, lakeCamDist);
+          vec3 lakePertWorld = vec3(0.0, 1.0, 0.0);
+          if (lakeDistFade > 0.005) {
+            float lakeAmp = mix(0.04, 0.11, uReflectionQuality) * (1.0 - vIsMarsh * 0.55) * lakeDistFade;
+            float lw1 = cos(vWorldPos.x * 0.48 + vWorldPos.z * 0.32 + uTime * 1.65);
+            float lw2 = sin(vWorldPos.z * 0.56 - vWorldPos.x * 0.41 - uTime * 1.45);
+            lakePertWorld = normalize(vec3((lw1 * 0.55 + lw2 * 0.45) * lakeAmp, 1.0, (lw2 * 0.55 - lw1 * 0.45) * lakeAmp));
+          }
           normal = normalize((viewMatrix * vec4(lakePertWorld, 0.0)).xyz);`,
         )
         .replace(
           '#include <opaque_fragment>',
           `#include <opaque_fragment>
           if (uUnderwater < 0.5 && uReflectionQuality > 0.02) {
-            vec3 camToL = vWorldPos - uCamPos;
-            float lDist = length(camToL);
-            vec3 V = lDist > 0.001 ? -camToL / lDist : vec3(0.0, 1.0, 0.0);
-            vec3 wN = normalize(lakePertWorld);
+            vec3 V = lakeCamDist > 0.001 ? -camToLake / lakeCamDist : vec3(0.0, 1.0, 0.0);
+            vec3 wN = lakePertWorld;
             float ndotv = max(dot(wN, V), 0.03);
-            float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 4.7);
+            float fresnel = 0.04 + 0.96 * pow(max(1.0 - ndotv, 0.0001), 4.7);
             vec3 reflDir = reflect(-V, wN);
             vec3 skyRefl = mix(uHorizonColor, uSkyColor, smoothstep(0.0, 0.55, max(0.0, reflDir.y)));
-            float sunVis = smoothstep(-0.02, 0.16, uSunDir.y);
-            float specGlint = pow(max(dot(reflDir, normalize(uSunDir)), 0.0), 130.0) * sunVis;
             float reflMask = (1.0 - foam * 0.78) * (1.0 - vIsMarsh * 0.45) * outerFade * uReflectionQuality;
             gl_FragColor.rgb = mix(gl_FragColor.rgb, skyRefl, clamp(fresnel * 0.68 * reflMask, 0.0, 0.64));
-            gl_FragColor.rgb += uSunColor * (specGlint * 1.25) * reflMask;
+            if (lakeCamDist < 420.0) {
+              float sunLen = length(uSunDir);
+              vec3 sunN = sunLen > 0.0001 ? uSunDir / sunLen : vec3(0.0, 1.0, 0.0);
+              float sunVis = smoothstep(-0.02, 0.16, sunN.y);
+              float glintFade = 1.0 - smoothstep(240.0, 420.0, lakeCamDist);
+              float specGlint = pow(max(dot(reflDir, sunN), 0.0001), 130.0) * sunVis * glintFade;
+              gl_FragColor.rgb += uSunColor * (specGlint * 1.25) * reflMask;
+            }
           }`,
         );
     };
-    mat.customProgramCacheKey = () => 'mythforge-lake-v2';
+    mat.customProgramCacheKey = () => 'mythforge-lake-v3';
     return mat;
   }
 
@@ -1068,19 +1230,12 @@ export class WorldInlandWaterRenderer {
   }
 
   private clearMeshes(): void {
-    const disposeMesh = (mesh: THREE.Mesh | null) => {
-      if (!mesh) return;
+    for (let i = 0; i < this.sectorMeshes.length; i++) {
+      const mesh = this.sectorMeshes[i];
       this.root.remove(mesh);
       mesh.geometry.dispose();
-    };
-    disposeMesh(this.riverMesh);
-    disposeMesh(this.lakeMesh);
-    disposeMesh(this.waterfallMesh);
-    disposeMesh(this.plungeFoamMesh);
-    this.riverMesh = null;
-    this.lakeMesh = null;
-    this.waterfallMesh = null;
-    this.plungeFoamMesh = null;
+    }
+    this.sectorMeshes.length = 0;
   }
 
   public dispose(): void {
