@@ -25,6 +25,7 @@ export class FaunaRenderer {
   private readonly activeRigs = new Map<string, FaunaRig>();
   private readonly candidates: { actor: FaunaActor; distSq: number }[] = [];
   private readonly keepIds = new Set<string>();
+  private onRigCreated: ((root: THREE.Object3D) => void) | null = null;
 
   public stats: FaunaRenderStats = {
     renderedRigs: 0,
@@ -38,15 +39,24 @@ export class FaunaRenderer {
     scene.add(this.rootGroup);
   }
 
+  public setOnRigCreated(cb: (root: THREE.Object3D) => void): void {
+    this.onRigCreated = cb;
+    for (const rig of this.activeRigs.values()) {
+      cb(rig.root);
+    }
+  }
+
   public update(
     manager: FaunaManager,
     camPos: THREE.Vector3,
     frustum: THREE.Frustum,
     elapsed: number,
     isSoftwareGl: boolean,
+    shadowMaxRadius = isSoftwareGl ? 0 : 62,
   ): void {
     const maxVisibleRigs = isSoftwareGl ? 34 : 72;
     const maxRenderDistSq = 158 * 158;
+    const shadowDistSq = shadowMaxRadius > 0 ? shadowMaxRadius * shadowMaxRadius : 0;
 
     this.candidates.length = 0;
     for (const actor of manager.getAllActors()) {
@@ -72,13 +82,29 @@ export class FaunaRenderer {
     this.keepIds.clear();
     let rendered = 0;
     for (let i = 0; i < this.candidates.length; i++) {
-      const { actor } = this.candidates[i];
+      const { actor, distSq } = this.candidates[i];
       this.keepIds.add(actor.id);
       let rig = this.activeRigs.get(actor.id);
       if (!rig) {
         rig = buildFaunaRig(actor.speciesId, this.cache, actor.scale);
         this.activeRigs.set(actor.id, rig);
         this.rootGroup.add(rig.root);
+        if (this.onRigCreated) {
+          this.onRigCreated(rig.root);
+        }
+      }
+      const wantShadow =
+        shadowDistSq > 0 &&
+        rig.shadowEligible &&
+        actor.tier === 'near' &&
+        distSq <= shadowDistSq;
+      if (rig.castsShadowActive !== wantShadow) {
+        rig.castsShadowActive = wantShadow;
+        rig.root.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            (obj as THREE.Mesh).castShadow = wantShadow;
+          }
+        });
       }
       rig.root.visible = true;
       updateFaunaRigAnimation(rig, actor, elapsed);

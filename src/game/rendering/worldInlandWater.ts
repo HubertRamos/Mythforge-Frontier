@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { WorldGeographicModel } from '../world/worldData';
 import { HydrologyLake, HydrologyRiver, HydrologyWaterfall } from '../world/hydrologyGenerator';
 
+import { WorldWaterAtmosphereState } from './worldOceanMaterial';
+
 interface ParticleSlot {
   active: boolean;
   kind: 'mist' | 'splash' | 'bubble' | 'wake';
@@ -29,6 +31,12 @@ export class WorldInlandWaterRenderer {
   private readonly uniforms = {
     uTime: { value: 0 },
     uUnderwater: { value: 0 },
+    uCamPos: { value: new THREE.Vector3() },
+    uSunDir: { value: new THREE.Vector3(0.4, 0.85, 0.3).normalize() },
+    uSunColor: { value: new THREE.Color(0xfff1dc) },
+    uSkyColor: { value: new THREE.Color(0x8cc4f6) },
+    uHorizonColor: { value: new THREE.Color(0xc2e2ff) },
+    uReflectionQuality: { value: 1.0 },
   };
 
   private riverMesh: THREE.Mesh | null = null;
@@ -108,6 +116,21 @@ export class WorldInlandWaterRenderer {
 
     this.rebuild(world);
     this.scene.add(this.root);
+  }
+
+  public setAtmosphereState(state: WorldWaterAtmosphereState): void {
+    this.uniforms.uCamPos.value.copy(state.cameraPosition);
+    this.uniforms.uSunDir.value.copy(state.sunDirection).normalize();
+    this.uniforms.uSunColor.value.copy(state.sunColor);
+    this.uniforms.uSkyColor.value.copy(state.skyColor);
+    this.uniforms.uHorizonColor.value.copy(state.horizonColor);
+    if (state.reflectionQuality !== undefined) {
+      this.uniforms.uReflectionQuality.value = Math.max(0.1, Math.min(1, state.reflectionQuality));
+    }
+  }
+
+  public getMaterials(): THREE.MeshStandardMaterial[] {
+    return [this.riverMat, this.lakeMat, this.waterfallMat, this.plungeFoamMat];
   }
 
   public rebuild(world: WorldGeographicModel): void {
@@ -691,6 +714,12 @@ export class WorldInlandWaterRenderer {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.uniforms.uTime;
       shader.uniforms.uUnderwater = this.uniforms.uUnderwater;
+      shader.uniforms.uCamPos = this.uniforms.uCamPos;
+      shader.uniforms.uSunDir = this.uniforms.uSunDir;
+      shader.uniforms.uSunColor = this.uniforms.uSunColor;
+      shader.uniforms.uSkyColor = this.uniforms.uSkyColor;
+      shader.uniforms.uHorizonColor = this.uniforms.uHorizonColor;
+      shader.uniforms.uReflectionQuality = this.uniforms.uReflectionQuality;
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
@@ -732,7 +761,13 @@ export class WorldInlandWaterRenderer {
           varying float vDistAlong;
           varying vec3 vWorldPos;
           uniform float uTime;
-          uniform float uUnderwater;`,
+          uniform float uUnderwater;
+          uniform vec3 uCamPos;
+          uniform vec3 uSunDir;
+          uniform vec3 uSunColor;
+          uniform vec3 uSkyColor;
+          uniform vec3 uHorizonColor;
+          uniform float uReflectionQuality;`,
         )
         .replace(
           '#include <color_fragment>',
@@ -743,17 +778,17 @@ export class WorldInlandWaterRenderer {
           float streak2 = cos(scroll * 1.45 - vEdge * 4.5);
           float currentWave = streak1 * 0.5 + streak2 * 0.5;
 
-          vec3 clearRiver = mix(vec3(0.10, 0.44, 0.52), vec3(0.03, 0.25, 0.38), vEdge);
-          vec3 siltyRiver = mix(vec3(0.18, 0.38, 0.34), vec3(0.10, 0.24, 0.23), vEdge);
+          vec3 clearRiver = mix(vec3(0.11, 0.58, 0.63), vec3(0.02, 0.30, 0.47), vEdge);
+          vec3 siltyRiver = mix(vec3(0.21, 0.45, 0.34), vec3(0.09, 0.27, 0.24), vEdge);
           vec3 col = mix(clearRiver, siltyRiver, vTurbidity);
 
           float bankFoam = (1.0 - smoothstep(0.04, 0.32, vEdge)) * smoothstep(0.15, 0.9, streak1 * 0.5 + 0.5);
           float rapidFoam = vRapid * smoothstep(0.1, 0.85, currentWave * 0.5 + 0.5);
-          float centerSheen = smoothstep(0.4, 0.95, streak2 * 0.5 + 0.5) * 0.14;
+          float centerSheen = smoothstep(0.4, 0.95, streak2 * 0.5 + 0.5) * 0.16;
           float foam = clamp(bankFoam * 0.55 + rapidFoam * 0.65, 0.0, 1.0);
 
-          col += vec3(0.05, 0.09, 0.11) * currentWave;
-          col = mix(col, vec3(0.88, 0.96, 1.0), foam * (1.0 - uUnderwater * 0.65) + centerSheen * 0.3);
+          col += vec3(0.055, 0.105, 0.135) * currentWave;
+          col = mix(col, vec3(0.90, 0.98, 1.0), foam * (1.0 - uUnderwater * 0.65) + centerSheen * 0.32);
           diffuseColor.rgb = col;
 
           float edgeFeather = smoothstep(0.0, 0.18, vEdge);
@@ -761,9 +796,37 @@ export class WorldInlandWaterRenderer {
           alpha = max(alpha, foam * 0.72 * edgeFeather);
           if (uUnderwater > 0.5) alpha *= 0.48;
           diffuseColor.a = clamp(alpha, 0.08, 0.92);`,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          float rivCapAmp = (0.07 + vRapid * 0.09) * uReflectionQuality;
+          float rw1 = cos(scroll * 1.9 + vWorldPos.x * 0.72);
+          float rw2 = sin(scroll * 2.5 - vWorldPos.z * 0.85);
+          vec3 riverPertWorld = normalize(vec3((rw1 * 0.6 + rw2 * 0.4) * rivCapAmp, 1.0, (rw2 * 0.6 - rw1 * 0.4) * rivCapAmp));
+          normal = normalize((viewMatrix * vec4(riverPertWorld, 0.0)).xyz);`,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `#include <opaque_fragment>
+          if (uUnderwater < 0.5 && uReflectionQuality > 0.02) {
+            vec3 camToR = vWorldPos - uCamPos;
+            float rDist = length(camToR);
+            vec3 V = rDist > 0.001 ? -camToR / rDist : vec3(0.0, 1.0, 0.0);
+            vec3 wN = normalize(riverPertWorld);
+            float ndotv = max(dot(wN, V), 0.03);
+            float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 4.5);
+            vec3 reflDir = reflect(-V, wN);
+            vec3 skyRefl = mix(uHorizonColor, uSkyColor, smoothstep(0.0, 0.55, max(0.0, reflDir.y)));
+            float sunVis = smoothstep(-0.02, 0.16, uSunDir.y);
+            float specGlint = pow(max(dot(reflDir, normalize(uSunDir)), 0.0), 110.0) * sunVis;
+            float reflMask = (1.0 - foam * 0.85) * edgeFeather * uReflectionQuality;
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, skyRefl, clamp(fresnel * 0.62 * reflMask, 0.0, 0.60));
+            gl_FragColor.rgb += uSunColor * (specGlint * 1.15) * reflMask;
+          }`,
         );
     };
-    mat.customProgramCacheKey = () => 'mythforge-river-v1';
+    mat.customProgramCacheKey = () => 'mythforge-river-v2';
     return mat;
   }
 
@@ -780,6 +843,12 @@ export class WorldInlandWaterRenderer {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.uniforms.uTime;
       shader.uniforms.uUnderwater = this.uniforms.uUnderwater;
+      shader.uniforms.uCamPos = this.uniforms.uCamPos;
+      shader.uniforms.uSunDir = this.uniforms.uSunDir;
+      shader.uniforms.uSunColor = this.uniforms.uSunColor;
+      shader.uniforms.uSkyColor = this.uniforms.uSkyColor;
+      shader.uniforms.uHorizonColor = this.uniforms.uHorizonColor;
+      shader.uniforms.uReflectionQuality = this.uniforms.uReflectionQuality;
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
@@ -818,37 +887,72 @@ export class WorldInlandWaterRenderer {
           varying float vRadial;
           varying vec3 vWorldPos;
           uniform float uTime;
-          uniform float uUnderwater;`,
+          uniform float uUnderwater;
+          uniform vec3 uCamPos;
+          uniform vec3 uSunDir;
+          uniform vec3 uSunColor;
+          uniform vec3 uSkyColor;
+          uniform vec3 uHorizonColor;
+          uniform float uReflectionQuality;`,
         )
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
           float dT = smoothstep(0.4, 9.0, vDepth);
-          vec3 lakeShallow = vec3(0.11, 0.48, 0.54);
-          vec3 lakeDeep    = vec3(0.03, 0.20, 0.36);
-          vec3 marshShallow = vec3(0.16, 0.32, 0.22);
-          vec3 marshDeep    = vec3(0.07, 0.18, 0.14);
+          vec3 lakeShallow = vec3(0.11, 0.61, 0.66);
+          vec3 lakeDeep    = vec3(0.02, 0.23, 0.44);
+          vec3 marshShallow = vec3(0.17, 0.39, 0.22);
+          vec3 marshDeep    = vec3(0.06, 0.20, 0.14);
 
           vec3 colLake = mix(lakeShallow, lakeDeep, dT);
+          colLake = mix(colLake, vec3(0.13, 0.36, 0.30), vTurbidity * 0.38);
           vec3 colMarsh = mix(marshShallow, marshDeep, dT);
           vec3 col = mix(colLake, colMarsh, vIsMarsh);
 
           float rip = sin(vWorldPos.x * 0.22 + uTime * 1.05) * cos(vWorldPos.z * 0.20 - uTime * 0.85);
-          col += vec3(0.015, 0.03, 0.035) * rip * (1.0 - vIsMarsh * 0.5);
+          col += vec3(0.020, 0.042, 0.048) * rip * (1.0 - vIsMarsh * 0.5);
 
           float shoreRing = smoothstep(0.72, 0.88, vRadial) * (1.0 - smoothstep(0.88, 0.98, vRadial));
           float shoreWave = sin(vRadial * 18.0 - uTime * 1.8) * 0.5 + 0.5;
           float foam = shoreRing * smoothstep(0.35, 0.9, shoreWave) * (1.0 - vIsMarsh * 0.75);
-          col = mix(col, vec3(0.84, 0.94, 0.97), foam * 0.48 * (1.0 - uUnderwater));
+          col = mix(col, vec3(0.88, 0.97, 1.0), foam * 0.52 * (1.0 - uUnderwater));
 
           diffuseColor.rgb = col;
           float outerFade = 1.0 - smoothstep(0.95, 1.0, vRadial);
           float baseAlpha = mix(0.56, 0.86, dT) * outerFade;
           if (uUnderwater > 0.5) baseAlpha *= 0.46;
           diffuseColor.a = clamp(baseAlpha, 0.0, 0.88);`,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          float lakeAmp = mix(0.04, 0.11, uReflectionQuality) * (1.0 - vIsMarsh * 0.55);
+          float lw1 = cos(vWorldPos.x * 0.48 + vWorldPos.z * 0.32 + uTime * 1.65);
+          float lw2 = sin(vWorldPos.z * 0.56 - vWorldPos.x * 0.41 - uTime * 1.45);
+          vec3 lakePertWorld = normalize(vec3((lw1 * 0.55 + lw2 * 0.45) * lakeAmp, 1.0, (lw2 * 0.55 - lw1 * 0.45) * lakeAmp));
+          normal = normalize((viewMatrix * vec4(lakePertWorld, 0.0)).xyz);`,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `#include <opaque_fragment>
+          if (uUnderwater < 0.5 && uReflectionQuality > 0.02) {
+            vec3 camToL = vWorldPos - uCamPos;
+            float lDist = length(camToL);
+            vec3 V = lDist > 0.001 ? -camToL / lDist : vec3(0.0, 1.0, 0.0);
+            vec3 wN = normalize(lakePertWorld);
+            float ndotv = max(dot(wN, V), 0.03);
+            float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 4.7);
+            vec3 reflDir = reflect(-V, wN);
+            vec3 skyRefl = mix(uHorizonColor, uSkyColor, smoothstep(0.0, 0.55, max(0.0, reflDir.y)));
+            float sunVis = smoothstep(-0.02, 0.16, uSunDir.y);
+            float specGlint = pow(max(dot(reflDir, normalize(uSunDir)), 0.0), 130.0) * sunVis;
+            float reflMask = (1.0 - foam * 0.78) * (1.0 - vIsMarsh * 0.45) * outerFade * uReflectionQuality;
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, skyRefl, clamp(fresnel * 0.68 * reflMask, 0.0, 0.64));
+            gl_FragColor.rgb += uSunColor * (specGlint * 1.25) * reflMask;
+          }`,
         );
     };
-    mat.customProgramCacheKey = () => 'mythforge-lake-v1';
+    mat.customProgramCacheKey = () => 'mythforge-lake-v2';
     return mat;
   }
 
@@ -902,8 +1006,8 @@ export class WorldInlandWaterRenderer {
           float plungeFoam = smoothstep(0.72, 1.0, vFall);
           float edgeFade = 1.0 - smoothstep(0.78, 1.0, abs(vAcross));
 
-          vec3 waterBody = vec3(0.28, 0.72, 0.86);
-          vec3 whiteWater = vec3(0.92, 0.98, 1.0);
+          vec3 waterBody = vec3(0.20, 0.76, 0.92);
+          vec3 whiteWater = vec3(0.94, 0.99, 1.0);
           float foamMix = clamp(streaks * 0.65 + crestFoam * 0.65 + plungeFoam * 0.85, 0.0, 1.0);
           diffuseColor.rgb = mix(waterBody, whiteWater, foamMix);
           diffuseColor.a = clamp((0.68 + foamMix * 0.28) * edgeFade, 0.12, 0.96);`,
@@ -955,7 +1059,7 @@ export class WorldInlandWaterRenderer {
           float ring = sin(vRadial * 18.0 - uTime * 5.2 + sin(vWorldPos.x * 0.4 + vWorldPos.z * 0.4));
           float churn = smoothstep(-0.1, 0.85, ring);
           float fade = 1.0 - smoothstep(0.35, 1.0, vRadial);
-          diffuseColor.rgb = mix(vec3(0.45, 0.82, 0.92), vec3(0.95, 0.99, 1.0), churn * 0.8 + (1.0 - vRadial) * 0.4);
+          diffuseColor.rgb = mix(vec3(0.36, 0.85, 0.94), vec3(0.96, 0.99, 1.0), churn * 0.8 + (1.0 - vRadial) * 0.4);
           diffuseColor.a = clamp(fade * (0.48 + churn * 0.44), 0.0, 0.88);`,
         );
     };

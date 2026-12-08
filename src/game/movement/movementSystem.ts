@@ -17,11 +17,50 @@ import {
   Vec2,
 } from '../core/types';
 import { VoxelColliderQuery } from '../world/chunkSystem';
+import { WaterBodyType, WaterVolumeSample } from '../world/hydrologyGenerator';
 import {
   findVoxelGroundHeight,
   probeVoxelBodyCollision,
   pushOutBlockingVoxels,
 } from '../world/worldCharacterPhysics';
+
+export type WaterSamplerFn = (x: number, z: number) => WaterVolumeSample;
+
+export interface WaterMovementState {
+  inWater: boolean;
+  isWading: boolean;
+  isSwimming: boolean;
+  isDiving: boolean;
+  isUnderwater: boolean;
+  waterType: WaterBodyType;
+  waterSurfaceY: number;
+  bedY: number;
+  waterDepth: number;
+  submersionDepth: number;
+  salinity: number;
+  turbidity: number;
+  verticalInput: number;
+  swimBoostHeld: boolean;
+  currentX: number;
+  currentY: number;
+  currentZ: number;
+  currentSpeed: number;
+  turbulence: number;
+  isWaterfall: boolean;
+  oxygen: number;
+  maxOxygen: number;
+  breathDurationScale: number;
+  isRecoveringOxygen: boolean;
+  maxSafeDepth: number;
+  divingGearDepthBonus: number;
+  pressureHazard: boolean;
+  drownDamageCooldown: number;
+  pressureDamageCooldown: number;
+  waterEntryImpactSpeed: number;
+  justEnteredWater: boolean;
+  justExitedWater: boolean;
+  bodyPitchRad: number;
+}
 
 export const DEFAULT_DODGE_CONFIG: DodgeConfig = {
   duration: 0.37,
@@ -79,10 +118,51 @@ export interface MovementState {
   dodgeDirX: number;
   dodgeDirZ: number;
   distanceTraveled: number;
+  water: WaterMovementState;
 }
 
 export interface MovementStepResult {
   justLanded: boolean;
+  justEnteredWater: boolean;
+  justExitedWater: boolean;
+}
+
+export function createInitialWaterMovementState(): WaterMovementState {
+  return {
+    inWater: false,
+    isWading: false,
+    isSwimming: false,
+    isDiving: false,
+    isUnderwater: false,
+    waterType: 'none',
+    waterSurfaceY: 0,
+    bedY: 0,
+    waterDepth: 0,
+    submersionDepth: 0,
+    salinity: 0,
+    turbidity: 0,
+    verticalInput: 0,
+    swimBoostHeld: false,
+    currentX: 0,
+    currentY: 0,
+    currentZ: 0,
+    currentSpeed: 0,
+    turbulence: 0,
+    isWaterfall: false,
+    oxygen: 100,
+    maxOxygen: 100,
+    breathDurationScale: 1.0,
+    isRecoveringOxygen: false,
+    maxSafeDepth: 38,
+    divingGearDepthBonus: 0,
+    pressureHazard: false,
+    drownDamageCooldown: 0.25,
+    pressureDamageCooldown: 0.35,
+    waterEntryImpactSpeed: 0,
+    justEnteredWater: false,
+    justExitedWater: false,
+    bodyPitchRad: 0,
+  };
 }
 
 export function createMovementState(
@@ -135,7 +215,59 @@ export function createMovementState(
     dodgeDirX: initDirX,
     dodgeDirZ: initDirZ,
     distanceTraveled: 0,
+    water: createInitialWaterMovementState(),
   };
+}
+
+export function stepWaterOxygenAndPressure(
+  water: WaterMovementState,
+  dt: number,
+): { damageAmount: number; damageReason: 'drowning' | 'pressure' | null } {
+  const effectiveSafeDepth = water.maxSafeDepth + water.divingGearDepthBonus;
+  if (water.isUnderwater) {
+    water.pressureHazard = water.submersionDepth > effectiveSafeDepth;
+    const sprintMult = water.swimBoostHeld ? 1.32 : 1.0;
+    const pressureMult = water.pressureHazard ? 1.55 : 1.0;
+    const drainRate = (4.2 / Math.max(0.25, water.breathDurationScale)) * sprintMult * pressureMult;
+    water.oxygen = Math.max(0, water.oxygen - drainRate * dt);
+    water.isRecoveringOxygen = false;
+
+    let damageAmount = 0;
+    let damageReason: 'drowning' | 'pressure' | null = null;
+
+    if (water.oxygen <= 0) {
+      water.drownDamageCooldown -= dt;
+      if (water.drownDamageCooldown <= 0) {
+        water.drownDamageCooldown = 1.1;
+        damageAmount += 8;
+        damageReason = 'drowning';
+      }
+    } else {
+      water.drownDamageCooldown = 0.25;
+    }
+
+    if (water.pressureHazard) {
+      water.pressureDamageCooldown -= dt;
+      if (water.pressureDamageCooldown <= 0) {
+        water.pressureDamageCooldown = 1.0;
+        damageAmount += 6;
+        if (!damageReason) damageReason = 'pressure';
+      }
+    } else {
+      water.pressureDamageCooldown = 0.35;
+    }
+
+    return { damageAmount, damageReason };
+  }
+
+  // Recover briskly at the surface or on dry land
+  const recoveryRate = water.inWater ? 28.0 : 38.0;
+  water.oxygen = Math.min(water.maxOxygen, water.oxygen + recoveryRate * dt);
+  water.isRecoveringOxygen = water.oxygen < water.maxOxygen - 0.05;
+  water.pressureHazard = false;
+  water.drownDamageCooldown = 0.25;
+  water.pressureDamageCooldown = 0.35;
+  return { damageAmount: 0, damageReason: null };
 }
 
 export function setRooted(state: MovementState, rooted: boolean): void {
@@ -190,7 +322,22 @@ export function tryStartJump(
   state: MovementState,
   config: JumpConfig = DEFAULT_JUMP_CONFIG,
 ): boolean {
-  if (!state.isGrounded || state.isDodging) {
+  if (state.isDodging) return false;
+  // Surface leap when swimming near the water surface onto a bank/dock
+  if (state.water.isSwimming) {
+    if (state.y >= state.water.waterSurfaceY - 1.55) {
+      state.water.isSwimming = false;
+      state.water.isDiving = false;
+      state.water.isUnderwater = false;
+      state.isGrounded = false;
+      state.vy = Math.max(6.8, config.velocity * 0.86);
+      state.landTimer = 0;
+      state.dashRecoveryTimer = 0;
+      return true;
+    }
+    return false;
+  }
+  if (!state.isGrounded) {
     return false;
   }
   state.isGrounded = false;
@@ -313,6 +460,7 @@ export function resolveHorizontalWorldStep(
   bounds: ArenaBounds,
   voxelCollider?: VoxelColliderQuery,
   allowStepUp = true,
+  waterSampler?: WaterSamplerFn,
 ): { x: number; z: number; stepY: number; blocked: boolean } {
   if (!voxelCollider) {
     const resolved = resolveCircleObstacles({ x: targetX, z: targetZ }, radius, obstacles, bounds);
@@ -331,6 +479,12 @@ export function resolveHorizontalWorldStep(
   const stepDx = dx / substeps;
   const stepDz = dz / substeps;
 
+  const canDescendWaterAt = (wx: number, wz: number): boolean => {
+    if (!waterSampler) return false;
+    const w = waterSampler(wx, wz);
+    return w.hasWater && w.depth > 0.2;
+  };
+
   for (let s = 0; s < substeps; s++) {
     const curGround = findVoxelGroundHeight(rx, rz, ry, radius, voxelCollider, 0.35);
     const rawTarget = clampSquareBounds(rx + stepDx, rz + stepDz, radius, bounds);
@@ -348,6 +502,7 @@ export function resolveHorizontalWorldStep(
       voxelCollider,
       VOXEL_MIN_WALKABLE_Y,
       curGround,
+      canDescendWaterAt(cand.x, cand.z),
     );
 
     if (!combined.blocked) {
@@ -373,6 +528,7 @@ export function resolveHorizontalWorldStep(
           voxelCollider,
           VOXEL_MIN_WALKABLE_Y,
           curGround,
+          canDescendWaterAt(candX.x, candX.z),
         );
         if (!probeX.blocked) {
           rx = candX.x;
@@ -398,6 +554,7 @@ export function resolveHorizontalWorldStep(
           voxelCollider,
           VOXEL_MIN_WALKABLE_Y,
           curGround,
+          canDescendWaterAt(candZ.x, candZ.z),
         );
         if (!probeZ.blocked) {
           rx = candZ.x;
@@ -430,6 +587,7 @@ export function stepMovement(
   airDodgeConfig: AirDodgeConfig = DEFAULT_AIR_DODGE_CONFIG,
   groundHeightAt?: (x: number, z: number, currentY: number) => number,
   voxelCollider?: VoxelColliderQuery,
+  waterSampler?: WaterSamplerFn,
 ): MovementStepResult {
   const sampleGroundY = (x: number, z: number, refY: number): number =>
     groundHeightAt
@@ -437,7 +595,11 @@ export function stepMovement(
       : voxelCollider
         ? findVoxelGroundHeight(x, z, refY, state.radius, voxelCollider, 0.35)
         : getTerrainHeightAt(x, z, zones);
-  const result: MovementStepResult = { justLanded: false };
+  const result: MovementStepResult = {
+    justLanded: false,
+    justEnteredWater: false,
+    justExitedWater: false,
+  };
 
   if (state.dodgeCooldownRemaining > 0) {
     state.dodgeCooldownRemaining = Math.max(0, state.dodgeCooldownRemaining - dt);
@@ -451,9 +613,79 @@ export function stepMovement(
 
   const prevX = state.x;
   const prevZ = state.z;
+  const wState = state.water;
+  const wasInWater = wState.inWater;
+  const wasSwimming = wState.isSwimming;
+  wState.justEnteredWater = false;
+  wState.justExitedWater = false;
+  wState.waterEntryImpactSpeed = 0;
 
   // Recompute aim yaw smoothly as player translates relative to center-screen 3D aim point
   refreshAimYaw(state);
+
+  const waterSample = waterSampler ? waterSampler(state.x, state.z) : null;
+  state.groundY = sampleGroundY(state.x, state.z, state.y);
+
+  if (waterSample && waterSample.hasWater) {
+    const columnDepth = Math.max(0, waterSample.surfaceY - state.groundY);
+    const submersion = Math.max(0, waterSample.surfaceY - state.y);
+    wState.waterType = waterSample.waterType;
+    wState.waterSurfaceY = waterSample.surfaceY;
+    wState.bedY = waterSample.bedY;
+    wState.waterDepth = columnDepth;
+    wState.submersionDepth = submersion;
+    wState.salinity = waterSample.salinity;
+    wState.turbidity = waterSample.turbidity;
+    wState.currentX = waterSample.currentX;
+    wState.currentY = waterSample.currentY;
+    wState.currentZ = waterSample.currentZ;
+    wState.currentSpeed = waterSample.currentSpeed;
+    wState.turbulence = waterSample.turbulence;
+    wState.isWaterfall = waterSample.isWaterfall;
+
+    const chestInWater = submersion > 0.08 && columnDepth > 0.06;
+    wState.inWater = chestInWater;
+
+    const shouldStartSwim =
+      columnDepth >= 1.16 &&
+      (submersion >= 0.96 ||
+        (wState.verticalInput < -0.1 && submersion >= 0.62) ||
+        (!state.isGrounded && state.y <= waterSample.surfaceY - 0.82));
+    const shouldKeepSwim =
+      wasSwimming && columnDepth >= 0.98 && state.y <= waterSample.surfaceY - 0.35;
+
+    wState.isSwimming = shouldStartSwim || shouldKeepSwim;
+    wState.isWading = chestInWater && !wState.isSwimming;
+
+    if (!wasInWater && chestInWater) {
+      wState.justEnteredWater = true;
+      result.justEnteredWater = true;
+      wState.waterEntryImpactSpeed = Math.max(0, -state.vy);
+      if (wState.isSwimming && state.vy < -1.5) {
+        state.vy *= 0.32;
+      }
+    }
+  } else {
+    wState.inWater = false;
+    wState.isWading = false;
+    wState.isSwimming = false;
+    wState.isDiving = false;
+    wState.isUnderwater = false;
+    wState.waterType = 'none';
+    wState.waterDepth = 0;
+    wState.submersionDepth = 0;
+    wState.currentX = 0;
+    wState.currentY = 0;
+    wState.currentZ = 0;
+    wState.currentSpeed = 0;
+    wState.turbulence = 0;
+    wState.isWaterfall = false;
+    wState.bodyPitchRad = expDamp(wState.bodyPitchRad, 0, 12, dt);
+    if (wasInWater) {
+      wState.justExitedWater = true;
+      result.justExitedWater = true;
+    }
+  }
 
   if (state.isDodging) {
     const dashDur = state.isAirDodging ? airDodgeConfig.duration : dodgeConfig.duration;
@@ -469,10 +701,9 @@ export function stepMovement(
       state.isAirDodging = false;
       state.dodgeElapsed = 0;
       if (wasAir) {
-        // Carry responsive aerial horizontal glide into natural gravity descent
         state.vx = state.dodgeDirX * airDodgeConfig.exitGlideSpeed;
         state.vz = state.dodgeDirZ * airDodgeConfig.exitGlideSpeed;
-        state.vy = Math.min(state.vy, -0.8);
+        state.vy = wState.isSwimming ? 0 : Math.min(state.vy, -0.8);
       } else {
         state.dashRecoveryTimer = 0.12;
         state.vx = state.dodgeDirX * 3.8;
@@ -503,6 +734,7 @@ export function stepMovement(
           bounds,
           voxelCollider,
           !state.isAirDodging || state.vy <= 2.2,
+          waterSampler,
         );
         state.x = resolved.x;
         state.z = resolved.z;
@@ -533,9 +765,12 @@ export function stepMovement(
       state.speed = Math.hypot(state.vx, state.vz);
       state.groundY = sampleGroundY(state.x, state.z, state.y);
 
-      if (state.isAirDodging) {
+      if (wState.isSwimming) {
+        state.vy = 0;
+        state.isGrounded = false;
+        state.y = Math.max(state.groundY, state.y);
+      } else if (state.isAirDodging) {
         if (state.dodgeElapsed <= activeEnd) {
-          // Suspend vertical drop during active air-dash burst for crisp horizontal traversal
           state.vy = 0;
         } else {
           state.vy -= jumpConfig.gravity * 0.45 * dt;
@@ -555,7 +790,6 @@ export function stepMovement(
         }
       } else {
         if (state.y > state.groundY + 0.22) {
-          // Ground dash stepped off a high ledge: continue smoothly into air state
           state.isGrounded = false;
           state.isAirDodging = true;
           state.vy = -0.6;
@@ -571,11 +805,182 @@ export function stepMovement(
     }
   }
 
+  // === SWIMMING & 3D DIVING LOCOMOTION ===
+  if (wState.isSwimming && waterSample) {
+    state.isGrounded = false;
+    state.isRooted = false;
+    state.airDashUsedInJump = false;
+
+    const inputLen = Math.hypot(state.moveInputX, state.moveInputZ);
+    const hasMove = inputLen > 0.01 && moveSpeedScale > 0;
+    const dirX = hasMove ? state.moveInputX / inputLen : 0;
+    const dirZ = hasMove ? state.moveInputZ / inputLen : 0;
+
+    const swimSpeed =
+      state.maxMoveSpeed *
+      0.84 *
+      (wState.swimBoostHeld ? 1.45 : 1.0) *
+      (wState.isUnderwater ? 0.96 : 1.0) *
+      clamp(moveSpeedScale, 0.25, 1.25);
+
+    const targetVx = (hasMove ? dirX * swimSpeed : 0) + waterSample.currentX * 0.78;
+    const targetVz = (hasMove ? dirZ * swimSpeed : 0) + waterSample.currentZ * 0.78;
+    const swimAccel = hasMove ? 9.5 : 4.2;
+    const swimAlpha = 1 - Math.exp(-swimAccel * dt);
+    state.vx += (targetVx - state.vx) * swimAlpha;
+    state.vz += (targetVz - state.vz) * swimAlpha;
+    if (!hasMove && waterSample.currentSpeed < 0.05 && Math.hypot(state.vx, state.vz) < 0.04) {
+      state.vx = 0;
+      state.vz = 0;
+    }
+    state.speed = Math.hypot(state.vx, state.vz);
+
+    const resolved = resolveHorizontalWorldStep(
+      state.x,
+      state.z,
+      state.x + state.vx * dt,
+      state.z + state.vz * dt,
+      state.y,
+      state.radius,
+      obstacles,
+      bounds,
+      voxelCollider,
+      true,
+      waterSampler,
+    );
+    state.x = resolved.x;
+    state.z = resolved.z;
+    if (resolved.stepY > state.y) {
+      state.y = resolved.stepY;
+    }
+
+    if (canTurn) {
+      if (faceAim && state.aimYaw !== null) {
+        state.yaw = dampAngle(state.yaw, state.aimYaw, 18, dt);
+      } else if (hasMove) {
+        const moveYaw = yawFromDelta(dirX, dirZ);
+        state.yaw = dampAngle(state.yaw, moveYaw, 14, dt);
+      }
+    }
+
+    const postWater = waterSampler ? waterSampler(state.x, state.z) : waterSample;
+    state.groundY = sampleGroundY(state.x, state.z, state.y);
+    const postDepth = postWater.hasWater ? Math.max(0, postWater.surfaceY - state.groundY) : 0;
+
+    // Seamless shoreline exit: step smoothly onto sand/riverbank when entering shallow ground
+    if ((!postWater.hasWater || postDepth < 1.02) && wState.verticalInput >= -0.05) {
+      if (state.groundY >= state.y - 1.2 && state.groundY - state.y <= 1.25) {
+        state.y = state.groundY;
+        state.vy = 0;
+        state.isGrounded = true;
+        wState.isSwimming = false;
+        wState.isDiving = false;
+        wState.isUnderwater = false;
+        wState.bodyPitchRad = 0;
+        if (!postWater.hasWater) {
+          wState.inWater = false;
+          wState.isWading = false;
+          wState.justExitedWater = true;
+          result.justExitedWater = true;
+        }
+        state.visualY = expDamp(state.visualY, state.y, 18, dt);
+        state.distanceTraveled += Math.hypot(state.x - prevX, state.z - prevZ);
+        return result;
+      }
+    }
+
+    const activeSurfaceY = postWater.hasWater ? postWater.surfaceY : waterSample.surfaceY;
+    const surfaceFloatY = activeSurfaceY - 1.24;
+    let targetVy = 0;
+
+    if (wState.verticalInput < -0.05) {
+      wState.isDiving = true;
+      targetVy = -4.35 * (wState.swimBoostHeld ? 1.35 : 1.0) + postWater.currentY * 0.55;
+    } else if (wState.verticalInput > 0.05) {
+      wState.isDiving = state.y < surfaceFloatY - 0.18;
+      targetVy = 4.65 * (wState.swimBoostHeld ? 1.3 : 1.0) + postWater.currentY * 0.35;
+    } else {
+      if (state.y >= surfaceFloatY - 0.35) {
+        wState.isDiving = false;
+        targetVy = (surfaceFloatY - state.y) * 5.2 + postWater.currentY * 0.45;
+      } else {
+        wState.isDiving = true;
+        // Subtle natural positive buoyancy deep underwater + waterfall downdraft
+        targetVy = 0.34 + postWater.currentY * 0.65;
+      }
+    }
+
+    const vyAlpha = 1 - Math.exp(-8.5 * dt);
+    state.vy += (targetVy - state.vy) * vyAlpha;
+    let nextY = state.y + state.vy * dt;
+
+    // Headroom ceiling check underwater (bridges/caves)
+    if (voxelCollider && state.vy > 0) {
+      const headIy = Math.floor(nextY + VOXEL_BODY_HEIGHT - 0.02);
+      const minIx = Math.floor(state.x - state.radius);
+      const maxIx = Math.floor(state.x + state.radius);
+      const minIz = Math.floor(state.z - state.radius);
+      const maxIz = Math.floor(state.z + state.radius);
+      for (let iz = minIz; iz <= maxIz; iz++) {
+        for (let ix = minIx; ix <= maxIx; ix++) {
+          if (!overlapsVoxelFootprint(state.x, state.z, state.radius, ix, iz)) continue;
+          if (voxelCollider.isSolidVoxel(ix, headIy, iz)) {
+            nextY = Math.min(nextY, headIy - VOXEL_BODY_HEIGHT - 0.002);
+            state.vy = 0;
+          }
+        }
+      }
+    }
+
+    if (nextY <= state.groundY) {
+      nextY = state.groundY;
+      if (state.vy < 0) state.vy = 0;
+    }
+    if (nextY > surfaceFloatY + 0.14 && wState.verticalInput >= 0) {
+      nextY = surfaceFloatY + 0.14;
+      if (state.vy > 0) state.vy = 0;
+    }
+
+    state.y = nextY;
+    state.visualY = expDamp(state.visualY, state.y, 18, dt);
+
+    wState.waterSurfaceY = activeSurfaceY;
+    wState.bedY = postWater.bedY;
+    wState.waterDepth = postDepth;
+    wState.submersionDepth = Math.max(0, activeSurfaceY - state.y);
+    wState.isUnderwater = activeSurfaceY - (state.y + 1.48) > 0.04;
+    if (wState.isUnderwater) {
+      wState.isDiving = true;
+    }
+
+    const targetPitch =
+      wState.verticalInput < -0.05
+        ? 0.34
+        : wState.verticalInput > 0.05 && wState.isUnderwater
+          ? -0.26
+          : wState.isUnderwater
+            ? 0.06
+            : 0;
+    wState.bodyPitchRad = expDamp(wState.bodyPitchRad, targetPitch, 10, dt);
+
+    state.distanceTraveled += Math.hypot(state.x - prevX, state.z - prevZ);
+    return result;
+  }
+
+  wState.isDiving = false;
+  wState.isUnderwater = Boolean(
+    waterSample && waterSample.hasWater && waterSample.surfaceY - (state.y + 1.48) > 0.04,
+  );
+  wState.bodyPitchRad = expDamp(wState.bodyPitchRad, 0, 12, dt);
+
   // Horizontal locomotion (WASD is strictly independent of center aim)
+  const wadeDrag = wState.isWading
+    ? 1 - clamp(wState.submersionDepth / 1.15, 0, 1) * 0.24
+    : 1.0;
   const effectiveSpeedScale =
-    !state.isGrounded && moveSpeedScale > 0
+    (!state.isGrounded && moveSpeedScale > 0
       ? moveSpeedScale * jumpConfig.airControlScale
-      : moveSpeedScale;
+      : moveSpeedScale) * wadeDrag;
 
   if (state.isRooted || effectiveSpeedScale <= 0) {
     const bleed = Math.exp(-22 * dt);
@@ -589,13 +994,16 @@ export function stepMovement(
     }
   } else {
     const inputLen = Math.hypot(state.moveInputX, state.moveInputZ);
+    const currentPushX = wState.isWading && waterSample ? waterSample.currentX * 0.34 : 0;
+    const currentPushZ = wState.isWading && waterSample ? waterSample.currentZ * 0.34 : 0;
+
     if (inputLen > 0.01) {
       const dirX = state.moveInputX / inputLen;
       const dirZ = state.moveInputZ / inputLen;
 
       const targetSpeed = state.maxMoveSpeed * effectiveSpeedScale;
-      const targetVx = dirX * targetSpeed;
-      const targetVz = dirZ * targetSpeed;
+      const targetVx = dirX * targetSpeed + currentPushX;
+      const targetVz = dirZ * targetSpeed + currentPushZ;
 
       const accelRate = state.isGrounded ? 18 : 10;
       const accelAlpha = 1 - Math.exp(-accelRate * dt);
@@ -614,6 +1022,7 @@ export function stepMovement(
         bounds,
         voxelCollider,
         state.isGrounded || state.vy <= 2.2,
+        waterSampler,
       );
       state.x = resolved.x;
       state.z = resolved.z;
@@ -624,6 +1033,26 @@ export function stepMovement(
           state.isGrounded = true;
         }
       }
+    } else if (Math.hypot(currentPushX, currentPushZ) > 0.08 && wState.isWading) {
+      const accelAlpha = 1 - Math.exp(-6 * dt);
+      state.vx += (currentPushX - state.vx) * accelAlpha;
+      state.vz += (currentPushZ - state.vz) * accelAlpha;
+      state.speed = Math.hypot(state.vx, state.vz);
+      const resolved = resolveHorizontalWorldStep(
+        state.x,
+        state.z,
+        state.x + state.vx * dt,
+        state.z + state.vz * dt,
+        state.y,
+        state.radius,
+        obstacles,
+        bounds,
+        voxelCollider,
+        true,
+        waterSampler,
+      );
+      state.x = resolved.x;
+      state.z = resolved.z;
     } else {
       const bleed = Math.exp((state.isGrounded ? -20 : -8) * dt);
       state.vx *= bleed;
@@ -634,7 +1063,6 @@ export function stepMovement(
         state.vz = 0;
         state.speed = 0;
       } else if (state.dashRecoveryTimer > 0) {
-        // Carry crisp residual deceleration slide during dash recovery
         const resolved = resolveHorizontalWorldStep(
           state.x,
           state.z,
@@ -646,6 +1074,7 @@ export function stepMovement(
           bounds,
           voxelCollider,
           state.isGrounded || state.vy <= 2.2,
+          waterSampler,
         );
         state.x = resolved.x;
         state.z = resolved.z;
@@ -656,10 +1085,7 @@ export function stepMovement(
     }
   }
 
-  // Orientation rule:
-  // - Combat attack/defense (`faceAim`): align toward center-screen 3D aim orientation.
-  // - Free movement (`!faceAim`): align smoothly along actual WASD movement direction.
-  // - Idle (`!faceAim` & no move input): remain stationary; camera 360 orbit never spins hero.
+  // Orientation rule
   if (canTurn) {
     if (faceAim && state.aimYaw !== null) {
       state.yaw = dampAngle(state.yaw, state.aimYaw, 22, dt);
@@ -711,7 +1137,6 @@ export function stepMovement(
     }
   } else {
     state.airDashUsedInJump = false;
-    // Walk onto sunken basin or off terrace smoothly: follow terrain if small step, fall if drop is steep
     if (state.y > state.groundY + 0.16) {
       state.isGrounded = false;
       state.vy = 0;
@@ -721,7 +1146,6 @@ export function stepMovement(
     }
   }
 
-  // Smooth visual step-up damping on 1m voxel stairs while keeping Arena ramps exact
   if (state.isGrounded && voxelCollider) {
     if (state.visualY < state.y) {
       state.visualY = expDamp(state.visualY, state.y, 26, dt);

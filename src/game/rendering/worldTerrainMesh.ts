@@ -11,7 +11,16 @@ import {
   WORLD_SIZE,
 } from '../world/worldConfig';
 import { WorldGeographicModel } from '../world/worldData';
+import {
+  evaluateSurfaceMaterialBlend,
+  WORLD_MATERIAL_PROFILES,
+} from '../world/worldMaterialSystem';
 import { WorldOceanMaterialHandle } from './worldOceanMaterial';
+import {
+  createWorldTerrainMaterial,
+  WorldTerrainAtmosphereState,
+  WorldTerrainMaterialHandle,
+} from './worldTerrainMaterial';
 
 interface TerrainQuadNode {
   key: string;
@@ -26,6 +35,7 @@ interface TerrainQuadNode {
   oceanMesh: THREE.Mesh | null;
   boundingBox: THREE.Box3;
   built: boolean;
+  revealProgress: number;
   children: TerrainQuadNode[] | null;
 }
 
@@ -37,100 +47,12 @@ export interface QuadtreeTerrainStats {
   pendingTileBuilds: number;
 }
 
-const C_SNOW = new THREE.Color(0xedf3f8);
-const C_ALPINE_ROCK = new THREE.Color(0x636a73);
-const C_GRANITE = new THREE.Color(0x585c62);
-const C_PLATEAU_STONE = new THREE.Color(0x7c7465);
-const C_GRASS_LOW = new THREE.Color(0x476b3b);
-const C_GRASS_HIGH = new THREE.Color(0x5b7642);
-const C_VALLEY_LUSH = new THREE.Color(0x3a5f39);
-const C_SAND = new THREE.Color(0xc7b98b);
-const C_BASALT = new THREE.Color(0x2a292d);
-const C_VOLCANIC_ASH = new THREE.Color(0x1f191c);
-const C_EMBER = new THREE.Color(0x69301e);
-const C_SHELF_SAND = new THREE.Color(0x8a876c);
-const C_ABYSS = new THREE.Color(0x1b2b3a);
-const C_TRENCH = new THREE.Color(0x0f1a26);
-const C_HYDROTHERMAL = new THREE.Color(0x9e7430);
-const _tmpCol = new THREE.Color();
-
-const C_ECO_TMP = new THREE.Color();
-
-function computeGeologicalVertexColor(
-  sample: GeoSample,
-  slopeNy: number,
-  world: WorldGeographicModel,
-  out: THREE.Color,
-): void {
-  const steepness = 1 - Math.max(0, Math.min(1, slopeNy)); // 0 = flat, 1 = vertical cliff
-  const elev = sample.elevation;
-
-  if (sample.isOcean) {
-    if (sample.isHydrothermal) {
-      out.copy(C_HYDROTHERMAL);
-      return;
-    }
-    if (sample.landform === 'ocean_trench') {
-      out.copy(C_TRENCH);
-      return;
-    }
-    if (sample.landform === 'mid_ocean_ridge' || sample.landform === 'seamount') {
-      out.copy(C_BASALT).lerp(C_ABYSS, 0.35);
-      return;
-    }
-    if (elev > -26) {
-      const t = Math.max(0, Math.min(1, -elev / 26));
-      out.copy(C_SAND).lerp(C_SHELF_SAND, t * 0.7).lerp(C_ABYSS, t * 0.35);
-      return;
-    }
-    const abyssT = Math.max(0, Math.min(1, (-elev - 26) / 90));
-    out.copy(C_SHELF_SAND).lerp(C_ABYSS, 0.45 + abyssT * 0.55);
-    return;
-  }
-
-  // Volcanic strata (confined to core calderas & cones so continents preserve regional diversity)
-  if (sample.volcanicActivity > 0.56) {
-    const volcT = Math.min(1, (sample.volcanicActivity - 0.56) / 0.35);
-    out.copy(C_GRANITE).lerp(C_BASALT, 0.5 + volcT * 0.5);
-    if (sample.volcanicActivity > 0.8 && elev > 115) {
-      out.lerp(C_VOLCANIC_ASH, 0.55);
-      if (sample.volcanicActivity > 0.9) {
-        out.lerp(C_EMBER, 0.42);
-      }
-    }
-    if (steepness > 0.25) {
-      out.lerp(C_VOLCANIC_ASH, 0.35);
-    }
-    return;
-  }
-
-  const slopeGrad = Math.sqrt(Math.max(0, 1 - slopeNy * slopeNy)) / Math.max(0.15, slopeNy);
-  const eco = evaluateEcosystem(sample.worldX, sample.worldZ, world.tectonics, sample, slopeGrad);
-  C_ECO_TMP.setRGB(eco.groundTint[0], eco.groundTint[1], eco.groundTint[2]);
-
-  // Coastal beach & lowland vs highlands harmonized with organic ecosystem tint
-  if (elev < 3.6 && steepness < 0.28) {
-    out.copy(C_SAND).lerp(C_ECO_TMP, Math.max(0, (elev - 0.9) / 2.7) * 0.72);
-  } else if (elev < 146) {
-    const heightRockT = elev > 92 ? Math.min(0.65, (elev - 92) / 68) : 0;
-    out.copy(C_ECO_TMP).lerp(C_ALPINE_ROCK, heightRockT);
-  } else {
-    const snowT = Math.min(1, (elev - 148) / 42);
-    out.copy(C_ALPINE_ROCK).lerp(C_SNOW, snowT * (1 - steepness * 1.35));
-  }
-
-  // Keep subtle geological valley/plateau character
-  if (sample.landform === 'valley' || sample.landform === 'depression') {
-    out.lerp(C_VALLEY_LUSH, 0.18);
-  } else if (sample.landform === 'plateau' && steepness > 0.16) {
-    out.lerp(C_PLATEAU_STONE, 0.52);
-  }
-
-  // Expose rock strata on steep cliffs & escarpments regardless of elevation
-  if (steepness > 0.2) {
-    const rockMix = Math.min(1, (steepness - 0.2) / 0.32);
-    out.lerp(elev > 92 ? C_ALPINE_ROCK : C_PLATEAU_STONE, rockMix);
-  }
+export interface TerrainMotionHint {
+  vx: number;
+  vz: number;
+  fwdX: number;
+  fwdZ: number;
+  lookaheadStrength?: number;
 }
 
 /**
@@ -160,6 +82,7 @@ function buildTileGeometries(
   const positions = new Float32Array(totalVerts * 3);
   const normals = new Float32Array(totalVerts * 3);
   const colors = new Float32Array(totalVerts * 3);
+  const terrainData = new Float32Array(totalVerts * 4);
 
   const step = size / N;
   const eps = Math.max(1.5, step * 0.45);
@@ -212,10 +135,32 @@ function buildTileGeometries(
       normals[idx * 3 + 1] = normY;
       normals[idx * 3 + 2] = normZ;
 
-      computeGeologicalVertexColor(samples[idx], normY, world, _tmpCol);
-      colors[idx * 3] = _tmpCol.r;
-      colors[idx * 3 + 1] = _tmpCol.g;
-      colors[idx * 3 + 2] = _tmpCol.b;
+      const sample = samples[idx];
+      const steepness = 1 - Math.max(0, Math.min(1, normY));
+      const slopeGrad = Math.sqrt(Math.max(0, 1 - normY * normY)) / Math.max(0.15, normY);
+      const eco = evaluateEcosystem(wx, wz, world.tectonics, sample, slopeGrad);
+      const water =
+        size <= 256 || sample.isOcean || sample.hydrologyPotential > 0.16
+          ? world.sampleWaterAt(wx, wz, 0, sample.elevation)
+          : null;
+      const blendInfo = evaluateSurfaceMaterialBlend(
+        sample,
+        eco,
+        steepness,
+        water,
+        world.tectonics.seedNum,
+      );
+
+      colors[idx * 3] = blendInfo.tintRgb[0];
+      colors[idx * 3 + 1] = blendInfo.tintRgb[1];
+      colors[idx * 3 + 2] = blendInfo.tintRgb[2];
+
+      const pProf = WORLD_MATERIAL_PROFILES[blendInfo.primary];
+      terrainData[idx * 4] = blendInfo.primaryAtlas;
+      terrainData[idx * 4 + 1] = blendInfo.secondaryAtlas;
+      terrainData[idx * 4 + 2] = blendInfo.blend;
+      terrainData[idx * 4 + 3] =
+        pProf && pProf.emissiveStrength > 0.05 ? 1 + pProf.emissiveStrength : blendInfo.wetness;
     }
   }
 
@@ -258,6 +203,10 @@ function buildTileGeometries(
       colors[dst * 3] = colors[src * 3];
       colors[dst * 3 + 1] = colors[src * 3 + 1];
       colors[dst * 3 + 2] = colors[src * 3 + 2];
+      terrainData[dst * 4] = terrainData[src * 4];
+      terrainData[dst * 4 + 1] = terrainData[src * 4 + 1];
+      terrainData[dst * 4 + 2] = terrainData[src * 4 + 2];
+      terrainData[dst * 4 + 3] = terrainData[src * 4 + 3];
     }
     for (let k = 0; k < N; k++) {
       const topA = getGridIndex(k);
@@ -292,6 +241,7 @@ function buildTileGeometries(
   terrainGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   terrainGeo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  terrainGeo.setAttribute('aTerrainData', new THREE.BufferAttribute(terrainData, 4));
   terrainGeo.setIndex(new THREE.BufferAttribute(indices, 1));
   terrainGeo.computeBoundingBox();
   terrainGeo.computeBoundingSphere();
@@ -378,7 +328,7 @@ function buildTileGeometries(
 export class WorldQuadtreeTerrain {
   private readonly world: WorldGeographicModel;
   private readonly rootGroup = new THREE.Group();
-  private readonly terrainMat: THREE.MeshStandardMaterial;
+  private readonly terrainMatHandle: WorldTerrainMaterialHandle;
   private readonly oceanMatHandle: WorldOceanMaterialHandle;
   private readonly chunkStreamer: ChunkStreamingManager;
   private readonly rootNode: TerrainQuadNode;
@@ -391,6 +341,8 @@ export class WorldQuadtreeTerrain {
   private readonly _tmpCamVec = new THREE.Vector3();
   private readonly _tmpAnchorVec = new THREE.Vector3();
   private readonly _tmpBoxCenter = new THREE.Vector3();
+  private concealmentDurationMs = 300;
+  private lastRevealClockMs = 0;
 
   public stats: QuadtreeTerrainStats = {
     activeLeafNodes: 0,
@@ -405,6 +357,7 @@ export class WorldQuadtreeTerrain {
     scene: THREE.Scene,
     oceanMatHandle: WorldOceanMaterialHandle,
     chunkStreamer: ChunkStreamingManager,
+    maxAnisotropy = 1,
   ) {
     this.world = world;
     this.oceanMatHandle = oceanMatHandle;
@@ -413,10 +366,9 @@ export class WorldQuadtreeTerrain {
     this.rootGroup.userData.cameraNoFade = true;
     this.rootGroup.userData.cameraEnvIgnore = true;
 
-    this.terrainMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.9,
-      metalness: 0.04,
+    this.terrainMatHandle = createWorldTerrainMaterial({
+      mode: 'quadtree',
+      maxAnisotropy,
     });
 
     this.horizonSeabedMat = new THREE.MeshStandardMaterial({
@@ -556,13 +508,14 @@ export class WorldQuadtreeTerrain {
         new THREE.Vector3(x0 + size, 275, z0 + size),
       ),
       built: false,
+      revealProgress: 1,
       children: null,
     };
   }
 
   private prebuildInitialMacroGrid(node: TerrainQuadNode, targetDepth: number): void {
     if (node.depth === targetDepth) {
-      this.buildNodeSync(node);
+      this.buildNodeSync(node, true);
       return;
     }
     const half = node.size * 0.5;
@@ -577,17 +530,24 @@ export class WorldQuadtreeTerrain {
     }
   }
 
-  private buildNodeSync(node: TerrainQuadNode): void {
+  private buildNodeSync(node: TerrainQuadNode, instantReveal = true): void {
     if (node.built) return;
+    const useTransition = !instantReveal && this.concealmentDurationMs > 1;
+    node.revealProgress = useTransition ? 0.05 : 1;
+    const targetMat = useTransition
+      ? this.terrainMatHandle.transitionMaterial
+      : this.terrainMatHandle.material;
+
     const built = buildTileGeometries(
       node.x0,
       node.z0,
       node.size,
       this.world,
-      this.terrainMat,
+      targetMat,
       this.oceanMatHandle,
     );
     node.terrainMesh = built.terrainMesh;
+    node.terrainMesh.userData.revealProgress = node.revealProgress;
     node.oceanMesh = built.oceanMesh;
     node.minY = built.minY;
     node.maxY = built.maxY;
@@ -694,6 +654,7 @@ export class WorldQuadtreeTerrain {
     frustum: THREE.Frustum,
     isSoftwareGl: boolean,
     splitAnchor: { x: number; y: number; z: number } | null = null,
+    motionHint: TerrainMotionHint | null = null,
   ): void {
     this._tmpCamVec.copy(camera.position);
     if (splitAnchor) {
@@ -701,7 +662,28 @@ export class WorldQuadtreeTerrain {
     }
     this.chunkStreamer.hideAllChunkGroups();
 
-    // 1. Process budgeted tile build queue (nearest to anchor/camera first)
+    let dirX = 0;
+    let dirZ = 0;
+    if (motionHint) {
+      const speed = Math.hypot(motionHint.vx, motionHint.vz);
+      const fLen = Math.hypot(motionHint.fwdX, motionHint.fwdZ);
+      const nfX = fLen > 1e-4 ? motionHint.fwdX / fLen : 0;
+      const nfZ = fLen > 1e-4 ? motionHint.fwdZ / fLen : 0;
+      if (speed > 0.35) {
+        dirX = (motionHint.vx / speed) * 0.65 + nfX * 0.35;
+        dirZ = (motionHint.vz / speed) * 0.65 + nfZ * 0.35;
+        const dLen = Math.hypot(dirX, dirZ);
+        if (dLen > 1e-4) {
+          dirX /= dLen;
+          dirZ /= dLen;
+        }
+      } else if (fLen > 1e-4) {
+        dirX = nfX;
+        dirZ = nfZ;
+      }
+    }
+
+    // 1. Process budgeted tile build queue (nearest & forward of movement/view first)
     const queueRef = splitAnchor ? this._tmpAnchorVec : this._tmpCamVec;
     if (this.pendingBuildQueue.length > 0) {
       this.pendingBuildQueue.sort((a, b) => {
@@ -709,7 +691,16 @@ export class WorldQuadtreeTerrain {
         const az = a.z0 + a.size * 0.5 - queueRef.z;
         const bx = b.x0 + b.size * 0.5 - queueRef.x;
         const bz = b.z0 + b.size * 0.5 - queueRef.z;
-        return ax * ax + az * az - (bx * bx + bz * bz);
+        const aDistSq = ax * ax + az * az;
+        const bDistSq = bx * bx + bz * bz;
+        if (dirX === 0 && dirZ === 0) return aDistSq - bDistSq;
+        const aDist = Math.sqrt(aDistSq);
+        const bDist = Math.sqrt(bDistSq);
+        const aDot = aDist > 2 ? (ax * dirX + az * dirZ) / aDist : 0;
+        const bDot = bDist > 2 ? (bx * dirX + bz * dirZ) / bDist : 0;
+        const aScore = aDistSq * (1 - Math.max(-0.15, aDot) * 0.38);
+        const bScore = bDistSq * (1 - Math.max(-0.15, bDot) * 0.38);
+        return aScore - bScore;
       });
 
       const startMs = performance.now();
@@ -721,11 +712,16 @@ export class WorldQuadtreeTerrain {
         const n = this.pendingBuildQueue.shift()!;
         this.pendingKeySet.delete(n.key);
         if (!n.built) {
-          this.buildNodeSync(n);
+          this.buildNodeSync(n, this.concealmentDurationMs <= 1);
           built++;
         }
       }
     }
+
+    const nowMs = performance.now();
+    const dtMs = this.lastRevealClockMs > 0 ? Math.min(80, Math.max(8, nowMs - this.lastRevealClockMs)) : 16.6;
+    this.lastRevealClockMs = nowMs;
+    const revealStep = this.concealmentDurationMs > 1 ? dtMs / this.concealmentDurationMs : 1;
 
     // 2. Traverse Quadtree & update visibility with atomic parent->child swap
     let activeLeafNodes = 0;
@@ -752,7 +748,7 @@ export class WorldQuadtreeTerrain {
       const distToFocus = splitAnchor
         ? Math.min(distToCam, this._tmpAnchorVec.distanceTo(center))
         : distToCam;
-      const splitDist = node.size * (splitAnchor ? 2.25 : 2.05);
+      const splitDist = node.size * (splitAnchor ? 2.35 : 2.12);
 
       const wantsSplit = node.depth < node.maxDepth && distToFocus < splitDist;
 
@@ -785,8 +781,8 @@ export class WorldQuadtreeTerrain {
           }
           return;
         }
-      } else if (node.children && node.depth >= minDepth && distToFocus > node.size * 2.65) {
-        // Collapse distant deep children to reclaim memory cleanly
+      } else if (node.children && node.depth >= minDepth && distToFocus > node.size * 2.9) {
+        // Collapse distant deep children with hysteresis margin to prevent LOD thrashing
         for (let i = 0; i < 4; i++) {
           this.disposeNodeMeshes(node.children[i]);
         }
@@ -798,6 +794,16 @@ export class WorldQuadtreeTerrain {
         this.enqueueNodeBuild(node);
         return;
       }
+      // Advance localized Bayer reveal on newly split non-sync tiles, swapping to steady material on finish
+      if (node.terrainMesh && node.revealProgress < 1) {
+        node.revealProgress = Math.min(1, node.revealProgress + revealStep);
+        node.terrainMesh.userData.revealProgress = node.revealProgress;
+        if (node.revealProgress >= 1) {
+          node.terrainMesh.material = this.terrainMatHandle.material;
+        }
+      }
+
+      // Only hide parent tile once all 4 children exist AND have substantially revealed
       if (node.children) {
         for (let i = 0; i < 4; i++) {
           this.hideSubtree(node.children[i]);
@@ -824,9 +830,13 @@ export class WorldQuadtreeTerrain {
         this.chunkStreamer.setChunkGroupVisible(cx, cz, true);
       }
 
+      const settledByVoxels =
+        coveredByVoxels &&
+        this.chunkStreamer.isRegionTransitionSettled(node.x0, node.z0, node.size);
+
       if (node.terrainMesh) {
-        node.terrainMesh.visible = !coveredByVoxels;
-        if (!coveredByVoxels) renderedTerrain++;
+        node.terrainMesh.visible = !settledByVoxels;
+        if (!settledByVoxels) renderedTerrain++;
       }
       if (node.oceanMesh) {
         node.oceanMesh.visible = true;
@@ -845,11 +855,27 @@ export class WorldQuadtreeTerrain {
     };
   }
 
+  public updateMaterialTime(elapsed: number): void {
+    this.terrainMatHandle.update(elapsed);
+  }
+
+  public setAtmosphereState(state: WorldTerrainAtmosphereState): void {
+    this.terrainMatHandle.setAtmosphereState(state);
+  }
+
+  public setConcealmentDurationMs(ms: number): void {
+    this.concealmentDurationMs = Math.max(0, ms);
+  }
+
+  public getMaterials(): THREE.MeshStandardMaterial[] {
+    return [...this.terrainMatHandle.getMaterials(), this.horizonSeabedMat];
+  }
+
   public dispose(): void {
     this.pendingBuildQueue.length = 0;
     this.pendingKeySet.clear();
     this.disposeNodeMeshes(this.rootNode);
-    this.terrainMat.dispose();
+    this.terrainMatHandle.dispose();
     for (const m of this.horizonMeshes) {
       m.geometry.dispose();
     }

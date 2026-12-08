@@ -34,8 +34,10 @@ import {
   setMoveDirection,
   setRooted,
   stepMovement,
+  stepWaterOxygenAndPressure,
   tryStartDodge,
   tryStartJump,
+  WaterSamplerFn,
 } from '../movement/movementSystem';
 import {
   BowAttackState,
@@ -106,6 +108,11 @@ export interface PlayerStepResult {
   bowEvents: BowTickEvents;
   specialEvents: SpecialTickEvents;
   justLanded: boolean;
+  justEnteredWater: boolean;
+  justExitedWater: boolean;
+  waterEntryImpactSpeed: number;
+  waterDamageTaken: number;
+  waterDamageReason: 'drowning' | 'pressure' | null;
 }
 
 export interface PlayerDamageResult {
@@ -199,6 +206,18 @@ export function commandSetMoveDirection(player: PlayerCharacter, dirX: number, d
   setMoveDirection(player.movement, dirX, dirZ);
 }
 
+export function commandSetSwimVertical(player: PlayerCharacter, vertical: number): void {
+  if (!player.alive) {
+    player.movement.water.verticalInput = 0;
+    return;
+  }
+  player.movement.water.verticalInput = Math.max(-1, Math.min(1, vertical));
+}
+
+export function commandSetSwimBoost(player: PlayerCharacter, boost: boolean): void {
+  player.movement.water.swimBoostHeld = player.alive && boost;
+}
+
 export function commandSetAimPoint(player: PlayerCharacter, point: Vec2 | null): void {
   if (!player.alive) return;
   setAimPoint(player.movement, point);
@@ -243,6 +262,7 @@ export function commandAttack(player: PlayerCharacter): boolean {
     !player.alive ||
     player.hurtTimer > 0 ||
     player.movement.isDodging ||
+    player.movement.water.isSwimming ||
     (weapon.category !== 'ranged' && !player.movement.isGrounded) ||
     player.defendHeld ||
     player.isDefending ||
@@ -302,6 +322,7 @@ export function commandSpecialPress(
     !player.alive ||
     player.hurtTimer > 0 ||
     player.movement.isDodging ||
+    player.movement.water.isSwimming ||
     !player.movement.isGrounded ||
     player.defendHeld ||
     player.isDefending ||
@@ -517,7 +538,12 @@ export function commandInteract(
 
 export function commandShiftRoot(player: PlayerCharacter, rooted: boolean): void {
   if (!player.alive) return;
-  setRooted(player.movement, rooted);
+  player.movement.water.swimBoostHeld = rooted;
+  if (player.movement.water.isSwimming) {
+    setRooted(player.movement, false);
+  } else {
+    setRooted(player.movement, rooted);
+  }
 }
 
 export function applyDamageToPlayer(
@@ -583,6 +609,7 @@ export function stepPlayerCharacter(
   zones: readonly TerrainZone[],
   groundHeightAt?: (x: number, z: number, currentY: number) => number,
   voxelCollider?: VoxelColliderQuery,
+  waterSampler?: WaterSamplerFn,
 ): PlayerStepResult {
   if (player.hitFlashTimer > 0) {
     player.hitFlashTimer = Math.max(0, player.hitFlashTimer - dt);
@@ -614,6 +641,11 @@ export function stepPlayerCharacter(
         voxelCollider,
       ),
       justLanded: false,
+      justEnteredWater: false,
+      justExitedWater: false,
+      waterEntryImpactSpeed: 0,
+      waterDamageTaken: 0,
+      waterDamageReason: null,
     };
   }
 
@@ -849,13 +881,45 @@ export function stepPlayerCharacter(
     DEFAULT_AIR_DODGE_CONFIG,
     groundHeightAt,
     voxelCollider,
+    waterSampler,
   );
+
+  if (player.movement.water.isSwimming) {
+    cancelActiveWeaponActions(player, false);
+    player.isDefending = false;
+  }
+
+  const oxyTick = stepWaterOxygenAndPressure(player.movement.water, dt);
+  let waterDamageTaken = 0;
+  let waterDamageReason: 'drowning' | 'pressure' | null = null;
+  if (oxyTick.damageAmount > 0 && player.alive) {
+    waterDamageTaken = oxyTick.damageAmount;
+    waterDamageReason = oxyTick.damageReason;
+    player.hp = Math.max(0, player.hp - waterDamageTaken);
+    player.hitFlashTimer = 0.14;
+    if (player.hp <= 0) {
+      player.alive = false;
+      player.state = 'death';
+      player.deathTimer = 0;
+      player.isDefending = false;
+      setMoveDirection(player.movement, 0, 0);
+    }
+  }
 
   // Derive authoritative CharacterState for AnimationController & HUD
   if (!player.alive) {
     player.state = 'death';
   } else if (player.movement.isDodging) {
     player.state = player.movement.isAirDodging ? 'airDodge' : 'dodge';
+  } else if (player.movement.water.isSwimming) {
+    if (player.movement.water.isUnderwater || player.movement.water.isDiving) {
+      player.state =
+        player.movement.speed > 0.35 || Math.abs(player.movement.vy) > 0.35
+          ? 'dive'
+          : 'diveIdle';
+    } else {
+      player.state = player.movement.speed > 0.35 ? 'swim' : 'swimIdle';
+    }
   } else if (player.bow.isAttacking) {
     player.state =
       player.bow.phase === 'windup'
@@ -893,5 +957,10 @@ export function stepPlayerCharacter(
     bowEvents,
     specialEvents,
     justLanded: movRes.justLanded,
+    justEnteredWater: movRes.justEnteredWater,
+    justExitedWater: movRes.justExitedWater,
+    waterEntryImpactSpeed: player.movement.water.waterEntryImpactSpeed,
+    waterDamageTaken,
+    waterDamageReason,
   };
 }

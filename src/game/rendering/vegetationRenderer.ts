@@ -4,6 +4,7 @@ import { EcosystemSample } from '../world/ecosystemGenerator';
 import {
   ALL_VEGETATION_SPECIES,
   VEGETATION_CATALOG,
+  VegetationCategory,
   VegetationSpeciesId,
 } from '../world/vegetationCatalog';
 import {
@@ -22,6 +23,31 @@ export const VEGETATION_SUPER_CHUNK_METERS = CHUNK_SIZE_X * VEGETATION_SUPER_CHU
 
 const NEAR_OCCLUDER_PROMOTE_RADIUS = 24.5;
 const NEAR_OCCLUDER_DEMOTE_RADIUS = 28.5;
+
+export interface VegetationMotionHint {
+  vx: number;
+  vz: number;
+  fwdX: number;
+  fwdZ: number;
+  lookaheadStrength?: number;
+}
+
+/**
+ * Selective shadow policy: only tall canopies, large cacti, mangroves, and sizeable boulders
+ * cast dynamic shadows at LOD0; small grass, wildflowers, ferns, reeds, and LOD1/LOD2 stay cheap.
+ */
+export function shouldVegetationCastShadow(
+  speciesId: VegetationSpeciesId,
+  category: VegetationCategory,
+): boolean {
+  if (category === 'tree') return true;
+  return (
+    speciesId === 'boulder_mossy' ||
+    speciesId === 'rock_cluster' ||
+    speciesId === 'desert_cactus' ||
+    speciesId === 'mangrove_root'
+  );
+}
 
 export interface VegetationStreamingStats {
   loadedSuperChunks: number;
@@ -68,6 +94,7 @@ interface SuperChunkSlot {
   builtTier: SuperChunkTier;
   /** Whether records were anchored to voxel surface (+1) or smooth quadtree elevation */
   anchoredToVoxels: boolean;
+  revealProgress: number;
   group: THREE.Group;
   meshes: THREE.InstancedMesh[];
   batchBindings: Map<string, BatchBinding>;
@@ -78,10 +105,21 @@ const _identityMatrix = new THREE.Matrix4();
 const _zeroScaleMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 const _tmpColor = new THREE.Color();
 const _tmpSecColor = new THREE.Color();
+const _tmpAccentColor = new THREE.Color();
 const _boxCenter = new THREE.Vector3();
+
+const FLOWER_DEFAULT_PALETTE = [0xf5c32e, 0x4d8ef0, 0xe84848, 0xa65ee8, 0xf06b98, 0xf5efe0] as const;
+const FLOWER_TROPICAL_PALETTE = [0xf2463a, 0xf7b924, 0xd948b8, 0xff6e40, 0xf7e34a] as const;
+const FLOWER_BOREAL_PALETTE = [0x5c96f5, 0x9b66e8, 0xf2f0e6, 0xde5b98, 0x70b8e8] as const;
+const FLOWER_ARID_PALETTE = [0xf5b324, 0xeb5e30, 0xf7cf3b, 0xd94e88, 0xf08c2e] as const;
 
 function superKey(scx: number, scz: number): string {
   return `${scx},${scz}`;
+}
+
+function deterministicUnitHash(x: number, z: number, salt: number): number {
+  const s = Math.sin(x * 12.9898 + z * 78.233 + salt * 37.719) * 43758.5453;
+  return s - Math.floor(s);
 }
 
 function getContinentalTintHex(
@@ -101,6 +139,147 @@ function getContinentalTintHex(
     }
   }
   return sp.foliageColorHex;
+}
+
+function applyVegetationInstanceColor(
+  rec: VegetationInstanceRecord,
+  isBark: boolean,
+  world: WorldGeographicModel,
+  outColor: THREE.Color,
+): THREE.Color {
+  const spDef = VEGETATION_CATALOG[rec.speciesId];
+  const instHash = deterministicUnitHash(rec.x, rec.z, isBark ? 17 : 53);
+  const patchWave = Math.sin(rec.x * 0.042 + rec.z * 0.031) * 0.5 + 0.5;
+  const sunWave = Math.cos(rec.x * 0.025 - rec.z * 0.038) * 0.5 + 0.5;
+
+  if (isBark && rec.speciesId !== 'desert_cactus') {
+    const baseHex = getContinentalTintHex(rec.speciesId, rec.continentIndex, world, true);
+    outColor.setHex(baseHex);
+
+    if (rec.speciesId === 'boulder_mossy' || rec.speciesId === 'rock_cluster') {
+      if (rec.ecosystem === 'volcanic_barren') {
+        _tmpAccentColor.setHex(0x322d30);
+        outColor.lerp(_tmpAccentColor, 0.58);
+      } else if (rec.ecosystem === 'arid_scrub' || rec.ecosystem === 'savanna') {
+        _tmpAccentColor.setHex(0x9a7b54);
+        outColor.lerp(_tmpAccentColor, 0.42);
+      } else if (rec.ecosystem === 'boreal_taiga' || rec.ecosystem === 'alpine_tundra') {
+        _tmpAccentColor.setHex(0x5e6b78);
+        outColor.lerp(_tmpAccentColor, 0.36);
+      } else if (rec.ecosystem === 'wetland') {
+        _tmpAccentColor.setHex(0x4b5852);
+        outColor.lerp(_tmpAccentColor, 0.3);
+      }
+      outColor.offsetHSL((instHash - 0.5) * 0.03, (patchWave - 0.5) * 0.06, rec.hueJitter * 0.25 + (instHash - 0.5) * 0.12);
+      return outColor;
+    }
+
+    outColor.offsetHSL(
+      rec.hueJitter * 0.14 + (instHash - 0.5) * 0.02,
+      (patchWave - 0.5) * 0.07,
+      rec.hueJitter * 0.22 + (instHash - 0.5) * 0.08,
+    );
+    return outColor;
+  }
+
+  // Wildflowers get varied species-like color palettes per biome & individual intensity diversity
+  if (rec.speciesId === 'wildflower_cluster') {
+    const palette =
+      rec.ecosystem === 'tropical_forest'
+        ? FLOWER_TROPICAL_PALETTE
+        : rec.ecosystem === 'boreal_taiga' || rec.ecosystem === 'alpine_tundra'
+          ? FLOWER_BOREAL_PALETTE
+          : rec.ecosystem === 'savanna' || rec.ecosystem === 'arid_scrub' || rec.ecosystem === 'coastal_dunes'
+            ? FLOWER_ARID_PALETTE
+            : FLOWER_DEFAULT_PALETTE;
+    const idx = Math.floor(instHash * palette.length) % palette.length;
+    outColor.setHex(palette[idx]);
+    const intensityHash = deterministicUnitHash(rec.x, rec.z, 109);
+    outColor.offsetHSL((intensityHash - 0.5) * 0.04, (patchWave - 0.45) * 0.18, (intensityHash - 0.5) * 0.14);
+    return outColor;
+  }
+
+  // Aquatic submerged, floating, and emergent flora keep clean marine/wetland hues without dry terrestrial tinting
+  if (spDef.category === 'aquatic') {
+    outColor.setHex(spDef.foliageColorHex);
+    _tmpSecColor.setHex(spDef.secondaryColorHex);
+    const secondaryMix = Math.max(0, Math.min(1, 0.25 + rec.hueJitter * 1.8 + sunWave * 0.28));
+    outColor.lerp(_tmpSecColor, secondaryMix);
+    if (rec.speciesId === 'lotus_blossom' || rec.speciesId === 'reef_algae') {
+      outColor.offsetHSL((instHash - 0.5) * 0.04, (patchWave - 0.45) * 0.14, (sunWave - 0.45) * 0.08);
+    } else {
+      outColor.offsetHSL((instHash - 0.5) * 0.025 + rec.hueJitter * 0.18, (patchWave - 0.45) * 0.09, (sunWave - 0.48) * 0.07);
+    }
+    return outColor;
+  }
+
+  const baseHex = getContinentalTintHex(rec.speciesId, rec.continentIndex, world, false);
+  outColor.setHex(baseHex);
+  _tmpSecColor.setHex(spDef.secondaryColorHex);
+
+  const scaleSpan = Math.max(0.05, spDef.scaleMax - spDef.scaleMin);
+  const ageRatio = Math.max(0, Math.min(1, (rec.scale - spDef.scaleMin) / scaleSpan));
+  const vitality = Math.max(0, Math.min(1, rec.growthStage));
+
+  // Blend toward brighter secondary pigment on younger/sun-exposed specimens and patches
+  const secondaryMix = Math.max(
+    0,
+    Math.min(1, 0.28 + rec.hueJitter * 2.1 + sunWave * 0.24 + (1 - ageRatio) * 0.16),
+  );
+  outColor.lerp(_tmpSecColor, secondaryMix);
+
+  // Biome chromatic identity harmonization
+  if (rec.ecosystem === 'tropical_forest') {
+    outColor.offsetHSL(-0.008, 0.08, 0.015 * (sunWave - 0.3));
+  } else if (rec.ecosystem === 'wetland') {
+    _tmpAccentColor.setHex(0x286442);
+    outColor.lerp(_tmpAccentColor, 0.22);
+  } else if (rec.ecosystem === 'savanna' || rec.ecosystem === 'arid_scrub') {
+    if (rec.speciesId !== 'desert_cactus') {
+      _tmpAccentColor.setHex(0xc49f35);
+      outColor.lerp(_tmpAccentColor, 0.2 + sunWave * 0.12);
+    }
+  } else if (rec.ecosystem === 'boreal_taiga' || rec.ecosystem === 'alpine_tundra') {
+    if (rec.speciesId !== 'birch_silver') {
+      _tmpAccentColor.setHex(0x1f5948);
+      outColor.lerp(_tmpAccentColor, 0.18);
+    }
+  } else if (rec.ecosystem === 'volcanic_barren') {
+    outColor.offsetHSL(-0.01, -0.09, -0.04);
+  } else if (rec.ecosystem === 'grassland' || rec.ecosystem === 'woodland') {
+    // Rich moisture & sun patches across open meadows
+    if (rec.speciesId === 'grass_lush' || rec.speciesId === 'grass_dry') {
+      _tmpAccentColor.setHex(patchWave > 0.52 ? 0x62b234 : 0x2c7828);
+      outColor.lerp(_tmpAccentColor, 0.18);
+    }
+  }
+
+  // Young vs mature vs sun-cured tonal differentiation
+  if (ageRatio < 0.35 || vitality < 0.72) {
+    outColor.offsetHSL(-0.014, 0.05, 0.032);
+  } else if (ageRatio > 0.74) {
+    outColor.offsetHSL(0.01, 0.03, -0.032);
+  }
+
+  // Sun-cured / dry golden accent on exposed older non-wetland foliage
+  const dryRoll = deterministicUnitHash(rec.x, rec.z, 211);
+  if (
+    dryRoll > 0.82 &&
+    rec.ecosystem !== 'wetland' &&
+    rec.ecosystem !== 'tropical_forest' &&
+    rec.speciesId !== 'desert_cactus' &&
+    rec.speciesId !== 'rock_cluster'
+  ) {
+    _tmpAccentColor.setHex(0xc29e32);
+    outColor.lerp(_tmpAccentColor, 0.16 + (dryRoll - 0.82) * 0.7);
+  }
+
+  outColor.offsetHSL(
+    rec.hueJitter * 0.24 + (instHash - 0.5) * 0.025,
+    (patchWave - 0.45) * 0.08 + rec.hueJitter * 0.25,
+    (sunWave - 0.48) * 0.06 + rec.hueJitter * 0.16,
+  );
+  return outColor;
 }
 
 function writeInstanceTransform(rec: VegetationInstanceRecord, useVoxelAnchor: boolean, targetMatrix: THREE.Matrix4): void {
@@ -126,9 +305,17 @@ export class VegetationStreamingManager {
   private readonly nearOccludersGroup = new THREE.Group();
   private readonly superChunks = new Map<string, SuperChunkSlot>();
   private readonly nearOccluders = new Map<string, NearOccluderUnit>();
-  private readonly pendingQueue: { key: string; scx: number; scz: number; distSq: number }[] = [];
+  private readonly pendingQueue: {
+    key: string;
+    scx: number;
+    scz: number;
+    distSq: number;
+    priorityScore: number;
+  }[] = [];
   private readonly pendingSet = new Set<string>();
   private spawnExclusion: { x: number; z: number; radius: number } | undefined;
+  private concealmentDurationMs = 280;
+  private lastElapsedSeconds = 0;
 
   public stats: VegetationStreamingStats = {
     loadedSuperChunks: 0,
@@ -164,6 +351,14 @@ export class VegetationStreamingManager {
     this.nearOccludersGroup.userData.cameraFadeContainer = true;
     this.nearOccludersGroup.visible = false;
     scene.add(this.nearOccludersGroup);
+  }
+
+  public getMaterials(): THREE.MeshStandardMaterial[] {
+    return this.lib.getMaterials();
+  }
+
+  public setConcealmentDurationMs(ms: number): void {
+    this.concealmentDurationMs = Math.max(0, ms);
   }
 
   public setSpawnExclusion(exclusion?: { x: number; z: number; radius: number }): void {
@@ -296,12 +491,17 @@ export class VegetationStreamingManager {
         const scz = cScz + dz;
         const slot = this.getOrGenerateSlot(scx, scz);
         if (slot.builtTier !== 'lod0' || slot.anchoredToVoxels !== useVoxelAnchor) {
-          this.buildSlotMeshes(slot, 'lod0', useVoxelAnchor);
+          this.buildSlotMeshes(slot, 'lod0', useVoxelAnchor, true);
         }
         slot.group.visible = true;
       }
     }
     this.syncNearOccluders(centerX, centerZ, true);
+  }
+
+  public getEffectiveStreamRadius(isSoftwareGl: boolean, isCharacterActive: boolean): number {
+    const lod2Radius = isSoftwareGl ? 360 : 540;
+    return isCharacterActive ? lod2Radius : Math.min(lod2Radius, 460);
   }
 
   /**
@@ -315,7 +515,13 @@ export class VegetationStreamingManager {
     frustum: THREE.Frustum,
     isSoftwareGl: boolean,
     isCharacterActive: boolean,
+    motionHint: VegetationMotionHint | null = null,
   ): void {
+    const dtMs =
+      this.lastElapsedSeconds > 0
+        ? Math.min(80, Math.max(4, (elapsedSeconds - this.lastElapsedSeconds) * 1000))
+        : 16.6;
+    this.lastElapsedSeconds = elapsedSeconds;
     this.lib.windUniform.value = elapsedSeconds;
 
     // Above 820m orbital altitude, skip 3D foliage meshes (macro terrain biome vertex colors carry continents)
@@ -345,15 +551,50 @@ export class VegetationStreamingManager {
 
     const lod0Radius = isSoftwareGl ? 68 : 94;
     const lod1Radius = isSoftwareGl ? 195 : 275;
-    const lod2Radius = isSoftwareGl ? 360 : 540;
-    const streamRadiusMeters = isCharacterActive ? lod2Radius : Math.min(lod2Radius, 460);
+    const lod0DemoteRadius = lod0Radius + 16;
+    const lod1DemoteRadius = lod1Radius + 24;
+    const streamRadiusMeters = this.getEffectiveStreamRadius(isSoftwareGl, isCharacterActive);
     const streamRadSc = Math.ceil(streamRadiusMeters / VEGETATION_SUPER_CHUNK_METERS);
-    const unloadDistSq = (streamRadiusMeters + 64) * (streamRadiusMeters + 64);
+    const unloadDistSq = (streamRadiusMeters + 84) * (streamRadiusMeters + 84);
 
-    const centerScx = Math.floor(focusX / VEGETATION_SUPER_CHUNK_METERS);
-    const centerScz = Math.floor(focusZ / VEGETATION_SUPER_CHUNK_METERS);
+    let dirX = 0;
+    let dirZ = 0;
+    let leadX = 0;
+    let leadZ = 0;
+    if (motionHint) {
+      const lookScale = motionHint.lookaheadStrength ?? 1;
+      const speed = Math.hypot(motionHint.vx, motionHint.vz);
+      const fLen = Math.hypot(motionHint.fwdX, motionHint.fwdZ);
+      const nfX = fLen > 1e-4 ? motionHint.fwdX / fLen : 0;
+      const nfZ = fLen > 1e-4 ? motionHint.fwdZ / fLen : 0;
+      if (speed > 0.35) {
+        const nvX = motionHint.vx / speed;
+        const nvZ = motionHint.vz / speed;
+        dirX = nvX * 0.72 + nfX * 0.28;
+        dirZ = nvZ * 0.72 + nfZ * 0.28;
+        const dLen = Math.hypot(dirX, dirZ);
+        if (dLen > 1e-4) {
+          dirX /= dLen;
+          dirZ /= dLen;
+        }
+        const leadDist = Math.min(28, speed * 1.85) * lookScale;
+        leadX = dirX * leadDist;
+        leadZ = dirZ * leadDist;
+      } else if (fLen > 1e-4) {
+        dirX = nfX;
+        dirZ = nfZ;
+        const leadDist = 12 * lookScale;
+        leadX = dirX * leadDist;
+        leadZ = dirZ * leadDist;
+      }
+    }
 
-    // 1. Unload distant super-chunks cleanly
+    const predFocusX = focusX + leadX;
+    const predFocusZ = focusZ + leadZ;
+    const centerScx = Math.floor(predFocusX / VEGETATION_SUPER_CHUNK_METERS);
+    const centerScz = Math.floor(predFocusZ / VEGETATION_SUPER_CHUNK_METERS);
+
+    // 1. Unload distant super-chunks cleanly with hysteresis margin beyond fog horizon
     for (const [key, slot] of this.superChunks) {
       const dx = slot.centerX - focusX;
       const dz = slot.centerZ - focusZ;
@@ -362,8 +603,14 @@ export class VegetationStreamingManager {
       }
     }
 
-    // 2. Discover desired super-chunks & target LOD tiers
-    const neededBuilds: { slot: SuperChunkSlot; targetTier: SuperChunkTier; distSq: number; useVoxel: boolean }[] = [];
+    // 2. Discover desired super-chunks & target LOD tiers (with tier-downgrade hysteresis + directional priority)
+    const neededBuilds: {
+      slot: SuperChunkSlot;
+      targetTier: SuperChunkTier;
+      distSq: number;
+      priorityScore: number;
+      useVoxel: boolean;
+    }[] = [];
 
     for (let dz = -streamRadSc; dz <= streamRadSc; dz++) {
       for (let dx = -streamRadSc; dx <= streamRadSc; dx++) {
@@ -374,19 +621,43 @@ export class VegetationStreamingManager {
         const ddx = cx - focusX;
         const ddz = cz - focusZ;
         const distSq = ddx * ddx + ddz * ddz;
-        if (distSq > streamRadiusMeters * streamRadiusMeters) continue;
+        const pdx = cx - predFocusX;
+        const pdz = cz - predFocusZ;
+        const predDistSq = pdx * pdx + pdz * pdz;
+        if (
+          distSq > streamRadiusMeters * streamRadiusMeters &&
+          predDistSq > (streamRadiusMeters * 0.92) * (streamRadiusMeters * 0.92)
+        ) {
+          continue;
+        }
 
         const dist = Math.sqrt(distSq);
-        const desiredTier: SuperChunkTier =
-          dist <= lod0Radius ? 'lod0' : dist <= lod1Radius ? 'lod1' : 'lod2';
-        const wantVoxelAnchor = isCharacterActive && dist <= 78;
+        let dirBias = 1;
+        if (dist > 4 && (dirX !== 0 || dirZ !== 0)) {
+          const forwardDot = (ddx * dirX + ddz * dirZ) / dist;
+          dirBias = 1 - Math.max(-0.15, forwardDot) * 0.42;
+        }
+        const priorityScore = distSq * dirBias;
 
+        const wantVoxelAnchor = isCharacterActive && dist <= 78;
         const key = superKey(scx, scz);
         const existing = this.superChunks.get(key);
+
+        let desiredTier: SuperChunkTier;
+        if (!existing || existing.builtTier === 'none') {
+          desiredTier = dist <= lod0Radius ? 'lod0' : dist <= lod1Radius ? 'lod1' : 'lod2';
+        } else if (existing.builtTier === 'lod0') {
+          desiredTier = dist <= lod0DemoteRadius ? 'lod0' : dist <= lod1Radius ? 'lod1' : 'lod2';
+        } else if (existing.builtTier === 'lod1') {
+          desiredTier = dist <= lod0Radius ? 'lod0' : dist <= lod1DemoteRadius ? 'lod1' : 'lod2';
+        } else {
+          desiredTier = dist <= lod0Radius ? 'lod0' : dist <= lod1Radius ? 'lod1' : 'lod2';
+        }
+
         if (!existing) {
           if (!this.pendingSet.has(key)) {
             this.pendingSet.add(key);
-            this.pendingQueue.push({ key, scx, scz, distSq });
+            this.pendingQueue.push({ key, scx, scz, distSq, priorityScore });
           }
         } else if (
           existing.builtTier !== desiredTier ||
@@ -396,13 +667,14 @@ export class VegetationStreamingManager {
             slot: existing,
             targetTier: desiredTier,
             distSq,
+            priorityScore,
             useVoxel: wantVoxelAnchor,
           });
         }
       }
     }
 
-    // 3. Process progressive CPU-budgeted generation + LOD mesh rebuilds (nearest first)
+    // 3. Process progressive CPU-budgeted generation + LOD mesh rebuilds (directional priority first)
     const startMs = performance.now();
     const budgetMs = isSoftwareGl ? 3.5 : 5.5;
     const maxActions = isSoftwareGl ? 4 : 9;
@@ -416,16 +688,30 @@ export class VegetationStreamingManager {
           this.pendingQueue.splice(i, 1);
           this.pendingSet.delete(item.key);
           const slot = this.getOrGenerateSlot(item.scx, item.scz);
-          this.buildSlotMeshes(slot, 'lod0', true);
+          this.buildSlotMeshes(slot, 'lod0', true, true);
           actions++;
         }
       }
     }
 
     if (this.pendingQueue.length > 0) {
-      this.pendingQueue.sort((a, b) => a.distSq - b.distSq);
+      // Refresh priority scores for stale queued slots relative to moving focus
+      for (let i = 0; i < this.pendingQueue.length; i++) {
+        const it = this.pendingQueue[i];
+        const cx = (it.scx + 0.5) * VEGETATION_SUPER_CHUNK_METERS;
+        const cz = (it.scz + 0.5) * VEGETATION_SUPER_CHUNK_METERS;
+        const ddx = cx - focusX;
+        const ddz = cz - focusZ;
+        const dSq = ddx * ddx + ddz * ddz;
+        it.distSq = dSq;
+        const d = Math.sqrt(dSq);
+        const fDot = d > 4 && (dirX !== 0 || dirZ !== 0) ? (ddx * dirX + ddz * dirZ) / d : 0;
+        it.priorityScore = dSq * (1 - Math.max(-0.15, fDot) * 0.42);
+      }
+      this.pendingQueue.sort((a, b) => a.priorityScore - b.priorityScore);
     }
 
+    const useConceal = this.concealmentDurationMs > 1;
     while (this.pendingQueue.length > 0 && actions < maxActions) {
       if (actions > 0 && performance.now() - startMs > budgetMs) break;
       const item = this.pendingQueue.shift()!;
@@ -436,16 +722,16 @@ export class VegetationStreamingManager {
       const tier: SuperChunkTier =
         dist <= lod0Radius ? 'lod0' : dist <= lod1Radius ? 'lod1' : 'lod2';
       const slot = this.getOrGenerateSlot(item.scx, item.scz);
-      this.buildSlotMeshes(slot, tier, isCharacterActive && dist <= 78);
+      this.buildSlotMeshes(slot, tier, isCharacterActive && dist <= 78, !useConceal);
       actions++;
     }
 
     if (neededBuilds.length > 0 && actions < maxActions) {
-      neededBuilds.sort((a, b) => a.distSq - b.distSq);
+      neededBuilds.sort((a, b) => a.priorityScore - b.priorityScore);
       for (let i = 0; i < neededBuilds.length && actions < maxActions; i++) {
         if (actions > 0 && performance.now() - startMs > budgetMs) break;
         const job = neededBuilds[i];
-        this.buildSlotMeshes(job.slot, job.targetTier, job.useVoxel);
+        this.buildSlotMeshes(job.slot, job.targetTier, job.useVoxel, !useConceal);
         actions++;
       }
     }
@@ -454,8 +740,9 @@ export class VegetationStreamingManager {
     this.syncNearOccluders(focusX, focusZ, isCharacterActive);
 
     const buildMs = performance.now() - startMs;
+    const revealStep = this.concealmentDurationMs > 1 ? dtMs / this.concealmentDurationMs : 1;
 
-    // 5. Frustum Culling & Stats
+    // 5. Frustum Culling, localized Bayer reveal completion & Stats
     let activeTrees = 0;
     let activeUnderstory = 0;
     let activeProps = 0;
@@ -465,6 +752,21 @@ export class VegetationStreamingManager {
       if (slot.meshes.length === 0) {
         slot.group.visible = false;
         continue;
+      }
+
+      const wasRevealing = slot.revealProgress < 1;
+      if (wasRevealing) {
+        slot.revealProgress = Math.min(1, slot.revealProgress + revealStep);
+      }
+      const justFinished = wasRevealing && slot.revealProgress >= 1;
+      if (wasRevealing) {
+        for (let i = 0; i < slot.meshes.length; i++) {
+          const m = slot.meshes[i];
+          m.userData.revealProgress = slot.revealProgress;
+          if (justFinished && m.userData.steadyMaterial) {
+            m.material = m.userData.steadyMaterial as THREE.Material;
+          }
+        }
       }
 
       const center = _boxCenter.set(
@@ -561,14 +863,25 @@ export class VegetationStreamingManager {
 
     const geoSet = this.lib.species[rec.speciesId];
     const spDef = VEGETATION_CATALOG[rec.speciesId];
+    const aqZone = spDef.aquaticProfile?.zone;
     const barkMat =
       rec.speciesId === 'boulder_mossy' || rec.speciesId === 'rock_cluster'
         ? this.lib.rockMaterial
         : rec.speciesId === 'desert_cactus'
           ? this.lib.staticFoliageMaterial
-          : this.lib.barkMaterial;
+          : aqZone === 'floating'
+            ? this.lib.aquaticFloatingMaterial
+            : aqZone === 'submerged'
+              ? this.lib.aquaticSubmergedMaterial
+              : this.lib.barkMaterial;
     const folMat =
-      spDef.windSwayStrength > 0.05 ? this.lib.foliageMaterial : this.lib.staticFoliageMaterial;
+      aqZone === 'floating'
+        ? this.lib.aquaticFloatingMaterial
+        : aqZone === 'submerged'
+          ? this.lib.aquaticSubmergedMaterial
+          : spDef.windSwayStrength > 0.05
+            ? this.lib.foliageMaterial
+            : this.lib.staticFoliageMaterial;
 
     const group = new THREE.Group();
     group.name = `VegOccluder_${rec.id}`;
@@ -581,17 +894,17 @@ export class VegetationStreamingManager {
     group.rotation.set(rec.tiltX, rec.yaw, rec.tiltZ);
     group.scale.setScalar(rec.scale);
 
+    const castsShadow = shouldVegetationCastShadow(rec.speciesId, spDef.category);
+
     let barkMesh: THREE.InstancedMesh | null = null;
     if (geoSet.lod0Bark) {
       barkMesh = new THREE.InstancedMesh(geoSet.lod0Bark, barkMat, 1);
       barkMesh.frustumCulled = false;
-      barkMesh.castShadow = false;
+      barkMesh.castShadow = castsShadow;
       barkMesh.receiveShadow = true;
       barkMesh.setMatrixAt(0, _identityMatrix);
 
-      const baseHex = getContinentalTintHex(rec.speciesId, rec.continentIndex, this.world, true);
-      _tmpColor.setHex(baseHex);
-      _tmpColor.offsetHSL(rec.hueJitter * 0.12, 0, rec.hueJitter * 0.18);
+      applyVegetationInstanceColor(rec, true, this.world, _tmpColor);
       barkMesh.setColorAt(0, _tmpColor);
       barkMesh.instanceMatrix.needsUpdate = true;
       if (barkMesh.instanceColor) barkMesh.instanceColor.needsUpdate = true;
@@ -610,15 +923,11 @@ export class VegetationStreamingManager {
     if (geoSet.lod0Foliage) {
       folMesh = new THREE.InstancedMesh(geoSet.lod0Foliage, folMat, 1);
       folMesh.frustumCulled = false;
-      folMesh.castShadow = false;
+      folMesh.castShadow = castsShadow;
       folMesh.receiveShadow = true;
       folMesh.setMatrixAt(0, _identityMatrix);
 
-      const baseHex = getContinentalTintHex(rec.speciesId, rec.continentIndex, this.world, false);
-      _tmpColor.setHex(baseHex);
-      _tmpSecColor.setHex(spDef.secondaryColorHex);
-      _tmpColor.lerp(_tmpSecColor, Math.max(0, Math.min(1, 0.35 + rec.hueJitter * 2.2)));
-      _tmpColor.offsetHSL(rec.hueJitter * 0.2, rec.hueJitter * 0.25, rec.hueJitter * 0.16);
+      applyVegetationInstanceColor(rec, false, this.world, _tmpColor);
       folMesh.setColorAt(0, _tmpColor);
       folMesh.instanceMatrix.needsUpdate = true;
       if (folMesh.instanceColor) folMesh.instanceColor.needsUpdate = true;
@@ -761,6 +1070,7 @@ export class VegetationStreamingManager {
       records,
       builtTier: 'none',
       anchoredToVoxels: false,
+      revealProgress: 1,
       group,
       meshes: [],
       batchBindings: new Map(),
@@ -784,10 +1094,12 @@ export class VegetationStreamingManager {
     slot: SuperChunkSlot,
     tier: SuperChunkTier,
     useVoxelAnchor: boolean,
+    instantReveal = true,
   ): void {
     this.clearSlotMeshes(slot);
     slot.builtTier = tier;
     slot.anchoredToVoxels = useVoxelAnchor;
+    slot.revealProgress = instantReveal || this.concealmentDurationMs <= 1 ? 1 : 0.06;
 
     if (tier === 'none' || slot.records.length === 0) return;
 
@@ -795,8 +1107,12 @@ export class VegetationStreamingManager {
     const bySpecies = new Map<VegetationSpeciesId, VegetationInstanceRecord[]>();
     for (let i = 0; i < slot.records.length; i++) {
       const rec = slot.records[i];
-      if (tier === 'lod2' && rec.category !== 'tree') continue;
-      if (tier === 'lod1' && rec.category === 'understory' && rec.speciesId !== 'shrub_berry' && rec.speciesId !== 'desert_cactus') {
+      if (tier === 'lod2' && rec.category !== 'tree' && rec.speciesId !== 'mangrove_root') continue;
+      if (
+        tier === 'lod1' &&
+        ((rec.category === 'understory' && rec.speciesId !== 'shrub_berry' && rec.speciesId !== 'desert_cactus') ||
+          (rec.category === 'aquatic' && rec.speciesId !== 'kelp_giant' && rec.speciesId !== 'mangrove_root'))
+      ) {
         continue;
       }
       let arr = bySpecies.get(rec.speciesId);
@@ -813,6 +1129,7 @@ export class VegetationStreamingManager {
 
       const geoSet = this.lib.species[speciesId];
       const spDef = VEGETATION_CATALOG[speciesId];
+      const aqZone = spDef.aquaticProfile?.zone;
 
       let barkGeo: THREE.BufferGeometry | null = null;
       let folGeo: THREE.BufferGeometry | null = null;
@@ -832,30 +1149,45 @@ export class VegetationStreamingManager {
           ? this.lib.rockMaterial
           : speciesId === 'desert_cactus'
             ? this.lib.staticFoliageMaterial
-            : this.lib.barkMaterial;
+            : aqZone === 'floating'
+              ? this.lib.aquaticFloatingMaterial
+              : aqZone === 'submerged'
+                ? this.lib.aquaticSubmergedMaterial
+                : this.lib.barkMaterial;
 
       const folMat =
         tier === 'lod2'
           ? this.lib.lod2Material
-          : spDef.windSwayStrength > 0.05
-            ? this.lib.foliageMaterial
-            : this.lib.staticFoliageMaterial;
+          : aqZone === 'floating'
+            ? this.lib.aquaticFloatingMaterial
+            : aqZone === 'submerged'
+              ? this.lib.aquaticSubmergedMaterial
+              : spDef.windSwayStrength > 0.05
+                ? this.lib.foliageMaterial
+                : this.lib.staticFoliageMaterial;
+
+      const castsShadow =
+        tier === 'lod0' && shouldVegetationCastShadow(speciesId, spDef.category);
+
+      const useTransMat = slot.revealProgress < 1;
+      const barkMatActive = useTransMat ? this.lib.getTransitionMaterial(barkMat) : barkMat;
+      const folMatActive = useTransMat ? this.lib.getTransitionMaterial(folMat) : folMat;
 
       let barkIm: THREE.InstancedMesh | null = null;
       if (barkGeo) {
-        barkIm = new THREE.InstancedMesh(barkGeo, barkMat, count);
+        barkIm = new THREE.InstancedMesh(barkGeo, barkMatActive, count);
         barkIm.frustumCulled = false; // SuperChunk bounding box drives culling cleanly
-        barkIm.castShadow = false;
+        barkIm.castShadow = castsShadow;
         barkIm.receiveShadow = true;
+        barkIm.userData.steadyMaterial = barkMat;
+        barkIm.userData.revealProgress = slot.revealProgress;
 
         for (let i = 0; i < count; i++) {
           const rec = list[i];
           writeInstanceTransform(rec, useVoxelAnchor, _dummy.matrix);
           barkIm.setMatrixAt(i, _dummy.matrix);
 
-          const baseHex = getContinentalTintHex(speciesId, rec.continentIndex, this.world, true);
-          _tmpColor.setHex(baseHex);
-          _tmpColor.offsetHSL(rec.hueJitter * 0.12, 0, rec.hueJitter * 0.18);
+          applyVegetationInstanceColor(rec, true, this.world, _tmpColor);
           barkIm.setColorAt(i, _tmpColor);
         }
         barkIm.instanceMatrix.needsUpdate = true;
@@ -867,21 +1199,19 @@ export class VegetationStreamingManager {
 
       let folIm: THREE.InstancedMesh | null = null;
       if (folGeo) {
-        folIm = new THREE.InstancedMesh(folGeo, folMat, count);
+        folIm = new THREE.InstancedMesh(folGeo, folMatActive, count);
         folIm.frustumCulled = false;
-        folIm.castShadow = false;
+        folIm.castShadow = castsShadow;
         folIm.receiveShadow = true;
+        folIm.userData.steadyMaterial = folMat;
+        folIm.userData.revealProgress = slot.revealProgress;
 
         for (let i = 0; i < count; i++) {
           const rec = list[i];
           writeInstanceTransform(rec, useVoxelAnchor, _dummy.matrix);
           folIm.setMatrixAt(i, _dummy.matrix);
 
-          const baseHex = getContinentalTintHex(speciesId, rec.continentIndex, this.world, false);
-          _tmpColor.setHex(baseHex);
-          _tmpSecColor.setHex(spDef.secondaryColorHex);
-          _tmpColor.lerp(_tmpSecColor, Math.max(0, Math.min(1, 0.35 + rec.hueJitter * 2.2)));
-          _tmpColor.offsetHSL(rec.hueJitter * 0.2, rec.hueJitter * 0.25, rec.hueJitter * 0.16);
+          applyVegetationInstanceColor(rec, false, this.world, _tmpColor);
           folIm.setColorAt(i, _tmpColor);
         }
         folIm.instanceMatrix.needsUpdate = true;

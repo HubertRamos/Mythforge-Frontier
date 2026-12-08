@@ -15,8 +15,13 @@ export interface VegetationModelLibrary {
   barkMaterial: THREE.MeshStandardMaterial;
   foliageMaterial: THREE.MeshStandardMaterial;
   staticFoliageMaterial: THREE.MeshStandardMaterial;
+  aquaticSubmergedMaterial: THREE.MeshStandardMaterial;
+  aquaticFloatingMaterial: THREE.MeshStandardMaterial;
   rockMaterial: THREE.MeshStandardMaterial;
   lod2Material: THREE.MeshStandardMaterial;
+  transitionMaterials: THREE.MeshStandardMaterial[];
+  getTransitionMaterial: (steadyMat: THREE.MeshStandardMaterial) => THREE.MeshStandardMaterial;
+  getMaterials: () => THREE.MeshStandardMaterial[];
   windUniform: { value: number };
   textures: THREE.CanvasTexture[];
   dispose: () => void;
@@ -748,6 +753,355 @@ function buildExposedRootsSet(barkHex: number, mossHex: number): SpeciesGeometry
   };
 }
 
+function makeCurvedRibbonBlade(
+  width: number,
+  height: number,
+  bend: number,
+  twist: number,
+  botHex: number,
+  topHex: number,
+  seed: number,
+): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(width, height, 1, 5);
+  geo.translate(0, height * 0.5, 0);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const t = Math.max(0, Math.min(1, y / Math.max(0.05, height)));
+    const taper = 1 - Math.pow(t, 1.45) * 0.85;
+    const waveX = Math.sin(t * Math.PI * 2.2 + seed) * width * 0.35;
+    const archZ = bend * t * t;
+    const ang = twist * t;
+    const nx = x * taper * Math.cos(ang) + waveX;
+    const nz = x * taper * Math.sin(ang) + archZ;
+    pos.setXYZ(i, nx, y, nz);
+  }
+  pos.needsUpdate = true;
+  const out = tintAndPreparePart(geo, botHex, topHex, 0.09, seed);
+  geo.dispose();
+  return out;
+}
+
+function buildKelpGiantSet(stemHex: number, botHex: number, topHex: number): SpeciesGeometrySet {
+  const barkParts: THREE.BufferGeometry[] = [];
+  const folParts: THREE.BufferGeometry[] = [];
+  let px = 0;
+  let py = -0.25;
+  let pz = 0;
+  const segs = 7;
+  for (let i = 0; i < segs; i++) {
+    const t = (i + 1) / segs;
+    const nx = Math.sin(t * 4.2) * 0.22;
+    const ny = -0.25 + t * 5.4;
+    const nz = Math.cos(t * 3.8) * 0.18;
+    barkParts.push(makeBranchSegment(px, py, pz, nx, ny, nz, 0.065 - t * 0.03, 0.055 - t * 0.03, 5, stemHex, stemHex, 300 + i));
+
+    // Spiraling undulating kelp fronds + small gas bladder floats
+    for (let f = 0; f < 2; f++) {
+      const ang = i * 1.45 + f * Math.PI;
+      const blade = makeCurvedRibbonBlade(0.32, 1.15, 0.55, 0.9, botHex, topHex, 310 + i * 2 + f);
+      blade.rotateX(0.65);
+      blade.rotateY(ang);
+      blade.translate(nx, ny - 0.15, nz);
+      folParts.push(blade);
+    }
+    px = nx;
+    py = ny;
+    pz = nz;
+  }
+  const lod1Fol = mergeSafe([
+    makeCurvedRibbonBlade(0.42, 5.2, 0.4, 1.8, botHex, topHex, 330),
+    makeCurvedRibbonBlade(0.38, 4.9, -0.35, -1.6, botHex, topHex, 331),
+  ]);
+  return {
+    lod0Bark: mergeSafe(barkParts),
+    lod0Foliage: mergeSafe(folParts),
+    lod1Bark: null,
+    lod1Foliage: lod1Fol,
+    lod2Canopy: null,
+  };
+}
+
+function buildSeagrassSet(botHex: number, topHex: number): SpeciesGeometrySet {
+  const folParts: THREE.BufferGeometry[] = [];
+  const count = 9;
+  for (let i = 0; i < count; i++) {
+    const ang = (i / count) * Math.PI * 2 + (i % 2) * 0.28;
+    const h = 0.65 + (i % 3) * 0.14;
+    const blade = makeCurvedRibbonBlade(0.11, h, 0.24 + (i % 2) * 0.12, 0.45, botHex, topHex, 340 + i);
+    blade.rotateY(ang);
+    blade.translate(Math.cos(ang) * 0.16, -0.18, Math.sin(ang) * 0.16);
+    folParts.push(blade);
+  }
+  return {
+    lod0Bark: null,
+    lod0Foliage: mergeSafe(folParts),
+    lod1Bark: null,
+    lod1Foliage: null,
+    lod2Canopy: null,
+  };
+}
+
+function buildMacrophyteSet(botHex: number, topHex: number): SpeciesGeometrySet {
+  const folParts: THREE.BufferGeometry[] = [];
+  for (let s = 0; s < 5; s++) {
+    const ang = (s / 5) * Math.PI * 2;
+    const ox = Math.cos(ang) * 0.14;
+    const oz = Math.sin(ang) * 0.14;
+    const h = 0.58 + (s % 3) * 0.12;
+    folParts.push(makeBranchSegment(ox, -0.15, oz, ox * 1.4, h, oz * 1.4, 0.025, 0.012, 4, botHex, topHex, 355 + s));
+    for (let w = 0; w < 3; w++) {
+      const wy = 0.16 + w * 0.17;
+      const frond = makeCurvedRibbonBlade(0.14, 0.34, 0.18, 0.6, botHex, topHex, 360 + s * 3 + w);
+      frond.rotateX(0.95);
+      frond.rotateY(ang + w * 1.1);
+      frond.translate(ox * 1.2, wy, oz * 1.2);
+      folParts.push(frond);
+    }
+  }
+  return {
+    lod0Bark: null,
+    lod0Foliage: mergeSafe(folParts),
+    lod1Bark: null,
+    lod1Foliage: null,
+    lod2Canopy: null,
+  };
+}
+
+function buildReefAlgaeSet(botHex: number, topHex: number): SpeciesGeometrySet {
+  const folParts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2 + 0.2;
+    const fan = new THREE.CylinderGeometry(0.42, 0.07, 0.85, 6, 2, true, -0.9, 1.8);
+    fan.translate(0, 0.42, 0);
+    jitterVertices(fan, 0.07, 375 + i);
+    fan.rotateX(0.28 + (i % 2) * 0.16);
+    fan.rotateY(ang);
+    fan.translate(Math.cos(ang) * 0.12, -0.15, Math.sin(ang) * 0.12);
+    folParts.push(tintAndPreparePart(fan, botHex, topHex, 0.1, 375 + i));
+    fan.dispose();
+  }
+  return {
+    lod0Bark: null,
+    lod0Foliage: mergeSafe(folParts),
+    lod1Bark: null,
+    lod1Foliage: null,
+    lod2Canopy: null,
+  };
+}
+
+function makeNotchedLilyPad(radius: number, padHex: number, rimHex: number, seed: number): THREE.BufferGeometry {
+  // Open notched cylinder disc (thetaLength < 2*PI creates natural V-notch of water lilies)
+  const pad = new THREE.CylinderGeometry(radius, radius * 0.96, 0.032, 14, 1, false, 0.26, Math.PI * 2 - 0.52);
+  const pos = pad.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const r = Math.hypot(x, z) / Math.max(0.05, radius);
+    // Subtle upturned giant water-lily rim
+    const cup = r > 0.78 ? Math.pow((r - 0.78) / 0.22, 1.5) * 0.055 : 0;
+    pos.setY(i, pos.getY(i) + cup);
+  }
+  pos.needsUpdate = true;
+  const out = tintAndPreparePart(pad, padHex, rimHex, 0.06, seed);
+  pad.dispose();
+  return out;
+}
+
+function buildWaterLilySet(padHex: number, flowerHex: number): SpeciesGeometrySet {
+  const barkParts: THREE.BufferGeometry[] = [
+    makeNotchedLilyPad(0.56, padHex, 0x6ba64c, 390),
+    (() => {
+      const p2 = makeNotchedLilyPad(0.38, padHex, 0x629d48, 391);
+      p2.rotateY(2.1);
+      p2.translate(0.52, -0.005, 0.28);
+      return p2;
+    })(),
+    (() => {
+      const p3 = makeNotchedLilyPad(0.32, padHex, 0x5c9644, 392);
+      p3.rotateY(-1.3);
+      p3.translate(-0.44, -0.006, 0.36);
+      return p3;
+    })(),
+  ];
+
+  // Multi-petal floating blossom resting on primary lily pad
+  const folParts: THREE.BufferGeometry[] = [];
+  for (let p = 0; p < 7; p++) {
+    const a = (p / 7) * Math.PI * 2;
+    const petal = new THREE.ConeGeometry(0.065, 0.16, 4);
+    petal.rotateX(0.92);
+    petal.rotateY(a);
+    petal.translate(Math.cos(a) * 0.06, 0.06, Math.sin(a) * 0.06);
+    folParts.push(tintAndPreparePart(petal, flowerHex, 0xffffff, 0.06, 395 + p));
+    petal.dispose();
+  }
+  return {
+    lod0Bark: mergeSafe(barkParts),
+    lod0Foliage: mergeSafe(folParts),
+    lod1Bark: null,
+    lod1Foliage: null,
+    lod2Canopy: null,
+  };
+}
+
+function buildLotusSet(padHex: number, petalHex: number, centerHex: number): SpeciesGeometrySet {
+  const barkParts: THREE.BufferGeometry[] = [
+    makeNotchedLilyPad(0.46, padHex, 0x5f9c4a, 410),
+    (() => {
+      const p2 = makeNotchedLilyPad(0.34, padHex, 0x589444, 411);
+      p2.rotateY(1.8);
+      p2.translate(-0.38, -0.004, -0.25);
+      return p2;
+    })(),
+  ];
+  const folParts: THREE.BufferGeometry[] = [];
+  for (let tier = 0; tier < 2; tier++) {
+    const count = tier === 0 ? 8 : 6;
+    const tilt = tier === 0 ? 0.88 : 0.45;
+    const rad = tier === 0 ? 0.09 : 0.055;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + tier * 0.35;
+      const petal = new THREE.ConeGeometry(0.068, 0.21, 4);
+      petal.rotateX(tilt);
+      petal.rotateY(a);
+      petal.translate(Math.cos(a) * rad, 0.12 + tier * 0.04, Math.sin(a) * rad);
+      folParts.push(tintAndPreparePart(petal, petalHex, 0xffeef4, 0.06, 415 + tier * 10 + i));
+      petal.dispose();
+    }
+  }
+  const core = new THREE.SphereGeometry(0.055, 6, 5);
+  core.translate(0, 0.17, 0);
+  folParts.push(tintAndPreparePart(core, centerHex, 0xfff3a8, 0.05, 435));
+  core.dispose();
+
+  return {
+    lod0Bark: mergeSafe(barkParts),
+    lod0Foliage: mergeSafe(folParts),
+    lod1Bark: null,
+    lod1Foliage: null,
+    lod2Canopy: null,
+  };
+}
+
+function buildDuckweedSet(botHex: number, topHex: number): SpeciesGeometrySet {
+  const folParts: THREE.BufferGeometry[] = [];
+  const discs = [
+    { x: 0, z: 0, r: 0.24 },
+    { x: 0.28, z: 0.16, r: 0.18 },
+    { x: -0.24, z: 0.2, r: 0.2 },
+    { x: 0.15, z: -0.26, r: 0.17 },
+    { x: -0.22, z: -0.18, r: 0.16 },
+    { x: 0.38, z: -0.08, r: 0.13 },
+  ];
+  for (let i = 0; i < discs.length; i++) {
+    const d = discs[i];
+    const disc = new THREE.CylinderGeometry(d.r, d.r * 0.92, 0.022, 7);
+    disc.translate(d.x, 0.01, d.z);
+    folParts.push(tintAndPreparePart(disc, botHex, topHex, 0.08, 445 + i));
+    disc.dispose();
+  }
+  return {
+    lod0Bark: null,
+    lod0Foliage: mergeSafe(folParts),
+    lod1Bark: null,
+    lod1Foliage: null,
+    lod2Canopy: null,
+  };
+}
+
+function buildCattailClusterSet(spikeHex: number, botHex: number, topHex: number): SpeciesGeometrySet {
+  const barkParts: THREE.BufferGeometry[] = [];
+  const folParts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 7; i++) {
+    const ang = (i / 7) * Math.PI * 2;
+    const ox = Math.cos(ang) * 0.2;
+    const oz = Math.sin(ang) * 0.2;
+    const h = 1.25 + (i % 3) * 0.22;
+    const blade = makeCurvedRibbonBlade(0.085, h, 0.22, 0.2, botHex, topHex, 460 + i);
+    blade.rotateY(ang);
+    blade.translate(ox, -0.22, oz);
+    folParts.push(blade);
+    if (i % 2 === 0) {
+      folParts.push(makeBranchSegment(ox, -0.2, oz, ox * 1.35, h - 0.05, oz * 1.35, 0.024, 0.014, 4, botHex, topHex, 470 + i));
+      barkParts.push(
+        makeBranchSegment(ox * 1.28, h - 0.32, oz * 1.28, ox * 1.34, h - 0.07, oz * 1.34, 0.052, 0.048, 6, spikeHex, spikeHex, 480 + i),
+      );
+    }
+  }
+  return {
+    lod0Bark: mergeSafe(barkParts),
+    lod0Foliage: mergeSafe(folParts),
+    lod1Bark: null,
+    lod1Foliage: null,
+    lod2Canopy: null,
+  };
+}
+
+function buildMarshSedgeSet(botHex: number, topHex: number): SpeciesGeometrySet {
+  const folParts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2 + 0.15;
+    const h = 0.85 + (i % 3) * 0.18;
+    const blade = makeCurvedRibbonBlade(0.095, h, 0.32, 0.3, botHex, topHex, 495 + i);
+    blade.rotateX(0.18);
+    blade.rotateY(ang);
+    blade.translate(Math.cos(ang) * 0.14, -0.2, Math.sin(ang) * 0.14);
+    folParts.push(blade);
+  }
+  return {
+    lod0Bark: null,
+    lod0Foliage: mergeSafe(folParts),
+    lod1Bark: null,
+    lod1Foliage: null,
+    lod2Canopy: null,
+  };
+}
+
+function buildMangroveRootSet(barkHex: number, folBot: number, folTop: number): SpeciesGeometrySet {
+  const barkParts: THREE.BufferGeometry[] = [
+    // Elevated trunk supported by arched aerial stilt roots descending into shallow water/mud
+    makeBranchSegment(0, 1.05, 0, 0.08, 3.25, 0.05, 0.34, 0.2, 6, barkHex, barkHex, 510),
+    makeBranchSegment(0.08, 2.7, 0.05, 1.05, 3.85, 0.55, 0.15, 0.07, 5, barkHex, barkHex, 511),
+    makeBranchSegment(0.05, 2.8, 0.04, -0.95, 3.9, -0.6, 0.14, 0.07, 5, barkHex, barkHex, 512),
+  ];
+  // 5 arched aerial stilt roots
+  for (let r = 0; r < 5; r++) {
+    const ang = (r / 5) * Math.PI * 2 + 0.3;
+    const kx = Math.cos(ang) * 0.65;
+    const kz = Math.sin(ang) * 0.65;
+    const fx = Math.cos(ang) * 1.15;
+    const fz = Math.sin(ang) * 1.15;
+    barkParts.push(makeBranchSegment(0, 1.25, 0, kx, 0.72, kz, 0.12, 0.085, 5, barkHex, barkHex, 515 + r * 2));
+    barkParts.push(makeBranchSegment(kx, 0.72, kz, fx, -0.45, fz, 0.085, 0.045, 5, barkHex, barkHex, 516 + r * 2));
+  }
+
+  const folParts: THREE.BufferGeometry[] = [
+    makeFoliageCluster(0, 4.1, 0, 1.85, 1.05, 1.75, 1, folBot, folTop, 0.2, 530),
+    makeFoliageCluster(1.05, 3.9, 0.55, 1.15, 0.8, 1.1, 0, folBot, folTop, 0.16, 531),
+    makeFoliageCluster(-0.95, 3.95, -0.55, 1.1, 0.8, 1.05, 0, folBot, folTop, 0.16, 532),
+  ];
+
+  const lod1Bark = mergeSafe([
+    makeBranchSegment(0, -0.4, 0, 0, 3.2, 0, 0.42, 0.16, 5, barkHex, barkHex, 535),
+  ]);
+  const lod1Fol = mergeSafe([
+    makeFoliageCluster(0, 4.0, 0, 2.0, 1.15, 1.9, 0, folBot, folTop, 0.12, 536),
+  ]);
+  const lod2 = mergeSafe([
+    makeFoliageCluster(0, 3.9, 0, 2.1, 1.3, 2.0, 0, folBot, folTop, 0.08, 537),
+  ]);
+
+  return {
+    lod0Bark: mergeSafe(barkParts),
+    lod0Foliage: mergeSafe(folParts),
+    lod1Bark,
+    lod1Foliage: lod1Fol,
+    lod2Canopy: lod2,
+  };
+}
+
 function attachWindSwayShader(
   mat: THREE.MeshStandardMaterial,
   windUniform: { value: number },
@@ -781,34 +1135,118 @@ function attachWindSwayShader(
   mat.customProgramCacheKey = () => `flora_wind_${swayAmp}_${swayFreq}`;
 }
 
+function attachFloatingBobShader(
+  mat: THREE.MeshStandardMaterial,
+  windUniform: { value: number },
+): void {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = windUniform;
+    shader.vertexShader =
+      `uniform float uWindTime;\n` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec3 instWorld = vec3(
+            modelMatrix[3][0] + instanceMatrix[3][0],
+            modelMatrix[3][1] + instanceMatrix[3][1],
+            modelMatrix[3][2] + instanceMatrix[3][2]
+          );
+        #else
+          vec3 instWorld = vec3(modelMatrix[3][0], modelMatrix[3][1], modelMatrix[3][2]);
+        #endif
+        float phase = instWorld.x * 0.24 + instWorld.z * 0.29;
+        transformed.y += sin(uWindTime * 1.55 + phase) * 0.028;
+        `,
+      );
+  };
+  mat.customProgramCacheKey = () => 'flora_floating_bob_v1';
+}
+
+function createVegetationTransitionClone(
+  steadyMat: THREE.MeshStandardMaterial,
+  tag: string,
+): THREE.MeshStandardMaterial {
+  const cloneMat = steadyMat.clone();
+  const revealUniform = { value: 1.0 };
+  const prevCompile = steadyMat.onBeforeCompile;
+  const prevKey = steadyMat.customProgramCacheKey;
+
+  cloneMat.onBeforeCompile = (shader, renderer) => {
+    if (prevCompile) {
+      prevCompile.call(cloneMat, shader, renderer);
+    }
+    shader.uniforms.uVegRevealProgress = revealUniform;
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uVegRevealProgress;
+        float vegBayer4x4(vec2 fragCoord) {
+          int x = int(mod(fragCoord.x, 4.0));
+          int y = int(mod(fragCoord.y, 4.0));
+          int idx = x + y * 4;
+          float b = float(
+            (idx == 0) ? 0 : (idx == 1) ? 8 : (idx == 2) ? 2 : (idx == 3) ? 10 :
+            (idx == 4) ? 12 : (idx == 5) ? 4 : (idx == 6) ? 14 : (idx == 7) ? 6 :
+            (idx == 8) ? 3 : (idx == 9) ? 11 : (idx == 10) ? 1 : (idx == 11) ? 9 :
+            (idx == 12) ? 15 : (idx == 13) ? 7 : (idx == 14) ? 13 : 5
+          );
+          return (b + 0.5) / 16.0;
+        }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `if (uVegRevealProgress < 0.995) {
+          if (uVegRevealProgress <= 0.002 || uVegRevealProgress < vegBayer4x4(gl_FragCoord.xy)) {
+            discard;
+          }
+        }
+        #include <color_fragment>`,
+      );
+  };
+
+  cloneMat.customProgramCacheKey = () => {
+    const base = prevKey ? prevKey.call(cloneMat) : tag;
+    return `${base}__veg_bayer_v1`;
+  };
+
+  cloneMat.onBeforeRender = (_renderer, _scene, _camera, _geo, object) => {
+    const p = object.userData.revealProgress;
+    revealUniform.value = typeof p === 'number' ? Math.max(0, Math.min(1, p)) : 1.0;
+  };
+
+  return cloneMat;
+}
+
 export function createVegetationModelLibrary(maxAnisotropy = 4): VegetationModelLibrary {
   const windUniform = { value: 0 };
 
   const barkTex = createCanvasAlbedoTexture((ctx, s) => {
-    ctx.fillStyle = '#cfcfcf';
+    ctx.fillStyle = '#dadada';
     ctx.fillRect(0, 0, s, s);
     for (let x = 0; x < s; x += 4) {
-      const shade = 175 + Math.round(createHashNoise(x * 3.1) * 55);
-      ctx.fillStyle = `rgb(${shade},${shade - 6},${shade - 12})`;
+      const shade = 188 + Math.round(createHashNoise(x * 3.1) * 52);
+      ctx.fillStyle = `rgb(${shade},${shade - 5},${shade - 10})`;
       ctx.fillRect(x, 0, 3, s);
     }
     for (let i = 0; i < 160; i++) {
       const rx = createHashNoise(i * 7.3) * s;
       const ry = createHashNoise(i * 11.1) * s;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(40,30,22,0.16)' : 'rgba(255,250,240,0.1)';
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(42,32,24,0.14)' : 'rgba(255,250,242,0.11)';
       ctx.fillRect(rx, ry, 2, 10 + createHashNoise(i) * 14);
     }
   });
   barkTex.anisotropy = Math.min(maxAnisotropy, 4);
 
   const leafTex = createCanvasAlbedoTexture((ctx, s) => {
-    ctx.fillStyle = '#dcdcdc';
+    ctx.fillStyle = '#ebebeb';
     ctx.fillRect(0, 0, s, s);
     for (let i = 0; i < 240; i++) {
       const rx = createHashNoise(i * 5.7) * s;
       const ry = createHashNoise(i * 9.3) * s;
       const rad = 4 + createHashNoise(i * 2.1) * 9;
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.18)' : 'rgba(20,38,18,0.16)';
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(22,42,20,0.13)';
       ctx.beginPath();
       ctx.arc(rx, ry, rad, 0, Math.PI * 2);
       ctx.fill();
@@ -817,14 +1255,14 @@ export function createVegetationModelLibrary(maxAnisotropy = 4): VegetationModel
   leafTex.anisotropy = Math.min(maxAnisotropy, 4);
 
   const rockTex = createCanvasAlbedoTexture((ctx, s) => {
-    ctx.fillStyle = '#d4d4d4';
+    ctx.fillStyle = '#dfdfdf';
     ctx.fillRect(0, 0, s, s);
     for (let i = 0; i < 260; i++) {
       const rx = createHashNoise(i * 4.3) * s;
       const ry = createHashNoise(i * 8.9) * s;
       const rw = 4 + createHashNoise(i * 1.7) * 14;
       const rh = 3 + createHashNoise(i * 2.9) * 11;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(35,35,38,0.14)' : 'rgba(255,255,255,0.12)';
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(35,35,38,0.13)' : 'rgba(255,255,255,0.14)';
       ctx.fillRect(rx, ry, rw, rh);
     }
   });
@@ -857,6 +1295,26 @@ export function createVegetationModelLibrary(maxAnisotropy = 4): VegetationModel
     side: THREE.DoubleSide,
   });
 
+  const aquaticSubmergedMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: leafTex,
+    vertexColors: true,
+    roughness: 0.56,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  attachWindSwayShader(aquaticSubmergedMaterial, windUniform, 0.095, 1.2);
+
+  const aquaticFloatingMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: leafTex,
+    vertexColors: true,
+    roughness: 0.48,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+  attachFloatingBobShader(aquaticFloatingMaterial, windUniform);
+
   const rockMaterial = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: rockTex,
@@ -875,27 +1333,54 @@ export function createVegetationModelLibrary(maxAnisotropy = 4): VegetationModel
   // Build neutral white-tinted foliage base on species when regional instanceColor tints it,
   // or build rich organic baked gradients directly with subtle white headroom so instanceColor multiplies cleanly!
   const species: Record<VegetationSpeciesId, SpeciesGeometrySet> = {
-    oak_ancient: buildOakSet(0xffffff, 0x9eb89e, 0xffffff),
-    pine_tall: buildPineSet(0xffffff, 0x8ea88e, 0xffffff, false),
-    spruce_boreal: buildPineSet(0xffffff, 0x8ba59d, 0xffffff, true),
-    tropical_emergent: buildTropicalEmergentSet(0xffffff, 0x99ba99, 0xffffff),
-    coastal_palm: buildPalmSet(0xffffff, 0x9fc298, 0xffffff),
-    acacia_savanna: buildAcaciaSet(0xffffff, 0xa8b588, 0xffffff),
-    birch_silver: buildBirchSet(0xffffff, 0xa8bd8f, 0xffffff),
-    cypress_wetland: buildCypressSet(0xffffff, 0x8ea88d, 0xffffff),
-    juniper_gnarled: buildJuniperSet(0xffffff, 0x96a68d, 0xffffff),
-    grass_lush: buildGrassClumpSet(0x7ca676, 0xffffff, false),
-    grass_dry: buildGrassClumpSet(0x9a8f6a, 0xffffff, false),
-    wildflower_cluster: buildWildflowerSet(0x528238, 0xffffff, 0xf7c5d2),
-    fern_broad: buildFernSet(0x79a676, 0xffffff),
-    shrub_berry: buildShrubSet(0xffffff, 0x87a682, 0xffffff),
-    wetland_reeds: buildReedsSet(0x6b4b32, 0x7b9c6b, 0xffffff),
-    desert_cactus: buildCactusSet(0x88b07d, 0xffffff),
-    boulder_mossy: buildBoulderMossySet(0x9ea3aa, 0x8ab57f),
-    rock_cluster: buildRockClusterSet(0xa8a49c, 0xffffff),
-    fallen_log: buildFallenLogSet(0xffffff, 0x89b27d),
-    exposed_roots: buildExposedRootsSet(0xffffff, 0x89b27d),
+    oak_ancient: buildOakSet(0xffffff, 0xb2cbb2, 0xffffff),
+    pine_tall: buildPineSet(0xffffff, 0xa2bca2, 0xffffff, false),
+    spruce_boreal: buildPineSet(0xffffff, 0x9cb8b0, 0xffffff, true),
+    tropical_emergent: buildTropicalEmergentSet(0xffffff, 0xacceac, 0xffffff),
+    coastal_palm: buildPalmSet(0xffffff, 0xb3d4ac, 0xffffff),
+    acacia_savanna: buildAcaciaSet(0xffffff, 0xbcc79a, 0xffffff),
+    birch_silver: buildBirchSet(0xffffff, 0xbccf9f, 0xffffff),
+    cypress_wetland: buildCypressSet(0xffffff, 0xa2bda0, 0xffffff),
+    juniper_gnarled: buildJuniperSet(0xffffff, 0xaabaa0, 0xffffff),
+    grass_lush: buildGrassClumpSet(0x88b582, 0xffffff, false),
+    grass_dry: buildGrassClumpSet(0xaba078, 0xffffff, false),
+    wildflower_cluster: buildWildflowerSet(0x528f36, 0xffffff, 0xfcd2df),
+    fern_broad: buildFernSet(0x88b885, 0xffffff),
+    shrub_berry: buildShrubSet(0xffffff, 0x99ba94, 0xffffff),
+    wetland_reeds: buildReedsSet(0x755237, 0x8cb07a, 0xffffff),
+    desert_cactus: buildCactusSet(0x96bf8a, 0xffffff),
+    boulder_mossy: buildBoulderMossySet(0xb0b5bc, 0x96c48a),
+    rock_cluster: buildRockClusterSet(0xb8b4ac, 0xffffff),
+    fallen_log: buildFallenLogSet(0xffffff, 0x96c289),
+    exposed_roots: buildExposedRootsSet(0xffffff, 0x96c289),
+    kelp_giant: buildKelpGiantSet(0x8cad78, 0x98bf8a, 0xffffff),
+    seagrass_meadow: buildSeagrassSet(0x7eb88c, 0xffffff),
+    freshwater_macrophyte: buildMacrophyteSet(0x7eb88c, 0xffffff),
+    reef_algae: buildReefAlgaeSet(0xbe858d, 0xffffff),
+    water_lily: buildWaterLilySet(0x8ecc88, 0xffffff),
+    lotus_blossom: buildLotusSet(0x8ecc88, 0xffffff, 0xffec88),
+    duckweed_mat: buildDuckweedSet(0xa2cc86, 0xffffff),
+    cattail_reed_cluster: buildCattailClusterSet(0xffffff, 0x8bb67e, 0xffffff),
+    marsh_sedge: buildMarshSedgeSet(0x94b67b, 0xffffff),
+    mangrove_root: buildMangroveRootSet(0xffffff, 0x9ecc9b, 0xffffff),
   };
+
+  const steadyMaterials = [
+    barkMaterial,
+    foliageMaterial,
+    staticFoliageMaterial,
+    aquaticSubmergedMaterial,
+    aquaticFloatingMaterial,
+    rockMaterial,
+    lod2Material,
+  ];
+  const transitionMap = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
+  const transitionMaterials: THREE.MeshStandardMaterial[] = [];
+  steadyMaterials.forEach((mat, idx) => {
+    const tMat = createVegetationTransitionClone(mat, `veg_${idx}`);
+    transitionMap.set(mat, tMat);
+    transitionMaterials.push(tMat);
+  });
 
   const textures = [barkTex, leafTex, rockTex];
 
@@ -904,8 +1389,14 @@ export function createVegetationModelLibrary(maxAnisotropy = 4): VegetationModel
     barkMaterial,
     foliageMaterial,
     staticFoliageMaterial,
+    aquaticSubmergedMaterial,
+    aquaticFloatingMaterial,
     rockMaterial,
     lod2Material,
+    transitionMaterials,
+    getTransitionMaterial: (steadyMat: THREE.MeshStandardMaterial) =>
+      transitionMap.get(steadyMat) ?? steadyMat,
+    getMaterials: () => [...steadyMaterials, ...transitionMaterials],
     windUniform,
     textures,
     dispose: () => {
@@ -917,11 +1408,8 @@ export function createVegetationModelLibrary(maxAnisotropy = 4): VegetationModel
         set.lod1Foliage?.dispose();
         set.lod2Canopy?.dispose();
       }
-      barkMaterial.dispose();
-      foliageMaterial.dispose();
-      staticFoliageMaterial.dispose();
-      rockMaterial.dispose();
-      lod2Material.dispose();
+      for (const m of steadyMaterials) m.dispose();
+      for (const m of transitionMaterials) m.dispose();
       for (const tex of textures) tex.dispose();
     },
   };

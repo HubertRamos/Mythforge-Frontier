@@ -3,6 +3,13 @@ import {
   evaluateContinentalMask,
   MacroTectonicModel,
 } from './continentGenerator';
+import {
+  evaluateHydrologyTerrainCarve,
+  getOrBuildWorldHydrology,
+  sampleWaterVolumeAt,
+  WaterVolumeSample,
+  WorldHydrologyModel,
+} from './hydrologyGenerator';
 import { fbm2D, gradientNoise2D, ridgedFbm2D, smoothstep } from './prng';
 import {
   LandformType,
@@ -35,13 +42,13 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 /**
- * Evaluates deterministic continental, regional, and local geological relief + submarine topography.
- * Pure mathematical function decoupled from rendering objects.
+ * Evaluates raw pre-hydrology terrain relief for routing rivers and anchoring lake rims.
  */
-export function sampleGeography(
+function sampleGeographyCore(
   worldX: number,
   worldZ: number,
   model: MacroTectonicModel,
+  applyHydrologyCarve: boolean,
 ): GeoSample {
   const seed = model.seedNum;
   const mask = evaluateContinentalMask(worldX, worldZ, model);
@@ -219,12 +226,31 @@ export function sampleGeography(
     }
   }
 
+  let hydroCarvedChannel = false;
+  let hydroBankSand = false;
+  let hydroMarshBed = false;
+
+  if (applyHydrologyCarve) {
+    const carve = evaluateHydrologyTerrainCarve(
+      worldX,
+      worldZ,
+      elevation,
+      model,
+      sampleRawBaseElevation,
+    );
+    elevation = carve.elevation;
+    hydroCarvedChannel = carve.inChannel;
+    hydroBankSand = carve.isRiverBankSand;
+    hydroMarshBed = carve.isMarshBed;
+  }
+
   // Clamp elevation safely within global vertical bounds
   elevation = clamp(elevation, MIN_WORLD_Y + 4, MAX_WORLD_Y - 6);
 
   // Pre-hydrographic drainage potential (higher in valleys, foothills & depressions)
   const hydrologyPotential = clamp(
-    valleyFactor * 0.65 +
+    (hydroCarvedChannel ? 0.95 : 0) +
+      valleyFactor * 0.65 +
       (elevation > 0 && elevation < 38 ? (1 - elevation / 38) * 0.35 : 0) +
       tectonicStress * 0.25,
     0,
@@ -301,6 +327,20 @@ export function sampleGeography(
     }
   }
 
+  if (!isOcean) {
+    if (hydroMarshBed) {
+      landform = 'depression';
+      surfaceMaterial = 4;
+      subsurfaceMaterial = 4;
+    } else if (hydroCarvedChannel) {
+      landform = elevation < 12 ? 'depression' : 'valley';
+      surfaceMaterial = elevation < 18 ? 3 : 4;
+      subsurfaceMaterial = 5;
+    } else if (hydroBankSand && surfaceMaterial === 2) {
+      surfaceMaterial = elevation < 22 ? 3 : 4;
+    }
+  }
+
   return {
     worldX,
     worldZ,
@@ -320,6 +360,26 @@ export function sampleGeography(
   };
 }
 
+export function sampleRawBaseElevation(
+  worldX: number,
+  worldZ: number,
+  model: MacroTectonicModel,
+): number {
+  return sampleGeographyCore(worldX, worldZ, model, false).elevation;
+}
+
+/**
+ * Evaluates deterministic continental, regional, and local geological relief + submarine topography
+ * + carved hydrology beds (rivers, lakes, marshes, waterfall plunge pools).
+ */
+export function sampleGeography(
+  worldX: number,
+  worldZ: number,
+  model: MacroTectonicModel,
+): GeoSample {
+  return sampleGeographyCore(worldX, worldZ, model, true);
+}
+
 /**
  * Fast elevation-only query for terrain mesh vertices and raycasting.
  */
@@ -328,5 +388,20 @@ export function sampleElevationAt(
   worldZ: number,
   model: MacroTectonicModel,
 ): number {
-  return sampleGeography(worldX, worldZ, model).elevation;
+  return sampleGeographyCore(worldX, worldZ, model, true).elevation;
+}
+
+export function getWorldHydrologyModel(model: MacroTectonicModel): WorldHydrologyModel {
+  return getOrBuildWorldHydrology(model, sampleRawBaseElevation);
+}
+
+export function sampleWaterAtPoint(
+  worldX: number,
+  worldZ: number,
+  elapsed: number,
+  model: MacroTectonicModel,
+  terrainElev?: number,
+): WaterVolumeSample {
+  const groundY = terrainElev ?? sampleElevationAt(worldX, worldZ, model);
+  return sampleWaterVolumeAt(worldX, worldZ, elapsed, model, groundY, sampleRawBaseElevation);
 }

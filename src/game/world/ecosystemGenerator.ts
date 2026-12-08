@@ -96,19 +96,19 @@ export function estimateTerrainSlope(
 }
 
 const ECOSYSTEM_GROUND_RGB: Record<EcosystemType, readonly [number, number, number]> = {
-  dense_forest: [0.19, 0.36, 0.17],
-  temperate_forest: [0.27, 0.46, 0.22],
-  tropical_forest: [0.16, 0.42, 0.18],
-  woodland: [0.34, 0.51, 0.24],
-  grassland: [0.42, 0.57, 0.26],
-  savanna: [0.58, 0.54, 0.26],
-  arid_scrub: [0.64, 0.54, 0.35],
-  wetland: [0.22, 0.37, 0.22],
-  montane_forest: [0.25, 0.39, 0.23],
-  alpine_tundra: [0.41, 0.45, 0.37],
-  boreal_taiga: [0.22, 0.36, 0.26],
-  volcanic_barren: [0.26, 0.23, 0.22],
-  coastal_dunes: [0.74, 0.69, 0.5],
+  dense_forest: [0.15, 0.43, 0.14],
+  temperate_forest: [0.23, 0.54, 0.19],
+  tropical_forest: [0.12, 0.53, 0.18],
+  woodland: [0.33, 0.59, 0.21],
+  grassland: [0.43, 0.65, 0.21],
+  savanna: [0.69, 0.56, 0.21],
+  arid_scrub: [0.76, 0.51, 0.28],
+  wetland: [0.17, 0.42, 0.21],
+  montane_forest: [0.21, 0.45, 0.23],
+  alpine_tundra: [0.41, 0.49, 0.42],
+  boreal_taiga: [0.17, 0.42, 0.30],
+  volcanic_barren: [0.25, 0.19, 0.20],
+  coastal_dunes: [0.85, 0.75, 0.47],
 };
 
 function computeEcosystemWeights(
@@ -455,11 +455,43 @@ export function evaluateEcosystem(
 
   const rgbA = ECOSYSTEM_GROUND_RGB[primary];
   const rgbB = ECOSYSTEM_GROUND_RGB[secondary];
-  const shadeVar = microDetail * 0.045 + localPatch * 0.035;
+
+  // Chromatic organic variation driven by moisture, sunlight/warmth, fertility, and continent archetype
+  const lushMoist = clamp((moisture - 0.52) * 0.14 + riparianFactor * 0.08, -0.04, 0.09);
+  const sunWarmth = clamp(localPatch * 0.065 + (temperature - 0.5) * 0.05 - lushMoist * 0.45, -0.05, 0.08);
+  const microWave = microDetail * 0.042 + localPatch * 0.032;
+
+  let archR = 0;
+  let archG = 0;
+  let archB = 0;
+  if (archetype === 'heartland') {
+    archG = 0.025;
+  } else if (archetype === 'crescent_arc') {
+    archR = -0.015;
+    archG = 0.032;
+    archB = 0.012;
+  } else if (archetype === 'highland_rift') {
+    archR = 0.042;
+    archG = 0.014;
+    archB = -0.02;
+  } else if (archetype === 'volcanic_bastion') {
+    archR = 0.028;
+    archG = -0.018;
+    archB = -0.01;
+  } else if (archetype === 'boreal_fjord') {
+    archR = -0.024;
+    archG = 0.01;
+    archB = 0.036;
+  }
+
+  const baseR = lerp(rgbA[0], rgbB[0], ecotoneBlend);
+  const baseG = lerp(rgbA[1], rgbB[1], ecotoneBlend);
+  const baseB = lerp(rgbA[2], rgbB[2], ecotoneBlend);
+
   const groundTint: [number, number, number] = [
-    clamp(lerp(rgbA[0], rgbB[0], ecotoneBlend) + shadeVar, 0.04, 0.96),
-    clamp(lerp(rgbA[1], rgbB[1], ecotoneBlend) + shadeVar, 0.04, 0.96),
-    clamp(lerp(rgbA[2], rgbB[2], ecotoneBlend) + shadeVar * 0.6, 0.04, 0.96),
+    clamp(baseR + microWave + sunWarmth * 0.9 - lushMoist * 0.45 + archR, 0.04, 0.96),
+    clamp(baseG + microWave * 0.95 + lushMoist * 0.55 + sunWarmth * 0.42 + archG, 0.04, 0.96),
+    clamp(baseB + microWave * 0.45 + lushMoist * 0.25 - sunWarmth * 0.35 + archB, 0.04, 0.96),
   ];
 
   return {

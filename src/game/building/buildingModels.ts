@@ -36,6 +36,7 @@ export interface BuildingModelLibrary {
   ) => void;
   setTargetHighlight: (group: THREE.Group, highlighted: boolean) => void;
   setDoorOpenVisual: (group: THREE.Group, isOpen: boolean, dt?: number) => void;
+  setOnMaterialCreated?: (cb: (mat: THREE.Material) => void) => void;
   dispose: () => void;
 }
 
@@ -131,6 +132,7 @@ export function createBuildingModelLibrary(
   const { woodAlbedo, woodBump, shingleAlbedo } = createWoodTextures(maxAnisotropy);
   const trackedGeometries: THREE.BufferGeometry[] = [];
   const trackedMaterials: THREE.Material[] = [];
+  let onMaterialCreated: ((mat: THREE.Material) => void) | null = null;
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     trackedGeometries.push(g);
@@ -138,6 +140,9 @@ export function createBuildingModelLibrary(
   };
   const trackMat = <T extends THREE.Material>(m: T): T => {
     trackedMaterials.push(m);
+    if (onMaterialCreated) {
+      onMaterialCreated(m);
+    }
     return m;
   };
 
@@ -722,6 +727,12 @@ export function createBuildingModelLibrary(
     setPreviewVisualState,
     setTargetHighlight,
     setDoorOpenVisual,
+    setOnMaterialCreated: (cb: (mat: THREE.Material) => void) => {
+      onMaterialCreated = cb;
+      for (let i = 0; i < trackedMaterials.length; i++) {
+        cb(trackedMaterials[i]);
+      }
+    },
     dispose,
   };
 }

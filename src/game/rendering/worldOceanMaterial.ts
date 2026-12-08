@@ -1,12 +1,29 @@
 import * as THREE from 'three';
 
+export interface WorldWaterAtmosphereState {
+  cameraPosition: THREE.Vector3;
+  sunDirection: THREE.Vector3;
+  sunColor: THREE.Color;
+  skyColor: THREE.Color;
+  horizonColor: THREE.Color;
+  reflectionQuality?: number;
+}
+
 export interface WorldOceanMaterialHandle {
   material: THREE.MeshStandardMaterial;
   uniforms: {
     uTime: { value: number };
     uUnderwater: { value: number };
+    uCamPos: { value: THREE.Vector3 };
+    uSunDir: { value: THREE.Vector3 };
+    uSunColor: { value: THREE.Color };
+    uSkyColor: { value: THREE.Color };
+    uHorizonColor: { value: THREE.Color };
+    uReflectionQuality: { value: number };
   };
   setUnderwater: (underwater: boolean) => void;
+  setAtmosphereState: (state: WorldWaterAtmosphereState) => void;
+  getMaterials: () => THREE.MeshStandardMaterial[];
   update: (elapsed: number) => void;
   dispose: () => void;
 }
@@ -15,12 +32,18 @@ export interface WorldOceanMaterialHandle {
  * Creates a PBR-extended 3D ocean surface material using `onBeforeCompile`.
  * Uses per-vertex `aDepth` (seaLevel - seabedElevation) for realistic continental-shelf
  * translucency, Beer-Lambert depth absorption, trench darkening, coastal surf foam,
- * and animated wave ripples while preserving Three.js PBR sun specular & fog.
+ * capillary micro-normals, Schlick Fresnel sky reflections, and sun/moon specular glitter.
  */
 export function createWorldOceanMaterial(): WorldOceanMaterialHandle {
   const uniforms = {
     uTime: { value: 0 },
     uUnderwater: { value: 0 },
+    uCamPos: { value: new THREE.Vector3() },
+    uSunDir: { value: new THREE.Vector3(0.4, 0.85, 0.3).normalize() },
+    uSunColor: { value: new THREE.Color(0xfff1dc) },
+    uSkyColor: { value: new THREE.Color(0x8cc4f6) },
+    uHorizonColor: { value: new THREE.Color(0xc2e2ff) },
+    uReflectionQuality: { value: 1.0 },
   };
 
   const material = new THREE.MeshStandardMaterial({
@@ -36,6 +59,12 @@ export function createWorldOceanMaterial(): WorldOceanMaterialHandle {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uUnderwater = uniforms.uUnderwater;
+    shader.uniforms.uCamPos = uniforms.uCamPos;
+    shader.uniforms.uSunDir = uniforms.uSunDir;
+    shader.uniforms.uSunColor = uniforms.uSunColor;
+    shader.uniforms.uSkyColor = uniforms.uSkyColor;
+    shader.uniforms.uHorizonColor = uniforms.uHorizonColor;
+    shader.uniforms.uReflectionQuality = uniforms.uReflectionQuality;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -65,16 +94,23 @@ export function createWorldOceanMaterial(): WorldOceanMaterialHandle {
         varying float vDepth;
         varying vec3 vWorldPos;
         uniform float uTime;
-        uniform float uUnderwater;`,
+        uniform float uUnderwater;
+        uniform vec3 uCamPos;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform vec3 uSkyColor;
+        uniform vec3 uHorizonColor;
+        uniform float uReflectionQuality;`,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         float d = max(0.0, vDepth);
-        vec3 cShallow = vec3(0.14, 0.64, 0.68);
-        vec3 cShelf   = vec3(0.04, 0.37, 0.58);
-        vec3 cDeep    = vec3(0.02, 0.14, 0.31);
-        vec3 cTrench  = vec3(0.008, 0.035, 0.11);
+        float lagoonShift = sin(vWorldPos.x * 0.0018 + vWorldPos.z * 0.0014) * 0.5 + 0.5;
+        vec3 cShallow = mix(vec3(0.08, 0.74, 0.68), vec3(0.12, 0.80, 0.80), lagoonShift);
+        vec3 cShelf   = vec3(0.02, 0.45, 0.72);
+        vec3 cDeep    = vec3(0.012, 0.17, 0.40);
+        vec3 cTrench  = vec3(0.005, 0.04, 0.15);
 
         float tShelf  = smoothstep(0.0, 20.0, d);
         float tDeep   = smoothstep(20.0, 78.0, d);
@@ -88,29 +124,64 @@ export function createWorldOceanMaterial(): WorldOceanMaterialHandle {
         float p1 = dot(vWorldPos.xz, vec2(0.072, 0.061));
         float p2 = dot(vWorldPos.xz, vec2(-0.049, 0.081));
         float shimmer = sin(p1 + uTime * 1.45) * 0.5 + sin(p2 - uTime * 1.15) * 0.5;
-        waterCol += vec3(0.014, 0.028, 0.038) * shimmer * (1.0 - tDeep * 0.7);
+        waterCol += vec3(0.020, 0.044, 0.056) * shimmer * (1.0 - tDeep * 0.65);
 
         // Coastal surf & foam band along natural irregular shorelines
         float foamPhase = sin(vWorldPos.x * 0.055 + vWorldPos.z * 0.047) * 1.8;
         float foamWave = sin(d * 2.2 - uTime * 2.0 + foamPhase);
         float foamBand = (1.0 - smoothstep(0.0, 3.0, d)) * smoothstep(0.2, 0.88, foamWave * 0.5 + 0.5);
         float shoreEdge = 1.0 - smoothstep(0.0, 0.85, d);
-        float foam = clamp(foamBand * 0.5 + shoreEdge * 0.45, 0.0, 1.0);
-        waterCol = mix(waterCol, vec3(0.86, 0.94, 0.98), foam * (1.0 - uUnderwater));
+        float foam = clamp(foamBand * 0.52 + shoreEdge * 0.46, 0.0, 1.0);
+        waterCol = mix(waterCol, vec3(0.90, 0.98, 1.0), foam * (1.0 - uUnderwater));
 
         diffuseColor.rgb = waterCol;
 
         // Depth-dependent transparency so continental shelves & submarine ridges stay visible
-        float baseAlpha = mix(0.44, 0.95, smoothstep(0.0, 92.0, d));
-        baseAlpha = max(baseAlpha, foam * 0.82);
+        float baseAlpha = mix(0.42, 0.95, smoothstep(0.0, 92.0, d));
+        baseAlpha = max(baseAlpha, foam * 0.84);
         if (uUnderwater > 0.5) {
           baseAlpha = mix(0.26, 0.52, smoothstep(0.0, 60.0, d));
         }
         diffuseColor.a = clamp(baseAlpha, 0.22, 0.96);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        float waveDistFade = 1.0 - smoothstep(140.0, 950.0, length(vWorldPos - uCamPos));
+        float capAmp = mix(0.06, 0.16, uReflectionQuality) * waveDistFade * smoothstep(0.0, 2.2, d);
+        float cw1 = cos(dot(vWorldPos.xz, vec2(0.37, 0.29)) + uTime * 2.2);
+        float cw2 = sin(dot(vWorldPos.xz, vec2(-0.51, 0.43)) - uTime * 2.7);
+        float cw3 = cos(dot(vWorldPos.xz, vec2(0.84, -0.68)) + uTime * 3.5);
+        vec3 oceanPertWorld = normalize(vec3(
+          (cw1 * 0.45 + cw2 * 0.35 + cw3 * 0.2) * capAmp,
+          1.0,
+          (cw2 * 0.45 - cw1 * 0.3 + cw3 * 0.25) * capAmp
+        ));
+        normal = normalize((viewMatrix * vec4(oceanPertWorld, 0.0)).xyz);`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `#include <opaque_fragment>
+        if (uUnderwater < 0.5 && uReflectionQuality > 0.02) {
+          vec3 camToSurf = vWorldPos - uCamPos;
+          float camDist = length(camToSurf);
+          vec3 V = camDist > 0.001 ? -camToSurf / camDist : vec3(0.0, 1.0, 0.0);
+          vec3 wN = normalize(oceanPertWorld);
+          float ndotv = max(dot(wN, V), 0.02);
+          float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 4.6);
+          vec3 reflDir = reflect(-V, wN);
+          vec3 skyRefl = mix(uHorizonColor, uSkyColor, smoothstep(0.0, 0.55, max(0.0, reflDir.y)));
+          float sunVis = smoothstep(-0.02, 0.16, uSunDir.y);
+          float specGlint = pow(max(dot(reflDir, normalize(uSunDir)), 0.0), 140.0) * sunVis;
+          float specBroad = pow(max(dot(reflDir, normalize(uSunDir)), 0.0), 24.0) * sunVis;
+          float reflMask = (1.0 - foam * 0.82) * uReflectionQuality;
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, skyRefl, clamp(fresnel * 0.72 * reflMask, 0.0, 0.68));
+          gl_FragColor.rgb += uSunColor * (specGlint * 1.45 + specBroad * 0.14) * reflMask;
+        }`,
       );
   };
 
-  material.customProgramCacheKey = () => 'mythforge-ocean-v1';
+  material.customProgramCacheKey = () => 'mythforge-ocean-v2';
 
   return {
     material,
@@ -118,6 +189,17 @@ export function createWorldOceanMaterial(): WorldOceanMaterialHandle {
     setUnderwater: (underwater: boolean) => {
       uniforms.uUnderwater.value = underwater ? 1 : 0;
     },
+    setAtmosphereState: (state: WorldWaterAtmosphereState) => {
+      uniforms.uCamPos.value.copy(state.cameraPosition);
+      uniforms.uSunDir.value.copy(state.sunDirection).normalize();
+      uniforms.uSunColor.value.copy(state.sunColor);
+      uniforms.uSkyColor.value.copy(state.skyColor);
+      uniforms.uHorizonColor.value.copy(state.horizonColor);
+      if (state.reflectionQuality !== undefined) {
+        uniforms.uReflectionQuality.value = Math.max(0.1, Math.min(1, state.reflectionQuality));
+      }
+    },
+    getMaterials: () => [material],
     update: (elapsed: number) => {
       uniforms.uTime.value = elapsed;
     },

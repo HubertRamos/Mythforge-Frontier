@@ -19,6 +19,8 @@ export interface FaunaRig {
   legBR?: THREE.Group;
   baseScale: number;
   baseBodyY: number;
+  shadowEligible: boolean;
+  castsShadowActive: boolean;
 }
 
 interface SpeciesMaterialSet {
@@ -155,6 +157,8 @@ export function buildFaunaRig(
     bodyPivot,
     baseScale: scale,
     baseBodyY: 0,
+    shadowEligible: sp.domain !== 'aquatic' || sp.radius >= 0.75,
+    castsShadowActive: false,
   };
 
   switch (sp.archetype) {
@@ -747,6 +751,13 @@ export function buildFaunaRig(
     }
   }
 
+  root.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      mesh.receiveShadow = true;
+      mesh.castShadow = false;
+    }
+  });
   root.scale.setScalar(scale);
   return rig;
 }
