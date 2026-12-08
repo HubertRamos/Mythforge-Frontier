@@ -71,7 +71,10 @@ export type VoxelMaterialId =
   | 15 // Deep Slate / Bedrock
   | 16 // Subterranean Mineral Ore Vein
   | 17 // Cavern Crystal / Bioluminescent Crust
-  | 18; // Submerged Algae / Coral Reef Rock
+  | 18 // Submerged Algae / Coral Reef Rock
+  | 19 // Cavern Speleothem / Travertine Limestone
+  | 20 // Metamorphic Gneiss / Schist Strata
+  | 21; // Deep Abyssal Amethyst / Luminous Quartz
 
 export interface WorldConfig {
   seed: string;

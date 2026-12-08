@@ -769,9 +769,10 @@ export class WorldQuadtreeTerrain {
         node.z0 + node.size * 0.5,
       );
       const distToCam = this._tmpCamVec.distanceTo(center);
-      const distToFocus = splitAnchor
-        ? Math.min(distToCam, this._tmpAnchorVec.distanceTo(center))
-        : distToCam;
+      const anchorHorizDist = splitAnchor
+        ? Math.hypot(this._tmpAnchorVec.x - center.x, this._tmpAnchorVec.z - center.z)
+        : Infinity;
+      const distToFocus = splitAnchor ? Math.min(distToCam, anchorHorizDist) : distToCam;
       const splitDist = node.size * (splitAnchor ? 2.35 : 2.12) * lodDistanceScale;
 
       const wantsSplit = node.depth < node.maxDepth && distToFocus < splitDist;
@@ -836,22 +837,33 @@ export class WorldQuadtreeTerrain {
 
       activeLeafNodes++;
       const inFrustum = frustum.intersectsBox(node.boundingBox);
-      if (!inFrustum) {
-        frustumCulled++;
-        if (node.terrainMesh) node.terrainMesh.visible = false;
-        if (node.oceanMesh) node.oceanMesh.visible = false;
-        return;
-      }
 
       // Atomic 1:1 handoff at finest tile (16m): swap smooth tile for its matching 16x16x16 voxel chunk cleanly
       const coveredByVoxels =
         node.depth === node.maxDepth &&
         this.chunkStreamer.isRegionFullyLoaded(node.x0, node.z0, node.size);
 
-      if (coveredByVoxels) {
-        const cx = Math.floor(node.x0 / 16);
-        const cz = Math.floor(node.z0 / 16);
+      const cx = coveredByVoxels ? Math.floor(node.x0 / 16) : 0;
+      const cz = coveredByVoxels ? Math.floor(node.z0 / 16) : 0;
+      const loadedChunk = coveredByVoxels ? this.chunkStreamer.getLoadedChunk(cx, cz) : undefined;
+      const chunkInFrustum = loadedChunk ? frustum.intersectsBox(loadedChunk.columnBox) : false;
+
+      if (!inFrustum && !chunkInFrustum) {
+        frustumCulled++;
+        if (node.terrainMesh) node.terrainMesh.visible = false;
+        if (node.oceanMesh) node.oceanMesh.visible = false;
+        return;
+      }
+
+      if (coveredByVoxels && chunkInFrustum) {
         this.chunkStreamer.setChunkGroupVisible(cx, cz, true);
+      }
+
+      if (!inFrustum) {
+        frustumCulled++;
+        if (node.terrainMesh) node.terrainMesh.visible = false;
+        if (node.oceanMesh) node.oceanMesh.visible = false;
+        return;
       }
 
       const settledByVoxels =
@@ -869,6 +881,7 @@ export class WorldQuadtreeTerrain {
     };
 
     visit(this.rootNode);
+    this.chunkStreamer.revealUndergroundChunksInFrustum(frustum, this._tmpCamVec.y);
 
     this.stats.activeLeafNodes = activeLeafNodes;
     this.stats.renderedTerrainMeshes = renderedTerrain;

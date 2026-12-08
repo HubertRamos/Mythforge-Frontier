@@ -13,6 +13,7 @@ import {
   VegetationSpeciesId,
 } from './vegetationCatalog';
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z, SEA_LEVEL } from './worldConfig';
+import { isNearSurfaceCaveOpening } from './subterraneanGenerator';
 import { WorldGeographicModel } from './worldData';
 
 export type VegetationLayer = 'canopy' | 'midstory' | 'groundcover' | 'aquatic';
@@ -150,6 +151,9 @@ function evaluateCanopyCellCandidate(
 
   const geo = world.sampleAt(x, z);
   if (geo.isOcean || geo.elevation < SEA_LEVEL + 0.65) {
+    return { gx, gz, x, z, priority: h3, eligible: false };
+  }
+  if (isNearSurfaceCaveOpening(x, z, world.tectonics, 3.5)) {
     return { gx, gz, x, z, priority: h3, eligible: false };
   }
   const water = world.sampleWaterAt(x, z, 0, geo.elevation);
@@ -361,6 +365,7 @@ export function generateChunkVegetationData(
 
       const geo = world.sampleAt(wx, wz);
       if (geo.isOcean || geo.elevation < SEA_LEVEL + 0.4) continue;
+      if (isNearSurfaceCaveOpening(wx, wz, world.tectonics, 3.5)) continue;
       const midWater = world.sampleWaterAt(wx, wz, 0, geo.elevation);
       if (midWater.hasWater && midWater.depth > 0.18) continue;
 
@@ -466,6 +471,7 @@ export function generateChunkVegetationData(
 
       const geo = world.sampleAt(wx, wz);
       if (geo.isOcean || geo.elevation < SEA_LEVEL + 0.5) continue;
+      if (isNearSurfaceCaveOpening(wx, wz, world.tectonics, 3.0)) continue;
       const gWater = world.sampleWaterAt(wx, wz, 0, geo.elevation);
       if (gWater.hasWater && gWater.depth > 0.12) continue;
 

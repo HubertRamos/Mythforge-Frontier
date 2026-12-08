@@ -17,6 +17,7 @@ import {
   Vec2,
 } from '../core/types';
 import { VoxelColliderQuery } from '../world/chunkSystem';
+import { MIN_WORLD_Y } from '../world/worldConfig';
 import { WaterBodyType, WaterVolumeSample } from '../world/hydrologyGenerator';
 import {
   findVoxelGroundHeight,
@@ -171,12 +172,13 @@ export function createMovementState(
   radius: number,
   zones: readonly TerrainZone[],
   voxelCollider?: VoxelColliderQuery,
+  spawnY?: number,
 ): MovementState {
   const groundY = voxelCollider
     ? findVoxelGroundHeight(
         spawn.x,
         spawn.z,
-        Math.round(voxelCollider.getSurfaceElevationAt(spawn.x, spawn.z)) + 1,
+        spawnY ?? Math.round(voxelCollider.getSurfaceElevationAt(spawn.x, spawn.z)) + 1,
         radius,
         voxelCollider,
         2.5,
@@ -428,7 +430,7 @@ function overlapsVoxelFootprint(
 
 const VOXEL_BODY_HEIGHT = 1.85;
 const VOXEL_STEP_HEIGHT = 1.15;
-const VOXEL_MIN_WALKABLE_Y = -1.2;
+const VOXEL_MIN_WALKABLE_Y = MIN_WORLD_Y + 1;
 const INFINITE_BOUNDS: ArenaBounds = { radius: Number.POSITIVE_INFINITY };
 
 function clampSquareBounds(
@@ -482,7 +484,7 @@ export function resolveHorizontalWorldStep(
   const canDescendWaterAt = (wx: number, wz: number): boolean => {
     if (!waterSampler) return false;
     const w = waterSampler(wx, wz);
-    return w.hasWater && w.depth > 0.2;
+    return w.hasWater && w.depth > 0.2 && ry >= w.bedY - 2.0;
   };
 
   for (let s = 0; s < substeps; s++) {
@@ -626,7 +628,7 @@ export function stepMovement(
   const waterSample = waterSampler ? waterSampler(state.x, state.z) : null;
   state.groundY = sampleGroundY(state.x, state.z, state.y);
 
-  if (waterSample && waterSample.hasWater) {
+  if (waterSample && waterSample.hasWater && state.y >= waterSample.bedY - 2.0) {
     const columnDepth = Math.max(0, waterSample.surfaceY - state.groundY);
     const submersion = Math.max(0, waterSample.surfaceY - state.y);
     wState.waterType = waterSample.waterType;
@@ -969,7 +971,10 @@ export function stepMovement(
 
   wState.isDiving = false;
   wState.isUnderwater = Boolean(
-    waterSample && waterSample.hasWater && waterSample.surfaceY - (state.y + 1.48) > 0.04,
+    waterSample &&
+      waterSample.hasWater &&
+      state.y >= waterSample.bedY - 2.0 &&
+      waterSample.surfaceY - (state.y + 1.48) > 0.04,
   );
   wState.bodyPitchRad = expDamp(wState.bodyPitchRad, 0, 12, dt);
 

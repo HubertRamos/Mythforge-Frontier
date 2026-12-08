@@ -13,6 +13,11 @@ import {
   sampleWaterAtPoint,
 } from './geologyGenerator';
 import { WaterVolumeSample, WorldHydrologyModel } from './hydrologyGenerator';
+import {
+  getSubterraneanLandmarks,
+  isNearSurfaceCaveOpening,
+  SubterraneanLandmarks,
+} from './subterraneanGenerator';
 import { VegetationModificationStore } from './vegetationPlacement';
 import {
   CHUNK_SIZE_X,
@@ -144,6 +149,14 @@ export class WorldGeographicModel {
     terrainElev?: number,
   ): WaterVolumeSample {
     return sampleWaterAtPoint(worldX, worldZ, elapsed, this.tectonics, terrainElev);
+  }
+
+  public getSubterraneanLandmarks(): SubterraneanLandmarks {
+    return getSubterraneanLandmarks(this.tectonics);
+  }
+
+  public isNearCaveOpening(worldX: number, worldZ: number, extraPad = 4): boolean {
+    return isNearSurfaceCaveOpening(worldX, worldZ, this.tectonics, extraPad);
   }
 
   public getWaterLandmarks(): {
@@ -312,7 +325,8 @@ export class WorldGeographicModel {
             water.hasWater ||
             sample.elevation < 5.5 ||
             sample.elevation > 68 ||
-            sample.volcanicActivity > 0.35
+            sample.volcanicActivity > 0.35 ||
+            isNearSurfaceCaveOpening(sx, sz, this.tectonics, 14)
           ) {
             continue;
           }

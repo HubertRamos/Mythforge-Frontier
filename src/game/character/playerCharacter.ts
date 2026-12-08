@@ -131,6 +131,7 @@ export function createPlayerCharacter(
   zones: readonly TerrainZone[],
   environment?: Pick<GameEnvironmentConfig, 'freeEquipmentTesting' | 'infiniteBuildingResources'>,
   voxelCollider?: VoxelColliderQuery,
+  spawnY?: number,
 ): PlayerCharacter {
   const player: PlayerCharacter = {
     hp: BASE_PLAYER_MAX_HP,
@@ -139,7 +140,7 @@ export function createPlayerCharacter(
     state: 'idle',
     progression: null,
     inventory: createInitialInventory(environment),
-    movement: createMovementState(spawn, yaw, radius, zones, voxelCollider),
+    movement: createMovementState(spawn, yaw, radius, zones, voxelCollider, spawnY),
     sword: createSwordAttackState(),
     bow: createBowAttackState(),
     special: createSpecialAttackState(),

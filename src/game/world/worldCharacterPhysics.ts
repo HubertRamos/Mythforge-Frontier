@@ -54,7 +54,7 @@ export const DEFAULT_WORLD_CHARACTER_CONFIG: WorldCharacterConfig = {
   airAccel: 10.5,
   turnLambda: 16.0,
   landDuration: 0.14,
-  minWalkableY: -1.2,
+  minWalkableY: MIN_WORLD_Y + 1,
   worldHalfBound: WORLD_HALF_SIZE - 8,
 };
 
@@ -115,7 +115,7 @@ export function findVoxelGroundHeight(
   const maxIz = Math.floor(z + footR);
 
   const startIy = Math.floor(feetY + maxSearchUp);
-  const stopIy = Math.max(MIN_WORLD_Y - 12, Math.floor(feetY - 40));
+  const stopIy = Math.max(MIN_WORLD_Y - 12, Math.floor(feetY - 48));
 
   let bestGroundY = -Infinity;
 
@@ -136,8 +136,27 @@ export function findVoxelGroundHeight(
   }
 
   if (bestGroundY === -Infinity) {
-    // Deep-fall fallback if starting high above terrain
-    return Math.round(collider.getSurfaceElevationAt(x, z)) + 1;
+    const surfY = Math.round(collider.getSurfaceElevationAt(x, z)) + 1;
+    if (feetY < surfY - 1) {
+      const deepStopIy = MIN_WORLD_Y - 4;
+      for (let iz = minIz; iz <= maxIz; iz++) {
+        for (let ix = minIx; ix <= maxIx; ix++) {
+          if (!overlapsVoxelColumn(x, z, footR, ix, iz)) continue;
+          for (let iy = stopIy - 1; iy >= deepStopIy; iy--) {
+            if (collider.isSolidVoxel(ix, iy, iz)) {
+              const topY = iy + 1;
+              if (topY > bestGroundY) {
+                bestGroundY = topY;
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (bestGroundY === -Infinity) {
+      return surfY;
+    }
   }
   return bestGroundY;
 }
@@ -309,9 +328,11 @@ export function createWorldCharacterState(
   spawnZ: number,
   collider: VoxelColliderQuery,
   initialYaw = 0,
+  spawnY?: number,
 ): WorldCharacterState {
   const radius = 0.36;
-  const approxSurface = Math.round(collider.getSurfaceElevationAt(spawnX, spawnZ)) + 1;
+  const approxSurface =
+    spawnY ?? Math.round(collider.getSurfaceElevationAt(spawnX, spawnZ)) + 1;
   const groundY = findVoxelGroundHeight(spawnX, spawnZ, approxSurface, radius, collider, 2.5);
 
   return {

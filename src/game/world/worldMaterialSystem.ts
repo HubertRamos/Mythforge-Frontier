@@ -17,8 +17,14 @@ export interface MaterialVisualProfile {
   isSubaquatic: boolean;
 }
 
+export type SubterraneanLayer =
+  | 'superficial'
+  | 'intermediaria'
+  | 'profunda'
+  | 'abissal';
+
 /**
- * 16-tile (4x4) stylized RPG material profiles mapped to VoxelMaterialId 2..18.
+ * 16-tile (4x4) stylized RPG material profiles mapped to VoxelMaterialId 2..21.
  */
 export const WORLD_MATERIAL_PROFILES: Record<number, MaterialVisualProfile> = {
   2: {
@@ -224,6 +230,42 @@ export const WORLD_MATERIAL_PROFILES: Record<number, MaterialVisualProfile> = {
     isRockStrata: true,
     isSubterranean: false,
     isSubaquatic: true,
+  },
+  19: {
+    id: 19,
+    name: 'Travertino / Espeleotema Calcário',
+    atlasIndex: 5,
+    baseRgb: [0.68, 0.58, 0.45],
+    roughness: 0.76,
+    metalness: 0.05,
+    emissiveStrength: 0,
+    isRockStrata: true,
+    isSubterranean: true,
+    isSubaquatic: false,
+  },
+  20: {
+    id: 20,
+    name: 'Gnaisse / Xisto Metamórfico',
+    atlasIndex: 14,
+    baseRgb: [0.28, 0.31, 0.40],
+    roughness: 0.80,
+    metalness: 0.11,
+    emissiveStrength: 0,
+    isRockStrata: true,
+    isSubterranean: true,
+    isSubaquatic: false,
+  },
+  21: {
+    id: 21,
+    name: 'Quartzo / Ametista Abissal',
+    atlasIndex: 11,
+    baseRgb: [0.42, 0.48, 0.88],
+    roughness: 0.32,
+    metalness: 0.22,
+    emissiveStrength: 0.54,
+    isRockStrata: true,
+    isSubterranean: true,
+    isSubaquatic: false,
   },
 };
 
@@ -481,10 +523,25 @@ export function evaluateSurfaceMaterialBlend(
 }
 
 /**
+ * Maps depth below surface & absolute subterranean altitude to the 4 gradual geological layers.
+ */
+export function resolveSubterraneanLayer(wy: number, depth: number): SubterraneanLayer {
+  if (depth <= 42 && wy >= -36) {
+    return 'superficial';
+  }
+  if (depth <= 98 && wy >= -96) {
+    return 'intermediaria';
+  }
+  if (wy >= -156) {
+    return 'profunda';
+  }
+  return 'abissal';
+}
+
+/**
  * Classifies subterranean voxel layers by depth below surface, geological landform,
- * volcanic activity, and deterministic 3D mineral/crystal vein noise.
- * Recomputed automatically whenever voxel terrain is excavated so exposed cavern/trench faces
- * naturally reveal realistic geological strata, ore seams, and glowing cavern crystals.
+ * tectonic stress, volcanic activity, and deterministic 3D mineral/crystal vein noise.
+ * Supports smooth transitions across Superficial -> Intermediaria -> Profunda -> Abissal strata.
  */
 export function classifySubterraneanVoxel(
   wx: number,
@@ -495,44 +552,114 @@ export function classifySubterraneanVoxel(
   subsurfaceMat: VoxelMaterialId,
   geo: Pick<GeoSample, 'volcanicActivity' | 'isOcean' | 'landform' | 'tectonicStress'>,
   seedNum: number,
+  featureRole: 'rock' | 'speleothem' | 'pillar' | 'crystal' | 'abyss_rim' = 'rock',
 ): VoxelMaterialId {
   const depth = surfaceY - wy;
   if (depth <= 0) return surfaceMat;
 
   // Immediate topsoil / subsoil / sand collar (1..3m)
-  if (depth <= 3) {
+  if (depth <= 3 && featureRole === 'rock') {
     if (surfaceMat === 7 && depth === 1) return 7;
     if (surfaceMat === 3 && depth <= 2) return 3;
     if (surfaceMat === 12 && depth <= 2) return 12;
     return subsurfaceMat;
   }
 
-  // Deep volcanic strata
-  if (geo.volcanicActivity > 0.45) {
-    if (depth > 14 && hash3i(wx >> 1, wy >> 1, wz >> 1, seedNum + 409) > 0.84) {
-      return 9; // Scorched obsidian ember seam
+  const layer = resolveSubterraneanLayer(wy, depth);
+
+  if (featureRole === 'crystal') {
+    return layer === 'profunda' || layer === 'abissal' ? 21 : 17;
+  }
+  if (featureRole === 'speleothem') {
+    return layer === 'abissal' ? 9 : layer === 'profunda' ? 20 : 19;
+  }
+  if (featureRole === 'pillar') {
+    return layer === 'abissal'
+      ? 9
+      : layer === 'profunda'
+        ? 15
+        : layer === 'intermediaria'
+          ? 20
+          : 6;
+  }
+  if (featureRole === 'abyss_rim') {
+    return layer === 'abissal' ? 9 : 15;
+  }
+
+  // Volcanic thermal zones: basalt columns transitioning into obsidian/ember crust at depth
+  if (geo.volcanicActivity > 0.44 || (layer === 'abissal' && wy < -176)) {
+    const obsidianGate = hash3i(wx >> 1, wy >> 1, wz >> 1, seedNum + 409);
+    if (layer === 'abissal' && obsidianGate > 0.62) {
+      return 9;
+    }
+    if (depth > 14 && obsidianGate > 0.80) {
+      return 9;
+    }
+    if (wy < -186 && obsidianGate > 0.88) {
+      return 21;
     }
     return 8;
   }
 
-  // Subterranean mineral ore veins (depth >= 6m) and deep cavern crystal crusts (depth >= 12m)
   const cellNoise = hash3i(Math.floor(wx / 2), Math.floor(wy / 2), Math.floor(wz / 2), seedNum + 773);
   const fineNoise = hash3i(wx, wy, wz, seedNum + 997);
+  const strataWave = Math.sin(wx * 0.055 + wz * 0.048) * 3.5 + Math.cos(wx * 0.024 - wz * 0.031) * 2.5;
 
-  if (depth >= 12 && cellNoise > 0.91 && fineNoise > 0.35) {
-    return 17; // Deep cavern crystal / bioluminescent crust
-  }
-  if (depth >= 6 && cellNoise > 0.85 && fineNoise > 0.4) {
-    return 16; // Mineral ore vein
+  // Bioluminescent crystal & quartz pockets increase cleanly in deeper geological strata
+  if (layer === 'abissal') {
+    if (cellNoise > 0.84 && fineNoise > 0.34) {
+      return fineNoise > 0.65 ? 21 : 17;
+    }
+    if (cellNoise > 0.72 && fineNoise > 0.42) {
+      return 16;
+    }
+    if (wy <= -196 || fineNoise < 0.28) {
+      return 9; // Obsidian / scorched abyssal crust near bedrock floor
+    }
+    return 15; // Deep slate / bedrock matrix
   }
 
-  // Deep bedrock slate vs mountain granite vs sedimentary limestone strata
-  const strataWave = Math.sin(wx * 0.06 + wz * 0.05) * 2.2;
-  if (depth > 15 + strataWave) {
-    return 15; // Deep slate / bedrock
+  if (layer === 'profunda') {
+    if (cellNoise > 0.87 && fineNoise > 0.36) {
+      return fineNoise > 0.58 ? 21 : 17;
+    }
+    if (cellNoise > 0.78 && fineNoise > 0.38) {
+      return 16;
+    }
+    if (wy + strataWave < -124) {
+      return 15; // Dense deep slate
+    }
+    return cellNoise > 0.48 ? 20 : 15;
   }
-  if (surfaceY > 74 || geo.tectonicStress > 0.34 || depth > 8 + strataWave) {
-    return 6; // Granite
+
+  if (layer === 'intermediaria') {
+    if (depth >= 24 && cellNoise > 0.90 && fineNoise > 0.36) {
+      return 17; // Scattered cavern crystals
+    }
+    if (cellNoise > 0.81 && fineNoise > 0.38) {
+      return 16; // Mineral ore seams
+    }
+    if (depth > 48 + strataWave || geo.tectonicStress > 0.42) {
+      return cellNoise > 0.42 ? 20 : 15; // Metamorphic gneiss / deep slate transition
+    }
+    return 6; // Granite / compacted rock
+  }
+
+  // Superficial layer (3..42m): sedimentary limestone, sandstone/travertine pockets, granite cores, slate roots & shallow ores
+  if (depth >= 14 && cellNoise > 0.93 && fineNoise > 0.4) {
+    return 17;
+  }
+  if (depth >= 6 && cellNoise > 0.84 && fineNoise > 0.38) {
+    return 16;
+  }
+  if (depth >= 15 && (geo.tectonicStress > 0.34 || depth > 26 + strataWave) && cellNoise < 0.44) {
+    return 15; // Fractured deep slate roots below ridges & tectonic zones
+  }
+  if (surfaceY > 74 || geo.tectonicStress > 0.34 || depth > 18 + strataWave) {
+    return 6;
+  }
+  if (depth > 9 && cellNoise > 0.72) {
+    return 19; // Sedimentary travertine collar
   }
   return 5; // Sedimentary limestone
 }

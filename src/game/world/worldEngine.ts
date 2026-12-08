@@ -475,7 +475,12 @@ export class WorldEngine {
   private readonly _camFwdReuse = { x: 0, z: -1 };
   private readonly _playerProbePos = { x: 0, y: 0, z: 0 };
   private readonly _playerFocusPos = { x: 0, y: 0, z: 0 };
-  private readonly _pinReuse = { x: 0, z: 0, protectedRadiusChunks: 3 };
+  private readonly _pinReuse: { x: number; y?: number; z: number; protectedRadiusChunks: number } = {
+    x: 0,
+    y: undefined,
+    z: 0,
+    protectedRadiusChunks: 3,
+  };
   private readonly _splitAnchorReuse = { x: 0, y: 0, z: 0 };
   private readonly _renderedCountsReuse = { chunks: 0, sections: 0 };
   private readonly _inlandPlayerPosReuse = { x: 0, y: 0, z: 0 };
@@ -520,6 +525,7 @@ export class WorldEngine {
     isCharacterMode: false,
     effectiveVegetationRadius: 0,
     effectiveChunkRadius: 0,
+    undergroundFactor: 0,
   };
   private readonly _timingsEma: WorldPerfTimingsSnapshot = {
     frameMs: 16.6,
@@ -580,6 +586,7 @@ export class WorldEngine {
 
   private readonly qualityController: AdaptiveQualityController;
   private activeLodDistanceScale = 1;
+  private initialInspectCave: string | null = null;
   private diagnosticsVisible = false;
   private disposed = false;
   private frameId = 0;
@@ -627,6 +634,10 @@ export class WorldEngine {
     const todParam = urlParams?.get('tod');
     const debugStageParam = urlParams?.get('debugStage');
     const autoQualityParam = urlParams?.get('autoQuality') === '1';
+    const inspectCaveParam = urlParams?.get('inspectCave');
+    if (inspectCaveParam) {
+      this.initialInspectCave = inspectCaveParam;
+    }
     const parsedStage = debugStageParam ? Number(debugStageParam) : Number.NaN;
     if (Number.isInteger(parsedStage) && parsedStage >= 1 && parsedStage <= 10) {
       this.debugRenderStage = parsedStage;
@@ -960,6 +971,11 @@ export class WorldEngine {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
 
+    if (this.initialInspectCave && !this.titleOrbitMode) {
+      this.setExploreMode('character');
+      this.modeBlend = 1;
+    }
+
     this.emitSnapshot(true);
     this.emitHud(true);
     this.clock.start();
@@ -1072,18 +1088,85 @@ export class WorldEngine {
   }
 
   private spawnCharacterOnValidGround(): void {
-    const spawn = this.world.findCharacterSpawnPoint();
-    this.vegetationStreamer.setSpawnExclusion({ x: spawn.x, z: spawn.z, radius: 4.2 });
-    this.chunkStreamer.preloadPatchSync(spawn.x, spawn.z, 2);
-    this.vegetationStreamer.preloadPatchSync(spawn.x, spawn.z, 2, true);
-    this.faunaManager.preloadAround(spawn.x, spawn.z, 2);
+    let spawnX = 0;
+    let spawnZ = 0;
+    let spawnY: number | undefined;
+    let initialYaw = PLAYER_INITIAL_YAW;
+    let cameraAzimuthDeg = 0;
+
+    if (this.initialInspectCave) {
+      const lm = this.world.getSubterraneanLandmarks();
+      const target = this.initialInspectCave;
+      if (target === 'entrance') {
+        spawnX = lm.surfaceEntrance.outsideX;
+        spawnZ = lm.surfaceEntrance.outsideZ;
+        spawnY = lm.surfaceEntrance.outsideY;
+        const dx = lm.surfaceEntrance.insideX - lm.surfaceEntrance.outsideX;
+        const dz = lm.surfaceEntrance.insideZ - lm.surfaceEntrance.outsideZ;
+        initialYaw = Math.atan2(dx, dz);
+        cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(-dx, -dz));
+      } else if (target === 'tunnel') {
+        spawnX = lm.superficialTunnel.x;
+        spawnY = lm.superficialTunnel.y + 1;
+        spawnZ = lm.superficialTunnel.z;
+      } else if (target === 'hall') {
+        spawnX = lm.grandHall.x - 4;
+        spawnY = lm.grandHall.floorY + 1;
+        spawnZ = lm.grandHall.z + 4;
+        cameraAzimuthDeg = 35;
+      } else if (target === 'shaft') {
+        spawnX = lm.verticalShaft.x;
+        spawnY = lm.verticalShaft.y + 1;
+        spawnZ = lm.verticalShaft.z;
+        const cx = lm.verticalShaft.centerX ?? spawnX;
+        const cz = lm.verticalShaft.centerZ ?? spawnZ;
+        const toCoreX = cx - spawnX;
+        const toCoreZ = cz - spawnZ;
+        if (Math.hypot(toCoreX, toCoreZ) > 0.25) {
+          // Character faces inward/tangentially across the open shaft; camera floats slightly inside the hollow shaft behind/beside shoulder
+          const radialLen = Math.hypot(toCoreX, toCoreZ);
+          const nx = toCoreX / radialLen;
+          const nz = toCoreZ / radialLen;
+          const tangX = -nz;
+          const tangZ = nx;
+          const lookX = nx * 0.45 + tangX * 0.89;
+          const lookZ = nz * 0.45 + tangZ * 0.89;
+          initialYaw = Math.atan2(lookX, lookZ);
+          const camOffX = nx * 0.55 - tangX * 0.83;
+          const camOffZ = nz * 0.55 - tangZ * 0.83;
+          cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(camOffX, camOffZ));
+        }
+      } else if (target === 'rift') {
+        spawnX = lm.deepRift.x;
+        spawnY = lm.deepRift.topY - 2;
+        spawnZ = lm.deepRift.z;
+      } else if (target === 'abyssal') {
+        spawnX = lm.abyssalVault.x;
+        spawnY = lm.abyssalVault.y + 1;
+        spawnZ = lm.abyssalVault.z;
+      } else {
+        const surfSpawn = this.world.findCharacterSpawnPoint();
+        spawnX = surfSpawn.x;
+        spawnZ = surfSpawn.z;
+      }
+    } else {
+      const surfSpawn = this.world.findCharacterSpawnPoint();
+      spawnX = surfSpawn.x;
+      spawnZ = surfSpawn.z;
+    }
+
+    this.vegetationStreamer.setSpawnExclusion({ x: spawnX, z: spawnZ, radius: 4.2 });
+    this.chunkStreamer.preloadPatchSync(spawnX, spawnZ, 2, spawnY);
+    this.vegetationStreamer.preloadPatchSync(spawnX, spawnZ, 2, true);
+    this.faunaManager.preloadAround(spawnX, spawnZ, 2);
     this.player = createPlayerCharacter(
-      { x: spawn.x, z: spawn.z },
-      PLAYER_INITIAL_YAW,
+      { x: spawnX, z: spawnZ },
+      initialYaw,
       PLAYER_RADIUS,
       EMPTY_TERRAIN_ZONES,
       this.environmentConfig,
       this.chunkStreamer,
+      spawnY,
     );
     this.quadTerrain.refineAroundSync(this.player.movement.x, this.player.movement.z, 44);
     this.simAccumulator = 0;
@@ -1102,8 +1185,8 @@ export class WorldEngine {
     this.projectileWorld = createProjectileWorld();
     this.characterSpawned = true;
 
-    this.isoCamera.resetOrientation(0);
-    this.rangedAimCam.reset(0);
+    this.isoCamera.resetOrientation(cameraAzimuthDeg);
+    this.rangedAimCam.reset(cameraAzimuthDeg);
     this.rangedAimBlocked = false;
     this.rangedPredictedScreenX = null;
     this.rangedPredictedScreenY = null;
@@ -2248,6 +2331,49 @@ export class WorldEngine {
     }
   }
 
+  private clampCameraOutsideSolidVoxels(
+    targetCam: THREE.PerspectiveCamera,
+    playerPos: { x: number; y: number; z: number },
+  ): void {
+    const ox = playerPos.x;
+    const oy = playerPos.y + 1.5;
+    const oz = playerPos.z;
+    const dx = targetCam.position.x - ox;
+    const dy = targetCam.position.y - oy;
+    const dz = targetCam.position.z - oz;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist <= 0.65) return;
+
+    const invD = 1 / dist;
+    const nx = dx * invD;
+    const ny = dy * invD;
+    const nz = dz * invD;
+    const pad = 0.36;
+    const step = 0.28;
+    let lastClearT = 0.45;
+
+    for (let t = 0.55; t <= dist; t += step) {
+      const px = ox + nx * t;
+      const py = oy + ny * t;
+      const pz = oz + nz * t;
+      const blocked =
+        this.chunkStreamer.isSolidVoxel(Math.floor(px), Math.floor(py), Math.floor(pz)) ||
+        this.chunkStreamer.isSolidVoxel(Math.floor(px + pad), Math.floor(py), Math.floor(pz)) ||
+        this.chunkStreamer.isSolidVoxel(Math.floor(px - pad), Math.floor(py), Math.floor(pz)) ||
+        this.chunkStreamer.isSolidVoxel(Math.floor(px), Math.floor(py + pad), Math.floor(pz)) ||
+        this.chunkStreamer.isSolidVoxel(Math.floor(px), Math.floor(py - pad), Math.floor(pz)) ||
+        this.chunkStreamer.isSolidVoxel(Math.floor(px), Math.floor(py), Math.floor(pz + pad)) ||
+        this.chunkStreamer.isSolidVoxel(Math.floor(px), Math.floor(py), Math.floor(pz - pad));
+      if (blocked) {
+        const clampedT = Math.max(0.45, lastClearT - 0.18);
+        targetCam.position.set(ox + nx * clampedT, oy + ny * clampedT, oz + nz * clampedT);
+        targetCam.updateMatrixWorld();
+        return;
+      }
+      lastClearT = t;
+    }
+  }
+
   private buildSyncContext() {
     return {
       playerPos: {
@@ -3142,6 +3268,7 @@ export class WorldEngine {
           this.chunkStreamer,
         );
         this.clampCameraOutsideSolidVegetation(this.isoCamera.camera, this._playerProbePos);
+        this.clampCameraOutsideSolidVoxels(this.isoCamera.camera, this._playerProbePos);
         this.syncHeroFirstPersonVisibility(adaptation.fpBlend * (1 - aimBlend));
 
         if (this.rangedAimCam.isActive()) {
@@ -3155,6 +3282,7 @@ export class WorldEngine {
         this.applyBlendedCameraPose(cam, this.modeBlend);
 
         this._pinReuse.x = this.player.movement.x;
+        this._pinReuse.y = this.player.movement.y;
         this._pinReuse.z = this.player.movement.z;
         this._pinReuse.protectedRadiusChunks = 3;
         this._splitAnchorReuse.x = this.player.movement.x;
@@ -3569,8 +3697,9 @@ export class WorldEngine {
     this.lastSceneSyncTime = elapsed;
 
     const camWater = this.world.sampleWaterAt(camPos.x, camPos.z, elapsed);
-    const camSubmersion = camWater.hasWater ? camWater.surfaceY - camPos.y : -1;
-    const underwater = camSubmersion > 0.16;
+    const camInWaterCol = camWater.hasWater && camPos.y >= camWater.bedY - 2.0;
+    const camSubmersion = camInWaterCol ? camWater.surfaceY - camPos.y : -1;
+    const underwater = camInWaterCol && camSubmersion > 0.16;
 
     this.oceanMatHandle.setUnderwater(underwater);
     this.oceanMatHandle.update(elapsed);
@@ -3616,6 +3745,9 @@ export class WorldEngine {
     const atmoDt =
       this.phase === 'paused' ? 0 : this.titleOrbitMode ? syncDt * 0.35 : syncDt;
 
+    const ugRefY = isCharActive && this.characterSpawned ? this.player.movement.y : camPos.y;
+    const undergroundFactor = clamp((geoSample.elevation - ugRefY - 3.5) / 14, 0, 1);
+
     const atmoIn = this._atmoInputReuse;
     atmoIn.elapsed = elapsed;
     atmoIn.camX = camPos.x;
@@ -3632,13 +3764,14 @@ export class WorldEngine {
     atmoIn.waterProximity = waterProximity;
     atmoIn.underwater = underwater;
     atmoIn.submersionDepth = camSubmersion;
-    atmoIn.waterSample = camWater;
+    atmoIn.waterSample = camInWaterCol ? camWater : null;
     atmoIn.confinementScore = isCharActive ? this.cameraEnv.state.confinementScore : 0;
     atmoIn.fpBlend = isCharActive ? this.cameraEnv.state.fpBlend : 0;
     atmoIn.isRangedAim = isCharActive && this.rangedAimCam.isActive();
     atmoIn.isCharacterMode = isCharActive;
     atmoIn.effectiveVegetationRadius = vegStreamRadius;
     atmoIn.effectiveChunkRadius = chunkStreamRadius;
+    atmoIn.undergroundFactor = undergroundFactor;
 
     const atmoOut = this.atmosphere.update(atmoIn, atmoDt);
 
@@ -3663,7 +3796,11 @@ export class WorldEngine {
         : atmoOut.groundMistIntensity * qualityCfg.groundMistDensity;
     this._terrainAtmoStateReuse.groundMistMaxElevation = atmoOut.groundMistMaxElevation;
     this._terrainAtmoStateReuse.groundMistThickness = atmoOut.groundMistThickness;
-    this._terrainAtmoStateReuse.indirectFillScale = qualityCfg.indirectFillScale * 0.34;
+    this._terrainAtmoStateReuse.indirectFillScale = lerp(
+      qualityCfg.indirectFillScale * 0.34,
+      qualityCfg.indirectFillScale * 0.56,
+      undergroundFactor,
+    );
 
     this.chunkStreamer.setAtmosphereState(this._terrainAtmoStateReuse);
     this.quadTerrain.setAtmosphereState(this._terrainAtmoStateReuse);
@@ -3697,13 +3834,22 @@ export class WorldEngine {
       atmoOut,
       this.debugRenderStage !== null && this.debugRenderStage < 9 ? 0 : qualityCfg.sunRaysIntensity,
     );
+    const baseHeroIntensity =
+      this.player.special.isCharging || this.player.bow.isDrawing ? 1.55 : 0.72;
+    const heroColor =
+      undergroundFactor > 0.18
+        ? 0xffc878
+        : this.isRangedWeaponEquipped()
+          ? 0xfbbf24
+          : 0x38d8f8;
     this.localLights.setHeroEmitter(
       this.characterSpawned && (this.exploreMode === 'character' || camPos.y < 140),
       this.player.movement.x,
       this.player.movement.visualY + 1.15,
       this.player.movement.z,
-      this.isRangedWeaponEquipped() ? 0xfbbf24 : 0x38d8f8,
-      this.player.special.isCharging || this.player.bow.isDrawing ? 1.55 : 0.72,
+      heroColor,
+      lerp(baseHeroIntensity, 2.25, undergroundFactor),
+      lerp(11, 22, undergroundFactor),
     );
     this.localLights.update(
       syncDt,
@@ -3752,6 +3898,7 @@ export class WorldEngine {
       this.isSoftwareGl,
       pin,
       this._motionHintReuse,
+      ugRefY,
     );
     this.quadTerrain.update(
       cam,
@@ -4001,7 +4148,10 @@ export class WorldEngine {
       (this.exploreMode === 'aerial' && this.modeBlend > 0.001);
 
     const camWaterSnap = this.world.sampleWaterAt(cam.position.x, cam.position.z, this.clock.elapsedTime);
-    const camIsUnderwater = camWaterSnap.hasWater && cam.position.y < camWaterSnap.surfaceY - 0.16;
+    const camIsUnderwater =
+      camWaterSnap.hasWater &&
+      cam.position.y >= camWaterSnap.bedY - 2.0 &&
+      cam.position.y < camWaterSnap.surfaceY - 0.16;
 
     this.chunkStreamer.getRenderedCounts(this._renderedCountsReuse);
     const memPerf = performance as unknown as { memory?: { usedJSHeapSize?: number } };

@@ -1,10 +1,19 @@
 import * as THREE from 'three';
 import { TerrainRayHit } from '../core/math';
 import { EcosystemSample, evaluateEcosystem } from './ecosystemGenerator';
+import { GeoSample } from './geologyGenerator';
 import { hash3i } from './prng';
+import {
+  buildSectionDensityLattice,
+  ChunkSubterraneanFeatures,
+  evaluateSubterraneanVoxel,
+  prepareChunkSubterraneanFeatures,
+} from './subterraneanGenerator';
 import {
   CHUNK_SIZE_X,
   CHUNK_SIZE_Z,
+  MAX_SECTION_Y,
+  MIN_SECTION_Y,
   SECTION_SIZE,
   VOXEL_STREAM_ALTITUDE_THRESHOLD,
   VOXEL_STREAM_RADIUS_CHUNKS,
@@ -12,7 +21,6 @@ import {
 } from './worldConfig';
 import { WorldGeographicModel } from './worldData';
 import {
-  classifySubterraneanVoxel,
   evaluateSurfaceMaterialBlend,
   getAtlasIndexForMaterial,
   WORLD_MATERIAL_PROFILES,
@@ -42,11 +50,17 @@ export interface VoxelChunk {
   cz: number;
   minSurfaceY: number;
   maxSurfaceY: number;
+  surfaceBandMinSecY: number;
   surfaceHeights: Int16Array; // 16 * 16
   surfaceMaterials: Uint8Array; // 16 * 16
   subsurfaceMaterials: Uint8Array; // 16 * 16
   surfaceTintRgb: Float32Array; // 16 * 16 * 3 ecosystem/biome surface tint
   surfaceBlendData: Float32Array; // 16 * 16 * 4 packed [primaryAtlas, secondaryAtlas, blend, wetnessOrEmissive]
+  waterCeilings: Int16Array; // 16 * 16
+  hasWaterMask: Uint8Array; // 16 * 16 (1 if ocean/lake/river/marsh at column)
+  colGeoSamples: GeoSample[]; // 16 * 16
+  subFeatures: ChunkSubterraneanFeatures;
+  generatedSectionYs: Set<number>;
   sections: Map<number, VoxelSection>;
   columnBox: THREE.Box3;
   group: THREE.Group;
@@ -67,6 +81,7 @@ export interface ChunkStreamingStats {
 
 export interface ChunkPinTarget {
   x: number;
+  y?: number;
   z: number;
   protectedRadiusChunks?: number;
 }
@@ -90,27 +105,62 @@ export interface VoxelEditResult {
   exposedMaterials: VoxelMaterialId[];
 }
 
+function evaluateUnloadedVoxelPoint(
+  ix: number,
+  iy: number,
+  iz: number,
+  world: WorldGeographicModel,
+  preFeatures?: ChunkSubterraneanFeatures,
+): { solid: boolean; material: VoxelMaterialId } {
+  const cx = Math.floor(ix / CHUNK_SIZE_X);
+  const cy = Math.floor(iy / SECTION_SIZE);
+  const cz = Math.floor(iz / CHUNK_SIZE_Z);
+  const edits = world.modifications.getSectionEdits(cx, cy, cz);
+  if (edits) {
+    const lx = ix - cx * CHUNK_SIZE_X;
+    const ly = iy - cy * SECTION_SIZE;
+    const lz = iz - cz * CHUNK_SIZE_Z;
+    const edited = edits.get(voxelIndex(lx, ly, lz));
+    if (edited !== undefined) {
+      return { solid: edited > 1, material: edited };
+    }
+  }
+
+  const wx = ix + 0.5;
+  const wz = iz + 0.5;
+  const sample = world.sampleAt(wx, wz);
+  const sy = Math.round(sample.elevation);
+  const water = world.sampleWaterAt(wx, wz, 0, sample.elevation);
+
+  if (iy > sy) {
+    const waterTop = water.hasWater
+      ? Math.floor(Math.max(world.config.seaLevel, water.baseSurfaceY))
+      : world.config.seaLevel;
+    return { solid: false, material: iy <= waterTop ? 1 : 0 };
+  }
+
+  const evalRes = evaluateSubterraneanVoxel(
+    ix,
+    iy,
+    iz,
+    sy,
+    sample.surfaceMaterial,
+    sample.subsurfaceMaterial,
+    sample,
+    world.tectonics,
+    water.hasWater,
+    preFeatures,
+  );
+  return { solid: evalRes.solid, material: evalRes.material };
+}
+
 /**
- * Pure geographic voxel solidity query (respects WorldModificationStore edits without needing Three.js meshes).
+ * Pure geographic voxel solidity query (respects caves, caverns & WorldModificationStore edits without needing Three.js meshes).
  */
 export function createGeographicVoxelQuery(world: WorldGeographicModel): VoxelColliderQuery {
   return {
     isSolidVoxel(ix: number, iy: number, iz: number): boolean {
-      const cx = Math.floor(ix / CHUNK_SIZE_X);
-      const cy = Math.floor(iy / SECTION_SIZE);
-      const cz = Math.floor(iz / CHUNK_SIZE_Z);
-      const edits = world.modifications.getSectionEdits(cx, cy, cz);
-      if (edits) {
-        const lx = ix - cx * CHUNK_SIZE_X;
-        const ly = iy - cy * SECTION_SIZE;
-        const lz = iz - cz * CHUNK_SIZE_Z;
-        const edited = edits.get(voxelIndex(lx, ly, lz));
-        if (edited !== undefined) {
-          return edited > 1;
-        }
-      }
-      const sy = Math.round(world.getElevationAt(ix + 0.5, iz + 0.5));
-      return iy <= sy;
+      return evaluateUnloadedVoxelPoint(ix, iy, iz, world).solid;
     },
     getSurfaceElevationAt(wx: number, wz: number): number {
       return world.getElevationAt(wx, wz);
@@ -228,12 +278,8 @@ export function chunkKey(cx: number, cz: number): string {
   return `${cx},${cz}`;
 }
 
-const _chunkColSamples = new Array<ReturnType<WorldGeographicModel['sampleAt']>>(
-  CHUNK_SIZE_X * CHUNK_SIZE_Z,
-);
 const _chunkRawElev = new Float32Array(CHUNK_SIZE_X * CHUNK_SIZE_Z);
 const _chunkGridEco = new Array<ReturnType<typeof evaluateEcosystem>>(25);
-const _chunkWaterCeilings = new Int16Array(CHUNK_SIZE_X * CHUNK_SIZE_Z);
 const _ecoTintScratch: [number, number, number] = [0, 0, 0];
 const _ecoForBlendScratch: EcosystemSample = {
   worldX: 0,
@@ -255,13 +301,121 @@ const _ecoForBlendScratch: EcosystemSample = {
 };
 
 /**
+ * Materializes a single 16x16x16 VoxelSection `(cx, cy, cz)` for an existing VoxelChunk
+ * using full subterranean density & macro-features + persisted edits.
+ */
+export function generateChunkSectionIfMissing(
+  chunk: VoxelChunk,
+  cy: number,
+  world: WorldGeographicModel,
+): VoxelSection | null {
+  const existing = chunk.sections.get(cy);
+  if (existing) return existing;
+  if (chunk.generatedSectionYs.has(cy)) return null;
+  if (cy < MIN_SECTION_Y || cy > MAX_SECTION_Y) return null;
+
+  chunk.generatedSectionYs.add(cy);
+
+  const worldX0 = chunk.cx * CHUNK_SIZE_X;
+  const secY0 = cy * SECTION_SIZE;
+  const worldZ0 = chunk.cz * CHUNK_SIZE_Z;
+  const subFeatures = chunk.subFeatures;
+  const seedNum = subFeatures.seedNum;
+  const lattice =
+    secY0 <= chunk.maxSurfaceY - 3
+      ? buildSectionDensityLattice(chunk.cx, cy, chunk.cz, seedNum)
+      : undefined;
+
+  const voxels = new Uint8Array(SECTION_VOXEL_COUNT);
+  let solidCount = 0;
+
+  for (let ly = 0; ly < SECTION_SIZE; ly++) {
+    const wy = secY0 + ly;
+    for (let lz = 0; lz < CHUNK_SIZE_Z; lz++) {
+      const wz = worldZ0 + lz;
+      const rowOff = lz * CHUNK_SIZE_X;
+      for (let lx = 0; lx < CHUNK_SIZE_X; lx++) {
+        const colIdx = rowOff + lx;
+        const sy = chunk.surfaceHeights[colIdx];
+        let mat: VoxelMaterialId = 0;
+        if (wy <= sy) {
+          const evalRes = evaluateSubterraneanVoxel(
+            worldX0 + lx,
+            wy,
+            wz,
+            sy,
+            chunk.surfaceMaterials[colIdx] as VoxelMaterialId,
+            chunk.subsurfaceMaterials[colIdx] as VoxelMaterialId,
+            chunk.colGeoSamples[colIdx],
+            world.tectonics,
+            chunk.hasWaterMask[colIdx] === 1,
+            subFeatures,
+            lattice,
+            lx,
+            ly,
+            lz,
+          );
+          mat = evalRes.material;
+        } else if (wy <= chunk.waterCeilings[colIdx]) {
+          mat = 1; // Logical water
+        }
+        if (mat !== 0) {
+          voxels[voxelIndex(lx, ly, lz)] = mat;
+          if (mat > 1) solidCount++;
+        }
+      }
+    }
+  }
+
+  const edits = world.modifications.getSectionEdits(chunk.cx, cy, chunk.cz);
+  if (edits) {
+    for (const [idx, editedMat] of edits) {
+      const prev = voxels[idx];
+      if (prev > 1 && editedMat <= 1) solidCount--;
+      else if (prev <= 1 && editedMat > 1) solidCount++;
+      voxels[idx] = editedMat;
+    }
+  }
+
+  if (solidCount > 0 || (edits && edits.size > 0)) {
+    const boundingBox = new THREE.Box3(
+      new THREE.Vector3(worldX0, secY0, worldZ0),
+      new THREE.Vector3(worldX0 + CHUNK_SIZE_X, secY0 + SECTION_SIZE, worldZ0 + CHUNK_SIZE_Z),
+    );
+    const sec: VoxelSection = {
+      cx: chunk.cx,
+      cy,
+      cz: chunk.cz,
+      voxels,
+      solidCount,
+      occluded: false,
+      dirty: true,
+      mesh: null,
+      boundingBox,
+    };
+    chunk.sections.set(cy, sec);
+    if (secY0 < chunk.columnBox.min.y) {
+      chunk.columnBox.min.y = secY0;
+    }
+    if (secY0 + SECTION_SIZE > chunk.columnBox.max.y) {
+      chunk.columnBox.max.y = secY0 + SECTION_SIZE;
+    }
+    return sec;
+  }
+
+  return null;
+}
+
+/**
  * Generates deterministic 16x16 horizontal chunk data with sparse 16x16x16 vertical sections
- * from the decoupled WorldGeographicModel, including rich subterranean strata/veins and persisted voxel edits.
+ * from the decoupled WorldGeographicModel, including multi-layer subterranean geology,
+ * natural cave openings, winding tunnel/cavern structures, and persisted voxel edits.
  */
 export function generateVoxelChunkData(
   cx: number,
   cz: number,
   world: WorldGeographicModel,
+  focusY?: number,
 ): VoxelChunk {
   const worldX0 = cx * CHUNK_SIZE_X;
   const worldZ0 = cz * CHUNK_SIZE_Z;
@@ -272,10 +426,12 @@ export function generateVoxelChunkData(
   const subsurfaceMaterials = new Uint8Array(CHUNK_SIZE_X * CHUNK_SIZE_Z);
   const surfaceTintRgb = new Float32Array(CHUNK_SIZE_X * CHUNK_SIZE_Z * 3);
   const surfaceBlendData = new Float32Array(CHUNK_SIZE_X * CHUNK_SIZE_Z * 4);
-  const colSamples = _chunkColSamples;
+  const waterCeilings = new Int16Array(CHUNK_SIZE_X * CHUNK_SIZE_Z);
+  const hasWaterMask = new Uint8Array(CHUNK_SIZE_X * CHUNK_SIZE_Z);
+  const colGeoSamples = new Array<GeoSample>(CHUNK_SIZE_X * CHUNK_SIZE_Z);
+
   const rawElev = _chunkRawElev;
   const gridEco = _chunkGridEco;
-  const waterCeilings = _chunkWaterCeilings;
 
   // Sample ecosystem baseline on coarse 5x5 grid across [0..16]x[0..16] for fast temperature/moisture continuity
   for (let gz = 0; gz < 5; gz++) {
@@ -298,7 +454,7 @@ export function generateVoxelChunkData(
       const idx = rowOff + lx;
       const wx = worldX0 + lx + 0.5;
       const sample = world.sampleAt(wx, wz);
-      colSamples[idx] = sample;
+      colGeoSamples[idx] = sample;
       rawElev[idx] = sample.elevation;
       const sy = Math.round(sample.elevation);
       surfaceHeights[idx] = sy;
@@ -320,7 +476,7 @@ export function generateVoxelChunkData(
 
       const idx = rowOff + lx;
       const wx = worldX0 + lx + 0.5;
-      const sample = colSamples[idx];
+      const sample = colGeoSamples[idx];
 
       // Central-difference slope across 1m voxel grid for consistent surface rock exposure
       const hL = lx > 0 ? rawElev[idx - 1] : world.getElevationAt(wx - 1, wz);
@@ -335,7 +491,6 @@ export function generateVoxelChunkData(
       const e01 = gridEco[(iz0 + 1) * 5 + ix0];
       const e11 = gridEco[(iz0 + 1) * 5 + ix0 + 1];
       const ecoSample = evaluateEcosystem(wx, wz, world.tectonics, sample, slopeGrad);
-      // Smooth minor tint interpolation across cells to guarantee zero chunk discontinuities
       const topR = e00.groundTint[0] * (1 - tx) + e10.groundTint[0] * tx;
       const topG = e00.groundTint[1] * (1 - tx) + e10.groundTint[1] * tx;
       const topB = e00.groundTint[2] * (1 - tx) + e10.groundTint[2] * tx;
@@ -362,6 +517,7 @@ export function generateVoxelChunkData(
       _ecoForBlendScratch.riparianFactor = ecoSample.riparianFactor;
 
       const water = world.sampleWaterAt(wx, wz, 0, sample.elevation);
+      hasWaterMask[idx] = water.hasWater || sample.isOcean ? 1 : 0;
       waterCeilings[idx] = water.hasWater
         ? Math.floor(Math.max(world.config.seaLevel, water.baseSurfaceY))
         : world.config.seaLevel;
@@ -389,180 +545,72 @@ export function generateVoxelChunkData(
     }
   }
 
-  // Populate vertical 16x16x16 sections around terrain envelope (+18m deeper for excavation & cavern strata)
-  const minSecY = Math.floor((minSurfaceY - 18) / SECTION_SIZE);
-  const maxSecY = Math.floor((maxSurfaceY + 2) / SECTION_SIZE);
+  const subFeatures = prepareChunkSubterraneanFeatures(cx, cz, world.tectonics);
+  const surfaceBandMinSecY = Math.max(
+    MIN_SECTION_Y,
+    Math.floor((minSurfaceY - 20) / SECTION_SIZE),
+  );
+  const maxSecY = Math.min(MAX_SECTION_Y, Math.floor((maxSurfaceY + 2) / SECTION_SIZE));
+  let initMinSecY = surfaceBandMinSecY;
+  if (subFeatures.hasSurfaceOpening) {
+    initMinSecY = Math.max(
+      MIN_SECTION_Y,
+      Math.min(initMinSecY, Math.floor(subFeatures.minOpeningY / SECTION_SIZE) - 1),
+    );
+  }
 
   const sections = new Map<number, VoxelSection>();
-
-  for (let cy = minSecY; cy <= maxSecY; cy++) {
-    const secY0 = cy * SECTION_SIZE;
-    const voxels = new Uint8Array(SECTION_VOXEL_COUNT);
-    let solidCount = 0;
-
-    for (let ly = 0; ly < SECTION_SIZE; ly++) {
-      const wy = secY0 + ly;
-      for (let lz = 0; lz < CHUNK_SIZE_Z; lz++) {
-        const wz = worldZ0 + lz;
-        for (let lx = 0; lx < CHUNK_SIZE_X; lx++) {
-          const colIdx = lz * CHUNK_SIZE_X + lx;
-          const sy = surfaceHeights[colIdx];
-          let mat: VoxelMaterialId = 0;
-          if (wy <= sy) {
-            if (wy === sy) {
-              mat = surfaceMaterials[colIdx] as VoxelMaterialId;
-            } else {
-              mat = classifySubterraneanVoxel(
-                worldX0 + lx,
-                wy,
-                wz,
-                sy,
-                surfaceMaterials[colIdx] as VoxelMaterialId,
-                subsurfaceMaterials[colIdx] as VoxelMaterialId,
-                colSamples[colIdx],
-                seedNum,
-              );
-            }
-          } else if (wy <= waterCeilings[colIdx]) {
-            mat = 1; // Logical water (rendered via continuous ocean/inland surfaces)
-          }
-          if (mat !== 0) {
-            voxels[voxelIndex(lx, ly, lz)] = mat;
-            if (mat > 1) solidCount++;
-          }
-        }
-      }
-    }
-
-    // Reapply any persisted modifications for this (cx, cy, cz) section
-    const edits = world.modifications.getSectionEdits(cx, cy, cz);
-    if (edits) {
-      for (const [idx, editedMat] of edits) {
-        const prev = voxels[idx];
-        if (prev > 1 && editedMat <= 1) solidCount--;
-        else if (prev <= 1 && editedMat > 1) solidCount++;
-        voxels[idx] = editedMat;
-      }
-    }
-
-    if (solidCount > 0 || (edits && edits.size > 0)) {
-      const boundingBox = new THREE.Box3(
-        new THREE.Vector3(worldX0, secY0, worldZ0),
-        new THREE.Vector3(worldX0 + CHUNK_SIZE_X, secY0 + SECTION_SIZE, worldZ0 + CHUNK_SIZE_Z),
-      );
-      sections.set(cy, {
-        cx,
-        cy,
-        cz,
-        voxels,
-        solidCount,
-        occluded: false,
-        dirty: true,
-        mesh: null,
-        boundingBox,
-      });
-    }
-  }
+  const generatedSectionYs = new Set<number>();
 
   const group = new THREE.Group();
   group.name = `VoxelChunk_${cx}_${cz}`;
 
   const columnBox = new THREE.Box3(
-    new THREE.Vector3(worldX0, minSurfaceY - 24, worldZ0),
+    new THREE.Vector3(worldX0, initMinSecY * SECTION_SIZE, worldZ0),
     new THREE.Vector3(worldX0 + CHUNK_SIZE_X, maxSurfaceY + 8, worldZ0 + CHUNK_SIZE_Z),
   );
 
-  return {
+  const chunk: VoxelChunk = {
     cx,
     cz,
     minSurfaceY,
     maxSurfaceY,
+    surfaceBandMinSecY,
     surfaceHeights,
     surfaceMaterials,
     subsurfaceMaterials,
     surfaceTintRgb,
     surfaceBlendData,
+    waterCeilings,
+    hasWaterMask,
+    colGeoSamples,
+    subFeatures,
+    generatedSectionYs,
     sections,
     columnBox,
     group,
     ready: false,
     revealProgress: 1,
   };
-}
 
-function getColumnSurfaceHeight(
-  chunk: VoxelChunk,
-  lx: number,
-  lz: number,
-  world: WorldGeographicModel,
-): number {
-  if (lx >= 0 && lx < CHUNK_SIZE_X && lz >= 0 && lz < CHUNK_SIZE_Z) {
-    return chunk.surfaceHeights[lz * CHUNK_SIZE_X + lx];
-  }
-  const wx = chunk.cx * CHUNK_SIZE_X + lx + 0.5;
-  const wz = chunk.cz * CHUNK_SIZE_Z + lz + 0.5;
-  return Math.round(world.getElevationAt(wx, wz));
-}
-
-function isSolidInSectionOrNeighbor(
-  chunk: VoxelChunk,
-  section: VoxelSection,
-  lx: number,
-  ly: number,
-  lz: number,
-  world: WorldGeographicModel,
-  neighborChunks?: ReadonlyMap<string, VoxelChunk>,
-): boolean {
-  if (lx >= 0 && lx < CHUNK_SIZE_X && ly >= 0 && ly < SECTION_SIZE && lz >= 0 && lz < CHUNK_SIZE_Z) {
-    return section.voxels[voxelIndex(lx, ly, lz)] > 1;
+  // Generate surface band sections (and surface entrance throat when present)
+  for (let cy = initMinSecY; cy <= maxSecY; cy++) {
+    generateChunkSectionIfMissing(chunk, cy, world);
   }
 
-  const wy = section.cy * SECTION_SIZE + ly;
-
-  if (lx >= 0 && lx < CHUNK_SIZE_X && lz >= 0 && lz < CHUNK_SIZE_Z) {
-    const neighborSecY = section.cy + (ly < 0 ? -1 : 1);
-    const nSec = chunk.sections.get(neighborSecY);
-    if (nSec) {
-      const nly = ((ly % SECTION_SIZE) + SECTION_SIZE) % SECTION_SIZE;
-      return nSec.voxels[voxelIndex(lx, nly, lz)] > 1;
-    }
-    const nly = ((ly % SECTION_SIZE) + SECTION_SIZE) % SECTION_SIZE;
-    const edits = world.modifications.getSectionEdits(chunk.cx, neighborSecY, chunk.cz);
-    if (edits) {
-      const edited = edits.get(voxelIndex(lx, nly, lz));
-      if (edited !== undefined) return edited > 1;
-    }
-    return wy <= chunk.surfaceHeights[lz * CHUNK_SIZE_X + lx];
-  }
-
-  // Horizontal cross-chunk check (respects loaded neighbor chunks + persisted voxel edits!)
-  const wx = chunk.cx * CHUNK_SIZE_X + lx;
-  const wz = chunk.cz * CHUNK_SIZE_Z + lz;
-  const ncx = Math.floor(wx / CHUNK_SIZE_X);
-  const ncz = Math.floor(wz / CHUNK_SIZE_Z);
-  const ncy = Math.floor(wy / SECTION_SIZE);
-  const nlx = wx - ncx * CHUNK_SIZE_X;
-  const nly = wy - ncy * SECTION_SIZE;
-  const nlz = wz - ncz * CHUNK_SIZE_Z;
-
-  if (neighborChunks) {
-    const nChunk = neighborChunks.get(chunkKey(ncx, ncz));
-    if (nChunk) {
-      const nSec = nChunk.sections.get(ncy);
-      if (nSec) {
-        return nSec.voxels[voxelIndex(nlx, nly, nlz)] > 1;
+  // Also materialize vertical explorer focus window when spawning/teleporting directly underground
+  if (focusY !== undefined) {
+    const focusSecY = Math.floor(focusY / SECTION_SIZE);
+    if (focusSecY < initMinSecY + 1) {
+      const fMin = Math.max(MIN_SECTION_Y, focusSecY - 2);
+      const fMax = Math.min(maxSecY, focusSecY + 2);
+      for (let cy = fMin; cy <= fMax; cy++) {
+        generateChunkSectionIfMissing(chunk, cy, world);
       }
-      return wy <= nChunk.surfaceHeights[nlz * CHUNK_SIZE_X + nlx];
     }
   }
 
-  const edits = world.modifications.getSectionEdits(ncx, ncy, ncz);
-  if (edits) {
-    const edited = edits.get(voxelIndex(nlx, nly, nlz));
-    if (edited !== undefined) return edited > 1;
-  }
-
-  return wy <= getColumnSurfaceHeight(chunk, lx, lz, world);
+  return chunk;
 }
 
 const FACE_NORMALS: readonly [number, number, number, number][] = [
@@ -718,6 +766,65 @@ export function buildSectionMeshGeometry(
       : Math.round(world.getElevationAt(wx0 + k + 0.5, wz0 - 0.5));
   }
 
+  let featPosX: ChunkSubterraneanFeatures | null = null;
+  let featNegX: ChunkSubterraneanFeatures | null = null;
+  let featPosZ: ChunkSubterraneanFeatures | null = null;
+  let featNegZ: ChunkSubterraneanFeatures | null = null;
+
+  const isUnloadedColumnSolid = (
+    gx: number,
+    gy: number,
+    gz: number,
+    edgeSurfY: number,
+    dir: 'self' | 'px' | 'nx' | 'pz' | 'nz',
+    nChunk: VoxelChunk | null,
+    nlx: number,
+    nlz: number,
+  ): boolean => {
+    if (gy > edgeSurfY) return false;
+    if (nChunk) {
+      const colIdx = nlz * CHUNK_SIZE_X + nlx;
+      return evaluateSubterraneanVoxel(
+        gx,
+        gy,
+        gz,
+        edgeSurfY,
+        nChunk.surfaceMaterials[colIdx] as VoxelMaterialId,
+        nChunk.subsurfaceMaterials[colIdx] as VoxelMaterialId,
+        nChunk.colGeoSamples[colIdx],
+        world.tectonics,
+        nChunk.hasWaterMask[colIdx] === 1,
+        nChunk.subFeatures,
+      ).solid;
+    }
+    if (dir === 'self') {
+      const colIdx = nlz * CHUNK_SIZE_X + nlx;
+      return evaluateSubterraneanVoxel(
+        gx,
+        gy,
+        gz,
+        edgeSurfY,
+        chunk.surfaceMaterials[colIdx] as VoxelMaterialId,
+        chunk.subsurfaceMaterials[colIdx] as VoxelMaterialId,
+        chunk.colGeoSamples[colIdx],
+        world.tectonics,
+        chunk.hasWaterMask[colIdx] === 1,
+        chunk.subFeatures,
+      ).solid;
+    }
+    let feat: ChunkSubterraneanFeatures;
+    if (dir === 'px') {
+      feat = featPosX ?? (featPosX = prepareChunkSubterraneanFeatures(chunk.cx + 1, chunk.cz, world.tectonics));
+    } else if (dir === 'nx') {
+      feat = featNegX ?? (featNegX = prepareChunkSubterraneanFeatures(chunk.cx - 1, chunk.cz, world.tectonics));
+    } else if (dir === 'pz') {
+      feat = featPosZ ?? (featPosZ = prepareChunkSubterraneanFeatures(chunk.cx, chunk.cz + 1, world.tectonics));
+    } else {
+      feat = featNegZ ?? (featNegZ = prepareChunkSubterraneanFeatures(chunk.cx, chunk.cz - 1, world.tectonics));
+    }
+    return evaluateUnloadedVoxelPoint(gx, gy, gz, world, feat).solid;
+  };
+
   let vertCount = 0;
   let indexCount = 0;
 
@@ -746,9 +853,23 @@ export function buildSectionMeshGeometry(
           solidTop = voxels[idx + 256] > 1;
         } else if (voxelsAbove) {
           solidTop = voxelsAbove[lz * 16 + lx] > 1;
+        } else if (chunk.generatedSectionYs.has(section.cy + 1)) {
+          solidTop = false;
         } else {
           const edited = editsAbove?.get(lz * 16 + lx);
-          solidTop = edited !== undefined ? edited > 1 : wy + 1 <= chunk.surfaceHeights[colRowOff + lx];
+          solidTop =
+            edited !== undefined
+              ? edited > 1
+              : isUnloadedColumnSolid(
+                  wx0 + lx,
+                  wy + 1,
+                  wz,
+                  chunk.surfaceHeights[colRowOff + lx],
+                  'self',
+                  chunk,
+                  lx,
+                  lz,
+                );
         }
 
         let solidBot: boolean;
@@ -756,9 +877,23 @@ export function buildSectionMeshGeometry(
           solidBot = voxels[idx - 256] > 1;
         } else if (voxelsBelow) {
           solidBot = voxelsBelow[15 * 256 + lz * 16 + lx] > 1;
+        } else if (chunk.generatedSectionYs.has(section.cy - 1)) {
+          solidBot = false;
         } else {
           const edited = editsBelow?.get(15 * 256 + lz * 16 + lx);
-          solidBot = edited !== undefined ? edited > 1 : wy - 1 <= chunk.surfaceHeights[colRowOff + lx];
+          solidBot =
+            edited !== undefined
+              ? edited > 1
+              : isUnloadedColumnSolid(
+                  wx0 + lx,
+                  wy - 1,
+                  wz,
+                  chunk.surfaceHeights[colRowOff + lx],
+                  'self',
+                  chunk,
+                  lx,
+                  lz,
+                );
         }
 
         let solidPosX: boolean;
@@ -766,11 +901,14 @@ export function buildSectionMeshGeometry(
           solidPosX = voxels[idx + 1] > 1;
         } else if (voxelsPosX) {
           solidPosX = voxelsPosX[lyOff + lz * 16] > 1;
-        } else if (nChunkPosX) {
-          solidPosX = wy <= _edgeSurfPosX[lz];
+        } else if (nChunkPosX?.generatedSectionYs.has(section.cy)) {
+          solidPosX = false;
         } else {
           const edited = editsPosX?.get(lyOff + lz * 16);
-          solidPosX = edited !== undefined ? edited > 1 : wy <= _edgeSurfPosX[lz];
+          solidPosX =
+            edited !== undefined
+              ? edited > 1
+              : isUnloadedColumnSolid(wx0 + 16, wy, wz, _edgeSurfPosX[lz], 'px', nChunkPosX, 0, lz);
         }
 
         let solidNegX: boolean;
@@ -778,11 +916,14 @@ export function buildSectionMeshGeometry(
           solidNegX = voxels[idx - 1] > 1;
         } else if (voxelsNegX) {
           solidNegX = voxelsNegX[lyOff + lz * 16 + 15] > 1;
-        } else if (nChunkNegX) {
-          solidNegX = wy <= _edgeSurfNegX[lz];
+        } else if (nChunkNegX?.generatedSectionYs.has(section.cy)) {
+          solidNegX = false;
         } else {
           const edited = editsNegX?.get(lyOff + lz * 16 + 15);
-          solidNegX = edited !== undefined ? edited > 1 : wy <= _edgeSurfNegX[lz];
+          solidNegX =
+            edited !== undefined
+              ? edited > 1
+              : isUnloadedColumnSolid(wx0 - 1, wy, wz, _edgeSurfNegX[lz], 'nx', nChunkNegX, 15, lz);
         }
 
         let solidPosZ: boolean;
@@ -790,11 +931,14 @@ export function buildSectionMeshGeometry(
           solidPosZ = voxels[idx + 16] > 1;
         } else if (voxelsPosZ) {
           solidPosZ = voxelsPosZ[lyOff + lx] > 1;
-        } else if (nChunkPosZ) {
-          solidPosZ = wy <= _edgeSurfPosZ[lx];
+        } else if (nChunkPosZ?.generatedSectionYs.has(section.cy)) {
+          solidPosZ = false;
         } else {
           const edited = editsPosZ?.get(lyOff + lx);
-          solidPosZ = edited !== undefined ? edited > 1 : wy <= _edgeSurfPosZ[lx];
+          solidPosZ =
+            edited !== undefined
+              ? edited > 1
+              : isUnloadedColumnSolid(wx0 + lx, wy, wz0 + 16, _edgeSurfPosZ[lx], 'pz', nChunkPosZ, lx, 0);
         }
 
         let solidNegZ: boolean;
@@ -802,11 +946,14 @@ export function buildSectionMeshGeometry(
           solidNegZ = voxels[idx - 16] > 1;
         } else if (voxelsNegZ) {
           solidNegZ = voxelsNegZ[lyOff + 15 * 16 + lx] > 1;
-        } else if (nChunkNegZ) {
-          solidNegZ = wy <= _edgeSurfNegZ[lx];
+        } else if (nChunkNegZ?.generatedSectionYs.has(section.cy)) {
+          solidNegZ = false;
         } else {
           const edited = editsNegZ?.get(lyOff + 15 * 16 + lx);
-          solidNegZ = edited !== undefined ? edited > 1 : wy <= _edgeSurfNegZ[lx];
+          solidNegZ =
+            edited !== undefined
+              ? edited > 1
+              : isUnloadedColumnSolid(wx0 + lx, wy, wz0 - 1, _edgeSurfNegZ[lx], 'nz', nChunkNegZ, lx, 15);
         }
 
         if (solidTop && solidBot && solidPosX && solidNegX && solidPosZ && solidNegZ) {
@@ -879,9 +1026,15 @@ export function buildSectionMeshGeometry(
           const faceGBase = useSideSubTint ? subProf.baseRgb[1] : gBase;
           const faceBBase = useSideSubTint ? subProf.baseRgb[2] : bBase;
           const shadowCoolFill = shade < 0.85 ? (0.85 - shade) * 0.055 : 0;
-          const r = Math.max(0, Math.min(1, (faceRBase + microR) * shade));
-          const g = Math.max(0, Math.min(1, (faceGBase + microG) * shade));
-          const b = Math.max(0, Math.min(1, (faceBBase + microBChan + shadowCoolFill) * shade));
+          const depthBelowSurf = sy - wy;
+          const subDepthTint =
+            depthBelowSurf > 2 && matProf.emissiveStrength < 0.05
+              ? Math.max(0.76, 1 - Math.min(1, depthBelowSurf / 96) * 0.22)
+              : 1;
+          const finalShade = shade * subDepthTint;
+          const r = Math.max(0, Math.min(1, (faceRBase + microR) * finalShade));
+          const g = Math.max(0, Math.min(1, (faceGBase + microG) * finalShade));
+          const b = Math.max(0, Math.min(1, (faceBBase + microBChan + shadowCoolFill) * finalShade));
 
           let facePrimary = tdPrimary;
           let faceSecondary = tdSecondary;
@@ -968,6 +1121,7 @@ export class ChunkStreamingManager {
 
   private lastFocusCx = Number.NaN;
   private lastFocusCz = Number.NaN;
+  private lastFocusSecY = Number.NaN;
   private lastActive = false;
   private concealmentDurationMs = 340;
   private lastRevealClockMs = 0;
@@ -1075,6 +1229,15 @@ export class ChunkStreamingManager {
     }
   }
 
+  public revealUndergroundChunksInFrustum(frustum: THREE.Frustum, cameraY: number): void {
+    for (const chunk of this.chunks.values()) {
+      if (!chunk.ready) continue;
+      if (cameraY < chunk.minSurfaceY - 2 && frustum.intersectsBox(chunk.columnBox)) {
+        chunk.group.visible = true;
+      }
+    }
+  }
+
   /**
    * Checks whether every 16x16 voxel chunk overlapping a given world square tile [x0..x0+size] x [z0..z0+size]
    * has completed meshing and is ready for seamless LOD handoff.
@@ -1132,41 +1295,26 @@ export class ChunkStreamingManager {
       if (sec) {
         return sec.voxels[voxelIndex(lx, ly, lz)] as VoxelMaterialId;
       }
+      if (chunk.generatedSectionYs.has(cy)) {
+        const edits = this.world.modifications.getSectionEdits(cx, cy, cz);
+        if (edits) {
+          const edited = edits.get(voxelIndex(lx, ly, lz));
+          if (edited !== undefined) return edited;
+        }
+        const colIdx = lz * CHUNK_SIZE_X + lx;
+        if (iy > chunk.surfaceHeights[colIdx]) {
+          return iy <= chunk.waterCeilings[colIdx] ? 1 : 0;
+        }
+        return 0;
+      }
     }
 
-    const edits = this.world.modifications.getSectionEdits(cx, cy, cz);
-    if (edits) {
-      const edited = edits.get(voxelIndex(lx, ly, lz));
-      if (edited !== undefined) return edited;
-    }
-
-    const sample = this.world.sampleAt(ix + 0.5, iz + 0.5);
-    const sy = Math.round(sample.elevation);
-    if (iy > sy) {
-      const water = this.world.sampleWaterAt(ix + 0.5, iz + 0.5, 0, sample.elevation);
-      const waterTop = water.hasWater
-        ? Math.floor(Math.max(this.world.config.seaLevel, water.baseSurfaceY))
-        : this.world.config.seaLevel;
-      return iy <= waterTop ? 1 : 0;
-    }
-    if (iy === sy) {
-      return sample.surfaceMaterial;
-    }
-    return classifySubterraneanVoxel(
-      ix,
-      iy,
-      iz,
-      sy,
-      sample.surfaceMaterial,
-      sample.subsurfaceMaterial,
-      sample,
-      this.world.tectonics.seedNum,
-    );
+    return evaluateUnloadedVoxelPoint(ix, iy, iz, this.world, chunk?.subFeatures).material;
   }
 
   /**
    * Queries exact voxel solidity at integer voxel coordinates `(ix, iy, iz)` [occupying ix..ix+1, iy..iy+1, iz..iz+1].
-   * Reads directly from loaded 16x16x16 VoxelSections when available, with deterministic geographic fallback.
+   * Reads directly from loaded 16x16x16 VoxelSections when available, with deterministic subterranean & geographic fallback.
    */
   public isSolidVoxel(ix: number, iy: number, iz: number): boolean {
     const cx = Math.floor(ix / CHUNK_SIZE_X);
@@ -1182,23 +1330,20 @@ export class ChunkStreamingManager {
         const lz = iz - cz * CHUNK_SIZE_Z;
         return sec.voxels[voxelIndex(lx, ly, lz)] > 1;
       }
-      const minSecY = Math.floor((chunk.minSurfaceY - 18) / SECTION_SIZE);
-      return cy < minSecY;
-    }
-
-    const edits = this.world.modifications.getSectionEdits(cx, cy, cz);
-    if (edits) {
-      const lx = ix - cx * CHUNK_SIZE_X;
-      const ly = iy - cy * SECTION_SIZE;
-      const lz = iz - cz * CHUNK_SIZE_Z;
-      const edited = edits.get(voxelIndex(lx, ly, lz));
-      if (edited !== undefined) {
-        return edited > 1;
+      if (chunk.generatedSectionYs.has(cy)) {
+        const edits = this.world.modifications.getSectionEdits(cx, cy, cz);
+        if (edits) {
+          const lx = ix - cx * CHUNK_SIZE_X;
+          const ly = iy - cy * SECTION_SIZE;
+          const lz = iz - cz * CHUNK_SIZE_Z;
+          const edited = edits.get(voxelIndex(lx, ly, lz));
+          if (edited !== undefined) return edited > 1;
+        }
+        return false;
       }
     }
 
-    const sy = Math.round(this.world.getElevationAt(ix + 0.5, iz + 0.5));
-    return iy <= sy;
+    return evaluateUnloadedVoxelPoint(ix, iy, iz, this.world, chunk?.subFeatures).solid;
   }
 
   public getSurfaceElevationAt(wx: number, wz: number): number {
@@ -1267,48 +1412,18 @@ export class ChunkStreamingManager {
   }
 
   private createSectionForEdit(chunk: VoxelChunk, cy: number): VoxelSection {
+    const generated = generateChunkSectionIfMissing(chunk, cy, this.world);
+    if (generated) return generated;
+
     const worldX0 = chunk.cx * CHUNK_SIZE_X;
     const secY0 = cy * SECTION_SIZE;
     const worldZ0 = chunk.cz * CHUNK_SIZE_Z;
-    const voxels = new Uint8Array(SECTION_VOXEL_COUNT);
-    const seedNum = this.world.tectonics.seedNum;
-    let solidCount = 0;
-
-    for (let ly = 0; ly < SECTION_SIZE; ly++) {
-      const wy = secY0 + ly;
-      for (let lz = 0; lz < CHUNK_SIZE_Z; lz++) {
-        const wz = worldZ0 + lz;
-        for (let lx = 0; lx < CHUNK_SIZE_X; lx++) {
-          const colIdx = lz * CHUNK_SIZE_X + lx;
-          const sy = chunk.surfaceHeights[colIdx];
-          if (wy <= sy) {
-            const sample = this.world.sampleAt(worldX0 + lx + 0.5, wz + 0.5);
-            const mat =
-              wy === sy
-                ? (chunk.surfaceMaterials[colIdx] as VoxelMaterialId)
-                : classifySubterraneanVoxel(
-                    worldX0 + lx,
-                    wy,
-                    wz,
-                    sy,
-                    chunk.surfaceMaterials[colIdx] as VoxelMaterialId,
-                    chunk.subsurfaceMaterials[colIdx] as VoxelMaterialId,
-                    sample,
-                    seedNum,
-                  );
-            voxels[voxelIndex(lx, ly, lz)] = mat;
-            if (mat > 1) solidCount++;
-          }
-        }
-      }
-    }
-
     const sec: VoxelSection = {
       cx: chunk.cx,
       cy,
       cz: chunk.cz,
-      voxels,
-      solidCount,
+      voxels: new Uint8Array(SECTION_VOXEL_COUNT),
+      solidCount: 0,
       occluded: false,
       dirty: true,
       mesh: null,
@@ -1323,12 +1438,9 @@ export class ChunkStreamingManager {
 
   private rebuildLoadedSectionIfPresent(cx: number, cy: number, cz: number): void {
     const chunk = this.chunks.get(chunkKey(cx, cz));
-    if (!chunk) return;
+    if (!chunk || cy < MIN_SECTION_Y || cy > MAX_SECTION_Y) return;
     let sec = chunk.sections.get(cy);
     if (!sec) {
-      // Only materialize unallocated deep section if adjacent excavation exposed it
-      const minSecY = Math.floor((chunk.minSurfaceY - 18) / SECTION_SIZE);
-      if (cy >= minSecY) return;
       sec = this.createSectionForEdit(chunk, cy);
     }
     this.rebuildSectionMesh(chunk, sec);
@@ -1344,7 +1456,7 @@ export class ChunkStreamingManager {
     if (geo) {
       const mesh = new THREE.Mesh(geo, this.terrainMatHandle.material);
       mesh.receiveShadow = true;
-      mesh.castShadow = false;
+      mesh.castShadow = true;
       mesh.frustumCulled = true;
       sec.mesh = mesh;
       chunk.group.add(mesh);
@@ -1352,11 +1464,75 @@ export class ChunkStreamingManager {
     sec.dirty = false;
   }
 
+  private ensureChunkVerticalWindow(
+    chunk: VoxelChunk,
+    minSecY: number,
+    maxSecY: number,
+    instantReveal: boolean,
+  ): number {
+    let generated = 0;
+    const activeMat =
+      !instantReveal && chunk.revealProgress < 1
+        ? this.terrainMatHandle.transitionMaterial
+        : this.terrainMatHandle.material;
+    const cappedMax = Math.min(maxSecY, Math.floor((chunk.maxSurfaceY + 2) / SECTION_SIZE));
+    const cappedMin = Math.max(MIN_SECTION_Y, minSecY);
+
+    for (let cy = cappedMin; cy <= cappedMax; cy++) {
+      if (chunk.generatedSectionYs.has(cy)) continue;
+      const genT0 = performance.now();
+      const sec = generateChunkSectionIfMissing(chunk, cy, this.world);
+      this.lastChunkGenMs += performance.now() - genT0;
+      if (sec) {
+        const meshT0 = performance.now();
+        const geo = buildSectionMeshGeometry(chunk, sec, this.world, this.chunks);
+        if (geo) {
+          const mesh = new THREE.Mesh(geo, activeMat);
+          mesh.receiveShadow = true;
+          mesh.castShadow = true;
+          mesh.frustumCulled = true;
+          mesh.userData.revealProgress = chunk.revealProgress;
+          sec.mesh = mesh;
+          chunk.group.add(mesh);
+        }
+        sec.dirty = false;
+        this.lastMeshBuildMs += performance.now() - meshT0;
+      }
+      generated++;
+    }
+    return generated;
+  }
+
+  private pruneDistantSubterraneanSections(chunk: VoxelChunk, focusSecY: number): void {
+    for (const [cy, sec] of chunk.sections) {
+      // Preserve surface envelope and surface cave entrances
+      if (cy >= chunk.surfaceBandMinSecY - 1) continue;
+      if (chunk.subFeatures.hasSurfaceOpening && cy >= Math.floor(chunk.subFeatures.minOpeningY / SECTION_SIZE) - 1) {
+        continue;
+      }
+      if (Math.abs(cy - focusSecY) <= 3) continue;
+      if (this.world.modifications.getSectionEdits(chunk.cx, cy, chunk.cz)) continue;
+
+      if (sec.mesh) {
+        chunk.group.remove(sec.mesh);
+        sec.mesh.geometry.dispose();
+        sec.mesh = null;
+      }
+      chunk.sections.delete(cy);
+      chunk.generatedSectionYs.delete(cy);
+    }
+  }
+
   /**
    * Synchronously preloads & meshes a square patch of 16x16 chunks around `(centerX, centerZ)`
-   * so third-person character exploration starts immediately on loaded voxel terrain.
+   * (plus subterranean sections around optional `focusY`) so exploration starts immediately on loaded voxel terrain.
    */
-  public preloadPatchSync(centerX: number, centerZ: number, radiusChunks = 2): void {
+  public preloadPatchSync(
+    centerX: number,
+    centerZ: number,
+    radiusChunks = 2,
+    focusY?: number,
+  ): void {
     this.lastActive = true;
     this.rootGroup.visible = true;
     const centerCx = Math.floor(centerX / CHUNK_SIZE_X);
@@ -1367,21 +1543,26 @@ export class ChunkStreamingManager {
         const cx = centerCx + dx;
         const cz = centerCz + dz;
         const key = chunkKey(cx, cz);
-        if (!this.chunks.has(key)) {
+        const existing = this.chunks.get(key);
+        if (!existing) {
           this.pendingSet.delete(key);
-          this.buildAndAttachChunk(cx, cz, true);
+          this.buildAndAttachChunk(cx, cz, true, focusY);
+        } else if (focusY !== undefined) {
+          const targetSecY = Math.floor(focusY / SECTION_SIZE);
+          this.ensureChunkVerticalWindow(existing, targetSecY - 2, targetSecY + 2, true);
         }
       }
     }
     this.lastFocusCx = Number.NaN;
     this.lastFocusCz = Number.NaN;
+    this.lastFocusSecY = Number.NaN;
   }
 
   /**
    * Progressive per-frame update:
    * - Schedules nearby 16x16 chunks when camera is below VOXEL_STREAM_ALTITUDE_THRESHOLD or pinned to explorer character
+   * - Streams lazy subterranean 16x16x16 sections vertically as explorer/camera descends underground
    * - Unloads distant chunks while protecting chunks around pinned explorer & preserving edits in WorldModificationStore
-   * - Builds at most `maxPerFrame` chunks within `cpuBudgetMs`
    * - Applies Frustum Culling per 16x16x16 vertical section
    */
   public update(
@@ -1392,6 +1573,7 @@ export class ChunkStreamingManager {
     isSoftwareGl: boolean,
     pin: ChunkPinTarget | null = null,
     motionHint: ChunkMotionHint | null = null,
+    focusY?: number,
   ): void {
     const active = Boolean(pin) || cameraAltitudeAboveTerrain <= VOXEL_STREAM_ALTITUDE_THRESHOLD;
     this.lastActive = active;
@@ -1405,6 +1587,7 @@ export class ChunkStreamingManager {
       this.pendingSet.clear();
       this.lastFocusCx = Number.NaN;
       this.lastFocusCz = Number.NaN;
+      this.lastFocusSecY = Number.NaN;
       this.stats.loadedChunks = 0;
       this.stats.loadedSections = 0;
       this.stats.occludedSectionsSkipped = 0;
@@ -1447,10 +1630,13 @@ export class ChunkStreamingManager {
 
     const streamX = pin ? pin.x : focusX;
     const streamZ = pin ? pin.z : focusZ;
+    const streamY = pin?.y ?? focusY;
     const baseCx = Math.floor(streamX / CHUNK_SIZE_X);
     const baseCz = Math.floor(streamZ / CHUNK_SIZE_Z);
     const focusCx = baseCx + leadChunksX;
     const focusCz = baseCz + leadChunksZ;
+    const focusSecY =
+      streamY !== undefined ? Math.floor(streamY / SECTION_SIZE) : Number.NaN;
     const baseRad = this.chunkRadiusOverride ?? VOXEL_STREAM_RADIUS_CHUNKS;
     const radius = isSoftwareGl ? Math.min(4, baseRad) : baseRad;
 
@@ -1519,11 +1705,34 @@ export class ChunkStreamingManager {
     if (pin) {
       for (let dz = -1; dz <= 1; dz++) {
         for (let dx = -1; dx <= 1; dx++) {
-          const key = chunkKey(pinCx + dx, pinCz + dz);
-          if (!this.chunks.has(key)) {
+          const cx = pinCx + dx;
+          const cz = pinCz + dz;
+          const key = chunkKey(cx, cz);
+          const existing = this.chunks.get(key);
+          if (!existing) {
             this.pendingSet.delete(key);
-            this.buildAndAttachChunk(pinCx + dx, pinCz + dz, true);
+            this.buildAndAttachChunk(cx, cz, true, streamY);
+          } else if (Number.isFinite(focusSecY) && focusSecY <= existing.surfaceBandMinSecY + 2) {
+            this.ensureChunkVerticalWindow(existing, focusSecY - 2, focusSecY + 2, true);
           }
+        }
+      }
+    }
+
+    // Stream subterranean vertical sections progressively for outer chunks when camera/player is underground
+    if (Number.isFinite(focusSecY)) {
+      const secChanged = focusSecY !== this.lastFocusSecY;
+      this.lastFocusSecY = focusSecY;
+      let outerVertBudget = isSoftwareGl ? 3 : 6;
+      for (const chunk of this.chunks.values()) {
+        if (secChanged) {
+          this.pruneDistantSubterraneanSections(chunk, focusSecY);
+        }
+        const dx = chunk.cx - baseCx;
+        const dz = chunk.cz - baseCz;
+        if (dx * dx + dz * dz <= 9 && focusSecY <= chunk.surfaceBandMinSecY + 2 && outerVertBudget > 0) {
+          const builtVert = this.ensureChunkVerticalWindow(chunk, focusSecY - 2, focusSecY + 2, false);
+          outerVertBudget -= builtVert;
         }
       }
     }
@@ -1541,7 +1750,7 @@ export class ChunkStreamingManager {
       this.pendingSet.delete(item.key);
       if (this.chunks.has(item.key)) continue;
 
-      this.buildAndAttachChunk(item.cx, item.cz, this.concealmentDurationMs <= 1);
+      this.buildAndAttachChunk(item.cx, item.cz, this.concealmentDurationMs <= 1, streamY);
       builtCount++;
     }
 
@@ -1596,9 +1805,9 @@ export class ChunkStreamingManager {
     this.stats.lastMeshBuildMs = Number(this.lastMeshBuildMs.toFixed(2));
   }
 
-  private buildAndAttachChunk(cx: number, cz: number, instantReveal = true): void {
+  private buildAndAttachChunk(cx: number, cz: number, instantReveal = true, focusY?: number): void {
     const genT0 = performance.now();
-    const chunk = generateVoxelChunkData(cx, cz, this.world);
+    const chunk = generateVoxelChunkData(cx, cz, this.world, focusY);
     this.lastChunkGenMs += performance.now() - genT0;
 
     chunk.revealProgress = instantReveal || this.concealmentDurationMs <= 1 ? 1 : 0.04;
@@ -1613,7 +1822,7 @@ export class ChunkStreamingManager {
       if (geo) {
         const mesh = new THREE.Mesh(geo, activeMat);
         mesh.receiveShadow = true;
-        mesh.castShadow = false;
+        mesh.castShadow = true;
         mesh.frustumCulled = true;
         mesh.userData.revealProgress = chunk.revealProgress;
         sec.mesh = mesh;

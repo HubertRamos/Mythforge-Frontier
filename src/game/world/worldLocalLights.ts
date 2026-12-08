@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SEA_LEVEL } from './worldConfig';
+import { collectSubterraneanCrystalAnchors } from './subterraneanGenerator';
 import { WorldGeographicModel } from './worldData';
 
 export const MAX_GPU_LOCAL_LIGHTS = 6;
@@ -92,6 +93,7 @@ export class WorldLocalLightManager {
     z: number;
     colorHex: number;
     intensity: number;
+    distance: number;
   } = {
     active: false,
     x: 0,
@@ -99,9 +101,11 @@ export class WorldLocalLightManager {
     z: 0,
     colorHex: 0x38d8f8,
     intensity: 0.9,
+    distance: 11,
   };
 
   private lastScanX = Number.NaN;
+  private lastScanY = Number.NaN;
   private lastScanZ = Number.NaN;
   private lastScanDaylight = Number.NaN;
   private scanTimer = 0;
@@ -181,6 +185,7 @@ export class WorldLocalLightManager {
     z = 0,
     colorHex = 0x38d8f8,
     intensity = 0.85,
+    distance = 11,
   ): void {
     this.heroEmitter.active = active;
     this.heroEmitter.x = x;
@@ -188,12 +193,14 @@ export class WorldLocalLightManager {
     this.heroEmitter.z = z;
     this.heroEmitter.colorHex = colorHex;
     this.heroEmitter.intensity = intensity;
+    this.heroEmitter.distance = distance;
   }
 
   public clearDynamic(): void {
     this.anchors.clear();
     this.transients.length = 0;
     this.lastScanX = Number.NaN;
+    this.lastScanY = Number.NaN;
     this.lastScanZ = Number.NaN;
   }
 
@@ -234,13 +241,17 @@ export class WorldLocalLightManager {
     const moved = Number.isFinite(this.lastScanX)
       ? Math.hypot(focusX - this.lastScanX, focusZ - this.lastScanZ)
       : Infinity;
+    const movedY = Number.isFinite(this.lastScanY)
+      ? Math.abs(focusY - this.lastScanY)
+      : Infinity;
     const dayShift = Number.isFinite(this.lastScanDaylight)
       ? Math.abs(daylightFactor - this.lastScanDaylight)
       : 1;
 
-    if (moved > 11 || dayShift > 0.14 || this.scanTimer <= 0) {
-      this.scanWorldEmitters(focusX, focusZ, daylightFactor);
+    if (moved > 11 || movedY > 8 || dayShift > 0.14 || this.scanTimer <= 0) {
+      this.scanWorldEmitters(focusX, focusY, focusZ, daylightFactor);
       this.lastScanX = focusX;
+      this.lastScanY = focusY;
       this.lastScanZ = focusZ;
       this.lastScanDaylight = daylightFactor;
       this.scanTimer = 0.55;
@@ -287,7 +298,7 @@ export class WorldLocalLightManager {
         this.heroEmitter.z,
         this.heroEmitter.colorHex,
         this.heroEmitter.intensity * nightBoost,
-        11,
+        this.heroEmitter.distance,
         1.1,
         0.5,
         1.6,
@@ -384,73 +395,106 @@ export class WorldLocalLightManager {
     }
   }
 
-  private scanWorldEmitters(focusX: number, focusZ: number, daylightFactor: number): void {
+  private scanWorldEmitters(
+    focusX: number,
+    focusY: number,
+    focusZ: number,
+    daylightFactor: number,
+  ): void {
     this.worldPocketCache.length = 0;
-    const step = 18;
-    const baseIx = Math.round(focusX / step);
-    const baseIz = Math.round(focusZ / step);
-    const rad = 4; // +/- 72m
+    const centerSurfY = this.world.getElevationAt(focusX, focusZ);
 
-    for (let dz = -rad; dz <= rad; dz++) {
-      for (let dx = -rad; dx <= rad; dx++) {
-        if (dx * dx + dz * dz > rad * rad) continue;
-        const ix = baseIx + dx;
-        const iz = baseIz + dz;
-        const gate = hash2D(ix, iz, 809);
-        if (gate < 0.72) continue;
+    if (focusY >= centerSurfY - 16) {
+      const step = 18;
+      const baseIx = Math.round(focusX / step);
+      const baseIz = Math.round(focusZ / step);
+      const rad = 4; // +/- 72m
 
-        const wx = ix * step + (hash2D(ix, iz, 823) - 0.5) * 10;
-        const wz = iz * step + (hash2D(ix, iz, 857) - 0.5) * 10;
-        const sample = this.world.sampleAt(wx, wz);
+      for (let dz = -rad; dz <= rad; dz++) {
+        for (let dx = -rad; dx <= rad; dx++) {
+          if (dx * dx + dz * dz > rad * rad) continue;
+          const ix = baseIx + dx;
+          const iz = baseIz + dz;
+          const gate = hash2D(ix, iz, 809);
+          if (gate < 0.72) continue;
 
-        if (sample.elevation < SEA_LEVEL - 4) continue;
-        const ecoSample = this.world.sampleEcosystemAt(wx, wz);
-        const eco = ecoSample.primary;
+          const wx = ix * step + (hash2D(ix, iz, 823) - 0.5) * 10;
+          const wz = iz * step + (hash2D(ix, iz, 857) - 0.5) * 10;
+          const sample = this.world.sampleAt(wx, wz);
 
-        if (eco === 'volcanic_barren') {
-          this.worldPocketCache.push({
-            x: wx,
-            y: sample.elevation + 0.65,
-            z: wz,
-            colorHex: 0xff6b24,
-            intensity: 2.4 + (1 - daylightFactor) * 1.4,
-            distance: 15,
-            haloRadius: 2.2,
-            phase: gate * Math.PI * 2,
-            score: 0,
-          });
-        } else if (
-          daylightFactor < 0.55 &&
-          (eco === 'wetland' || eco === 'tropical_forest')
-        ) {
-          const nightScale = 1 - daylightFactor / 0.55;
-          this.worldPocketCache.push({
-            x: wx,
-            y: sample.elevation + 1.05,
-            z: wz,
-            colorHex: eco === 'wetland' ? 0x3ef2b0 : 0x56d8ff,
-            intensity: (1.2 + gate * 0.9) * nightScale,
-            distance: 13,
-            haloRadius: 1.55,
-            phase: gate * Math.PI * 2,
-            score: 0,
-          });
-        } else if (
-          (eco === 'alpine_tundra' || eco === 'boreal_taiga') &&
-          gate > 0.87
-        ) {
-          this.worldPocketCache.push({
-            x: wx,
-            y: sample.elevation + 0.75,
-            z: wz,
-            colorHex: 0x32e0f5,
-            intensity: 1.3 + (1 - daylightFactor) * 1.1,
-            distance: 13,
-            haloRadius: 1.65,
-            phase: gate * Math.PI * 2,
-            score: 0,
-          });
+          if (sample.elevation < SEA_LEVEL - 4) continue;
+          const ecoSample = this.world.sampleEcosystemAt(wx, wz);
+          const eco = ecoSample.primary;
+
+          if (eco === 'volcanic_barren') {
+            this.worldPocketCache.push({
+              x: wx,
+              y: sample.elevation + 0.65,
+              z: wz,
+              colorHex: 0xff6b24,
+              intensity: 2.4 + (1 - daylightFactor) * 1.4,
+              distance: 15,
+              haloRadius: 2.2,
+              phase: gate * Math.PI * 2,
+              score: 0,
+            });
+          } else if (
+            daylightFactor < 0.55 &&
+            (eco === 'wetland' || eco === 'tropical_forest')
+          ) {
+            const nightScale = 1 - daylightFactor / 0.55;
+            this.worldPocketCache.push({
+              x: wx,
+              y: sample.elevation + 1.05,
+              z: wz,
+              colorHex: eco === 'wetland' ? 0x3ef2b0 : 0x56d8ff,
+              intensity: (1.2 + gate * 0.9) * nightScale,
+              distance: 13,
+              haloRadius: 1.55,
+              phase: gate * Math.PI * 2,
+              score: 0,
+            });
+          } else if (
+            (eco === 'alpine_tundra' || eco === 'boreal_taiga') &&
+            gate > 0.87
+          ) {
+            this.worldPocketCache.push({
+              x: wx,
+              y: sample.elevation + 0.75,
+              z: wz,
+              colorHex: 0x32e0f5,
+              intensity: 1.3 + (1 - daylightFactor) * 1.1,
+              distance: 13,
+              haloRadius: 1.65,
+              phase: gate * Math.PI * 2,
+              score: 0,
+            });
+          }
         }
+      }
+    }
+
+    if (focusY < centerSurfY + 8) {
+      const crystalAnchors = collectSubterraneanCrystalAnchors(
+        focusX,
+        focusY,
+        focusZ,
+        92,
+        this.world.tectonics,
+      );
+      for (let i = 0; i < crystalAnchors.length; i++) {
+        const a = crystalAnchors[i];
+        this.worldPocketCache.push({
+          x: a.x,
+          y: a.y,
+          z: a.z,
+          colorHex: a.colorHex,
+          intensity: a.intensity,
+          distance: a.distance,
+          haloRadius: 1.85,
+          phase: (a.x + a.z) * 0.25,
+          score: 0,
+        });
       }
     }
   }

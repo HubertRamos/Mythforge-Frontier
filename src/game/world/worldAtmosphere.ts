@@ -336,6 +336,7 @@ export interface AtmosphereFrameInput {
   isCharacterMode: boolean;
   effectiveVegetationRadius: number;
   effectiveChunkRadius: number;
+  undergroundFactor?: number;
 }
 
 export interface AtmosphereFrameOutput {
@@ -470,6 +471,9 @@ const _cCelestialTint = new THREE.Color();
 const _cWaterShallowTmp = new THREE.Color();
 const _cWaterFogTmp = new THREE.Color();
 const _cEclipseSky = new THREE.Color(0x282342);
+const _cSubHemiSky = new THREE.Color(0x3a4d6b);
+const _cSubHemiGround = new THREE.Color(0x232735);
+const _cSubFogColor = new THREE.Color(0x101724);
 
 const _tmpRight = new THREE.Vector3();
 const _tmpUp = new THREE.Vector3();
@@ -789,6 +793,46 @@ export function evaluateAtmosphereFrame(
     out.groundMistColor.lerp(_cBiomeSkyTint, 0.35);
   }
 
+  // --- Subterranean Depth Atmosphere (smoothly transitions sunlight/mist to deep cavern lighting) ---
+  const ug = clamp(input.undergroundFactor ?? 0, 0, 1);
+  if (ug > 0.001) {
+    const sunFade = 1 - smoothstep(0.08, 0.85, ug) * 0.94;
+    const moonFade = 1 - smoothstep(0.08, 0.85, ug) * 0.92;
+    out.sunIntensity *= sunFade;
+    out.moonIntensity *= moonFade;
+    out.sunShaftStrength *= 1 - smoothstep(0.05, 0.65, ug);
+    out.groundMistIntensity *= 1 - smoothstep(0.1, 0.75, ug);
+
+    const shadowFade = 1 - smoothstep(0.55, 0.92, ug);
+    out.shadowStrength *= shadowFade;
+    if (out.shadowStrength < 0.02) {
+      out.activeShadowCaster = 'none';
+      out.shadowStrength = 0;
+    }
+
+    out.hemiSkyColor.lerp(_cSubHemiSky, ug * 0.84);
+    out.hemiGroundColor.lerp(_cSubHemiGround, ug * 0.84);
+    out.hemiIntensity = lerp(out.hemiIntensity, Math.max(0.48, quality.indirectFillScale * 0.5), ug);
+    out.rimIntensity = lerp(out.rimIntensity, 0.14, ug);
+    out.environmentIntensity = lerp(
+      out.environmentIntensity,
+      Math.max(0.24, quality.environmentIntensity * 0.82),
+      ug,
+    );
+
+    const cavernDarken = smoothstep(0.18, 0.9, ug);
+    out.skyColor.lerp(_cSubFogColor, cavernDarken * 0.94);
+    out.horizonColor.lerp(_cSubFogColor, cavernDarken * 0.92);
+
+    if (ug > 0.35) {
+      const fogBlend = smoothstep(0.35, 1.0, ug);
+      out.distanceFogEnabled = true;
+      out.fogColor.copy(_cSubFogColor);
+      out.fogNear = lerp(95, 28, fogBlend);
+      out.fogFar = lerp(240, 108, fogBlend);
+    }
+  }
+
   // Visual Recovery Mode guarantees readable ambient + directional illumination and finite exposure
   if (quality.preset === 'recovery') {
     out.hemiIntensity = Math.max(out.hemiIntensity, 0.58);
@@ -1000,6 +1044,7 @@ export class WorldAtmosphereController {
     isCharacterMode: false,
     effectiveVegetationRadius: 0,
     effectiveChunkRadius: 0,
+    undergroundFactor: 0,
   };
   private readonly _snappedTarget = new THREE.Vector3();
   private readonly _lastShadowTarget = new THREE.Vector3(Number.NaN, Number.NaN, Number.NaN);
@@ -1274,6 +1319,7 @@ export class WorldAtmosphereController {
     fullInput.isCharacterMode = inputNoTod.isCharacterMode;
     fullInput.effectiveVegetationRadius = inputNoTod.effectiveVegetationRadius;
     fullInput.effectiveChunkRadius = inputNoTod.effectiveChunkRadius;
+    fullInput.undergroundFactor = inputNoTod.undergroundFactor ?? 0;
 
     evaluateAtmosphereFrame(fullInput, this.qualityConfig, this.celestialEvent, this.output);
 

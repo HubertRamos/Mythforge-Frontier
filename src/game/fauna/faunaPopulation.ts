@@ -2,6 +2,7 @@ import { estimateTerrainSlope, evaluateEcosystem } from '../world/ecosystemGener
 import { hash2i, hash3i } from '../world/prng';
 import { VEGETATION_CATALOG } from '../world/vegetationCatalog';
 import { generateChunkVegetationData } from '../world/vegetationPlacement';
+import { isNearSurfaceCaveOpening } from '../world/subterraneanGenerator';
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z, SEA_LEVEL } from '../world/worldConfig';
 import { WorldGeographicModel } from '../world/worldData';
 import {
@@ -122,6 +123,7 @@ export function findEligibleSpeciesAt(
   const water = world.sampleWaterAt(wx, wz, 0, geo.elevation);
   const waterDepth = water.hasWater ? water.depth : 0;
   const salinity = water.hasWater ? water.salinity : 0;
+  const nearCaveOpening = isNearSurfaceCaveOpening(wx, wz, world.tectonics, 4.0);
 
   const eligible: FaunaSpeciesDef[] = [];
 
@@ -134,7 +136,7 @@ export function findEligibleSpeciesAt(
     if (slope > sp.maxSlope) continue;
 
     if (sp.domain === 'terrestrial') {
-      if (geo.isOcean) continue;
+      if (geo.isOcean || nearCaveOpening) continue;
       if (waterDepth > sp.maxWaterDepth) continue;
       if (!sp.ecosystems.includes(eco.primary)) continue;
     } else if (sp.domain === 'aquatic') {
@@ -294,6 +296,7 @@ export function generateFaunaRegion(
           species.temperament !== 'extraordinary' &&
           mProbe.waterDepth <= 0.1 &&
           mProbe.slope <= 0.45 &&
+          !isNearSurfaceCaveOpening(mx, mz, world.tectonics, 4.0) &&
           isPointClearOfObstacles(mx, mz, species.radius, getObstaclesNear(mx, mz)) &&
           hash3i(m, rx, rz, seedNum + 5231) < 0.25;
         if (canPerch) {
