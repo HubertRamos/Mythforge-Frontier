@@ -193,6 +193,13 @@ import {
   MapPlayerTelemetry,
   WorldMapSystem,
 } from './worldMapSystem';
+import {
+  buildCivilizationTeleportDestinations,
+  CivilizationTeleportDestination,
+  computeSafeFlightTeleportPose,
+} from '../civilization/civilizationTeleport';
+import { SettlementBuildingRole } from '../civilization/civilizationTypes';
+import { SettlementStreamingManager } from './settlementStreamer';
 
 const WATER_BODY_LABELS: Record<WaterBodyType, string> = {
   none: '',
@@ -263,6 +270,7 @@ export interface WorldExplorerHudSnapshot {
   playerAnimState: WorldCharacterAnimState | null;
   playerIsGrounded: boolean;
   continents: readonly WorldContinentHudInfo[];
+  civilizationTeleports: readonly CivilizationTeleportDestination[];
   chunkStats: ChunkStreamingStats;
   quadStats: QuadtreeTerrainStats;
   vegetationStats: VegetationStreamingStats;
@@ -300,6 +308,9 @@ export interface WorldEnginePerfMetrics {
   activeProps: number;
   activeFauna: number;
   renderedFaunaRigs: number;
+  loadedSettlements?: number;
+  settlementPieces?: number;
+  settlementProps?: number;
   frustumCulledTotal: number;
   playerPos: { x: number; y: number; z: number } | null;
   playerAnimState: WorldCharacterAnimState | null;
@@ -401,6 +412,7 @@ export class WorldEngine {
   private chunkStreamer: ChunkStreamingManager;
   private quadTerrain: WorldQuadtreeTerrain;
   private vegetationStreamer: VegetationStreamingManager;
+  private settlementStreamer: SettlementStreamingManager;
   private groundMist: WorldGroundMistRenderer;
   private sunShafts: WorldSunShaftRenderer;
   private localLights: WorldLocalLightManager;
@@ -649,6 +661,9 @@ export class WorldEngine {
   private lastMapProbeX = Number.NaN;
   private lastMapProbeY = Number.NaN;
   private lastMapProbeZ = Number.NaN;
+  private cachedCivTeleportVersion = -1;
+  private cachedCivTeleportSeed = '';
+  private cachedCivTeleports: CivilizationTeleportDestination[] = [];
   private disposed = false;
   private frameId = 0;
   private lastSnapshotTime = 0;
@@ -829,6 +844,8 @@ export class WorldEngine {
       this.world.vegetationModifications,
       maxAniso,
       { x: initialSpawn.x, z: initialSpawn.z, radius: 4.2 },
+      (x, z, layer) =>
+        this.world.getCivilizations().isPointExcludedForVegetation(x, z, layer === 'groundcover'),
     );
     this.groundMist = new WorldGroundMistRenderer(this.world, this.scene);
     this.sunShafts = new WorldSunShaftRenderer(this.world, this.scene);
@@ -852,6 +869,12 @@ export class WorldEngine {
     );
     this.buildingManager = new BuildingManager(this.environmentConfig);
     this.buildingManager.attachScene(this.scene, this.buildingModels);
+    this.settlementStreamer = new SettlementStreamingManager(
+      this.world,
+      this.scene,
+      this.buildingManager,
+      this.buildingModels,
+    );
     this.animController = new AnimationController(this.scene);
 
     this.registerWorldMaterialsWithAtmosphere();
@@ -1085,6 +1108,7 @@ export class WorldEngine {
 
     this.boundBeforeUnload = () => {
       this.mapSystem.flushPersistence();
+      this.world.getCivilizations().flushPersistence();
       this.flushTerraformingPersistence();
     };
 
@@ -1310,6 +1334,7 @@ export class WorldEngine {
     this.vegetationStreamer.setSpawnExclusion({ x: spawnX, z: spawnZ, radius: 4.2 });
     this.chunkStreamer.preloadPatchSync(spawnX, spawnZ, 2, spawnY);
     this.vegetationStreamer.preloadPatchSync(spawnX, spawnZ, 2, true);
+    this.settlementStreamer.preloadAroundSync(spawnX, spawnZ, 180);
     this.faunaManager.preloadAround(spawnX, spawnZ, 2);
     this.player = createPlayerCharacter(
       { x: spawnX, z: spawnZ },
@@ -1385,6 +1410,7 @@ export class WorldEngine {
     this.inventoryOpen = false;
     this.input.setInventoryOpen(false);
     this.exitRangedAimMode(false);
+    this.settlementStreamer.unloadAll();
     this.buildingManager.resetAll();
     this.characterSpawned = false;
     this.spawnCharacterOnValidGround();
@@ -1405,6 +1431,7 @@ export class WorldEngine {
     if (clean === this.world.getSeed()) return;
 
     this.mapSystem.flushPersistence();
+    this.world.getCivilizations().flushPersistence();
     this.flushTerraformingPersistence();
     this.setMapOpen(false);
     this.lastMapProbeX = Number.NaN;
@@ -1415,6 +1442,7 @@ export class WorldEngine {
     this.localLights.dispose();
     this.sunShafts.dispose();
     this.groundMist.dispose();
+    this.settlementStreamer.dispose();
     this.vegetationStreamer.dispose();
     this.quadTerrain.dispose();
     this.chunkStreamer.dispose();
@@ -1427,6 +1455,7 @@ export class WorldEngine {
     this.activeDamagePopups = [];
 
     this.world = new WorldGeographicModel(clean);
+    this.cachedCivTeleportVersion = -1;
     this.hydrateWorldPersistence();
     this.mapSystem = new WorldMapSystem(this.world);
     this.inlandWater.rebuild(this.world);
@@ -1446,6 +1475,14 @@ export class WorldEngine {
       this.world.vegetationModifications,
       maxAniso,
       { x: nextSpawn.x, z: nextSpawn.z, radius: 4.2 },
+      (x, z, layer) =>
+        this.world.getCivilizations().isPointExcludedForVegetation(x, z, layer === 'groundcover'),
+    );
+    this.settlementStreamer = new SettlementStreamingManager(
+      this.world,
+      this.scene,
+      this.buildingManager,
+      this.buildingModels,
     );
     this.groundMist = new WorldGroundMistRenderer(this.world, this.scene);
     this.sunShafts = new WorldSunShaftRenderer(this.world, this.scene);
@@ -1583,6 +1620,91 @@ export class WorldEngine {
       yawDeg: 0,
       pitchDeg: -43,
     });
+  }
+
+  private getLiveCivilizationTeleports(): readonly CivilizationTeleportDestination[] {
+    const civMgr = this.world.getCivilizations();
+    const version = civMgr.getStateVersion();
+    const seed = this.world.getSeed();
+    if (version !== this.cachedCivTeleportVersion || seed !== this.cachedCivTeleportSeed) {
+      this.cachedCivTeleports = buildCivilizationTeleportDestinations(civMgr);
+      this.cachedCivTeleportVersion = version;
+      this.cachedCivTeleportSeed = seed;
+    }
+    return this.cachedCivTeleports;
+  }
+
+  /**
+   * Flight-mode-only navigation teleport to a generated civilization or settlement.
+   * Waits/preloads local voxel terrain, quadtree tiles, vegetation exclusion zones, and physical
+   * settlement 3D buildings synchronously before finalizing camera placement so structures
+   * are rendered immediately upon arrival.
+   */
+  public teleportToCivilizationPoint(destinationId: string): boolean {
+    if (this.titleOrbitMode || this.exploreMode !== 'aerial') return false;
+    const list = this.getLiveCivilizationTeleports();
+    const dest = list.find((d) => d.id === destinationId);
+    if (!dest) return false;
+
+    this.setBodyDatasetKey('tpReady', 'loading');
+    const safePose = computeSafeFlightTeleportPose(this.world, dest);
+    this.keysHeld.clear();
+    this.isDragging = false;
+
+    // Synchronously preload terrain, voxel chunks, vegetation clearings, and 3D settlement structures
+    this.chunkStreamer.preloadPatchSync(dest.x, dest.z, 3);
+    this.quadTerrain.refineAroundSync(dest.x, dest.z, 130);
+    this.vegetationStreamer.preloadPatchSync(dest.x, dest.z, 3, true);
+    this.settlementStreamer.preloadSettlementSync(dest.settlementId);
+    this.settlementStreamer.preloadAroundSync(dest.x, dest.z, 220);
+
+    this.cameraController.snapToPose(safePose);
+    this.preservedAerialPose = { ...safePose };
+
+    const cam = this.cameraController.camera;
+    const groundBelow = this.world.getElevationAt(safePose.x, safePose.z);
+    const focus = this.cameraController.getFocusGroundPoint(groundBelow);
+    this.syncSceneFrame(
+      this.clock.elapsedTime,
+      cam.position,
+      focus.x,
+      focus.z,
+      focus.altitudeAboveTerrain,
+      null,
+      { x: dest.x, y: dest.y, z: dest.z },
+    );
+    this.atmosphere.markShadowDirty();
+    this.syncSettlementDataset('ready');
+    this.emitSnapshot(true);
+    return true;
+  }
+
+  /**
+   * Dynamically evolves a settlement by constructing a new modular 3D structure,
+   * invalidating vegetation in its new footprint, rebuilding mounted meshes if loaded,
+   * and persisting the updated civilization state.
+   */
+  public expandSettlement(
+    settlementId: string,
+    role: Extract<SettlementBuildingRole, 'dwelling' | 'granary' | 'workshop' | 'watchtower' | 'civic_hall' | 'identity_monument'>,
+    options?: {
+      origin?: 'evolved' | 'player';
+      label?: string;
+      twoStory?: boolean;
+    },
+  ): boolean {
+    const civMgr = this.world.getCivilizations();
+    const bp = civMgr.expandSettlement(settlementId, role, options);
+    if (!bp) return false;
+    this.vegetationStreamer.invalidateArea(bp.centerX, bp.centerZ, bp.footprintRadius + 6);
+    if (this.settlementStreamer.isSettlementLoaded(settlementId)) {
+      this.settlementStreamer.preloadSettlementSync(settlementId);
+    }
+    civMgr.saveToStorage();
+    this.atmosphere.markShadowDirty();
+    this.syncSettlementDataset();
+    this.emitSnapshot(true);
+    return true;
   }
 
   public getWorldModel(): WorldGeographicModel {
@@ -1860,6 +1982,8 @@ export class WorldEngine {
     const showVegAndFauna = stage >= 6;
     const vegRoot = this.scene.getObjectByName('ProceduralVegetationRoot');
     if (vegRoot) vegRoot.visible = showVegAndFauna;
+    const setRoot = this.scene.getObjectByName('ProceduralSettlementPropsRoot');
+    if (setRoot) setRoot.visible = showVegAndFauna;
     const faunaRoot = this.scene.getObjectByName('FaunaRoot');
     if (faunaRoot) faunaRoot.visible = showVegAndFauna;
 
@@ -1931,6 +2055,7 @@ export class WorldEngine {
     this.quadTerrain.setConcealmentDurationMs(cfg.chunkConcealmentMs);
     this.vegetationStreamer.setConcealmentDurationMs(cfg.chunkConcealmentMs);
     this.vegetationStreamer.setQualityScale(cfg.vegetationRadiusScale, cfg.lodDistanceScale);
+    this.settlementStreamer.setQualityScale(cfg.vegetationRadiusScale);
     this.activeLodDistanceScale = cfg.lodDistanceScale;
   }
 
@@ -2253,6 +2378,12 @@ export class WorldEngine {
     this.updateBuildingAim();
     const res = this.buildingManager.confirmPlacement(this.buildSyncContext());
     if (res.placed && res.instance) {
+      const attachedSid = this.world
+        .getCivilizations()
+        .attachPlayerStructureToNearestSettlement(res.instance);
+      if (attachedSid) {
+        this.world.getCivilizations().saveToStorage();
+      }
       this.sound.playBuildPlace();
       this.animController.spawnBurst(
         res.instance.position.x,
@@ -2265,6 +2396,7 @@ export class WorldEngine {
       this.updateBuildingAim();
       this.atmosphere.markShadowDirty();
       this.syncBodyDataset();
+      this.syncSettlementDataset();
       this.emitHud(true);
     } else if (!this.buildingManager.placementCancelled) {
       this.sound.playBuildInvalid();
@@ -2309,6 +2441,12 @@ export class WorldEngine {
     this.updateBuildingAim();
     const res = this.buildingManager.removeTargetedBuilding(EMPTY_TERRAIN_ZONES, this.terrainHeightAt);
     if (res.removed) {
+      const civMgr = this.world.getCivilizations();
+      let civMutated = false;
+      if (res.removed.settlementId) {
+        civMutated =
+          civMgr.markSettlementPieceRemoved(res.removed.settlementId, res.removed.id) || civMutated;
+      }
       this.sound.playBuildRemove();
       this.animController.spawnBurst(
         res.removed.position.x,
@@ -2319,6 +2457,9 @@ export class WorldEngine {
         3.8,
       );
       for (const col of res.collapsed) {
+        if (col.settlementId) {
+          civMutated = civMgr.markSettlementPieceRemoved(col.settlementId, col.id) || civMutated;
+        }
         this.animController.spawnBurst(
           col.position.x,
           col.position.y + 0.8,
@@ -2328,9 +2469,13 @@ export class WorldEngine {
           4.2,
         );
       }
+      if (civMutated) {
+        civMgr.saveToStorage();
+      }
       this.updateBuildingAim();
       this.atmosphere.markShadowDirty();
       this.syncBodyDataset();
+      this.syncSettlementDataset();
       this.emitHud(true);
     }
   }
@@ -2557,6 +2702,14 @@ export class WorldEngine {
     for (let i = 0; i < this.reusableVegActorObstacles.length; i++) {
       this.reusableActorObstacles.push(this.reusableVegActorObstacles[i]);
     }
+    this.settlementStreamer.collectObstaclesNear(
+      this.player.movement.x,
+      this.player.movement.z,
+      18,
+      this.player.movement.y,
+      1.75,
+      this.reusableActorObstacles,
+    );
     return this.reusableActorObstacles;
   }
 
@@ -2573,6 +2726,14 @@ export class WorldEngine {
     for (let i = 0; i < this.reusableVegProjectileObstacles.length; i++) {
       this.reusableProjectileObstacles.push(this.reusableVegProjectileObstacles[i]);
     }
+    this.settlementStreamer.collectObstaclesNear(
+      this.player.movement.x,
+      this.player.movement.z,
+      48,
+      null,
+      2,
+      this.reusableProjectileObstacles,
+    );
     return this.reusableProjectileObstacles;
   }
 
@@ -2930,6 +3091,12 @@ export class WorldEngine {
       z: this.player.movement.z,
     });
     if (door) {
+      if (door.settlementId) {
+        const civMgr = this.world.getCivilizations();
+        if (civMgr.setSettlementDoorState(door.settlementId, door.id, Boolean(door.isOpen))) {
+          civMgr.saveToStorage();
+        }
+      }
       this.sound.playDoorToggle();
       this.atmosphere.markShadowDirty();
       this.emitHud(true);
@@ -3618,6 +3785,7 @@ export class WorldEngine {
           for (let i = 0; i < nearVeg.length; i++) {
             this.reusableAimCollisionRoots.push(nearVeg[i]);
           }
+          this.settlementStreamer.collectMeshGroupsInScene(this.reusableAimCollisionRoots);
           collisionRootsForAim = this.reusableAimCollisionRoots;
         }
 
@@ -3720,6 +3888,9 @@ export class WorldEngine {
     perf.activeProps = this.vegetationStreamer.stats.activeProps;
     perf.activeFauna = this.faunaManager.stats.totalActors;
     perf.renderedFaunaRigs = this.faunaRenderer.stats.renderedRigs;
+    perf.loadedSettlements = this.settlementStreamer.stats.loadedSettlements;
+    perf.settlementPieces = this.settlementStreamer.stats.activeStructuralPieces;
+    perf.settlementProps = this.settlementStreamer.stats.activeArchitecturalProps;
     perf.frustumCulledTotal =
       this.quadTerrain.stats.frustumCulledNodes + this.chunkStreamer.stats.frustumCulledSections;
     if (this.characterSpawned) {
@@ -3843,6 +4014,24 @@ export class WorldEngine {
     if (this.bodyDatasetCache[key] !== value) {
       this.bodyDatasetCache[key] = value;
       document.body.dataset[key] = value;
+    }
+  }
+
+  private syncSettlementDataset(tpReadyState?: string): void {
+    this.setBodyDatasetKey(
+      'loadedSettlements',
+      String(this.settlementStreamer.stats.loadedSettlements),
+    );
+    this.setBodyDatasetKey(
+      'settlementPieces',
+      String(this.settlementStreamer.stats.activeStructuralPieces),
+    );
+    this.setBodyDatasetKey(
+      'settlementProps',
+      String(this.settlementStreamer.stats.activeArchitecturalProps),
+    );
+    if (tpReadyState) {
+      this.setBodyDatasetKey('tpReady', tpReadyState);
     }
   }
 
@@ -4296,7 +4485,20 @@ export class WorldEngine {
       isCharActive,
       this._motionHintReuse,
     );
+    this.settlementStreamer.update(
+      focusX,
+      focusZ,
+      altitudeAboveTerrain,
+      _frustum,
+      this.isSoftwareGl,
+      isCharActive,
+    );
+    this.syncSettlementDataset();
     const vegetationMs = performance.now() - vegT0;
+
+    if (!this.titleOrbitMode && this.phase === 'playing') {
+      this.world.getCivilizations().stepHybridSimulation(syncDt, focusX, focusZ);
+    }
 
     const faunaT0 = performance.now();
     if (!this.titleOrbitMode && (this.exploreMode === 'aerial' || this.phase !== 'playing')) {
@@ -4570,6 +4772,7 @@ export class WorldEngine {
         centerZ: Math.round(c.centerZ),
         baseScale: c.baseScale,
       })),
+      civilizationTeleports: this.getLiveCivilizationTeleports(),
       chunkStats: { ...this.chunkStreamer.stats },
       quadStats: { ...this.quadTerrain.stats },
       vegetationStats: { ...this.vegetationStreamer.stats },
@@ -5202,6 +5405,7 @@ export class WorldEngine {
   public dispose(): void {
     this.disposed = true;
     this.mapSystem.flushPersistence();
+    this.world.getCivilizations().flushPersistence();
     this.flushTerraformingPersistence();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
@@ -5228,6 +5432,7 @@ export class WorldEngine {
     this.localLights.dispose();
     this.sunShafts.dispose();
     this.groundMist.dispose();
+    this.settlementStreamer.dispose();
     this.vegetationStreamer.dispose();
     this.quadTerrain.dispose();
     this.chunkStreamer.dispose();

@@ -94,6 +94,7 @@ const INITIAL_WORLD_SNAPSHOT: WorldExplorerHudSnapshot = {
   playerAnimState: null,
   playerIsGrounded: false,
   continents: [],
+  civilizationTeleports: [],
   chunkStats: {
     loadedChunks: 0,
     loadedSections: 0,
@@ -145,6 +146,8 @@ const INITIAL_WORLD_SNAPSHOT: WorldExplorerHudSnapshot = {
     discoveredEntranceCount: 0,
     discoveredHallCount: 0,
     discoveredShaftCount: 0,
+    discoveredSocietyCount: 0,
+    discoveredSettlementCount: 0,
     markerCount: 0,
   },
   mapTelemetry: {
@@ -294,6 +297,10 @@ export default function App() {
 
   const handleFocusContinent = useCallback((index: number) => {
     worldEngineRef.current?.focusContinent(index);
+  }, []);
+
+  const handleTeleportToCivilization = useCallback((destinationId: string) => {
+    worldEngineRef.current?.teleportToCivilizationPoint(destinationId);
   }, []);
 
   const handleRegenerateSeed = useCallback((seed: string) => {
@@ -459,6 +466,7 @@ export default function App() {
           snapshot={worldSnapshot}
           onFlyToScale={handleFlyToScale}
           onFocusContinent={handleFocusContinent}
+          onTeleportToCivilization={handleTeleportToCivilization}
           onRegenerateSeed={handleRegenerateSeed}
           onToggleExploreMode={handleToggleExploreMode}
           onToggleMap={handleToggleMap}

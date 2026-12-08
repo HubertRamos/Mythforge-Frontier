@@ -16,6 +16,11 @@ import {
 } from './worldConfig';
 import { WorldGeographicModel } from './worldData';
 import { resolveSubterraneanLayer, SubterraneanLayer } from './worldMaterialSystem';
+import type {
+  CivilizationRecord,
+  SettlementRecord,
+  TerritoryZone,
+} from '../civilization/civilizationTypes';
 
 export type MapLayerMode = 'surface' | 'subterranean';
 
@@ -94,6 +99,12 @@ export interface DiscoveredSubterraneanSnapshot {
   aquiferSpots: { x: number; z: number; depth: number; label: string }[];
 }
 
+export interface DiscoveredCivilizationSnapshot {
+  societies: CivilizationRecord[];
+  territories: TerritoryZone[];
+  settlements: SettlementRecord[];
+}
+
 export interface MapExplorationStats {
   surfaceExploredCells: number;
   subterraneanExploredCells: number;
@@ -103,6 +114,8 @@ export interface MapExplorationStats {
   discoveredEntranceCount: number;
   discoveredHallCount: number;
   discoveredShaftCount: number;
+  discoveredSocietyCount: number;
+  discoveredSettlementCount: number;
   markerCount: number;
 }
 
@@ -210,6 +223,9 @@ interface SerializedWorldMapState {
   discoveredHalls: string[];
   discoveredShafts: string[];
   discoveredRifts: string[];
+  discoveredSocieties?: string[];
+  discoveredTerritories?: string[];
+  discoveredSettlements?: string[];
   markers: MapMarker[];
 }
 
@@ -232,6 +248,9 @@ export class WorldMapSystem {
   private readonly discoveredHallIds = new Set<string>();
   private readonly discoveredShaftIds = new Set<string>();
   private readonly discoveredRiftIds = new Set<string>();
+  private readonly discoveredSocietyIds = new Set<string>();
+  private readonly discoveredTerritoryIds = new Set<string>();
+  private readonly discoveredSettlementIds = new Set<string>();
 
   private markers: MapMarker[] = [];
   private nextMarkerSeq = 1;
@@ -372,6 +391,10 @@ export class WorldMapSystem {
       if (this.discoverNearbyEntrances(input.x, input.y, input.z, 42)) {
         changed = true;
       }
+      // Discover nearby settlements, territories, and societies progressively as explorer visits them
+      if (this.discoverNearbyCivilizations(input.x, input.z, surfaceRadius + 40)) {
+        changed = true;
+      }
     }
 
     // 2. Subterranean exploration: strictly when inside a cave mouth or below terrain roof
@@ -422,6 +445,42 @@ export class WorldMapSystem {
         }
       }
     }
+    return changed;
+  }
+
+  private discoverNearbyCivilizations(wx: number, wz: number, radius: number): boolean {
+    const civMgr = this.world.getCivilizations();
+    const res = civMgr.queryAtPoint(wx, wz, radius);
+    let changed = false;
+
+    for (let i = 0; i < res.territories.length; i++) {
+      const t = res.territories[i];
+      if (!this.discoveredTerritoryIds.has(t.id)) {
+        this.discoveredTerritoryIds.add(t.id);
+        changed = true;
+      }
+      if (!this.discoveredSocietyIds.has(t.ownerSocietyId)) {
+        this.discoveredSocietyIds.add(t.ownerSocietyId);
+        changed = true;
+      }
+    }
+
+    for (let i = 0; i < res.nearbySettlements.length; i++) {
+      const st = res.nearbySettlements[i];
+      if (!this.discoveredSettlementIds.has(st.id)) {
+        this.discoveredSettlementIds.add(st.id);
+        changed = true;
+      }
+      if (!this.discoveredTerritoryIds.has(st.territoryId)) {
+        this.discoveredTerritoryIds.add(st.territoryId);
+        changed = true;
+      }
+      if (!this.discoveredSocietyIds.has(st.societyId)) {
+        this.discoveredSocietyIds.add(st.societyId);
+        changed = true;
+      }
+    }
+
     return changed;
   }
 
@@ -529,6 +588,8 @@ export class WorldMapSystem {
       discoveredEntranceCount: this.discoveredEntranceIds.size,
       discoveredHallCount: this.discoveredHallIds.size,
       discoveredShaftCount: this.discoveredShaftIds.size,
+      discoveredSocietyCount: this.discoveredSocietyIds.size,
+      discoveredSettlementCount: this.discoveredSettlementIds.size,
       markerCount: this.markers.length,
     };
   }
@@ -905,6 +966,49 @@ export class WorldMapSystem {
     return snap.entrances;
   }
 
+  /**
+   * Returns ONLY civilizations, territories, and settlements discovered by exploration.
+   * Never exposes undiscovered societies across unexplored fog-of-war.
+   */
+  public getDiscoveredCivilizationSnapshot(): DiscoveredCivilizationSnapshot {
+    if (
+      this.discoveredSocietyIds.size === 0 &&
+      this.discoveredTerritoryIds.size === 0 &&
+      this.discoveredSettlementIds.size === 0
+    ) {
+      return { societies: [], territories: [], settlements: [] };
+    }
+
+    const civMgr = this.world.getCivilizations();
+    const societies: CivilizationRecord[] = [];
+    const territories: TerritoryZone[] = [];
+    const settlements: SettlementRecord[] = [];
+
+    for (const s of civMgr.getSocieties()) {
+      if (this.discoveredSocietyIds.has(s.id)) {
+        societies.push(s);
+      }
+    }
+    for (const t of civMgr.getTerritories()) {
+      if (
+        this.discoveredTerritoryIds.has(t.id) ||
+        this.isSurfacePointExplored(t.anchorX, t.anchorZ)
+      ) {
+        territories.push(t);
+      }
+    }
+    for (const st of civMgr.getSettlements()) {
+      if (
+        this.discoveredSettlementIds.has(st.id) ||
+        this.isSurfacePointExplored(st.x, st.z)
+      ) {
+        settlements.push(st);
+      }
+    }
+
+    return { societies, territories, settlements };
+  }
+
   public saveToStorage(nowMs?: number): void {
     if (!this.storage) return;
     const payload: SerializedWorldMapState = {
@@ -917,6 +1021,9 @@ export class WorldMapSystem {
       discoveredHalls: Array.from(this.discoveredHallIds),
       discoveredShafts: Array.from(this.discoveredShaftIds),
       discoveredRifts: Array.from(this.discoveredRiftIds),
+      discoveredSocieties: Array.from(this.discoveredSocietyIds),
+      discoveredTerritories: Array.from(this.discoveredTerritoryIds),
+      discoveredSettlements: Array.from(this.discoveredSettlementIds),
       markers: this.markers,
     };
     try {
@@ -966,6 +1073,15 @@ export class WorldMapSystem {
       }
       if (Array.isArray(parsed.discoveredRifts)) {
         parsed.discoveredRifts.forEach((id) => this.discoveredRiftIds.add(id));
+      }
+      if (Array.isArray(parsed.discoveredSocieties)) {
+        parsed.discoveredSocieties.forEach((id) => this.discoveredSocietyIds.add(id));
+      }
+      if (Array.isArray(parsed.discoveredTerritories)) {
+        parsed.discoveredTerritories.forEach((id) => this.discoveredTerritoryIds.add(id));
+      }
+      if (Array.isArray(parsed.discoveredSettlements)) {
+        parsed.discoveredSettlements.forEach((id) => this.discoveredSettlementIds.add(id));
       }
 
       if (Array.isArray(parsed.markers)) {

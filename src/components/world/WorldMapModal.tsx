@@ -128,6 +128,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     return mapSystem.getDiscoveredEntrancesForSurface();
   }, [open, mapSystem, stats]);
 
+  const discoveredCivs = useMemo(() => {
+    if (!open || !mapSystem) return null;
+    void stats;
+    return mapSystem.getDiscoveredCivilizationSnapshot();
+  }, [open, mapSystem, stats]);
+
   const getSurfaceCanvas = useCallback((): HTMLCanvasElement | null => {
     if (!mapSystem) return null;
     const seed = mapSystem.world.getSeed();
@@ -262,6 +268,80 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         ctx.fillText(cont.name.toUpperCase(), pt.sx + 1, pt.sy + 1);
         ctx.fillStyle = '#f4d799';
         ctx.fillText(cont.name.toUpperCase(), pt.sx, pt.sy);
+      }
+
+      // Draw discovered organic civilization territories & settlements (strictly gated by fog-of-war)
+      if (discoveredCivs && discoveredCivs.territories.length > 0) {
+        const societyColor = new Map<string, string>();
+        for (const s of discoveredCivs.societies) {
+          societyColor.set(s.id, s.culturalIdentity.mapColorHex);
+        }
+
+        for (const ter of discoveredCivs.territories) {
+          const hex = societyColor.get(ter.ownerSocietyId) ?? '#eab308';
+          const sectors = ter.sectorRadii;
+          if (sectors.length === 0) continue;
+
+          ctx.save();
+          ctx.beginPath();
+          for (let i = 0; i < sectors.length; i++) {
+            const ang = (i / sectors.length) * Math.PI * 2;
+            const wx = ter.anchorX + Math.cos(ang) * sectors[i];
+            const wz = ter.anchorZ + Math.sin(ang) * sectors[i];
+            const pt = worldToScreen(wx, wz, cssW, cssH);
+            if (i === 0) ctx.moveTo(pt.sx, pt.sy);
+            else ctx.lineTo(pt.sx, pt.sy);
+          }
+          ctx.closePath();
+
+          ctx.fillStyle = `${hex}22`;
+          ctx.fill();
+          ctx.strokeStyle = ter.occupationType === 'contested' ? '#f87171' : `${hex}aa`;
+          ctx.lineWidth = ter.occupationType === 'core' ? 1.8 : 1.4;
+          if (ter.occupationType === 'contested' || ter.occupationType === 'temporary_presence') {
+            ctx.setLineDash([5, 4]);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        for (const st of discoveredCivs.settlements) {
+          if (!mapSystem.isSurfacePointExplored(st.x, st.z)) continue;
+          const pt = worldToScreen(st.x, st.z, cssW, cssH);
+          const hex = societyColor.get(st.societyId) ?? '#f4d799';
+
+          ctx.save();
+          ctx.fillStyle = '#0b1119';
+          ctx.strokeStyle = hex;
+          ctx.lineWidth = 2;
+          if (st.scale === 'city' || st.scale === 'administrative_center') {
+            ctx.fillRect(pt.sx - 5.5, pt.sy - 5.5, 11, 11);
+            ctx.strokeRect(pt.sx - 5.5, pt.sy - 5.5, 11, 11);
+          } else if (st.scale === 'fortress') {
+            ctx.beginPath();
+            ctx.moveTo(pt.sx, pt.sy - 6.5);
+            ctx.lineTo(pt.sx + 6.5, pt.sy);
+            ctx.lineTo(pt.sx, pt.sy + 6.5);
+            ctx.lineTo(pt.sx - 6.5, pt.sy);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            ctx.beginPath();
+            ctx.arc(pt.sx, pt.sy, st.scale === 'camp' ? 3.5 : 4.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          ctx.font = '600 10px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillStyle = 'rgba(8, 12, 18, 0.88)';
+          ctx.fillText(st.name, pt.sx + 1, pt.sy - 8);
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillText(st.name, pt.sx, pt.sy - 9);
+          ctx.restore();
+        }
       }
 
       // Draw discovered cave entrances on surface map
@@ -562,6 +642,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     selectedMarkerId,
     discoveredSub,
     discoveredSurfaceEntrances,
+    discoveredCivs,
     getSurfaceCanvas,
     worldToScreen,
   ]);
@@ -813,6 +894,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     <span className="inline-block w-2.5 h-2.5 border border-[#f59e0b]" />
                     Entrada de Caverna
                   </span>
+                  {stats.discoveredSettlementCount > 0 && (
+                    <span className="flex items-center gap-1">
+                      <span className="inline-block w-2.5 h-2.5 border border-[#eab308]" />
+                      Assentamentos
+                    </span>
+                  )}
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-3">
@@ -882,6 +969,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 <span>Sup: {stats.surfacePercent}%</span>
                 <span>Sub: {stats.subterraneanPercent}%</span>
                 <span>Cavernas: {stats.discoveredEntranceCount}</span>
+                <span>Sociedades: {stats.discoveredSocietyCount}</span>
               </div>
             </section>
 

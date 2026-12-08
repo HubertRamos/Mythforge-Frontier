@@ -480,7 +480,27 @@ export class BuildingManager {
     };
 
     this.structures.push(instance);
-    recomputeStructuralIntegrity(this.structures, ctx.zones, ctx.terrainHeightAt);
+    if (this.structures.length <= 260 && !this.structures.some((s) => Boolean(s.settlementId))) {
+      recomputeStructuralIntegrity(this.structures, ctx.zones, ctx.terrainHeightAt);
+    } else {
+      const localSub = this.structures.filter(
+        (s) =>
+          Math.hypot(s.position.x - instance.position.x, s.position.z - instance.position.z) <= 28,
+      );
+      recomputeStructuralIntegrity(localSub, ctx.zones, ctx.terrainHeightAt);
+      for (let i = 0; i < localSub.length; i++) {
+        if (localSub[i].settlementId) {
+          localSub[i].supported = true;
+          localSub[i].stability = 1;
+        }
+      }
+      // Keep the newly placed player piece anchored if it connected to a settlement host piece
+      if (recheck.connectedIds.length > 0 && !instance.supported) {
+        instance.supported = true;
+        instance.stability = recheck.stability;
+        instance.supportDepth = recheck.supportDepth;
+      }
+    }
     this.structureVersion++;
     this.spawnPlacedMesh(instance);
 
@@ -500,23 +520,50 @@ export class BuildingManager {
     const [removed] = this.structures.splice(idx, 1);
     this.despawnPlacedMesh(removed.id);
 
-    const integrity = recomputeStructuralIntegrity(this.structures, zones, terrainHeightAt);
     const collapsed: BuildingInstance[] = [];
-
-    if (integrity.unsupportedIds.length > 0) {
-      const dropSet = new Set(integrity.unsupportedIds);
-      for (let i = this.structures.length - 1; i >= 0; i--) {
-        if (dropSet.has(this.structures[i].id)) {
-          const [lost] = this.structures.splice(i, 1);
-          this.despawnPlacedMesh(lost.id);
-          collapsed.push(lost);
+    if (this.structures.length <= 260 && !this.structures.some((s) => Boolean(s.settlementId))) {
+      const integrity = recomputeStructuralIntegrity(this.structures, zones, terrainHeightAt);
+      if (integrity.unsupportedIds.length > 0) {
+        const dropSet = new Set(integrity.unsupportedIds);
+        for (let i = this.structures.length - 1; i >= 0; i--) {
+          if (dropSet.has(this.structures[i].id)) {
+            const [lost] = this.structures.splice(i, 1);
+            this.despawnPlacedMesh(lost.id);
+            collapsed.push(lost);
+          }
+        }
+        recomputeStructuralIntegrity(this.structures, zones, terrainHeightAt);
+        this.setStatusBanner(
+          `${collapsed.length} estrutura(s) perderam sustentação e colapsaram`,
+          2.6,
+        );
+      }
+    } else {
+      // Run integrity check only on local player-built pieces around the removed piece
+      const localSub = this.structures.filter(
+        (s) =>
+          !s.settlementId &&
+          Math.hypot(s.position.x - removed.position.x, s.position.z - removed.position.z) <= 28,
+      );
+      if (localSub.length > 0) {
+        const integrity = recomputeStructuralIntegrity(localSub, zones, terrainHeightAt);
+        if (integrity.unsupportedIds.length > 0) {
+          const dropSet = new Set(integrity.unsupportedIds);
+          for (let i = this.structures.length - 1; i >= 0; i--) {
+            if (!this.structures[i].settlementId && dropSet.has(this.structures[i].id)) {
+              const [lost] = this.structures.splice(i, 1);
+              this.despawnPlacedMesh(lost.id);
+              collapsed.push(lost);
+            }
+          }
+          if (collapsed.length > 0) {
+            this.setStatusBanner(
+              `${collapsed.length} estrutura(s) perderam sustentação e colapsaram`,
+              2.6,
+            );
+          }
         }
       }
-      recomputeStructuralIntegrity(this.structures, zones, terrainHeightAt);
-      this.setStatusBanner(
-        `${collapsed.length} estrutura(s) perderam sustentação e colapsaram`,
-        2.6,
-      );
     }
 
     this.structureVersion++;
@@ -570,6 +617,50 @@ export class BuildingManager {
       };
     }
     return targetDoor;
+  }
+
+  /**
+   * Bulk-mounts pre-validated settlement structural pieces (or persisted player pieces)
+   * into the active scene and collision cache without O(N^2) full-world recomputation.
+   */
+  public mountExternalStructures(instances: readonly BuildingInstance[]): number {
+    let added = 0;
+    const existingIds = new Set(this.structures.map((s) => s.id));
+    for (let i = 0; i < instances.length; i++) {
+      const src = instances[i];
+      if (existingIds.has(src.id)) continue;
+      existingIds.add(src.id);
+      const copy: BuildingInstance = {
+        ...src,
+        position: { ...src.position },
+        connections: [...src.connections],
+      };
+      this.structures.push(copy);
+      this.spawnPlacedMesh(copy);
+      added++;
+    }
+    if (added > 0) {
+      this.structureVersion++;
+    }
+    return added;
+  }
+
+  public unmountStructuresBySettlementId(settlementId: string): number {
+    let removedCount = 0;
+    for (let i = this.structures.length - 1; i >= 0; i--) {
+      if (this.structures[i].settlementId === settlementId) {
+        const [removed] = this.structures.splice(i, 1);
+        this.despawnPlacedMesh(removed.id);
+        if (this.targetBuilding?.id === removed.id) {
+          this.targetBuilding = null;
+        }
+        removedCount++;
+      }
+    }
+    if (removedCount > 0) {
+      this.structureVersion++;
+    }
+    return removedCount;
   }
 
   public getObstaclesForActor(actorY: number, actorHeight = 1.75): ObstacleShape[] {
@@ -685,11 +776,17 @@ export class BuildingManager {
 
   private spawnPlacedMesh(inst: BuildingInstance): void {
     if (!this.scene || !this.modelLib) return;
-    const group = this.modelLib.createPieceMesh(inst.pieceId, inst.materialTier, false);
+    const group = this.modelLib.createPieceMesh(
+      inst.pieceId,
+      inst.materialTier,
+      false,
+      inst.culturalAccentHex,
+    );
     group.position.set(inst.position.x, inst.position.y, inst.position.z);
     group.rotation.set(0, inst.yaw, 0);
     group.userData.buildingId = inst.id;
     group.userData.pieceId = inst.pieceId;
+    group.userData.settlementId = inst.settlementId ?? null;
     group.userData.cameraFadeUnit = true;
     if (inst.pieceId === 'door') {
       this.modelLib.setDoorOpenVisual(group, Boolean(inst.isOpen), 1);

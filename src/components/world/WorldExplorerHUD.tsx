@@ -9,6 +9,7 @@ interface WorldExplorerHUDProps {
   snapshot: WorldExplorerHudSnapshot;
   onFlyToScale: (preset: WorldCameraScalePreset) => void;
   onFocusContinent: (index: number) => void;
+  onTeleportToCivilization: (destinationId: string) => void;
   onRegenerateSeed: (seed: string) => void;
   onToggleExploreMode: () => void;
   onToggleMap: () => void;
@@ -35,6 +36,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
   snapshot,
   onFlyToScale,
   onFocusContinent,
+  onTeleportToCivilization,
   onRegenerateSeed,
   onToggleExploreMode,
   onToggleMap,
@@ -46,11 +48,28 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [seedInput, setSeedInput] = useState(snapshot.seed);
+  const [selectedTpId, setSelectedTpId] = useState<string>('');
   const isCharacterMode = snapshot.exploreMode === 'character';
 
   useEffect(() => {
     setSeedInput(snapshot.seed);
   }, [snapshot.seed]);
+
+  useEffect(() => {
+    const tps = snapshot.civilizationTeleports;
+    if (tps.length === 0) {
+      if (selectedTpId !== '') setSelectedTpId('');
+      return;
+    }
+    if (!tps.some((tp) => tp.id === selectedTpId)) {
+      setSelectedTpId(tps[0].id);
+    }
+  }, [snapshot.civilizationTeleports, selectedTpId]);
+
+  const selectedDestination =
+    snapshot.civilizationTeleports.find((tp) => tp.id === selectedTpId) ??
+    snapshot.civilizationTeleports[0] ??
+    null;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -249,6 +268,79 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Row 1.5: Flight Navigation TPs for Generated Civilizations & Settlements (Aerial Mode only) */}
+          <div
+            data-testid="civ-tp-panel"
+            className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#223042]"
+          >
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <label
+                htmlFor="civ-tp-select"
+                className="text-[10px] font-bold uppercase tracking-wider text-[#d4a054] shrink-0"
+              >
+                TP Civilizações (Voo):
+              </label>
+              <select
+                id="civ-tp-select"
+                data-testid="civ-tp-select"
+                value={selectedDestination?.id ?? ''}
+                disabled={snapshot.civilizationTeleports.length === 0}
+                onMouseDown={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  setSelectedTpId(e.target.value);
+                  e.currentTarget.blur();
+                }}
+                className="max-w-[330px] px-2 py-1 bg-[#080d14] border border-[#3a4a5e] text-xs text-[#f1f5f9] focus:outline-none focus:border-[#d4a054] cursor-pointer disabled:opacity-50"
+              >
+                {snapshot.civilizationTeleports.length === 0 ? (
+                  <option value="">Nenhuma civilização gerada</option>
+                ) : (
+                  snapshot.civilizationTeleports.map((tp) => (
+                    <option key={tp.id} value={tp.id}>
+                      {tp.societyName} — {tp.settlementName} ({tp.settlementScaleLabel})
+                    </option>
+                  ))
+                )}
+              </select>
+
+              <button
+                type="button"
+                data-testid="civ-tp-go-btn"
+                disabled={!selectedDestination}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  if (selectedDestination) {
+                    onTeleportToCivilization(selectedDestination.id);
+                  }
+                  e.currentTarget.blur();
+                }}
+                className="px-2.5 py-1 bg-[#1e2f44] hover:bg-[#2b4360] border border-[#38bdf8]/70 text-[11px] font-bold text-[#e0f2fe] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Teleportar
+              </button>
+            </div>
+
+            {selectedDestination && (
+              <div
+                data-testid="civ-tp-info"
+                className="flex flex-wrap items-center gap-2 text-[11px] text-[#cbd5e1] truncate"
+              >
+                <span className="font-semibold text-[#f4d799]">
+                  {selectedDestination.societyName}
+                </span>
+                <span className="text-[#64748b]">·</span>
+                <span className="text-[#e2e8f0]">
+                  {selectedDestination.settlementName} ({selectedDestination.settlementScaleLabel})
+                </span>
+                {selectedDestination.continentName && (
+                  <span className="text-[#94a3b8]">
+                    [{selectedDestination.continentName}]
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Row 2: Seed Control + Streaming/LOD Telemetry + Navigation Hint */}

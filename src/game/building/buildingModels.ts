@@ -9,6 +9,7 @@ import {
   BUILDING_WALL_THICKNESS,
   BuildingMaterialTier,
   BuildingPieceId,
+  SettlementArchitecturalModuleId,
 } from './buildingTypes';
 
 export interface BuildingMaterialPalette {
@@ -18,6 +19,9 @@ export interface BuildingMaterialPalette {
   shingleMat: THREE.MeshStandardMaterial;
   stoneMat: THREE.MeshStandardMaterial;
   ironMat: THREE.MeshStandardMaterial;
+  clothMat: THREE.MeshStandardMaterial;
+  emberMat: THREE.MeshStandardMaterial;
+  crystalMat: THREE.MeshStandardMaterial;
 }
 
 export interface BuildingModelLibrary {
@@ -28,6 +32,12 @@ export interface BuildingModelLibrary {
     pieceId: BuildingPieceId,
     tier: BuildingMaterialTier,
     isPreview: boolean,
+    culturalAccentHex?: string,
+  ) => THREE.Group;
+  createSettlementPropMesh: (
+    kind: SettlementArchitecturalModuleId,
+    tier: BuildingMaterialTier,
+    culturalAccentHex?: string,
   ) => THREE.Group;
   setPreviewVisualState: (
     group: THREE.Group,
@@ -265,74 +275,160 @@ export function createBuildingModelLibrary(
     return g;
   };
 
-  function createTierPalette(tier: BuildingMaterialTier): BuildingMaterialPalette {
-    // Extensible material tier factory (wood implemented now; stone/metal/arcane ready)
-    const tint =
+  const paletteCache = new Map<string, BuildingMaterialPalette>();
+  const highlightPaletteCache = new Map<string, BuildingMaterialPalette>();
+
+  function getOrCreatePalette(
+    tier: BuildingMaterialTier,
+    accentHex = '#c27d38',
+    highlighted = false,
+  ): BuildingMaterialPalette {
+    const cleanHex = accentHex || '#c27d38';
+    const key = `${tier}:${cleanHex}:${highlighted ? 'hi' : 'std'}`;
+    const cache = highlighted ? highlightPaletteCache : paletteCache;
+    const existing = cache.get(key);
+    if (existing) return existing;
+
+    const accentColor = new THREE.Color(cleanHex);
+    const roofColor = new THREE.Color(
       tier === 'stone'
-        ? 0x9ca3af
+        ? 0x5c6878
         : tier === 'metal'
-          ? 0x94a3b8
+          ? 0x4b5563
           : tier === 'arcane'
-            ? 0x67e8f9
-            : 0xffffff;
-    const plankMat = trackMat(
+            ? 0x3b4d7a
+            : 0x9b5a34,
+    ).lerp(accentColor, 0.22);
+
+    const makeStd = (
+      params: THREE.MeshStandardMaterialParameters,
+    ): THREE.MeshStandardMaterial => {
+      const m = new THREE.MeshStandardMaterial(params);
+      if (highlighted) {
+        m.emissive.setHex(0xd97706);
+        m.emissiveIntensity = 0.42;
+      }
+      return trackMat(m);
+    };
+
+    const isStoneDom = tier === 'stone' || tier === 'arcane';
+    const plankMat = makeStd({
+      color:
+        tier === 'stone'
+          ? 0xb8b2a6
+          : tier === 'metal'
+            ? 0x8e959e
+            : tier === 'arcane'
+              ? 0xd2dbe6
+              : 0xc8925e,
+      map: isStoneDom ? stoneAlbedo : woodAlbedo,
+      bumpMap: isStoneDom ? stoneBump : woodBump,
+      bumpScale: isStoneDom ? 0.045 : 0.035,
+      roughness: isStoneDom ? 0.85 : 0.78,
+      metalness: tier === 'metal' ? 0.28 : 0.05,
+    });
+
+    const plankAltMat = makeStd({
+      color:
+        tier === 'stone'
+          ? 0x9e988c
+          : tier === 'metal'
+            ? 0x737a84
+            : tier === 'arcane'
+              ? 0xb6c4d6
+              : 0xad7848,
+      map: isStoneDom ? stoneAlbedo : woodAlbedo,
+      bumpMap: isStoneDom ? stoneBump : woodBump,
+      bumpScale: 0.04,
+      roughness: 0.84,
+      metalness: tier === 'metal' ? 0.24 : 0.05,
+    });
+
+    const timberMat = makeStd({
+      color:
+        tier === 'stone'
+          ? 0x625042
+          : tier === 'metal'
+            ? 0x4f5662
+            : tier === 'arcane'
+              ? 0x4d5a6e
+              : 0x6e472a,
+      map: woodAlbedo,
+      bumpMap: woodBump,
+      bumpScale: 0.04,
+      roughness: tier === 'metal' ? 0.54 : 0.85,
+      metalness: tier === 'metal' ? 0.45 : 0.06,
+    });
+
+    const shingleMat = makeStd({
+      color: roofColor,
+      map: shingleAlbedo,
+      bumpMap: woodBump,
+      bumpScale: 0.048,
+      roughness: 0.82,
+      metalness: tier === 'metal' ? 0.22 : 0.06,
+    });
+
+    const stoneMat = makeStd({
+      color:
+        tier === 'arcane'
+          ? 0xcbd5e1
+          : tier === 'stone'
+            ? 0x8a8f96
+            : 0x7b8086,
+      map: stoneAlbedo,
+      bumpMap: stoneBump,
+      bumpScale: 0.055,
+      roughness: 0.88,
+      metalness: 0.08,
+    });
+
+    const ironMat = makeStd({
+      color: tier === 'arcane' ? 0xd4af37 : 0x454d58,
+      roughness: tier === 'arcane' ? 0.28 : 0.36,
+      metalness: 0.84,
+    });
+
+    const clothMat = makeStd({
+      color: accentColor,
+      roughness: 0.88,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+
+    const emberMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: tier === 'wood' ? 0xc28e5c : tint,
-        map: woodAlbedo,
-        bumpMap: woodBump,
-        bumpScale: 0.035,
-        roughness: 0.78,
-        metalness: 0.04,
-      }),
-    );
-    const plankAltMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: tier === 'wood' ? 0xa97648 : tint,
-        map: woodAlbedo,
-        bumpMap: woodBump,
-        bumpScale: 0.035,
-        roughness: 0.82,
-        metalness: 0.04,
-      }),
-    );
-    const timberMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: tier === 'wood' ? 0x6e472a : tint,
-        map: woodAlbedo,
-        bumpMap: woodBump,
-        bumpScale: 0.04,
-        roughness: 0.86,
+        color: 0xff8a30,
+        emissive: 0xff6218,
+        emissiveIntensity: highlighted ? 1.5 : 1.15,
+        roughness: 0.4,
         metalness: 0.05,
       }),
     );
-    const shingleMat = trackMat(
+
+    const crystalMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: tier === 'wood' ? 0x93623d : tint,
-        map: shingleAlbedo,
-        bumpMap: woodBump,
-        bumpScale: 0.045,
-        roughness: 0.84,
-        metalness: 0.05,
+        color: accentColor.clone().lerp(new THREE.Color(0x67e8f9), 0.45),
+        emissive: accentColor.clone().lerp(new THREE.Color(0x38bdf8), 0.5),
+        emissiveIntensity: highlighted ? 1.2 : 0.72,
+        roughness: 0.22,
+        metalness: 0.2,
       }),
     );
-    const stoneMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x7b8086,
-        map: stoneAlbedo,
-        bumpMap: stoneBump,
-        bumpScale: 0.05,
-        roughness: 0.88,
-        metalness: 0.08,
-      }),
-    );
-    const ironMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x454d58,
-        roughness: 0.36,
-        metalness: 0.84,
-      }),
-    );
-    return { plankMat, plankAltMat, timberMat, shingleMat, stoneMat, ironMat };
+
+    const built: BuildingMaterialPalette = {
+      plankMat,
+      plankAltMat,
+      timberMat,
+      shingleMat,
+      stoneMat,
+      ironMat,
+      clothMat,
+      emberMat,
+      crystalMat,
+    };
+    cache.set(key, built);
+    return built;
   }
 
   const addMesh = (
@@ -346,11 +442,15 @@ export function createBuildingModelLibrary(
     rx = 0,
     ry = 0,
     rz = 0,
+    matSlot?: keyof BuildingMaterialPalette,
   ): THREE.Mesh => {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
     if (rx !== 0 || ry !== 0 || rz !== 0) {
       m.rotation.set(rx, ry, rz);
+    }
+    if (matSlot) {
+      m.userData.paletteSlot = matSlot;
     }
     m.castShadow = !isPreview;
     m.receiveShadow = !isPreview;
@@ -362,11 +462,12 @@ export function createBuildingModelLibrary(
     pieceId: BuildingPieceId,
     tier: BuildingMaterialTier,
     isPreview: boolean,
+    culturalAccentHex = '#c27d38',
   ): THREE.Group {
     const root = new THREE.Group();
     root.name = `BuildPiece_${pieceId}`;
 
-    const palette = createTierPalette(tier);
+    const palette = getOrCreatePalette(tier, culturalAccentHex, false);
     const matOf = (m: THREE.MeshStandardMaterial): THREE.Material =>
       isPreview ? previewFreeMat : m;
 
@@ -378,27 +479,36 @@ export function createBuildingModelLibrary(
     const WT = BUILDING_WALL_THICKNESS;
 
     if (pieceId === 'foundation') {
-      // Stone masonry footing (extends slightly below y=0 to ground cleanly on slopes)
+      // Deep stone masonry footing (extends ~1.25m below y=0 to ground cleanly on any terrain slope)
+      const skirtDepth = 1.25;
       addMesh(
         root,
-        getBox(CELL - 0.12, F_H + 0.24, CELL - 0.12),
+        getBox(CELL - 0.1, F_H + skirtDepth - 0.08, CELL - 0.1),
         matOf(palette.stoneMat),
         0,
-        (F_H - 0.42) * 0.5,
+        (F_H - 0.08 - skirtDepth) * 0.5,
         0,
         isPreview,
+        0,
+        0,
+        0,
+        'stoneMat',
       );
       // 4 carved corner stone piers
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
           addMesh(
             root,
-            getBox(0.46, F_H + 0.34, 0.46),
+            getBox(0.46, F_H + skirtDepth + 0.02, 0.46),
             matOf(palette.stoneMat),
             sx * (HALF - 0.22),
-            (F_H - 0.34) * 0.5,
+            (F_H - skirtDepth) * 0.5,
             sz * (HALF - 0.22),
             isPreview,
+            0,
+            0,
+            0,
+            'stoneMat',
           );
           // Iron corner straps
           addMesh(
@@ -656,9 +766,248 @@ export function createBuildingModelLibrary(
       addMesh(root, getBox(CELL + 0.24, 0.14, 0.22), matOf(palette.ironMat), 0, BUILDING_ROOF_HEIGHT + 0.12, -HALF + 0.02, isPreview);
     }
 
-    // Store palette & preview materials on userData for fast state updates
+    // Store palette keys & material slot references for shared fast highlighting
     root.userData.buildingPalette = palette;
+    root.userData.buildingTier = tier;
+    root.userData.buildingAccentHex = culturalAccentHex;
     root.userData.isPreview = isPreview;
+    if (!isPreview) {
+      root.traverse((child) => {
+        const mesh = child as THREE.Mesh;
+        if (mesh.isMesh && !mesh.userData.paletteSlot) {
+          const mat = mesh.material;
+          if (mat === palette.plankMat) mesh.userData.paletteSlot = 'plankMat';
+          else if (mat === palette.plankAltMat) mesh.userData.paletteSlot = 'plankAltMat';
+          else if (mat === palette.timberMat) mesh.userData.paletteSlot = 'timberMat';
+          else if (mat === palette.shingleMat) mesh.userData.paletteSlot = 'shingleMat';
+          else if (mat === palette.stoneMat) mesh.userData.paletteSlot = 'stoneMat';
+          else if (mat === palette.ironMat) mesh.userData.paletteSlot = 'ironMat';
+        }
+      });
+    }
+    return root;
+  }
+
+  function createSettlementPropMesh(
+    kind: SettlementArchitecturalModuleId,
+    tier: BuildingMaterialTier,
+    culturalAccentHex = '#c27d38',
+  ): THREE.Group {
+    const root = new THREE.Group();
+    root.name = `SettlementModule_${kind}`;
+    const p = getOrCreatePalette(tier, culturalAccentHex, false);
+
+    if (kind === 'plaza_paving') {
+      // Octagonal carved stone dais + curb + compass center medallion (deep skirt for slopes)
+      addMesh(root, getCyl(4.4, 4.65, 1.35, 8), p.stoneMat, 0, -0.52, 0, false);
+      addMesh(root, getCyl(3.95, 4.05, 0.2, 8), p.plankAltMat, 0, 0.14, 0, false);
+      addMesh(root, getCyl(1.45, 1.55, 0.24, 8), p.stoneMat, 0, 0.16, 0, false);
+      addMesh(root, getCyl(0.85, 0.9, 0.26, 8), p.clothMat, 0, 0.17, 0, false);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        addMesh(root, getBox(0.55, 0.34, 0.45), p.stoneMat, Math.cos(a) * 4.15, 0.18, Math.sin(a) * 4.15, false, 0, -a, 0);
+      }
+    } else if (kind === 'road_cobble') {
+      // Modular cobbled street slab anchored down -1.1m with side curbs
+      addMesh(root, getBox(2.55, 1.18, 3.25), p.stoneMat, 0, -0.52, 0, false);
+      addMesh(root, getBox(0.28, 0.16, 3.22), p.plankAltMat, -1.26, 0.08, 0, false);
+      addMesh(root, getBox(0.28, 0.16, 3.22), p.plankAltMat, 1.26, 0.08, 0, false);
+      // Alternating stone pavers on surface
+      for (let row = -1; row <= 1; row++) {
+        addMesh(root, getBox(0.95, 0.08, 0.84), p.plankMat, -0.52, 0.09, row * 1.02, false);
+        addMesh(root, getBox(0.95, 0.08, 0.84), p.stoneMat, 0.52, 0.09, row * 1.02 + 0.12, false);
+      }
+    } else if (kind === 'road_timber') {
+      // Timber boardwalk over cross-sleepers
+      addMesh(root, getBox(2.2, 0.95, 3.15), p.timberMat, 0, -0.42, 0, false);
+      addMesh(root, getBox(0.2, 0.22, 3.2), p.timberMat, -0.95, 0.08, 0, false);
+      addMesh(root, getBox(0.2, 0.22, 3.2), p.timberMat, 0.95, 0.08, 0, false);
+      for (let i = -3; i <= 3; i++) {
+        addMesh(root, getBox(2.1, 0.08, 0.34), i % 2 === 0 ? p.plankMat : p.plankAltMat, 0, 0.14, i * 0.43, false);
+      }
+    } else if (kind === 'hearth_fire') {
+      // Stone firepit ring + charred logs + glowing embers + 3 curved wooden benches
+      addMesh(root, getCyl(1.35, 1.5, 1.0, 10), p.stoneMat, 0, -0.45, 0, false);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        addMesh(root, getBox(0.44, 0.34, 0.36), p.stoneMat, Math.cos(a) * 1.1, 0.2, Math.sin(a) * 1.1, false, 0, -a, 0);
+      }
+      addMesh(root, getCyl(0.11, 0.13, 1.25, 6), p.timberMat, 0, 0.22, 0, false, Math.PI * 0.44, 0.35, 0);
+      addMesh(root, getCyl(0.11, 0.13, 1.25, 6), p.timberMat, 0, 0.25, 0, false, Math.PI * 0.44, -0.75, 0);
+      addMesh(root, getCyl(0.32, 0.56, 0.26, 8), p.emberMat, 0, 0.18, 0, false);
+      addMesh(root, getCyl(0.06, 0.34, 0.65, 6), p.emberMat, 0, 0.52, 0, false);
+      // 3 benches
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2 + 0.4;
+        const bx = Math.cos(a) * 2.45;
+        const bz = Math.sin(a) * 2.45;
+        addMesh(root, getBox(1.5, 0.12, 0.44), p.plankMat, bx, 0.42, bz, false, 0, -a + Math.PI * 0.5, 0);
+        addMesh(root, getBox(0.16, 0.46, 0.36), p.timberMat, bx, 0.18, bz, false, 0, -a + Math.PI * 0.5, 0);
+      }
+    } else if (kind === 'lantern_post') {
+      // Grounded stone post collar, timber mast, arm bracket, glowing lantern
+      addMesh(root, getCyl(0.24, 0.3, 1.05, 6), p.stoneMat, 0, -0.35, 0, false);
+      addMesh(root, getCyl(0.1, 0.13, 2.85, 8), p.timberMat, 0, 1.4, 0, false);
+      addMesh(root, getBox(0.75, 0.1, 0.1), p.ironMat, 0.3, 2.65, 0, false);
+      addMesh(root, getCyl(0.04, 0.04, 0.28, 6), p.ironMat, 0.62, 2.48, 0, false);
+      addMesh(root, getCyl(0.18, 0.14, 0.32, 6), p.emberMat, 0.62, 2.24, 0, false);
+      addMesh(root, getCyl(0.05, 0.22, 0.16, 6), p.ironMat, 0.62, 2.42, 0, false);
+    } else if (kind === 'palisade_wall') {
+      // Sharpened log stockade with rubble plinth and cross-rails
+      addMesh(root, getBox(3.15, 1.25, 0.72), p.stoneMat, 0, -0.5, 0, false);
+      for (let i = -3; i <= 3; i++) {
+        const px = i * 0.43;
+        const hVar = 2.95 + ((Math.abs(i) * 37) % 5) * 0.08;
+        addMesh(root, getCyl(0.19, 0.21, hVar, 8), i % 2 === 0 ? p.timberMat : p.plankAltMat, px, hVar * 0.5 - 0.1, 0, false);
+        addMesh(root, getCyl(0.02, 0.19, 0.45, 8), p.plankMat, px, hVar + 0.12, 0, false);
+      }
+      addMesh(root, getBox(3.12, 0.18, 0.5), p.timberMat, 0, 0.95, 0, false);
+      addMesh(root, getBox(3.12, 0.18, 0.5), p.timberMat, 0, 2.15, 0, false);
+    } else if (kind === 'stone_curtain_wall') {
+      // Heavy battered stone masonry wall + catwalk + crenellations
+      addMesh(root, getBox(3.2, 1.35, 1.25), p.stoneMat, 0, -0.55, 0, false);
+      addMesh(root, getBox(3.18, 3.25, 1.02), p.stoneMat, 0, 1.6, 0, false);
+      addMesh(root, getBox(3.1, 0.16, 0.85), p.plankMat, 0, 2.85, 0.62, false);
+      // Buttresses & merlons
+      for (const sx of [-1.05, 0, 1.05]) {
+        addMesh(root, getBox(0.56, 0.78, 0.42), p.stoneMat, sx, 3.55, -0.28, false);
+        addMesh(root, getBox(0.6, 0.14, 0.46), p.plankAltMat, sx, 3.96, -0.28, false);
+      }
+      addMesh(root, getBox(0.45, 2.5, 1.26), p.stoneMat, -1.36, 1.25, 0, false);
+      addMesh(root, getBox(0.45, 2.5, 1.26), p.stoneMat, 1.36, 1.25, 0, false);
+    } else if (kind === 'gate_arch') {
+      // Monumental open gateway flanked by heavy piers, arch lintel, banners & sconces
+      addMesh(root, getBox(4.8, 1.2, 1.4), p.stoneMat, 0, -0.55, 0, false);
+      for (const side of [-1, 1]) {
+        addMesh(root, getBox(1.15, 3.85, 1.25), p.stoneMat, side * 1.95, 1.9, 0, false);
+        addMesh(root, getBox(1.25, 0.35, 1.35), p.timberMat, side * 1.95, 3.95, 0, false);
+        // Hanging cultural banner
+        addMesh(root, getBox(0.58, 1.45, 0.08), p.clothMat, side * 1.95, 2.55, 0.68, false);
+        // Gate torch sconce
+        addMesh(root, getCyl(0.14, 0.1, 0.28, 6), p.emberMat, side * 1.35, 2.4, 0.66, false);
+      }
+      // Overhead timber/stone bridge lintel
+      addMesh(root, getBox(4.9, 0.72, 1.15), p.timberMat, 0, 3.65, 0, false);
+      addMesh(root, getBox(1.2, 0.55, 0.18), p.clothMat, 0, 3.65, 0.62, false);
+      addMesh(root, getBox(4.95, 0.45, 1.3), p.stoneMat, 0, 4.2, 0, false);
+    } else if (kind === 'smithy_forge') {
+      // Stone chimney hearth + timber work canopy + anvil + quenching trough
+      addMesh(root, getBox(3.4, 1.15, 2.8), p.stoneMat, 0, -0.5, 0, false);
+      addMesh(root, getBox(1.35, 2.3, 1.15), p.stoneMat, -0.9, 1.15, -0.65, false);
+      addMesh(root, getCyl(0.32, 0.52, 1.35, 6), p.stoneMat, -0.9, 2.95, -0.65, false);
+      addMesh(root, getBox(0.68, 0.32, 0.62), p.emberMat, -0.9, 0.96, -0.1, false);
+      // Canopy posts + sloped shelter roof
+      for (const sx of [-1.45, 1.45]) {
+        for (const sz of [-1.15, 1.15]) {
+          addMesh(root, getCyl(0.11, 0.13, 2.45, 6), p.timberMat, sx, 1.22, sz, false);
+        }
+      }
+      addMesh(root, getBox(3.5, 0.14, 2.85), p.shingleMat, 0, 2.55, 0, false, 0.22, 0, 0);
+      // Anvil on oak stump
+      addMesh(root, getCyl(0.3, 0.34, 0.68, 8), p.timberMat, 0.72, 0.38, 0.4, false);
+      addMesh(root, getBox(0.76, 0.26, 0.34), p.ironMat, 0.72, 0.85, 0.4, false);
+      // Quenching barrel
+      addMesh(root, getCyl(0.32, 0.28, 0.72, 8), p.plankAltMat, 1.15, 0.4, -0.65, false);
+    } else if (kind === 'storage_crates') {
+      // Timber pallet, banded barrels, stacked crates, draped cultural tarp
+      addMesh(root, getBox(2.6, 1.05, 2.2), p.stoneMat, 0, -0.48, 0, false);
+      addMesh(root, getBox(2.5, 0.14, 2.1), p.timberMat, 0, 0.1, 0, false);
+      addMesh(root, getBox(0.86, 0.82, 0.86), p.plankMat, -0.62, 0.56, -0.35, false, 0, 0.12, 0);
+      addMesh(root, getBox(0.74, 0.72, 0.74), p.plankAltMat, -0.58, 1.32, -0.32, false, 0, -0.18, 0);
+      addMesh(root, getBox(0.92, 0.78, 0.88), p.plankMat, 0.52, 0.54, -0.38, false, 0, -0.08, 0);
+      addMesh(root, getCyl(0.32, 0.28, 0.86, 10), p.plankAltMat, -0.55, 0.58, 0.58, false);
+      addMesh(root, getCyl(0.34, 0.34, 0.08, 10), p.ironMat, -0.55, 0.82, 0.58, false);
+      addMesh(root, getCyl(0.32, 0.28, 0.86, 10), p.plankMat, 0.22, 0.58, 0.62, false);
+      addMesh(root, getCyl(0.38, 0.52, 0.55, 8), p.clothMat, 0.72, 1.1, -0.38, false);
+    } else if (kind === 'nomad_yurt') {
+      // Circular stone/timber plinth + 10-sided ribbed yurt wall + sloped conical cultural canvas dome + crown ring
+      addMesh(root, getCyl(2.45, 2.65, 1.1, 10), p.stoneMat, 0, -0.42, 0, false);
+      addMesh(root, getCyl(2.28, 2.35, 1.65, 10), p.clothMat, 0, 0.92, 0, false);
+      addMesh(root, getCyl(2.38, 2.38, 0.22, 10), p.plankAltMat, 0, 1.68, 0, false);
+      addMesh(root, getCyl(0.42, 2.48, 1.45, 10), p.shingleMat, 0, 2.45, 0, false);
+      addMesh(root, getCyl(0.5, 0.52, 0.24, 8), p.timberMat, 0, 3.18, 0, false);
+      // Exposed exterior ribs
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.3;
+        addMesh(root, getBox(0.14, 1.68, 0.14), p.timberMat, Math.cos(a) * 2.32, 0.92, Math.sin(a) * 2.32, false, 0, -a, 0);
+      }
+      // Carved wooden entrance doorway facing +Z
+      addMesh(root, getBox(1.32, 1.72, 0.55), p.timberMat, 0, 0.96, 2.18, false);
+      addMesh(root, getBox(0.9, 1.45, 0.14), p.plankMat, 0, 0.84, 2.32, false);
+    } else if (kind === 'dock_pier') {
+      // Driven timber pilings reaching deep (-3.6m) into waterbed + planked deck + mooring bollards
+      for (const sx of [-1.35, 1.35]) {
+        for (const sz of [-1.8, 0, 1.8]) {
+          addMesh(root, getCyl(0.18, 0.22, 4.8, 8), p.timberMat, sx, -1.35, sz, false);
+          addMesh(root, getCyl(0.21, 0.21, 0.22, 8), p.ironMat, sx, 0.88, sz, false);
+        }
+      }
+      addMesh(root, getBox(0.24, 0.22, 4.6), p.timberMat, -1.25, 0.15, 0, false);
+      addMesh(root, getBox(0.24, 0.22, 4.6), p.timberMat, 1.25, 0.15, 0, false);
+      for (let i = -5; i <= 5; i++) {
+        addMesh(root, getBox(2.95, 0.1, 0.36), i % 2 === 0 ? p.plankMat : p.plankAltMat, 0, 0.3, i * 0.41, false);
+      }
+      // Cargo crate & rope bollard at pier tip
+      addMesh(root, getBox(0.75, 0.66, 0.75), p.plankAltMat, -0.65, 0.68, 1.15, false);
+    } else if (kind === 'mine_headframe') {
+      // Quarry platform + A-frame hoist gantry + pulley wheel + ore cart
+      addMesh(root, getBox(3.4, 1.2, 3.4), p.stoneMat, 0, -0.5, 0, false);
+      for (const side of [-1, 1]) {
+        addMesh(root, getBox(0.24, 4.1, 0.24), p.timberMat, side * 1.1, 1.9, -0.35, false, -0.18, 0, side * 0.15);
+        addMesh(root, getBox(0.24, 3.8, 0.24), p.timberMat, side * 1.1, 1.75, 0.85, false, 0.25, 0, side * 0.15);
+      }
+      addMesh(root, getBox(2.0, 0.28, 0.55), p.timberMat, 0, 3.72, 0.2, false);
+      addMesh(root, getCyl(0.68, 0.68, 0.16, 12), p.ironMat, 0, 3.65, 0.2, false, 0, 0, Math.PI * 0.5);
+      // Minecart on rails
+      addMesh(root, getBox(1.1, 0.65, 1.45), p.ironMat, 0, 0.52, 0.7, false);
+      addMesh(root, getBox(0.12, 0.1, 2.8), p.ironMat, -0.45, 0.14, 0.4, false);
+      addMesh(root, getBox(0.12, 0.1, 2.8), p.ironMat, 0.45, 0.14, 0.4, false);
+    } else if (kind === 'shrine_sanctuary') {
+      // Stepped stone sanctuary dais + 4 carved pillars + arched canopy + sacred luminous core
+      addMesh(root, getCyl(2.85, 3.1, 1.25, 8), p.stoneMat, 0, -0.45, 0, false);
+      addMesh(root, getCyl(2.25, 2.4, 0.36, 8), p.plankAltMat, 0, 0.32, 0, false);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+        addMesh(root, getCyl(0.2, 0.25, 3.0, 8), p.stoneMat, Math.cos(a) * 1.65, 1.95, Math.sin(a) * 1.65, false);
+      }
+      addMesh(root, getCyl(2.15, 2.35, 0.32, 8), p.stoneMat, 0, 3.55, 0, false);
+      addMesh(root, getCyl(0.25, 1.95, 1.35, 8), p.shingleMat, 0, 4.35, 0, false);
+      // Altar + floating resonant crystal
+      addMesh(root, getCyl(0.62, 0.78, 0.92, 6), p.stoneMat, 0, 0.92, 0, false);
+      addMesh(root, getCyl(0.06, 0.36, 0.72, 6), p.crystalMat, 0, 1.95, 0, false);
+      addMesh(root, getCyl(0.36, 0.06, 0.55, 6), p.crystalMat, 0, 1.35, 0, false);
+    } else if (kind === 'celestial_observatory') {
+      // Raised stone rotunda + bronze armillary rings + luminous celestial core
+      addMesh(root, getCyl(3.0, 3.25, 1.25, 12), p.stoneMat, 0, -0.45, 0, false);
+      addMesh(root, getCyl(2.55, 2.7, 0.5, 12), p.stoneMat, 0, 0.42, 0, false);
+      addMesh(root, getCyl(0.45, 0.62, 1.45, 8), p.stoneMat, 0, 1.35, 0, false);
+      // Nested tilted astrolabe rings
+      addMesh(root, getCyl(1.42, 1.42, 0.14, 16), p.ironMat, 0, 2.75, 0, false, 0.45, 0.2, 0.35);
+      addMesh(root, getCyl(1.16, 1.16, 0.12, 16), p.ironMat, 0, 2.75, 0, false, -0.65, 0.5, -0.25);
+      addMesh(root, getCyl(0.34, 0.34, 0.54, 8), p.crystalMat, 0, 2.75, 0, false);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        addMesh(root, getCyl(0.14, 0.18, 2.1, 6), p.stoneMat, Math.cos(a) * 2.15, 1.6, Math.sin(a) * 2.15, false);
+      }
+    } else if (kind === 'cultural_totem') {
+      // Stone cairn base + carved layered totem monolith + crossed timber horns + cultural banners
+      addMesh(root, getCyl(1.15, 1.35, 1.1, 8), p.stoneMat, 0, -0.4, 0, false);
+      addMesh(root, getCyl(0.36, 0.46, 3.4, 8), p.timberMat, 0, 1.85, 0, false);
+      addMesh(root, getBox(1.65, 0.32, 0.32), p.plankMat, 0, 2.55, 0, false);
+      addMesh(root, getBox(0.54, 1.25, 0.08), p.clothMat, -0.64, 1.85, 0.05, false);
+      addMesh(root, getBox(0.54, 1.25, 0.08), p.clothMat, 0.64, 1.85, 0.05, false);
+      addMesh(root, getCyl(0.18, 0.42, 0.72, 6), p.crystalMat, 0, 3.78, 0, false);
+    } else if (kind === 'banner_standard') {
+      // Tall heraldic standard mast with fluttering banner in society's mapColorHex
+      addMesh(root, getCyl(0.36, 0.46, 0.95, 6), p.stoneMat, 0, -0.35, 0, false);
+      addMesh(root, getCyl(0.08, 0.11, 3.8, 8), p.timberMat, 0, 1.9, 0, false);
+      addMesh(root, getBox(1.1, 0.1, 0.1), p.ironMat, 0.48, 3.55, 0, false);
+      addMesh(root, getBox(0.88, 1.75, 0.06), p.clothMat, 0.52, 2.62, 0, false);
+      addMesh(root, getCyl(0.06, 0.14, 0.35, 6), p.ironMat, 0, 3.92, 0, false);
+    }
+
+    root.userData.buildingPalette = p;
+    root.userData.settlementPropKind = kind;
     return root;
   }
 
@@ -676,25 +1025,17 @@ export function createBuildingModelLibrary(
   }
 
   function setTargetHighlight(group: THREE.Group, highlighted: boolean): void {
-    const palette = group.userData.buildingPalette as BuildingMaterialPalette | undefined;
-    if (!palette) return;
-    const mats = [
-      palette.plankMat,
-      palette.plankAltMat,
-      palette.timberMat,
-      palette.shingleMat,
-      palette.stoneMat,
-      palette.ironMat,
-    ];
-    for (const m of mats) {
-      if (highlighted) {
-        m.emissive.setHex(0xd97706);
-        m.emissiveIntensity = 0.42;
-      } else {
-        m.emissive.setHex(0x000000);
-        m.emissiveIntensity = 0;
+    const tier = (group.userData.buildingTier as BuildingMaterialTier | undefined) ?? 'wood';
+    const accentHex = (group.userData.buildingAccentHex as string | undefined) ?? '#c27d38';
+    const targetPalette = getOrCreatePalette(tier, accentHex, highlighted);
+    group.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const slot = mesh.userData.paletteSlot as keyof BuildingMaterialPalette | undefined;
+      if (slot && targetPalette[slot]) {
+        mesh.material = targetPalette[slot];
       }
-    }
+    });
   }
 
   function setDoorOpenVisual(group: THREE.Group, isOpen: boolean, dt = 1): void {
@@ -709,6 +1050,8 @@ export function createBuildingModelLibrary(
   }
 
   function dispose(): void {
+    paletteCache.clear();
+    highlightPaletteCache.clear();
     trackedGeometries.forEach((g) => g.dispose());
     trackedMaterials.forEach((m) => m.dispose());
     woodAlbedo.dispose();
@@ -724,6 +1067,7 @@ export function createBuildingModelLibrary(
     woodBump,
     shingleAlbedo,
     createPieceMesh,
+    createSettlementPropMesh,
     setPreviewVisualState,
     setTargetHighlight,
     setDoorOpenVisual,

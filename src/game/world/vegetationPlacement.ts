@@ -145,6 +145,7 @@ function evaluateCanopyCellCandidate(
   seedNum: number,
   world: WorldGeographicModel,
   spawnExclusion?: { x: number; z: number; radiusSq: number },
+  extraExclusion?: (x: number, z: number, layer: VegetationLayer) => boolean,
 ): CandidateCellResult {
   const h1 = hash2i(gx, gz, seedNum + 8101);
   const h2 = hash2i(gx, gz, seedNum + 8209);
@@ -160,6 +161,9 @@ function evaluateCanopyCellCandidate(
     if (dx * dx + dz * dz < spawnExclusion.radiusSq) {
       return { gx, gz, x, z, priority: h3, eligible: false };
     }
+  }
+  if (extraExclusion && extraExclusion(x, z, 'canopy')) {
+    return { gx, gz, x, z, priority: h3, eligible: false };
   }
 
   const geo = world.sampleAt(x, z);
@@ -248,6 +252,7 @@ export function generateChunkVegetationData(
   world: WorldGeographicModel,
   modStore?: VegetationModificationStore,
   spawnExclusion?: { x: number; z: number; radius: number },
+  extraExclusion?: (x: number, z: number, layer: VegetationLayer) => boolean,
 ): ChunkVegetationData {
   const seedNum = world.tectonics.seedNum;
   const x0 = cx * CHUNK_SIZE_X;
@@ -274,7 +279,7 @@ export function generateChunkVegetationData(
     const key = `${gx},${gz}`;
     let res = canopyGrid.get(key);
     if (!res) {
-      res = evaluateCanopyCellCandidate(gx, gz, treeCellSize, seedNum, world, exclusionSq);
+      res = evaluateCanopyCellCandidate(gx, gz, treeCellSize, seedNum, world, exclusionSq, extraExclusion);
       canopyGrid.set(key, res);
     }
     return res;
@@ -369,12 +374,13 @@ export function generateChunkVegetationData(
       const wx = x0 + (lx + 0.16 + h1 * 0.68) * propCellSize;
       const wz = z0 + (lz + 0.16 + h2 * 0.68) * propCellSize;
 
-      // Avoid placing rocks/logs directly inside spawn clearing core
+      // Avoid placing rocks/logs directly inside spawn clearing core or settlement plots
       if (exclusionSq) {
         const dx = wx - exclusionSq.x;
         const dz = wz - exclusionSq.z;
         if (dx * dx + dz * dz < exclusionSq.radiusSq * 0.78) continue;
       }
+      if (extraExclusion && extraExclusion(wx, wz, 'midstory')) continue;
 
       const geo = world.sampleAt(wx, wz);
       if (geo.isOcean || geo.elevation < SEA_LEVEL + 0.4) continue;
@@ -481,6 +487,7 @@ export function generateChunkVegetationData(
       const h2 = hash2i(gx, gz, seedNum + 10211);
       const wx = x0 + (lx + 0.14 + h1 * 0.72) * groundCellSize;
       const wz = z0 + (lz + 0.14 + h2 * 0.72) * groundCellSize;
+      if (extraExclusion && extraExclusion(wx, wz, 'groundcover')) continue;
 
       const geo = world.sampleAt(wx, wz);
       if (geo.isOcean || geo.elevation < SEA_LEVEL + 0.5) continue;

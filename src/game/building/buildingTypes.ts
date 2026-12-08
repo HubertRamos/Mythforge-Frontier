@@ -91,6 +91,25 @@ export interface BuildingPieceDef {
   colliders: readonly BuildingColliderBoxDef[];
 }
 
+export type SettlementArchitecturalModuleId =
+  | 'plaza_paving'
+  | 'road_cobble'
+  | 'road_timber'
+  | 'hearth_fire'
+  | 'lantern_post'
+  | 'palisade_wall'
+  | 'stone_curtain_wall'
+  | 'gate_arch'
+  | 'smithy_forge'
+  | 'storage_crates'
+  | 'nomad_yurt'
+  | 'dock_pier'
+  | 'mine_headframe'
+  | 'shrine_sanctuary'
+  | 'celestial_observatory'
+  | 'cultural_totem'
+  | 'banner_standard';
+
 export interface BuildingInstance {
   id: string;
   pieceId: BuildingPieceId;
@@ -103,6 +122,12 @@ export interface BuildingInstance {
   stability: number; // 0..1
   /** For doors: open vs closed state */
   isOpen?: boolean;
+  /** Optional cultural accent hex color for settlement-built modular structures */
+  culturalAccentHex?: string;
+  /** Optional owning settlement ID when streamed from CivilizationWorldManager */
+  settlementId?: string;
+  /** Optional logical building ID within settlement blueprint */
+  settlementBuildingId?: string;
 }
 
 export interface SnapCandidate {

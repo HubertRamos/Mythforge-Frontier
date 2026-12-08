@@ -1,0 +1,539 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  getOrganizationArchetype,
+  listAncestryProfiles,
+  listCultureTemplates,
+  listOrganizationArchetypes,
+  registerAncestryProfile,
+  registerCultureTemplate,
+  registerOrganizationArchetype,
+} from '../civilization/civilizationConfigs';
+import {
+  evaluateGeographicSite,
+  scoreSiteForOrganization,
+} from '../civilization/civilizationGeography';
+import { CIVILIZATION_GENERATOR_VERSION } from '../civilization/civilizationGenerator';
+import { CivilizationStorageAdapter } from '../civilization/civilizationSimulation';
+import {
+  buildCivilizationTeleportDestinations,
+  computeSafeFlightTeleportPose,
+} from '../civilization/civilizationTeleport';
+import { BUILDING_PIECE_LIST } from '../building/buildingCatalog';
+import { DEFAULT_WORLD_SEED, SEA_LEVEL } from '../world/worldConfig';
+import { generateChunkVegetationData } from '../world/vegetationPlacement';
+import { WorldGeographicModel } from '../world/worldData';
+import { WorldMapSystem } from '../world/worldMapSystem';
+
+function createMemoryStorage(): CivilizationStorageAdapter & { data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return {
+    data,
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      data.set(k, v);
+    },
+  };
+}
+
+test('Civilizations are geographically motivated: settlements sit on dry habitable terrain and avoid ocean/abyss/extreme peaks', () => {
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const civs = world.getCivilizations(createMemoryStorage());
+  const settlements = civs.getSettlements();
+  const societies = civs.getSocieties();
+  const territories = civs.getTerritories();
+
+  assert.ok(societies.length >= 3, 'World should establish multiple independent societies');
+  assert.ok(settlements.length >= societies.length, 'Every society must have at least one settlement');
+  assert.ok(territories.length >= societies.length, 'Every society must hold at least one territory zone');
+
+  for (const st of settlements) {
+    const geo = world.sampleAt(st.x, st.z);
+    const water = world.sampleWaterAt(st.x, st.z, 0, geo.elevation);
+    assert.equal(geo.isOcean, false, `Settlement ${st.name} must not spawn inside open ocean`);
+    assert.equal(water.hasWater, false, `Settlement ${st.name} must not spawn submerged in water`);
+    assert.ok(
+      geo.elevation >= 1.0 && geo.elevation <= 135,
+      `Settlement ${st.name} elevation (${geo.elevation}) must remain habitable`,
+    );
+    assert.ok(
+      st.population >= 20 && st.housingCapacity >= st.population,
+      `Settlement ${st.name} must carry coherent population and capacity`,
+    );
+  }
+});
+
+test('Civilization distribution across continents is naturally uneven and allows uninhabited/sparse regions', () => {
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const civs = world.getCivilizations(createMemoryStorage());
+  const continents = world.getContinents();
+
+  const perContinent = new Map<number, number>();
+  for (let i = 0; i < continents.length; i++) perContinent.set(i, 0);
+
+  for (const soc of civs.getSocieties()) {
+    const cap = civs.getSettlementById(soc.settlementIds[0]);
+    if (cap && cap.continentIndex >= 0) {
+      perContinent.set(cap.continentIndex, (perContinent.get(cap.continentIndex) ?? 0) + 1);
+    }
+  }
+
+  const counts = Array.from(perContinent.values());
+  const maxC = Math.max(...counts);
+  const minC = Math.min(...counts);
+  assert.ok(
+    maxC > minC,
+    `Continental civilization density should vary organically (got ${counts.join(', ')})`,
+  );
+
+  // Open ocean far from any continent must report zero controlling civilizations
+  const camLm = world.getCameraLandmarks();
+  const trenchQuery = civs.queryAtPoint(camLm.submarineFocus.x, camLm.submarineFocus.z, 80);
+  assert.equal(trenchQuery.territories.length, 0);
+  assert.equal(trenchQuery.controllingSocietyId, null);
+});
+
+test('Organization taxonomy defines distinct rules and supports open extensibility for organizations, ancestries, and cultures', () => {
+  const archetypes = listOrganizationArchetypes();
+  const ids = new Set(archetypes.map((a) => a.id));
+  for (const required of [
+    'tribe',
+    'clan',
+    'nomadic',
+    'community',
+    'city_state',
+    'kingdom',
+    'empire',
+    'confederation',
+  ]) {
+    assert.ok(ids.has(required), `Missing required organization archetype: ${required}`);
+  }
+
+  const nomadic = getOrganizationArchetype('nomadic');
+  const kingdom = getOrganizationArchetype('kingdom');
+  assert.ok(nomadic.mobility > kingdom.mobility, 'Nomadic mobility must exceed kingdom mobility');
+  assert.ok(
+    kingdom.centralization > nomadic.centralization,
+    'Kingdom centralization must exceed nomadic centralization',
+  );
+  assert.notDeepEqual(nomadic.allowedSettlementScales, kingdom.allowedSettlementScales);
+
+  // Verify extensibility without locked arbitrary lore lists
+  registerOrganizationArchetype({
+    ...getOrganizationArchetype('community'),
+    id: 'guild_charter',
+    displayName: 'Carta de Guilda',
+  });
+  registerAncestryProfile({
+    id: 'test_custom_lineage',
+    label: 'Linhagem Customizada',
+    physiologicalTraits: ['adaptável'],
+    environmentalAffinities: ['woodland'],
+    climaticRange: { minTemp: 0.1, maxTemp: 0.9 },
+    preferredLandforms: ['valley'],
+    defaultLongevityYears: 90,
+  });
+  registerCultureTemplate({
+    ...listCultureTemplates()[0],
+    id: 'test_custom_culture',
+    label: 'Cultura Modular',
+  });
+
+  assert.equal(getOrganizationArchetype('guild_charter').displayName, 'Carta de Guilda');
+  assert.ok(listAncestryProfiles().some((a) => a.id === 'test_custom_lineage'));
+  assert.ok(listCultureTemplates().some((c) => c.id === 'test_custom_culture'));
+});
+
+test('Societies separate ancestry, culture, organization, leadership hierarchy, and succession models', () => {
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const civs = world.getCivilizations(createMemoryStorage());
+
+  for (const soc of civs.getSocieties()) {
+    assert.ok(soc.id.length > 0);
+    assert.ok(soc.name.length > 0);
+    assert.equal(soc.originKind, 'established');
+    assert.ok(soc.culturalIdentity.traditions.length >= 1);
+    assert.ok(soc.culturalIdentity.customs.length >= 1);
+    assert.ok(soc.ancestryComposition.length >= 1);
+    const totalShare = soc.ancestryComposition.reduce((s, a) => s + a.proportion, 0);
+    assert.ok(Math.abs(totalShare - 1) <= 0.05, 'Ancestry shares must sum near 1.0');
+
+    // Leadership & succession coherence
+    assert.ok(soc.leaders.length >= 2);
+    const sup = soc.leaders.find((l) => l.id === soc.leadership.supremeLeaderId);
+    assert.ok(sup, `Society ${soc.name} must resolve its supremeLeaderId in leaders`);
+    assert.ok(soc.leadership.succession.primaryRule.length > 0);
+    assert.ok(
+      soc.leadership.succession.fragmentationRisk >= 0 &&
+        soc.leadership.succession.fragmentationRisk <= 1,
+    );
+  }
+});
+
+test('Emergent factions, leader succession, and fragmentation schisms function dynamically on real terrain', () => {
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const civs = world.getCivilizations(createMemoryStorage());
+  const initialCount = civs.getSocieties().length;
+
+  const spawn = world.findCharacterSpawnPoint();
+  const emergent = civs.spawnEmergentFaction({
+    x: spawn.x,
+    z: spawn.z,
+    organizationType: 'community',
+    name: 'Pioneiros do Vale',
+    reasonSummary: 'Comunidade livre emergente no ponto de fronteira.',
+  });
+
+  assert.ok(emergent, 'Emergent faction must form on habitable terrain');
+  assert.equal(emergent.originKind, 'emergent');
+  assert.equal(civs.getSocieties().length, initialCount + 1);
+  assert.ok(
+    civs.getHistoricalEvents().some((e) => e.type === 'emergent_group_formed' && e.primarySocietyId === emergent.id),
+  );
+
+  // Trigger leader succession + schism on an established multi-settlement society
+  const established = civs.getSocieties().find((s) => s.originKind === 'established')!;
+  const prevLeaderId = established.leadership.supremeLeaderId;
+  const res = civs.triggerLeaderSuccession(established.id, true);
+  assert.ok(res.newLeader);
+  assert.notEqual(res.newLeader.id, prevLeaderId);
+  assert.equal(established.leadership.supremeLeaderId, res.newLeader.id);
+  assert.ok(
+    civs.getHistoricalEvents().some((e) => e.type === 'leader_succession' && e.primarySocietyId === established.id),
+  );
+});
+
+test('Same seed + generator version reproduces identical civilization state while different seeds differ', () => {
+  const worldA1 = new WorldGeographicModel('MYTHFORGE-ALPHA-1');
+  const worldA2 = new WorldGeographicModel('MYTHFORGE-ALPHA-1');
+  const worldB = new WorldGeographicModel('MYTHFORGE-OMEGA-9');
+
+  const stateA1 = worldA1.getCivilizations(createMemoryStorage()).exportSerializedState();
+  const stateA2 = worldA2.getCivilizations(createMemoryStorage()).exportSerializedState();
+  const stateB = worldB.getCivilizations(createMemoryStorage()).exportSerializedState();
+
+  assert.equal(stateA1.generatorVersion, CIVILIZATION_GENERATOR_VERSION);
+  assert.deepEqual(stateA1, stateA2, 'Identical seeds must produce identical civilization hierarchies');
+  assert.notDeepEqual(
+    stateA1.settlements.map((s) => [s.x, s.z, s.name]),
+    stateB.settlements.map((s) => [s.x, s.z, s.name]),
+    'Distinct seeds must produce distinct civilization layouts',
+  );
+});
+
+test('Civilization persistence preserves societies, emergent factions, and events across reload', () => {
+  const storage = createMemoryStorage();
+  const world1 = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const mgr1 = world1.getCivilizations(storage);
+
+  const spawn = world1.findCharacterSpawnPoint();
+  const emergent = mgr1.spawnEmergentFaction({
+    x: spawn.x,
+    z: spawn.z,
+    organizationType: 'nomadic',
+    name: 'Bando Errante Teste',
+  });
+  assert.ok(emergent);
+  mgr1.stepHybridSimulation(3.0, spawn.x, spawn.z);
+  assert.equal(mgr1.saveToStorage(storage), true);
+
+  // Reload fresh WorldGeographicModel + CivilizationWorldManager reading same storage
+  const world2 = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const mgr2 = world2.getCivilizations(storage);
+  const reloadedEmergent = mgr2.getSocietyById(emergent.id);
+
+  assert.ok(reloadedEmergent, 'Emergent society must persist with its ID after reload');
+  assert.equal(reloadedEmergent.name, 'Bando Errante Teste');
+  assert.equal(reloadedEmergent.originKind, 'emergent');
+  assert.ok(mgr2.getState().simulationTick >= 1);
+  assert.equal(mgr2.getSocieties().length, mgr1.getSocieties().length);
+});
+
+test('WorldMapSystem integrates progressive civilization discovery without spoiling unexplored societies', () => {
+  const storage = createMemoryStorage();
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const civs = world.getCivilizations(storage);
+  const map = new WorldMapSystem(world, storage);
+
+  // Initially 0 discovered societies & 0 discovered settlements even though civilizations exist in world
+  assert.ok(civs.getSocieties().length >= 3);
+  assert.equal(map.getStats().discoveredSocietyCount, 0);
+  assert.equal(map.getStats().discoveredSettlementCount, 0);
+  assert.equal(map.getDiscoveredCivilizationSnapshot().societies.length, 0);
+
+  // Visit one real settlement in person
+  const targetSettlement = civs.getSettlements()[0];
+  map.recordObserverPosition({
+    x: targetSettlement.x,
+    y: targetSettlement.y + 1,
+    z: targetSettlement.z,
+    mode: 'character',
+    nowMs: 1000,
+  });
+
+  const statsAfter = map.getStats();
+  const snapAfter = map.getDiscoveredCivilizationSnapshot();
+  assert.ok(statsAfter.discoveredSocietyCount >= 1);
+  assert.ok(statsAfter.discoveredSettlementCount >= 1);
+  assert.ok(snapAfter.settlements.some((s) => s.id === targetSettlement.id));
+
+  // Unvisited distant society on another continent must remain hidden
+  const distantSettlement = civs
+    .getSettlements()
+    .find((s) => Math.hypot(s.x - targetSettlement.x, s.z - targetSettlement.z) > 1200);
+  if (distantSettlement) {
+    assert.equal(
+      snapAfter.settlements.some((s) => s.id === distantSettlement.id),
+      false,
+      'Unvisited distant settlement must remain hidden from discovered map snapshot',
+    );
+  }
+});
+
+test('Spatial queries and chunk streaming hooks run quickly without spawning 3D NPCs', () => {
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const civs = world.getCivilizations(createMemoryStorage());
+  const firstSt = civs.getSettlements()[0];
+
+  const chunkHook = civs.queryForChunk(
+    Math.floor(firstSt.x / 16),
+    Math.floor(firstSt.z / 16),
+    firstSt.x,
+    firstSt.z,
+  );
+  assert.equal(chunkHook.recommendedDetailTier, 'detailed');
+  assert.equal(chunkHook.controllingSocietyId, firstSt.societyId);
+
+  const farTier = civs.resolveDistanceTier(firstSt.x, firstSt.z, firstSt.x + 3000, firstSt.z);
+  assert.equal(farTier, 'macro');
+
+  const site = evaluateGeographicSite(world, firstSt.x, firstSt.z);
+  const orgScore = scoreSiteForOrganization(site, getOrganizationArchetype('kingdom'));
+  assert.ok(orgScore > 0);
+});
+
+test('Flight civilization TPs list only generated societies/settlements, update dynamically, and compute terrain-safe camera poses', () => {
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const civs = world.getCivilizations(createMemoryStorage());
+
+  const initialTps = buildCivilizationTeleportDestinations(civs);
+  const societies = civs.getSocieties();
+  const settlements = civs.getSettlements();
+
+  assert.equal(initialTps.length, settlements.length);
+  for (const soc of societies) {
+    assert.ok(
+      initialTps.some((tp) => tp.societyId === soc.id && tp.societyName === soc.name),
+      `Established society ${soc.name} must appear as a teleport destination`,
+    );
+  }
+
+  for (const tp of initialTps) {
+    assert.ok(tp.societyName.length > 0 && tp.settlementName.length > 0);
+    const pose = computeSafeFlightTeleportPose(world, tp);
+    const camGround = world.getElevationAt(pose.x, pose.z);
+    const targetGround = world.getElevationAt(tp.x, tp.z);
+    const midGround = world.getElevationAt((pose.x + tp.x) * 0.5, (pose.z + tp.z) * 0.5);
+
+    assert.ok(
+      pose.y >= Math.max(SEA_LEVEL, camGround) + 12,
+      `Flight TP camera height (${pose.y}) must clear camera ground (${camGround})`,
+    );
+    assert.ok(
+      pose.y >= Math.max(SEA_LEVEL, targetGround) + 12,
+      `Flight TP camera height (${pose.y}) must clear target settlement ground (${targetGround})`,
+    );
+    assert.ok(
+      pose.y >= Math.max(SEA_LEVEL, midGround) + 8,
+      `Flight TP camera height (${pose.y}) must clear terrain along sightline (${midGround})`,
+    );
+  }
+
+  // Emergent society created at runtime must automatically appear in updated TP list
+  const prevVersion = civs.getStateVersion();
+  const spawn = world.findCharacterSpawnPoint();
+  const emergent = civs.spawnEmergentFaction({
+    x: spawn.x,
+    z: spawn.z,
+    organizationType: 'community',
+    name: 'Colônia das Nascentes',
+  });
+  assert.ok(emergent);
+  assert.ok(civs.getStateVersion() > prevVersion);
+
+  const updatedTps = buildCivilizationTeleportDestinations(civs);
+  assert.ok(
+    updatedTps.some((tp) => tp.societyId === emergent.id && tp.societyName === 'Colônia das Nascentes'),
+    'Newly emerged society must appear in updated flight TP destinations',
+  );
+  assert.equal(updatedTps.length, initialTps.length + 1);
+});
+
+test('Initial settlements generate physical non-voxel modular 3D layouts grounded on terrain and scaled coherently', () => {
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const civs = world.getCivilizations(createMemoryStorage());
+  const settlements = civs.getSettlements();
+  const validBuildingPieces = new Set(BUILDING_PIECE_LIST.map((p) => p.id));
+
+  assert.ok(settlements.length >= 3);
+
+  let foundUrbanOrFortified = false;
+  for (const st of settlements) {
+    assert.ok(st.physicalLayout, `Settlement ${st.name} must carry a physicalLayout from creation`);
+    assert.ok(st.physicalLayout.buildings.length >= 3, `Settlement ${st.name} must have multiple physical buildings`);
+    assert.ok(st.physicalLayout.roads.length >= 1, `Settlement ${st.name} must generate circulation roads`);
+    assert.ok(st.physicalLayout.vegetationExclusions.length >= 3);
+
+    const roles = new Set(st.physicalLayout.buildings.map((b) => b.role));
+    assert.ok(roles.has('plaza_hearth'), `${st.name} must have central plaza/hearth`);
+    assert.ok(roles.has('dwelling'), `${st.name} must have physical dwellings`);
+    assert.ok(
+      roles.has('workshop') || roles.has('granary') || roles.has('identity_monument'),
+      `${st.name} must include functional or cultural structures`,
+    );
+
+    if (
+      st.scale === 'city' ||
+      st.scale === 'administrative_center' ||
+      st.scale === 'fortress' ||
+      st.scale === 'town'
+    ) {
+      foundUrbanOrFortified = true;
+      assert.ok(
+        roles.has('civic_hall') || roles.has('watchtower') || roles.has('wall_segment'),
+        `${st.scale} settlement ${st.name} must build civic or defensive structures`,
+      );
+      assert.ok(
+        st.physicalLayout.buildings.filter((b) => b.role === 'dwelling').length >= 3,
+        `${st.scale} settlement ${st.name} must scale up dwelling count`,
+      );
+    }
+
+    // Verify zero voxel-block pieces and exact terrain-top grounding
+    for (const bp of st.physicalLayout.buildings) {
+      for (const piece of bp.structuralPieces) {
+        assert.ok(
+          validBuildingPieces.has(piece.pieceId),
+          `Unexpected non-modular pieceId ${piece.pieceId}`,
+        );
+        assert.equal(piece.settlementId, st.id);
+        assert.ok(
+          piece.position.y >= SEA_LEVEL + 0.5,
+          `Settlement building piece in ${st.name} must not sit underwater`,
+        );
+      }
+      if (bp.role !== 'harbor_dock') {
+        const expectedGroundY = Math.round(world.getElevationAt(bp.centerX, bp.centerZ)) + 1;
+        assert.ok(
+          Math.abs(bp.centerY - expectedGroundY) <= 1.2,
+          `Building ${bp.label} in ${st.name} (${bp.centerY}) must ground cleanly near terrain top (${expectedGroundY})`,
+        );
+      }
+    }
+  }
+
+  assert.ok(foundUrbanOrFortified, 'World should contain larger town/city/fortress settlements to test scaling');
+});
+
+test('Settlement vegetation exclusions prevent trees and rocks from spawning inside plazas and buildings', () => {
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const civs = world.getCivilizations(createMemoryStorage());
+  const st = civs.getSettlements().find((s) => s.physicalLayout.buildings.length >= 5) ?? civs.getSettlements()[0];
+
+  const cx = Math.floor(st.physicalLayout.plazaX / 16);
+  const cz = Math.floor(st.physicalLayout.plazaZ / 16);
+
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const chunkVeg = generateChunkVegetationData(
+        cx + dx,
+        cz + dz,
+        world,
+        undefined,
+        undefined,
+        (x, z, layer) => civs.isPointExcludedForVegetation(x, z, layer === 'groundcover'),
+      );
+      for (const inst of chunkVeg.instances) {
+        if (inst.category === 'aquatic') continue;
+        const excluded = civs.isPointExcludedForVegetation(
+          inst.x,
+          inst.z,
+          inst.layer === 'groundcover',
+        );
+        assert.equal(
+          excluded,
+          false,
+          `Vegetation ${inst.speciesId} (${inst.layer}) must be excluded inside settlement footprint`,
+        );
+      }
+    }
+  }
+});
+
+test('Settlement door toggles, piece removals, player additions, and dynamic evolution persist cleanly across reload', () => {
+  const storage = createMemoryStorage();
+  const world1 = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const mgr1 = world1.getCivilizations(storage);
+
+  const st = mgr1.getSettlements().find((s) =>
+    s.physicalLayout.buildings.some((b) => b.structuralPieces.some((p) => p.pieceId === 'door')),
+  )!;
+  assert.ok(st, 'Should locate a settlement containing at least one modular door');
+
+  const doorBp = st.physicalLayout.buildings.find((b) =>
+    b.structuralPieces.some((p) => p.pieceId === 'door'),
+  )!;
+  const doorPiece = doorBp.structuralPieces.find((p) => p.pieceId === 'door')!;
+  const removablePiece = doorBp.structuralPieces.find((p) => p.pieceId === 'roof')!;
+
+  // 1. Toggle door open & remove one roof piece & attach custom player wall
+  assert.equal(mgr1.setSettlementDoorState(st.id, doorPiece.id, true), true);
+  assert.equal(mgr1.markSettlementPieceRemoved(st.id, removablePiece.id), true);
+
+  const customWallId = 'player_ext_wall_1';
+  const attachedSid = mgr1.attachPlayerStructureToNearestSettlement({
+    id: customWallId,
+    pieceId: 'wall',
+    materialTier: 'stone',
+    position: { x: st.physicalLayout.plazaX + 2, y: st.physicalLayout.plazaY, z: st.physicalLayout.plazaZ + 2 },
+    yaw: 0,
+    connections: [],
+    supported: true,
+    supportDepth: 0,
+    stability: 1,
+  });
+  assert.equal(attachedSid, st.id);
+
+  // 2. Evolve settlement with a new dwelling
+  const prevBuildingsCount = st.physicalLayout.buildings.length;
+  const prevRevision = st.physicalLayout.revision;
+  const evolvedBp = mgr1.expandSettlement(st.id, 'dwelling', { twoStory: true });
+  assert.ok(evolvedBp, 'Settlement should accept dynamic blueprint expansion');
+  assert.equal(st.physicalLayout.buildings.length, prevBuildingsCount + 1);
+  assert.ok(st.physicalLayout.revision > prevRevision);
+
+  assert.equal(mgr1.saveToStorage(storage), true);
+
+  // 3. Reload cleanly from storage
+  const world2 = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const mgr2 = world2.getCivilizations(storage);
+  const reloadedSt = mgr2.getSettlementById(st.id)!;
+  const reloadedDoorBp = reloadedSt.physicalLayout.buildings.find((b) => b.id === doorBp.id)!;
+  const reloadedDoor = reloadedDoorBp.structuralPieces.find((p) => p.id === doorPiece.id)!;
+
+  assert.equal(reloadedDoor.isOpen, true, 'Toggled door state must persist');
+  assert.equal(
+    reloadedDoorBp.structuralPieces.some((p) => p.id === removablePiece.id),
+    false,
+    'Removed settlement piece must remain deleted after reload',
+  );
+  assert.ok(
+    reloadedSt.physicalLayout.extraPlayerPieces?.some((p) => p.id === customWallId),
+    'Player structure attached inside settlement must persist across reload',
+  );
+  assert.ok(
+    reloadedSt.physicalLayout.buildings.some((b) => b.id === evolvedBp.id),
+    'Dynamically evolved building must persist across reload',
+  );
+});
+

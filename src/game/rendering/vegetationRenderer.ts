@@ -11,6 +11,7 @@ import {
   collectVegetationObstaclesFromRecords,
   generateChunkVegetationData,
   VegetationInstanceRecord,
+  VegetationLayer,
   VegetationModificationStore,
 } from '../world/vegetationPlacement';
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z } from '../world/worldConfig';
@@ -327,6 +328,7 @@ export class VegetationStreamingManager {
   private readonly scratchSpeciesArrays = new Map<VegetationSpeciesId, VegetationInstanceRecord[]>();
   private readonly dummyEmptyGeo = new THREE.BufferGeometry();
   private spawnExclusion: { x: number; z: number; radius: number } | undefined;
+  private extraExclusion: ((x: number, z: number, layer: VegetationLayer) => boolean) | undefined;
   private concealmentDurationMs = 280;
   private streamRadiusScale = 1;
   private lodDistanceScale = 1;
@@ -349,10 +351,12 @@ export class VegetationStreamingManager {
     modStore: VegetationModificationStore,
     maxAnisotropy = 4,
     spawnExclusion?: { x: number; z: number; radius: number },
+    extraExclusion?: (x: number, z: number, layer: VegetationLayer) => boolean,
   ) {
     this.world = world;
     this.modStore = modStore;
     this.spawnExclusion = spawnExclusion;
+    this.extraExclusion = extraExclusion;
     this.lib = createVegetationModelLibrary(maxAnisotropy);
 
     this.rootGroup.name = 'ProceduralVegetationRoot';
@@ -383,6 +387,30 @@ export class VegetationStreamingManager {
 
   public setSpawnExclusion(exclusion?: { x: number; z: number; radius: number }): void {
     this.spawnExclusion = exclusion;
+  }
+
+  public setExtraExclusion(fn?: (x: number, z: number, layer: VegetationLayer) => boolean): void {
+    this.extraExclusion = fn;
+  }
+
+  /**
+   * Unloads super-chunks overlapping a world circle so newly constructed or expanded
+   * settlements regenerate vegetation around updated exclusion footprints.
+   */
+  public invalidateArea(x: number, z: number, radius: number): void {
+    const keysToDrop: string[] = [];
+    const padRadiusSq = (radius + VEGETATION_SUPER_CHUNK_METERS) * (radius + VEGETATION_SUPER_CHUNK_METERS);
+    for (const [key, slot] of this.superChunks) {
+      const dx = slot.centerX - x;
+      const dz = slot.centerZ - z;
+      if (dx * dx + dz * dz <= padRadiusSq) {
+        keysToDrop.push(key);
+      }
+    }
+    for (let i = 0; i < keysToDrop.length; i++) {
+      const slot = this.superChunks.get(keysToDrop[i]);
+      if (slot) this.unloadSlot(keysToDrop[i], slot);
+    }
   }
 
   public getNearOccluderObjects(): readonly THREE.Object3D[] {
@@ -1117,6 +1145,7 @@ export class VegetationStreamingManager {
           this.world,
           this.modStore,
           this.spawnExclusion,
+          this.extraExclusion,
         );
         for (let i = 0; i < chunkData.instances.length; i++) {
           const rec = chunkData.instances[i];

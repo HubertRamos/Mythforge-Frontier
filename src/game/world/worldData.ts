@@ -20,6 +20,10 @@ import {
 } from './subterraneanGenerator';
 import { VegetationModificationStore } from './vegetationPlacement';
 import {
+  CivilizationStorageAdapter,
+  CivilizationWorldManager,
+} from '../civilization/civilizationSimulation';
+import {
   CHUNK_SIZE_X,
   CHUNK_SIZE_Z,
   createWorldConfig,
@@ -264,10 +268,20 @@ export class WorldGeographicModel {
   public readonly tectonics: MacroTectonicModel;
   public readonly modifications = new WorldModificationStore();
   public readonly vegetationModifications = new VegetationModificationStore();
+  private _civilizations: CivilizationWorldManager | null = null;
 
   constructor(seed: string = DEFAULT_WORLD_SEED) {
     this.config = createWorldConfig(seed);
     this.tectonics = buildMacroTectonicModel(this.config.seed);
+  }
+
+  public getCivilizations(
+    storage?: CivilizationStorageAdapter | null,
+  ): CivilizationWorldManager {
+    if (!this._civilizations) {
+      this._civilizations = new CivilizationWorldManager(this, storage);
+    }
+    return this._civilizations;
   }
 
   public getSeed(): string {
