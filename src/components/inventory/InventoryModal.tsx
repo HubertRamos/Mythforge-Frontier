@@ -112,9 +112,9 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
     slotKey: 'mainHand',
   });
   const [dragSource, setDragSource] = useState<InventorySlotLocation | null>(null);
-  const [craftFilter, setCraftFilter] = useState<'Todas' | 'Armaduras' | 'Armas' | 'Suprimentos'>(
-    'Todas',
-  );
+  const [craftFilter, setCraftFilter] = useState<
+    'Todas' | 'Armaduras' | 'Armas' | 'Ferramentas' | 'Suprimentos'
+  >('Todas');
 
   const selectedStack = getStackFromSnapshot(hud, selectedLoc);
   const selectedDef = getItemDefinition(selectedStack?.itemId);
@@ -335,6 +335,31 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
             className="absolute top-0 left-0 px-1 h-[14px] flex items-center justify-center bg-[#090d13]/95 border-b border-r border-[#475569] text-[10px] font-extrabold tabular-nums text-[#f4efe6] leading-none"
           >
             {stack.quantity}
+          </span>
+        )}
+
+        {stack && (stack.maxDurability ?? 0) > 0 && (
+          <span
+            aria-hidden="true"
+            className="absolute bottom-[1px] left-[2px] right-[14px] h-[2.5px] bg-[#0b1017]/90 overflow-hidden"
+          >
+            <span
+              className="block h-full"
+              style={{
+                width: `${Math.round(
+                  Math.max(
+                    0,
+                    Math.min(1, (stack.durability ?? stack.maxDurability ?? 1) / (stack.maxDurability ?? 1)),
+                  ) * 100,
+                )}%`,
+                backgroundColor:
+                  (stack.durability ?? stack.maxDurability ?? 1) / (stack.maxDurability ?? 1) > 0.5
+                    ? '#34d399'
+                    : (stack.durability ?? stack.maxDurability ?? 1) / (stack.maxDurability ?? 1) > 0.22
+                      ? '#f59e0b'
+                      : '#ef4444',
+              }}
+            />
           </span>
         )}
 
@@ -596,7 +621,16 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                       {selectedDef.description}
                     </p>
 
-                    {/* Item Stats */}
+                    {/* Item Durability & Stats */}
+                    {(selectedStack.maxDurability ?? 0) > 0 && (
+                      <div className="mt-3 pt-2.5 border-t border-[#253040] flex justify-between text-xs">
+                        <span className="text-[#94a3b8]">Durabilidade</span>
+                        <span className="font-bold tabular-nums text-[#7dd3fc]">
+                          {selectedStack.durability ?? selectedStack.maxDurability} /{' '}
+                          {selectedStack.maxDurability}
+                        </span>
+                      </div>
+                    )}
                     {formatStatLines(selectedDef.stats).length > 0 && (
                       <div className="mt-3 pt-2.5 border-t border-[#253040] space-y-1">
                         <div className="text-[10px] font-bold uppercase tracking-wider text-[#d4a054]">
@@ -713,20 +747,23 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
             <div data-testid="inventory-crafting-panel">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div className="flex flex-wrap gap-1.5">
-                  {(['Todas', 'Armaduras', 'Armas', 'Suprimentos'] as const).map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setCraftFilter(cat)}
-                      className={`px-3 py-1 text-xs font-bold uppercase tracking-wider border cursor-pointer ${
-                        craftFilter === cat
-                          ? 'bg-[#251d14] border-[#e0b266] text-[#f4d799]'
-                          : 'bg-[#141c27] border-[#334155] text-[#94a3b8] hover:text-[#e2e8f0]'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  ))}
+                  {(['Todas', 'Armaduras', 'Armas', 'Ferramentas', 'Suprimentos'] as const).map(
+                    (cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        data-testid={`craft-filter-${cat}`}
+                        onClick={() => setCraftFilter(cat)}
+                        className={`px-3 py-1 text-xs font-bold uppercase tracking-wider border cursor-pointer ${
+                          craftFilter === cat
+                            ? 'bg-[#251d14] border-[#e0b266] text-[#f4d799]'
+                            : 'bg-[#141c27] border-[#334155] text-[#94a3b8] hover:text-[#e2e8f0]'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ),
+                  )}
                 </div>
                 <div className="text-xs font-semibold">
                   {hud.inventory.environmentInfiniteCrafting ? (

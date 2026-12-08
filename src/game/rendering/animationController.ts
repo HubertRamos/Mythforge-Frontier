@@ -6,6 +6,7 @@ import { PlayerCharacter } from '../character/playerCharacter';
 import { SENTINEL_ATTACKS, SentinelEnemy } from '../enemies/sentinelEnemy';
 import {
   buildCharacterArmorVisualState,
+  getEquippedItem,
   getEquippedWeaponDefinition,
 } from '../equipment/equipmentSystem';
 import {
@@ -109,6 +110,7 @@ export class AnimationController {
   private enemyIdleTime = 0;
   private lastRigArmorVersion = -1;
   private lastRigShowBow = false;
+  private lastRigEquippedItemId: string | null = null;
   private readonly flashingRigs = new WeakSet<object>();
 
   constructor(scene: THREE.Scene) {
@@ -799,6 +801,8 @@ export class AnimationController {
     let kneeRX = 0.08;
 
     const state = player.state;
+    const activeItem = getEquippedItem(player.inventory);
+    const activeItemId = activeItem?.id ?? null;
     const equippedWeapon = getEquippedWeaponDefinition(player.inventory);
     const showBow = equippedWeapon?.category === 'ranged';
     const showSword = equippedWeapon?.category === 'melee';
@@ -813,13 +817,24 @@ export class AnimationController {
 
     rig.swordPivot.visible = showSword;
     rig.bowPivot.visible = showBow;
+    rig.shovelPivot.visible = activeItem?.kind === 'shovel';
+    rig.pickaxePivot.visible = activeItem?.kind === 'pickaxe';
+    rig.levelerPivot.visible = activeItem?.kind === 'leveling_tool';
+    rig.explosivePivot.visible = activeItem?.kind === 'explosive';
     if (
       player.inventory.version !== this.lastRigArmorVersion ||
-      showBow !== this.lastRigShowBow
+      showBow !== this.lastRigShowBow ||
+      activeItemId !== this.lastRigEquippedItemId
     ) {
-      applyArmorVisualState(rig, buildCharacterArmorVisualState(player.inventory), showBow);
+      applyArmorVisualState(
+        rig,
+        buildCharacterArmorVisualState(player.inventory),
+        showBow,
+        activeItemId,
+      );
       this.lastRigArmorVersion = player.inventory.version;
       this.lastRigShowBow = showBow;
+      this.lastRigEquippedItemId = activeItemId;
     }
 
     rig.nockedArrow.visible =
@@ -1509,6 +1524,56 @@ export class AnimationController {
         elLX = -0.8;
       }
       cloakRotX = 0.44;
+    } else if (state === 'toolWork') {
+      const p = clamp(1 - player.toolWorkTimer / Math.max(0.1, player.toolWorkDuration), 0, 1);
+      if (player.toolWorkKind === 'tamp') {
+        const lift = p < 0.35 ? p / 0.35 : 1 - (p - 0.35) / 0.65;
+        hipsY = 0.85 - (1 - lift) * 0.05;
+        spineRotX = 0.12 + (1 - lift) * 0.22;
+        shRX = -0.85 - lift * 0.95;
+        shRY = 0.14;
+        shRZ = -0.15;
+        elRX = -0.78 + (1 - lift) * 0.35;
+        shLX = -0.72 - lift * 0.65;
+        shLY = -0.22;
+        elLX = -0.82;
+      } else if (player.toolWorkKind === 'throw') {
+        const wind = p < 0.3 ? p / 0.3 : 1 - (p - 0.3) / 0.7;
+        hipsY = 0.88;
+        spineRotX = p < 0.3 ? -0.18 * wind : 0.28 * (1 - wind);
+        spineRotY = p < 0.3 ? -0.45 * wind : 0.38 * (1 - wind);
+        shRX = p < 0.3 ? -2.25 * wind : -0.45;
+        shRY = 0.1;
+        shRZ = -0.22;
+        elRX = p < 0.3 ? -0.45 : -0.18;
+        shLX = 0.22;
+        elLX = -0.65;
+      } else {
+        // Overhead-to-forward dig/mine arc
+        const arc = p < 0.32 ? -p / 0.32 : -1 + 2.35 * clamp((p - 0.32) / 0.68, 0, 1);
+        hipsY = 0.84;
+        spineRotX = 0.16 + Math.max(0, arc) * 0.22;
+        spineRotY = -0.22 + arc * 0.32;
+        shRX = -1.65 + arc * 1.15;
+        shRY = -0.18 + arc * 0.24;
+        shRZ = -0.25;
+        elRX = -0.35;
+        shLX = -0.42;
+        elLX = -0.72;
+      }
+      if (mov.speed > 0.35) {
+        const g = mov.distanceTraveled * 2.2 * gaitDir;
+        hipLX = Math.sin(g) * 0.42;
+        kneeLX = 0.18 + Math.max(0, Math.cos(g)) * 0.42;
+        hipRX = -Math.sin(g) * 0.42;
+        kneeRX = 0.18 + Math.max(0, -Math.cos(g)) * 0.42;
+      } else {
+        hipLX = -0.28;
+        kneeLX = 0.38;
+        hipRX = 0.24;
+        kneeRX = 0.28;
+      }
+      cloakRotX = 0.35;
     } else if (state === 'hurt') {
       spineRotX = -0.32;
       headRotX = -0.25;
@@ -1529,7 +1594,7 @@ export class AnimationController {
     const blend =
       state === 'dodge' || state === 'airDodge'
         ? 30
-        : state.startsWith('special') || state.startsWith('attack') || state === 'defend'
+        : state.startsWith('special') || state.startsWith('attack') || state === 'defend' || state === 'toolWork'
           ? 28
           : 16;
     rig.bodyPivot.rotation.x = expDamp(rig.bodyPivot.rotation.x, bodyRotX, blend, dt);

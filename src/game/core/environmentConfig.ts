@@ -17,6 +17,8 @@ export interface GameEnvironmentConfig {
   freeEquipmentTesting: boolean;
   /** Enables test combat conveniences such as Waystone enemy respawn/reset */
   allowSandboxEnemyTools: boolean;
+  /** Pre-populates terraforming tools (shovel, pickaxe, leveler, explosives) in 3D open-world exploration */
+  starterTerraformingKit?: boolean;
 }
 
 /**
@@ -56,4 +58,5 @@ export const WORLD_EXPLORATION_CONFIG: GameEnvironmentConfig = {
   unlockAllBuildingPieces: true,
   freeEquipmentTesting: true,
   allowSandboxEnemyTools: false,
+  starterTerraformingKit: true,
 };

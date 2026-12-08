@@ -497,6 +497,48 @@ export class VegetationStreamingManager {
   }
 
   /**
+   * Removes trees, boulders, shrubs, or props rooted near modified/excavated terrain
+   * so excavated craters and leveled pads clear vegetation both visually and physically.
+   */
+  public removeInstancesNear(wx: number, wy: number, wz: number, radius: number): number {
+    let removedCount = 0;
+    const rSq = radius * radius;
+    const dirtySlots: SuperChunkSlot[] = [];
+
+    this.queryOverlappingSlots(wx, wz, radius + 2, (slot) => {
+      let slotChanged = false;
+      for (let i = 0; i < slot.records.length; i++) {
+        const rec = slot.records[i];
+        if (this.modStore.isRemoved(rec.id)) continue;
+        const dx = rec.x - wx;
+        const dz = rec.z - wz;
+        if (dx * dx + dz * dz > rSq) continue;
+        const baseY = slot.anchoredToVoxels ? rec.y : rec.smoothY;
+        if (Math.abs(baseY - wy) > 4.0) continue;
+
+        this.modStore.markRemoved(rec.id);
+        removedCount++;
+        slotChanged = true;
+
+        const nearUnit = this.nearOccluders.get(rec.id);
+        if (nearUnit) {
+          this.demoteNearUnit(nearUnit, slot);
+        }
+      }
+      if (slotChanged && slot.builtTier !== 'none') {
+        dirtySlots.push(slot);
+      }
+    });
+
+    for (let i = 0; i < dirtySlots.length; i++) {
+      const slot = dirtySlots[i];
+      this.buildSlotMeshes(slot, slot.builtTier, slot.anchoredToVoxels, true);
+    }
+
+    return removedCount;
+  }
+
+  /**
    * Synchronously preloads high-detail LOD0 vegetation around the character spawn/focus
    * so entering third-person exploration never shows barren terrain popping in slowly.
    */
@@ -1152,6 +1194,7 @@ export class VegetationStreamingManager {
     bySpecies.clear();
     for (let i = 0; i < slot.records.length; i++) {
       const rec = slot.records[i];
+      if (this.modStore.isRemoved(rec.id)) continue;
       if (tier === 'lod2' && rec.category !== 'tree' && rec.speciesId !== 'mangrove_root') continue;
       if (
         tier === 'lod1' &&

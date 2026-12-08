@@ -27,6 +27,7 @@ export type CharacterState =
   | 'specialZ'
   | 'specialX'
   | 'specialC'
+  | 'toolWork'
   | 'hurt'
   | 'death';
 
@@ -199,7 +200,16 @@ export type AbilityIconId =
   | 'explosive_arrow'
   | 'arrow_rain'
   | 'piercing_arrow';
-export type EquipmentKind = 'sword' | 'bow' | 'weapon' | 'consumable' | 'building_tool';
+export type EquipmentKind =
+  | 'sword'
+  | 'bow'
+  | 'weapon'
+  | 'consumable'
+  | 'building_tool'
+  | 'shovel'
+  | 'pickaxe'
+  | 'leveling_tool'
+  | 'explosive';
 
 export interface HotbarSlotHudView {
   slotIndex: number;
@@ -209,6 +219,8 @@ export interface HotbarSlotHudView {
   kind: EquipmentKind | null;
   weaponCategory?: WeaponCategory | null;
   quantity?: number;
+  durability?: number;
+  maxDurability?: number;
 }
 
 export interface EquippedAbilityHudView {
@@ -267,6 +279,8 @@ export type InventoryEquipmentSlotKey =
 export interface InventoryHudStackView {
   itemId: string;
   quantity: number;
+  durability?: number;
+  maxDurability?: number;
 }
 
 export interface InventoryStatSummaryView {
@@ -315,6 +329,16 @@ export interface AquaticHudSnapshot {
   currentSpeed: number;
 }
 
+export interface TerraformingHudSnapshot {
+  toolKind: 'shovel' | 'pickaxe' | 'leveling_tool' | 'explosive';
+  toolName: string;
+  targetMaterialLabel: string | null;
+  targetDamageRatio: number;
+  levelTargetY: number | null;
+  carriedFillCount: number;
+  statusMessage: string | null;
+}
+
 export interface HUDStateSnapshot {
   phase: GamePhase;
   environmentMode: 'test_sandbox' | 'campaign';
@@ -340,4 +364,5 @@ export interface HUDStateSnapshot {
   elapsedSeconds: number;
   damagePopups: readonly DamagePopupHudView[];
   aquatic?: AquaticHudSnapshot;
+  terraforming?: TerraformingHudSnapshot | null;
 }

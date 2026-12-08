@@ -48,15 +48,45 @@ export interface WorldBoundsSummary {
   maxSampledElevation: number;
 }
 
+export interface SerializedWorldModifications {
+  version: number;
+  seed: string;
+  sections: Array<{
+    key: string;
+    entries: Array<[number, VoxelMaterialId]>;
+  }>;
+  removedVegetationIds?: string[];
+  levelTargetY?: number | null;
+}
+
+const WORLD_MOD_STORAGE_PREFIX = 'mythforge_world_edits_v1:';
+
+function getSafeWorldStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 /**
- * Sparse persistence store for future chunk/voxel edits.
- * Preserves modifications when chunks unload and reapplies them deterministically upon reload.
+ * Sparse persistence store for chunk/voxel edits.
+ * Preserves modifications when chunks unload, across section boundaries, and across browser sessions.
  */
 export class WorldModificationStore {
   private readonly voxelEdits = new Map<string, Map<number, VoxelMaterialId>>();
+  private readonly chunkEditedSections = new Map<string, Set<number>>();
+  private dirty = false;
 
   private static chunkKey(cx: number, cy: number, cz: number): string {
     return `${cx},${cy},${cz}`;
+  }
+
+  private static colKey(cx: number, cz: number): string {
+    return `${cx},${cz}`;
   }
 
   private static localIndex(lx: number, ly: number, lz: number): number {
@@ -79,10 +109,25 @@ export class WorldModificationStore {
       this.voxelEdits.set(key, sectionEdits);
     }
     sectionEdits.set(WorldModificationStore.localIndex(lx, ly, lz), material);
+
+    const cKey = WorldModificationStore.colKey(cx, cz);
+    let secSet = this.chunkEditedSections.get(cKey);
+    if (!secSet) {
+      secSet = new Set<number>();
+      this.chunkEditedSections.set(cKey, secSet);
+    }
+    secSet.add(cy);
+    this.dirty = true;
   }
 
   public getSectionEdits(cx: number, cy: number, cz: number): ReadonlyMap<number, VoxelMaterialId> | null {
     return this.voxelEdits.get(WorldModificationStore.chunkKey(cx, cy, cz)) ?? null;
+  }
+
+  public getEditedSectionsForChunk(cx: number, cz: number): number[] {
+    const secSet = this.chunkEditedSections.get(WorldModificationStore.colKey(cx, cz));
+    if (!secSet || secSet.size === 0) return [];
+    return Array.from(secSet).sort((a, b) => a - b);
   }
 
   public hasEdits(): boolean {
@@ -93,8 +138,119 @@ export class WorldModificationStore {
     return this.voxelEdits.size;
   }
 
+  public getTotalEditCount(): number {
+    let total = 0;
+    for (const map of this.voxelEdits.values()) {
+      total += map.size;
+    }
+    return total;
+  }
+
+  public isDirty(): boolean {
+    return this.dirty;
+  }
+
+  public markClean(): void {
+    this.dirty = false;
+  }
+
+  public exportSerializedState(
+    seed: string,
+    removedVegetationIds?: readonly string[],
+    levelTargetY?: number | null,
+  ): SerializedWorldModifications {
+    const sections: SerializedWorldModifications['sections'] = [];
+    for (const [key, map] of this.voxelEdits.entries()) {
+      if (map.size === 0) continue;
+      sections.push({
+        key,
+        entries: Array.from(map.entries()),
+      });
+    }
+    return {
+      version: 1,
+      seed,
+      sections,
+      removedVegetationIds: removedVegetationIds ? [...removedVegetationIds] : undefined,
+      levelTargetY: levelTargetY ?? null,
+    };
+  }
+
+  public importSerializedState(state: SerializedWorldModifications): void {
+    this.clear();
+    if (!state || !Array.isArray(state.sections)) return;
+    for (let i = 0; i < state.sections.length; i++) {
+      const sec = state.sections[i];
+      if (!sec || typeof sec.key !== 'string' || !Array.isArray(sec.entries)) continue;
+      const parts = sec.key.split(',');
+      if (parts.length !== 3) continue;
+      const cx = Number(parts[0]);
+      const cy = Number(parts[1]);
+      const cz = Number(parts[2]);
+      if (!Number.isInteger(cx) || !Number.isInteger(cy) || !Number.isInteger(cz)) continue;
+
+      const map = new Map<number, VoxelMaterialId>();
+      for (let j = 0; j < sec.entries.length; j++) {
+        const entry = sec.entries[j];
+        if (!Array.isArray(entry) || entry.length !== 2) continue;
+        const idx = Number(entry[0]);
+        const mat = Number(entry[1]) as VoxelMaterialId;
+        if (idx >= 0 && idx < CHUNK_SIZE_X * SECTION_SIZE * CHUNK_SIZE_X && mat >= 0 && mat <= 21) {
+          map.set(idx, mat);
+        }
+      }
+      if (map.size > 0) {
+        this.voxelEdits.set(sec.key, map);
+        const cKey = WorldModificationStore.colKey(cx, cz);
+        let secSet = this.chunkEditedSections.get(cKey);
+        if (!secSet) {
+          secSet = new Set<number>();
+          this.chunkEditedSections.set(cKey, secSet);
+        }
+        secSet.add(cy);
+      }
+    }
+    this.dirty = false;
+  }
+
+  public saveToStorage(
+    seed: string,
+    removedVegetationIds?: readonly string[],
+    levelTargetY?: number | null,
+    storage: Storage | null = getSafeWorldStorage(),
+  ): boolean {
+    if (!storage) return false;
+    try {
+      const payload = this.exportSerializedState(seed, removedVegetationIds, levelTargetY);
+      storage.setItem(`${WORLD_MOD_STORAGE_PREFIX}${seed}`, JSON.stringify(payload));
+      this.dirty = false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public loadFromStorage(
+    seed: string,
+    storage: Storage | null = getSafeWorldStorage(),
+  ): SerializedWorldModifications | null {
+    if (!storage) return null;
+    try {
+      const raw = storage.getItem(`${WORLD_MOD_STORAGE_PREFIX}${seed}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as SerializedWorldModifications;
+      if (!parsed || parsed.seed !== seed) return null;
+      this.importSerializedState(parsed);
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
   public clear(): void {
     this.voxelEdits.clear();
+    this.chunkEditedSections.clear();
+    this.dirty = false;
   }
 }
 

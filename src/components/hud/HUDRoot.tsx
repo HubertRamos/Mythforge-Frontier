@@ -386,6 +386,33 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
             />
           ) : hud.equippedAbilities.length > 0 ? (
             <AbilityBar abilities={hud.equippedAbilities} />
+          ) : hud.terraforming ? (
+            <div
+              data-testid="terraforming-hud-readout"
+              className="mb-1 max-w-[min(92vw,520px)] px-2.5 py-0.5 bg-[#0d1219]/90 border border-[#455365]/90 text-[11px] font-semibold tracking-wide text-[#e2e8f0] text-center leading-snug"
+            >
+              <span className="text-[#f4d799]">{hud.terraforming.toolName}</span>
+              {hud.terraforming.targetMaterialLabel && (
+                <span className="ml-2 text-[#cbd5e1]">
+                  · {hud.terraforming.targetMaterialLabel}
+                  {hud.terraforming.targetDamageRatio > 0.01 &&
+                    ` (${Math.round(hud.terraforming.targetDamageRatio * 100)}%)`}
+                </span>
+              )}
+              {hud.terraforming.toolKind === 'leveling_tool' && (
+                <span className="ml-2 text-[#7dd3fc]">
+                  · Cota Y={hud.terraforming.levelTargetY ?? 'Auto'} · Aterro:{' '}
+                  {hud.terraforming.carriedFillCount}
+                  {!hud.terraforming.statusMessage && ' · LMB Nivelar · RMB Fixar'}
+                </span>
+              )}
+              {hud.terraforming.toolKind === 'explosive' && !hud.terraforming.statusMessage && (
+                <span className="ml-2 text-[#fdba74]">· LMB Arremessar</span>
+              )}
+              {hud.terraforming.statusMessage && (
+                <span className="ml-2 text-[#fde047]">· {hud.terraforming.statusMessage}</span>
+              )}
+            </div>
           ) : hud.equippedWeaponName ? (
             <div
               data-testid="equipped-weapon-label"

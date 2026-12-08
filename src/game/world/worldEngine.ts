@@ -2,10 +2,8 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SoundEngine } from '../audio/soundEngine';
 import { BuildingManager } from '../building/buildingManager';
-import {
-  BuildingModelLibrary,
-  createBuildingModelLibrary,
-} from '../building/buildingModels';
+import { BuildingModelLibrary, createBuildingModelLibrary } from '../building/buildingModels';
+import { BUILDING_PIECES } from '../building/buildingCatalog';
 import { raycastBuildingAim } from '../building/buildingRaycast';
 import { BuildingPieceId } from '../building/buildingTypes';
 import { SceneCameraEnvironment } from '../camera/cameraEnvironment';
@@ -37,6 +35,7 @@ import {
   commandShiftRoot,
   commandSpecialPress,
   commandSpecialRelease,
+  commandTriggerToolSwing,
   commandUseEquippedConsumable,
   createPlayerCharacter,
   getPlayerProgressionLevel,
@@ -66,10 +65,12 @@ import {
   HUDStateSnapshot,
   ObstacleShape,
   SpecialAttackKey,
+  TerraformingHudSnapshot,
   TerrainZone,
 } from '../core/types';
 import { SentinelEnemy } from '../enemies/sentinelEnemy';
 import {
+  addItemToBackpack,
   BUILDING_BENCH_SLOT_INDEX,
   buildCharacterArmorVisualState,
   buildEquippedAbilitiesHudView,
@@ -77,12 +78,16 @@ import {
   buildInventoryHudSnapshot,
   computeEquippedStatSummary,
   consumeItemFromInventory,
+  consumeSelectedHotbarItem,
+  countItemInInventory,
   craftRecipeInInventory,
+  damageEquippedTool,
   getEquippedItem,
   getEquippedWeaponDefinition,
   getStackAtLocation,
   InventorySlotLocation,
   isBuildingToolEquipped,
+  isTerraformingToolEquipped,
   moveOrSwapInventorySlots,
   quickTransferInventorySlot,
   selectHotbarSlot,
@@ -114,10 +119,27 @@ import {
   VegetationStreamingManager,
   VegetationStreamingStats,
 } from '../rendering/vegetationRenderer';
+import {
+  ActiveExplosiveCharge,
+  TerraformingVisualTarget,
+  WorldTerraformingRenderer,
+} from '../rendering/worldTerraformingRenderer';
 import { FaunaRenderer } from '../rendering/faunaRenderer';
 import { FaunaManager, FaunaSimulationStats } from '../fauna/faunaAI';
 import { FAUNA_CATALOG } from '../fauna/faunaCatalog';
 import { FaunaActor } from '../fauna/faunaPopulation';
+import {
+  countAvailableFillMaterials,
+  detonateExplosiveAt,
+  evaluateToolCompatibility,
+  getMaterialMiningProfile,
+  getTerraformingToolSpec,
+  LevelingFillInventoryAccess,
+  performExcavationHit,
+  performProgressiveLevelStep,
+  VoxelDamageTracker,
+} from '../terrain/terraformingSystem';
+import { WorldDropManager } from '../terrain/worldDropSystem';
 import {
   buildBowArrowSpawnRequest,
   computeBowOrigin,
@@ -157,7 +179,9 @@ import {
   DEFAULT_WORLD_SEED,
   LANDFORM_LABELS,
   LandformType,
+  MIN_WORLD_Y,
   SEA_LEVEL,
+  VoxelMaterialId,
   WORLD_HALF_SIZE,
 } from './worldConfig';
 import { WorldGeographicModel } from './worldData';
@@ -421,6 +445,25 @@ export class WorldEngine {
   private swimStrokeTimer = 0;
   private bubbleSfxTimer = 0;
   private waterfallSfxTimer = 0;
+  private readonly voxelDamageTracker = new VoxelDamageTracker();
+  private readonly worldDropManager = new WorldDropManager();
+  private readonly terraformingRenderer: WorldTerraformingRenderer;
+  private readonly activeExplosives: ActiveExplosiveCharge[] = [];
+  private nextExplosiveId = 1;
+  private terraformingCooldown = 0;
+  private levelTargetY: number | null = null;
+  private terraformingStatusMsg: string | null = null;
+  private terraformingStatusTimer = 0;
+  private terraformingSaveTimer = 0;
+  private activeToolAim: {
+    ix: number;
+    iy: number;
+    iz: number;
+    mat: VoxelMaterialId;
+    nx: number;
+    ny: number;
+    nz: number;
+  } | null = null;
   private lastSceneSyncTime = 0;
   private prevCamPosX = Number.NaN;
   private prevCamPosZ = Number.NaN;
@@ -766,6 +809,7 @@ export class WorldEngine {
     this.textures = createProceduralTextures(maxAniso);
 
     this.world = new WorldGeographicModel(initialSeed);
+    this.hydrateWorldPersistence();
     this.mapSystem = new WorldMapSystem(this.world);
     this.oceanMatHandle = createWorldOceanMaterial();
     this.inlandWater = new WorldInlandWaterRenderer(this.world, this.scene);
@@ -795,6 +839,7 @@ export class WorldEngine {
       radius: 10,
     });
     this.faunaRenderer = new FaunaRenderer(this.scene);
+    this.terraformingRenderer = new WorldTerraformingRenderer(this.scene);
 
     this.heroRig = buildCharacterRig(this.textures.contactShadow, this.textures.metalBrushBump);
     this.heroRig.root.visible = false;
@@ -852,6 +897,25 @@ export class WorldEngine {
           !this.inventoryOpen
         ) {
           this.sound.unlock();
+          if (held && isTerraformingToolEquipped(this.player.inventory)) {
+            const activeTool = getEquippedItem(this.player.inventory);
+            if (activeTool?.kind === 'leveling_tool') {
+              this.resolveTerraformingAim();
+              if (this.activeToolAim) {
+                this.levelTargetY = this.activeToolAim.iy + 1;
+                this.setTerraformingStatus(`Cota alvo fixada em Y = ${this.levelTargetY}`);
+              } else {
+                this.levelTargetY = Math.round(this.player.movement.y);
+                this.setTerraformingStatus(`Cota alvo fixada nos pés (Y = ${this.levelTargetY})`);
+              }
+              this.sound.playBuildSnap();
+              this.scheduleTerraformingPersistence();
+              this.emitHud(true);
+            }
+            commandSetDefending(this.player, false);
+            this.syncBodyDataset();
+            return;
+          }
           if (held) {
             this.updateCenterAim(false);
           }
@@ -1021,6 +1085,7 @@ export class WorldEngine {
 
     this.boundBeforeUnload = () => {
       this.mapSystem.flushPersistence();
+      this.flushTerraformingPersistence();
     };
 
     dom.addEventListener('pointerdown', this.boundPointerDown);
@@ -1340,6 +1405,7 @@ export class WorldEngine {
     if (clean === this.world.getSeed()) return;
 
     this.mapSystem.flushPersistence();
+    this.flushTerraformingPersistence();
     this.setMapOpen(false);
     this.lastMapProbeX = Number.NaN;
     this.lastMapProbeY = Number.NaN;
@@ -1353,10 +1419,15 @@ export class WorldEngine {
     this.quadTerrain.dispose();
     this.chunkStreamer.dispose();
     this.buildingManager.resetAll();
+    this.voxelDamageTracker.clear();
+    this.worldDropManager.clear();
+    this.activeExplosives.length = 0;
+    this.activeToolAim = null;
     this.projectileWorld = createProjectileWorld();
     this.activeDamagePopups = [];
 
     this.world = new WorldGeographicModel(clean);
+    this.hydrateWorldPersistence();
     this.mapSystem = new WorldMapSystem(this.world);
     this.inlandWater.rebuild(this.world);
     const nextSpawn = this.world.findCharacterSpawnPoint();
@@ -2682,6 +2753,11 @@ export class WorldEngine {
       return;
     }
 
+    if (isTerraformingToolEquipped(this.player.inventory)) {
+      this.handleTerraformingPrimaryAction();
+      return;
+    }
+
     const rangedEquipped = this.isRangedWeaponEquipped();
     this.updateCenterAim(false);
     if (rangedEquipped && !this.rangedAimCam.isActive()) {
@@ -3396,6 +3472,8 @@ export class WorldEngine {
         ) {
           this.updateCenterAim(false);
           this.buildingManager.stepTimers(dt);
+          const terraformingRealDt = Math.min(0.35, Math.max(dt, frameDeltaMs * 0.001));
+          this.stepTerraformingSimulation(terraformingRealDt);
 
           const adv = advanceFixedAccumulator(this.simAccumulator, dt, FIXED_SIM_DT, 3);
           this.simAccumulator = adv.accumulator;
@@ -3465,6 +3543,31 @@ export class WorldEngine {
         this.animController.updatePlayerRig(this.heroRig, this.player, dt);
         this.animController.updateProjectiles(this.projectileWorld);
         this.animController.updateVfx(dt);
+
+        if (
+          this.exploreMode === 'character' &&
+          this.phase === 'playing' &&
+          !this.inventoryOpen &&
+          !this.mapOpen &&
+          !this.buildingManager.active &&
+          isTerraformingToolEquipped(this.player.inventory)
+        ) {
+          this.resolveTerraformingAim();
+          this.terraformingRenderer.sync(
+            elapsed,
+            this.buildTerraformingVisualTarget(),
+            this.worldDropManager.drops,
+            this.activeExplosives,
+          );
+        } else {
+          this.activeToolAim = null;
+          this.terraformingRenderer.sync(
+            elapsed,
+            null,
+            this.worldDropManager.drops,
+            this.activeExplosives,
+          );
+        }
 
         this._playerProbePos.x = this.player.movement.x;
         this._playerProbePos.y = this.player.movement.y;
@@ -3796,6 +3899,13 @@ export class WorldEngine {
       'maxHpBonus',
       String(computeEquippedStatSummary(this.player.inventory).maxHpBonus),
     );
+    this.setBodyDatasetKey('terraformingEdits', String(this.world.modifications.getTotalEditCount()));
+    this.setBodyDatasetKey('worldDropsActive', String(this.worldDropManager.drops.length));
+    this.setBodyDatasetKey(
+      'levelTargetY',
+      this.levelTargetY !== null ? String(this.levelTargetY) : 'none',
+    );
+    this.setBodyDatasetKey('activeToolKind', getEquippedItem(this.player.inventory)?.kind ?? 'none');
   }
 
   private emitHud(force: boolean): void {
@@ -3823,6 +3933,7 @@ export class WorldEngine {
     const roundedElapsed = Math.round(this.elapsedSeconds);
     const cds = this.player.special.cooldowns;
     const buildingSnap = this.buildingManager.buildHudSnapshot();
+    const terraformingSnap = this.buildTerraformingHudSnapshot();
 
     const waterSt = this.player.movement.water;
     const roundedOxygen = Math.round(waterSt.oxygen);
@@ -3839,6 +3950,7 @@ export class WorldEngine {
       `${buildingSnap.active},${buildingSnap.catalogOpen},${buildingSnap.selectedBarIndex},${buildingSnap.placedCount},` +
       `${buildingSnap.isValidPlacement},${buildingSnap.targetBuilding?.id ?? ''},${buildingSnap.targetBuilding?.isDoorOpen ?? ''},` +
       `${buildingSnap.statusBanner ?? ''},${buildingSnap.rotationDeg},${buildingSnap.heightOffset}|` +
+      `${terraformingSnap ? `${terraformingSnap.toolKind},${terraformingSnap.targetMaterialLabel ?? ''},${terraformingSnap.targetDamageRatio.toFixed(2)},${terraformingSnap.levelTargetY ?? ''},${terraformingSnap.carriedFillCount},${terraformingSnap.statusMessage ?? ''}` : 'none'}|` +
       `${waterSt.inWater},${waterSt.isSwimming},${waterSt.isUnderwater},${waterSt.pressureHazard},` +
       `${roundedOxygen},${waterSt.waterType},${waterSt.submersionDepth.toFixed(1)}|` +
       `${roundedDealt}|${roundedTaken}|${roundedElapsed}|${this.activeDamagePopups.length}`;
@@ -3892,6 +4004,7 @@ export class WorldEngine {
         this.player.special,
       ),
       building: buildingSnap,
+      terraforming: terraformingSnap,
       rangedAim: {
         active: this.rangedAimCam.isActive(),
         isDrawing: this.player.bow.isDrawing,
@@ -4507,9 +4620,589 @@ export class WorldEngine {
     });
   }
 
+  private hydrateWorldPersistence(): void {
+    const saved = this.world.modifications.loadFromStorage(this.world.getSeed());
+    if (saved?.removedVegetationIds && saved.removedVegetationIds.length > 0) {
+      this.world.vegetationModifications.importRemovedIds(saved.removedVegetationIds);
+    }
+    this.levelTargetY = typeof saved?.levelTargetY === 'number' ? saved.levelTargetY : null;
+  }
+
+  private scheduleTerraformingPersistence(): void {
+    this.terraformingSaveTimer = 0.22;
+  }
+
+  private flushTerraformingPersistence(): void {
+    this.terraformingSaveTimer = 0;
+    const removedVeg = this.world.vegetationModifications.exportRemovedIds();
+    if (
+      this.world.modifications.hasEdits() ||
+      this.world.modifications.isDirty() ||
+      removedVeg.length > 0 ||
+      this.levelTargetY !== null
+    ) {
+      this.world.modifications.saveToStorage(
+        this.world.getSeed(),
+        removedVeg,
+        this.levelTargetY,
+      );
+    }
+  }
+
+  private setTerraformingStatus(msg: string, duration = 2.8): void {
+    this.terraformingStatusMsg = msg;
+    this.terraformingStatusTimer = duration;
+  }
+
+  private isVoxelProtectedByBuilding(ix: number, iy: number, iz: number): boolean {
+    const vx = ix + 0.5;
+    const vy = iy + 0.5;
+    const vz = iz + 0.5;
+    const structures = this.buildingManager.structures;
+    for (let i = 0; i < structures.length; i++) {
+      const s = structures[i];
+      const def = BUILDING_PIECES[s.pieceId];
+      if (!def) continue;
+      const dx = vx - s.position.x;
+      const dz = vz - s.position.z;
+      const c = Math.cos(s.yaw);
+      const sz = Math.sin(s.yaw);
+      const localX = dx * c - dz * sz;
+      const localZ = dx * sz + dz * c;
+      const halfW = def.dimensions.width * 0.5 + 0.35;
+      const halfD = def.dimensions.depth * 0.5 + 0.35;
+      if (Math.abs(localX) > halfW || Math.abs(localZ) > halfD) continue;
+      const minY = s.position.y - 1.15;
+      const maxY = s.position.y + def.dimensions.height + 0.35;
+      if (vy >= minY && vy <= maxY) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private createFillInventoryAccess(): LevelingFillInventoryAccess {
+    return {
+      countAvailable: (itemId: string) => countItemInInventory(this.player.inventory, itemId),
+      consume: (itemId: string, quantity: number) =>
+        consumeItemFromInventory(this.player.inventory, itemId, quantity),
+      addOrDrop: (itemId: string, quantity: number, dropX: number, dropY: number, dropZ: number) => {
+        const res = addItemToBackpack(this.player.inventory, itemId, quantity);
+        if (res.leftover > 0) {
+          this.worldDropManager.spawnDrop(itemId, res.leftover, dropX, dropY, dropZ);
+        }
+      },
+    };
+  }
+
+  private resolveTerraformingAim(): void {
+    if (
+      this.exploreMode !== 'character' ||
+      this.phase !== 'playing' ||
+      this.inventoryOpen ||
+      this.mapOpen ||
+      this.buildingManager.active
+    ) {
+      this.activeToolAim = null;
+      return;
+    }
+
+    const activeItem = getEquippedItem(this.player.inventory);
+    if (!activeItem || !isTerraformingToolEquipped(this.player.inventory)) {
+      this.activeToolAim = null;
+      return;
+    }
+
+    const spec = getTerraformingToolSpec(activeItem.id);
+    const reach = spec ? spec.reach : 7.0;
+
+    const cam = this.isoCamera.camera;
+    cam.updateMatrixWorld();
+    _raycaster.setFromCamera(_centerNdc, cam);
+    const ray = _raycaster.ray;
+
+    const voxelHit = raycastVoxelCollider(
+      ray.origin.x,
+      ray.origin.y,
+      ray.origin.z,
+      ray.direction.x,
+      ray.direction.y,
+      ray.direction.z,
+      30,
+      this.chunkStreamer,
+    );
+
+    if (!voxelHit) {
+      this.activeToolAim = null;
+      return;
+    }
+
+    const hitIx =
+      voxelHit.distance > 0
+        ? Math.floor(voxelHit.x - voxelHit.normalX * 0.05)
+        : Math.floor(voxelHit.x);
+    const hitIy =
+      voxelHit.distance > 0
+        ? Math.floor(voxelHit.y - voxelHit.normalY * 0.05)
+        : Math.floor(voxelHit.y);
+    const hitIz =
+      voxelHit.distance > 0
+        ? Math.floor(voxelHit.z - voxelHit.normalZ * 0.05)
+        : Math.floor(voxelHit.z);
+
+    const tx = hitIx + 0.5;
+    const ty = hitIy + 0.5;
+    const tz = hitIz + 0.5;
+    const distToPlayer = Math.hypot(
+      tx - this.player.movement.x,
+      ty - (this.player.movement.y + 1.05),
+      tz - this.player.movement.z,
+    );
+
+    if (distToPlayer > reach + 0.95) {
+      this.activeToolAim = null;
+      return;
+    }
+
+    const mat = this.chunkStreamer.getVoxelMaterialAt(hitIx, hitIy, hitIz);
+    if (mat <= 1) {
+      this.activeToolAim = null;
+      return;
+    }
+
+    this.activeToolAim = {
+      ix: hitIx,
+      iy: hitIy,
+      iz: hitIz,
+      mat,
+      nx: voxelHit.normalX,
+      ny: voxelHit.normalY,
+      nz: voxelHit.normalZ,
+    };
+  }
+
+  private buildTerraformingVisualTarget(): TerraformingVisualTarget | null {
+    const activeItem = getEquippedItem(this.player.inventory);
+    if (!activeItem || !isTerraformingToolEquipped(this.player.inventory)) {
+      return null;
+    }
+    const aim = this.activeToolAim;
+    if (!aim) {
+      return null;
+    }
+
+    let colorHex = 0xfef08a;
+    if (activeItem.kind === 'leveling_tool') {
+      colorHex = 0x38bdf8;
+    } else if (activeItem.kind === 'explosive') {
+      colorHex = 0xf97316;
+    } else {
+      const spec = getTerraformingToolSpec(activeItem.id);
+      const profile = getMaterialMiningProfile(aim.mat);
+      if (aim.iy <= MIN_WORLD_Y + 1 || this.isVoxelProtectedByBuilding(aim.ix, aim.iy, aim.iz)) {
+        colorHex = 0xef4444;
+      } else if (spec) {
+        const compat = evaluateToolCompatibility(spec, profile);
+        if (!compat.allowed) {
+          colorHex = 0xef4444;
+        } else if (compat.efficiencyMultiplier < 0.35) {
+          colorHex = 0xf59e0b;
+        } else {
+          colorHex = 0x34d399;
+        }
+      }
+    }
+
+    return {
+      active: true,
+      ix: aim.ix,
+      iy: aim.iy,
+      iz: aim.iz,
+      damageRatio: this.voxelDamageTracker.getDamageRatio(aim.ix, aim.iy, aim.iz),
+      colorHex,
+      levelTargetY: activeItem.kind === 'leveling_tool' ? this.levelTargetY : null,
+    };
+  }
+
+  private buildTerraformingHudSnapshot(): TerraformingHudSnapshot | null {
+    if (this.buildingManager.active || !isTerraformingToolEquipped(this.player.inventory)) {
+      return null;
+    }
+    const activeItem = getEquippedItem(this.player.inventory);
+    if (
+      !activeItem ||
+      (activeItem.kind !== 'shovel' &&
+        activeItem.kind !== 'pickaxe' &&
+        activeItem.kind !== 'leveling_tool' &&
+        activeItem.kind !== 'explosive')
+    ) {
+      return null;
+    }
+
+    const spec = getTerraformingToolSpec(activeItem.id);
+    const aim = this.activeToolAim;
+    const profile = aim ? getMaterialMiningProfile(aim.mat) : null;
+    const compat = spec && profile ? evaluateToolCompatibility(spec, profile) : null;
+    const carriedFillCount =
+      activeItem.kind === 'leveling_tool'
+        ? countAvailableFillMaterials(this.createFillInventoryAccess())
+        : 0;
+    const blockedReason =
+      aim && aim.iy <= MIN_WORLD_Y + 1
+        ? 'Rocha-mãe indestrutível'
+        : aim && this.isVoxelProtectedByBuilding(aim.ix, aim.iy, aim.iz)
+          ? 'Protegido por estrutura modular 3D'
+          : compat && !compat.allowed
+            ? compat.warning ?? null
+            : null;
+
+    return {
+      toolKind: activeItem.kind,
+      toolName: activeItem.name,
+      targetMaterialLabel: profile ? profile.label : null,
+      targetDamageRatio: aim ? this.voxelDamageTracker.getDamageRatio(aim.ix, aim.iy, aim.iz) : 0,
+      levelTargetY: this.levelTargetY,
+      carriedFillCount,
+      statusMessage:
+        this.terraformingStatusTimer > 0 ? this.terraformingStatusMsg : blockedReason,
+    };
+  }
+
+  private handleTerraformingPrimaryAction(): void {
+    if (this.terraformingCooldown > 0 || !this.player.alive || this.player.movement.isDodging) {
+      return;
+    }
+    const activeItem = getEquippedItem(this.player.inventory);
+    if (!activeItem) return;
+
+    this.updateCenterAim(false);
+    this.resolveTerraformingAim();
+
+    if (activeItem.kind === 'explosive') {
+      if (!consumeSelectedHotbarItem(this.player.inventory, 1)) {
+        return;
+      }
+      const yaw = this.player.movement.aimYaw ?? this.player.movement.yaw;
+      const sx = this.player.movement.x + Math.sin(yaw) * 0.48;
+      const sy = this.player.movement.y + 1.38;
+      const sz = this.player.movement.z + Math.cos(yaw) * 0.48;
+
+      let dirX = Math.sin(yaw);
+      let dirY = 0.25;
+      let dirZ = Math.cos(yaw);
+      const aimPt = this.activeToolAim
+        ? {
+            x: this.activeToolAim.ix + 0.5,
+            y: this.activeToolAim.iy + 0.5,
+            z: this.activeToolAim.iz + 0.5,
+          }
+        : this.player.aimTarget3D;
+      if (aimPt) {
+        const dx = aimPt.x - sx;
+        const dy = aimPt.y - sy;
+        const dz = aimPt.z - sz;
+        const len = Math.max(0.25, Math.hypot(dx, dy, dz));
+        dirX = dx / len;
+        dirY = clamp(dy / len + 0.28, -0.45, 0.72);
+        dirZ = dz / len;
+      }
+
+      const speed = 10.5;
+      this.activeExplosives.push({
+        id: this.nextExplosiveId++,
+        x: sx,
+        y: sy,
+        z: sz,
+        vx: dirX * speed,
+        vy: dirY * speed + 2.2,
+        vz: dirZ * speed,
+        fuseRemaining: 1.6,
+        totalFuse: 1.6,
+        radius: 3.4,
+        power: 58,
+        nextTickBeep: 0.35,
+      });
+
+      this.terraformingCooldown = 0.48;
+      commandTriggerToolSwing(this.player, 0.28, 'throw');
+      this.sound.playFuseTick();
+      this.setTerraformingStatus('Carga explosiva lançada! Afaste-se.');
+      this.onInventoryChanged(false);
+      this.syncBodyDataset();
+      this.emitHud(true);
+      return;
+    }
+
+    const aim = this.activeToolAim;
+    if (!aim) {
+      this.setTerraformingStatus('Aproxime-se do terreno ao alcance da ferramenta.');
+      this.emitHud(true);
+      return;
+    }
+
+    if (activeItem.kind === 'leveling_tool') {
+      if (this.levelTargetY === null) {
+        this.levelTargetY = aim.iy + 1;
+      }
+      const fillInv = this.createFillInventoryAccess();
+      const res = performProgressiveLevelStep(
+        aim.ix,
+        aim.iz,
+        this.levelTargetY,
+        this.chunkStreamer,
+        fillInv,
+        (vx, vy, vz) => this.isVoxelProtectedByBuilding(vx, vy, vz),
+      );
+      this.terraformingCooldown = 0.24;
+      commandTriggerToolSwing(this.player, 0.24, 'tamp');
+
+      if (res.worked) {
+        const dRes = damageEquippedTool(this.player.inventory, res.durabilityCost);
+        if (dRes.broken) {
+          this.sound.playToolBreak();
+          this.setTerraformingStatus(`${dRes.itemName ?? 'Nivelador'} quebrou!`);
+        } else {
+          this.setTerraformingStatus(
+            res.action === 'cut'
+              ? `Cota Y=${this.levelTargetY}: corte realizado (+material).`
+              : `Cota Y=${this.levelTargetY}: aterro compactado.`,
+          );
+        }
+        if (res.action === 'cut') {
+          this.sound.playDigSoil();
+        } else {
+          this.sound.playTerraformFill();
+        }
+        for (let i = 0; i < res.affectedCoords.length; i++) {
+          const c = res.affectedCoords[i];
+          const prof = getMaterialMiningProfile(c.material);
+          this.animController.spawnBurst(
+            c.ix + 0.5,
+            c.iy + 0.65,
+            c.iz + 0.5,
+            7,
+            prof.particleColorHex,
+            2.6,
+          );
+          this.vegetationStreamer.removeInstancesNear(c.ix + 0.5, c.iy + 1.0, c.iz + 0.5, 1.35);
+        }
+        this.scheduleTerraformingPersistence();
+        this.onInventoryChanged(false);
+      } else if (res.reason) {
+        this.sound.playBuildInvalid();
+        this.setTerraformingStatus(res.reason);
+      }
+      this.syncBodyDataset();
+      this.emitHud(true);
+      return;
+    }
+
+    const spec = getTerraformingToolSpec(activeItem.id);
+    if (!spec) return;
+
+    const hitRes = performExcavationHit(
+      aim.ix,
+      aim.iy,
+      aim.iz,
+      spec,
+      this.chunkStreamer,
+      this.voxelDamageTracker,
+      (vx, vy, vz) => this.isVoxelProtectedByBuilding(vx, vy, vz),
+    );
+    this.terraformingCooldown = spec.cooldown;
+    commandTriggerToolSwing(this.player, Math.min(0.28, spec.cooldown * 0.9), 'swing');
+
+    const profile = getMaterialMiningProfile(hitRes.targetMaterial);
+    if (hitRes.durabilityCost > 0) {
+      const dRes = damageEquippedTool(this.player.inventory, hitRes.durabilityCost);
+      if (dRes.broken) {
+        this.sound.playToolBreak();
+        this.setTerraformingStatus(`${dRes.itemName ?? 'Ferramenta'} quebrou!`);
+      }
+    }
+
+    if (!hitRes.broken && hitRes.damageApplied <= 0) {
+      this.sound.playBuildInvalid();
+      if (hitRes.reason) {
+        this.setTerraformingStatus(hitRes.reason);
+      }
+    } else {
+      if (profile.materialClass === 'crystal') {
+        this.sound.playMineCrystal();
+      } else if (profile.preferredTool === 'pickaxe') {
+        this.sound.playMineRock();
+      } else {
+        this.sound.playDigSoil();
+      }
+      this.animController.spawnBurst(
+        aim.ix + 0.5,
+        aim.iy + 0.5,
+        aim.iz + 0.5,
+        hitRes.broken ? 11 : 6,
+        profile.particleColorHex,
+        hitRes.broken ? 3.4 : 2.1,
+      );
+    }
+
+    if (hitRes.broken) {
+      this.vegetationStreamer.removeInstancesNear(aim.ix + 0.5, aim.iy + 1.0, aim.iz + 0.5, 1.5);
+      for (let i = 0; i < hitRes.drops.length; i++) {
+        const drop = hitRes.drops[i];
+        const addRes = addItemToBackpack(this.player.inventory, drop.itemId, drop.quantity);
+        if (addRes.leftover > 0) {
+          this.worldDropManager.spawnDrop(
+            drop.itemId,
+            addRes.leftover,
+            aim.ix + 0.5,
+            aim.iy + 0.6,
+            aim.iz + 0.5,
+          );
+        }
+      }
+      if (hitRes.flooded) {
+        this.sound.playWaterSplash(0.62);
+      }
+      if (hitRes.integrity?.riskWarning) {
+        this.setTerraformingStatus(hitRes.integrity.riskWarning);
+      } else if (hitRes.reason) {
+        this.setTerraformingStatus(hitRes.reason);
+      }
+      this.scheduleTerraformingPersistence();
+    } else if (hitRes.reason) {
+      this.setTerraformingStatus(hitRes.reason);
+    }
+
+    this.onInventoryChanged(false);
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  private stepTerraformingSimulation(simDt: number): void {
+    if (this.terraformingCooldown > 0) {
+      this.terraformingCooldown = Math.max(0, this.terraformingCooldown - simDt);
+    }
+    if (this.terraformingStatusTimer > 0) {
+      this.terraformingStatusTimer = Math.max(0, this.terraformingStatusTimer - simDt);
+      if (this.terraformingStatusTimer <= 0) {
+        this.terraformingStatusMsg = null;
+      }
+    }
+    this.voxelDamageTracker.stepDecay(simDt);
+
+    for (let i = this.activeExplosives.length - 1; i >= 0; i--) {
+      const c = this.activeExplosives[i];
+      const subSteps = Math.max(1, Math.ceil(simDt / 0.04));
+      const subDt = simDt / subSteps;
+      for (let s = 0; s < subSteps; s++) {
+        c.vy -= 16.0 * subDt;
+        const nx = c.x + c.vx * subDt;
+        const ny = c.y + c.vy * subDt;
+        const nz = c.z + c.vz * subDt;
+
+        if (this.chunkStreamer.isSolidVoxel(Math.floor(nx), Math.floor(c.y), Math.floor(c.z))) {
+          c.vx = -c.vx * 0.35;
+        } else {
+          c.x = nx;
+        }
+        if (this.chunkStreamer.isSolidVoxel(Math.floor(c.x), Math.floor(c.y), Math.floor(nz))) {
+          c.vz = -c.vz * 0.35;
+        } else {
+          c.z = nz;
+        }
+        if (this.chunkStreamer.isSolidVoxel(Math.floor(c.x), Math.floor(ny - 0.16), Math.floor(c.z))) {
+          if (c.vy < -1.4) {
+            c.vy = -c.vy * 0.25;
+          } else {
+            c.vy = 0;
+            c.y = Math.floor(ny - 0.16) + 1 + 0.17;
+          }
+          c.vx *= 0.65;
+          c.vz *= 0.65;
+        } else {
+          c.y = ny;
+        }
+      }
+
+      c.fuseRemaining -= simDt;
+      c.nextTickBeep -= simDt;
+      if (c.nextTickBeep <= 0 && c.fuseRemaining > 0.08) {
+        this.sound.playFuseTick();
+        c.nextTickBeep = Math.max(0.12, c.fuseRemaining * 0.26);
+      }
+
+      if (c.fuseRemaining <= 0) {
+        this.activeExplosives.splice(i, 1);
+        const blast = detonateExplosiveAt(
+          c.x,
+          c.y,
+          c.z,
+          c.radius,
+          c.power,
+          this.chunkStreamer,
+          this.voxelDamageTracker,
+          (vx, vy, vz) => this.isVoxelProtectedByBuilding(vx, vy, vz),
+        );
+        this.sound.playBlastDetonation();
+        this.animController.triggerExplosionVfx(c.x, c.y, c.z, c.radius);
+        this.isoCamera.addShakeTrauma(0.45);
+        this.vegetationStreamer.removeInstancesNear(c.x, c.y, c.z, c.radius + 0.8);
+
+        for (let d = 0; d < blast.drops.length; d++) {
+          const drop = blast.drops[d];
+          this.worldDropManager.spawnDrop(
+            drop.itemId,
+            drop.quantity,
+            c.x,
+            c.y + 0.25,
+            c.z,
+            (d * 2.1) % (Math.PI * 2),
+            2.8,
+          );
+        }
+
+        if (blast.floodedCount > 0) {
+          this.sound.playWaterSplash(0.85);
+        }
+        if (blast.integrityWarnings.length > 0) {
+          this.setTerraformingStatus(blast.integrityWarnings[0]);
+        } else if (blast.destroyedCount > 0) {
+          this.setTerraformingStatus(`Detonação abriu ${blast.destroyedCount} blocos de terreno.`);
+        }
+        this.flushTerraformingPersistence();
+        this.syncBodyDataset();
+        this.emitHud(true);
+      }
+    }
+
+    const pickups = this.worldDropManager.step(
+      simDt,
+      this.player.alive
+        ? {
+            x: this.player.movement.x,
+            y: this.player.movement.y,
+            z: this.player.movement.z,
+          }
+        : null,
+      this.chunkStreamer,
+      (itemId, quantity) => addItemToBackpack(this.player.inventory, itemId, quantity),
+    );
+    if (pickups.length > 0) {
+      this.sound.playPickupDrop();
+      this.onInventoryChanged(false);
+    }
+
+    if (this.terraformingSaveTimer > 0) {
+      this.terraformingSaveTimer -= simDt;
+      if (this.terraformingSaveTimer <= 0) {
+        this.flushTerraformingPersistence();
+      }
+    }
+  }
+
   public dispose(): void {
     this.disposed = true;
     this.mapSystem.flushPersistence();
+    this.flushTerraformingPersistence();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.resizeObserver.disconnect();
@@ -4528,6 +5221,7 @@ export class WorldEngine {
     this.sound.dispose();
     this.cameraEnv.dispose();
     this.buildingManager.dispose();
+    this.terraformingRenderer.dispose();
     this.animController.dispose();
     this.heroRig.dispose();
     this.faunaRenderer.dispose();

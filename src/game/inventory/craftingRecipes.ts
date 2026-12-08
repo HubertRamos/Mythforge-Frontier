@@ -10,7 +10,7 @@ export interface CraftingRecipeDef {
   id: string;
   outputItemId: string;
   outputQuantity: number;
-  categoryLabel: 'Armaduras' | 'Armas' | 'Suprimentos';
+  categoryLabel: 'Armaduras' | 'Armas' | 'Ferramentas' | 'Suprimentos';
   ingredients: readonly CraftingIngredient[];
 }
 
@@ -131,6 +131,70 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
     categoryLabel: 'Suprimentos',
     ingredients: [
       { itemId: 'wood_timber', quantity: 2 },
+      { itemId: 'raw_iron', quantity: 1 },
+    ],
+  },
+  {
+    id: 'craft_camp_shovel',
+    outputItemId: 'camp_shovel',
+    outputQuantity: 1,
+    categoryLabel: 'Ferramentas',
+    ingredients: [
+      { itemId: 'wood_timber', quantity: 2 },
+      { itemId: 'raw_iron', quantity: 1 },
+    ],
+  },
+  {
+    id: 'craft_reinforced_shovel',
+    outputItemId: 'reinforced_shovel',
+    outputQuantity: 1,
+    categoryLabel: 'Ferramentas',
+    ingredients: [
+      { itemId: 'wood_timber', quantity: 2 },
+      { itemId: 'raw_iron', quantity: 3 },
+      { itemId: 'forged_stone', quantity: 2 },
+    ],
+  },
+  {
+    id: 'craft_iron_pickaxe',
+    outputItemId: 'iron_pickaxe',
+    outputQuantity: 1,
+    categoryLabel: 'Ferramentas',
+    ingredients: [
+      { itemId: 'wood_timber', quantity: 2 },
+      { itemId: 'raw_iron', quantity: 3 },
+    ],
+  },
+  {
+    id: 'craft_runesteel_pickaxe',
+    outputItemId: 'runesteel_pickaxe',
+    outputQuantity: 1,
+    categoryLabel: 'Ferramentas',
+    ingredients: [
+      { itemId: 'wood_timber', quantity: 2 },
+      { itemId: 'raw_iron', quantity: 4 },
+      { itemId: 'arcane_shard', quantity: 2 },
+    ],
+  },
+  {
+    id: 'craft_terrain_leveler',
+    outputItemId: 'terrain_leveler',
+    outputQuantity: 1,
+    categoryLabel: 'Ferramentas',
+    ingredients: [
+      { itemId: 'wood_timber', quantity: 3 },
+      { itemId: 'forged_stone', quantity: 3 },
+      { itemId: 'raw_iron', quantity: 2 },
+    ],
+  },
+  {
+    id: 'craft_blasting_charge',
+    outputItemId: 'blasting_charge',
+    outputQuantity: 2,
+    categoryLabel: 'Suprimentos',
+    ingredients: [
+      { itemId: 'arcane_shard', quantity: 1 },
+      { itemId: 'forged_stone', quantity: 2 },
       { itemId: 'raw_iron', quantity: 1 },
     ],
   },

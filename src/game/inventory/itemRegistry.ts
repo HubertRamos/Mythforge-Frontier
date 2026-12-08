@@ -5,6 +5,8 @@ export type ItemCategory =
   | 'armor'
   | 'accessory'
   | 'building_tool'
+  | 'tool'
+  | 'explosive'
   | 'material'
   | 'consumable'
   | 'ammo';
@@ -53,6 +55,8 @@ export const CATEGORY_DEFAULT_MAX_STACK: Record<ItemCategory, number> = {
   armor: 1,
   accessory: 1,
   building_tool: 1,
+  tool: 1,
+  explosive: 16,
   consumable: 16,
   ammo: 64,
   material: 64,
@@ -84,6 +88,15 @@ export type ItemVisualIconId =
   | 'forged_stone'
   | 'raw_iron'
   | 'arcane_shard'
+  | 'earth_soil'
+  | 'coastal_sand'
+  | 'river_gravel'
+  | 'camp_shovel'
+  | 'reinforced_shovel'
+  | 'iron_pickaxe'
+  | 'runesteel_pickaxe'
+  | 'terrain_leveler'
+  | 'blasting_charge'
   | 'healing_draught'
   | 'hunting_arrows';
 
@@ -97,16 +110,19 @@ export interface InventoryItemDefinition {
   description: string;
   compatibleSlots: readonly EquipmentSlotKey[];
   stats: ItemStats;
-  /** Optional combat metadata when item acts as hotbar weapon or building tool */
+  /** Optional combat/terraforming metadata when item acts as hotbar weapon or tool */
   hotbarKind?: EquipmentKind;
   weaponCategory?: WeaponCategory;
   weaponRegistryId?: string;
   specialKeys?: readonly SpecialAttackKey[];
+  maxDurability?: number;
 }
 
 export interface InventoryStack {
   itemId: string;
   quantity: number;
+  durability?: number;
+  maxDurability?: number;
 }
 
 export const ITEM_REGISTRY: Record<string, InventoryItemDefinition> = {
@@ -347,6 +363,116 @@ export const ITEM_REGISTRY: Record<string, InventoryItemDefinition> = {
     description: 'Munição balanceada para arcos de caça e arcos compostos.',
     compatibleSlots: [],
     stats: {},
+  },
+  earth_soil: {
+    id: 'earth_soil',
+    name: 'Terra Firme',
+    category: 'material',
+    rarity: 'comum',
+    maxStack: CATEGORY_DEFAULT_MAX_STACK.material,
+    iconId: 'earth_soil',
+    description: 'Solo fértil e argila escavados do terreno. Pode ser usado no Compactador para aterrar depressões.',
+    compatibleSlots: [],
+    stats: {},
+  },
+  coastal_sand: {
+    id: 'coastal_sand',
+    name: 'Areia Costeira',
+    category: 'material',
+    rarity: 'comum',
+    maxStack: CATEGORY_DEFAULT_MAX_STACK.material,
+    iconId: 'coastal_sand',
+    description: 'Areia fina extraída de praias, dunas e leitos rasos. Útil para aterros e nivelamento.',
+    compatibleSlots: [],
+    stats: {},
+  },
+  river_gravel: {
+    id: 'river_gravel',
+    name: 'Cascalho Aluvial',
+    category: 'material',
+    rarity: 'comum',
+    maxStack: CATEGORY_DEFAULT_MAX_STACK.material,
+    iconId: 'river_gravel',
+    description: 'Seixos e cascalho solto de margens fluviais. Ideal para bases drenadas e aterros.',
+    compatibleSlots: [],
+    stats: {},
+  },
+  camp_shovel: {
+    id: 'camp_shovel',
+    name: 'Pá de Campanha',
+    category: 'tool',
+    rarity: 'comum',
+    maxStack: CATEGORY_DEFAULT_MAX_STACK.tool,
+    iconId: 'camp_shovel',
+    description: 'Pá de aço temperado para escavar terra, areia, lama, cascalho, neve e abrir valas.',
+    compatibleSlots: [],
+    stats: {},
+    hotbarKind: 'shovel',
+    maxDurability: 140,
+  },
+  reinforced_shovel: {
+    id: 'reinforced_shovel',
+    name: 'Pá Reforçada',
+    category: 'tool',
+    rarity: 'incomum',
+    maxStack: CATEGORY_DEFAULT_MAX_STACK.tool,
+    iconId: 'reinforced_shovel',
+    description: 'Pá larga de liga pesada com maior velocidade de corte e durabilidade estendida.',
+    compatibleSlots: [],
+    stats: {},
+    hotbarKind: 'shovel',
+    maxDurability: 260,
+  },
+  iron_pickaxe: {
+    id: 'iron_pickaxe',
+    name: 'Picareta de Ferro',
+    category: 'tool',
+    rarity: 'comum',
+    maxStack: CATEGORY_DEFAULT_MAX_STACK.tool,
+    iconId: 'iron_pickaxe',
+    description: 'Picareta robusta para minerar calcário, granito, basalto, veios metálicos e cristais superficiais.',
+    compatibleSlots: [],
+    stats: {},
+    hotbarKind: 'pickaxe',
+    maxDurability: 160,
+  },
+  runesteel_pickaxe: {
+    id: 'runesteel_pickaxe',
+    name: 'Picareta Rúnica',
+    category: 'tool',
+    rarity: 'incomum',
+    maxStack: CATEGORY_DEFAULT_MAX_STACK.tool,
+    iconId: 'runesteel_pickaxe',
+    description: 'Picareta reforçada capaz de romper obsidiana, ametista profunda e rochas abissais densas.',
+    compatibleSlots: [],
+    stats: {},
+    hotbarKind: 'pickaxe',
+    maxDurability: 320,
+  },
+  terrain_leveler: {
+    id: 'terrain_leveler',
+    name: 'Compactador de Nivelamento',
+    category: 'tool',
+    rarity: 'incomum',
+    maxStack: CATEGORY_DEFAULT_MAX_STACK.tool,
+    iconId: 'terrain_leveler',
+    description: 'LMB corta elevações ou aterra usando materiais carregados até a cota alvo. RMB define a cota do terreno.',
+    compatibleSlots: [],
+    stats: {},
+    hotbarKind: 'leveling_tool',
+    maxDurability: 240,
+  },
+  blasting_charge: {
+    id: 'blasting_charge',
+    name: 'Carga Explosiva',
+    category: 'explosive',
+    rarity: 'incomum',
+    maxStack: CATEGORY_DEFAULT_MAX_STACK.explosive,
+    iconId: 'blasting_charge',
+    description: 'Carga com pavio curto para abrir crateras e galerias na rocha sem danificar construções modulares 3D.',
+    compatibleSlots: [],
+    stats: {},
+    hotbarKind: 'explosive',
   },
 };
 

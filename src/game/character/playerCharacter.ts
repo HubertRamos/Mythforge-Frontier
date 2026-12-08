@@ -97,6 +97,9 @@ export interface PlayerCharacter {
   deathTimer: number;
   knockbackVx: number;
   knockbackVz: number;
+  toolWorkTimer: number;
+  toolWorkDuration: number;
+  toolWorkKind: 'swing' | 'tamp' | 'throw';
 }
 
 export function getPlayerProgressionLevel(player: PlayerCharacter): number | null {
@@ -154,6 +157,9 @@ export function createPlayerCharacter(
     deathTimer: 0,
     knockbackVx: 0,
     knockbackVz: 0,
+    toolWorkTimer: 0,
+    toolWorkDuration: 0.28,
+    toolWorkKind: 'swing',
   };
   syncPlayerEquipmentStats(player);
   return player;
@@ -547,6 +553,18 @@ export function commandShiftRoot(player: PlayerCharacter, rooted: boolean): void
   }
 }
 
+export function commandTriggerToolSwing(
+  player: PlayerCharacter,
+  duration = 0.28,
+  kind: 'swing' | 'tamp' | 'throw' = 'swing',
+): void {
+  if (!player.alive) return;
+  player.toolWorkDuration = Math.max(0.14, duration);
+  player.toolWorkTimer = player.toolWorkDuration;
+  player.toolWorkKind = kind;
+  player.isDefending = false;
+}
+
 export function applyDamageToPlayer(
   player: PlayerCharacter,
   amount: number,
@@ -653,6 +671,9 @@ export function stepPlayerCharacter(
   if (player.hurtTimer > 0) {
     player.hurtTimer = Math.max(0, player.hurtTimer - dt);
   }
+  if (player.toolWorkTimer > 0) {
+    player.toolWorkTimer = Math.max(0, player.toolWorkTimer - dt);
+  }
 
   syncPlayerEquipmentStats(player);
 
@@ -732,6 +753,8 @@ export function stepPlayerCharacter(
     (player.special.phase === 'windup' || player.special.phase === 'active')
   ) {
     player.movement.yaw = dampAngle(player.movement.yaw, player.special.swingYaw, 38, dt);
+  } else if (player.toolWorkTimer > 0) {
+    player.movement.yaw = dampAngle(player.movement.yaw, latestAimYaw, 32, dt);
   }
 
   // Forward sword lunge along swing direction (disabled if Shift-rooted, using obstacle/voxel substeps)
@@ -938,6 +961,8 @@ export function stepPlayerCharacter(
     player.state = swordEvents.step.stateName;
   } else if (player.isDefending) {
     player.state = 'defend';
+  } else if (player.toolWorkTimer > 0) {
+    player.state = 'toolWork';
   } else if (
     player.movement.dashRecoveryTimer > 0 &&
     Math.hypot(player.movement.moveInputX, player.movement.moveInputZ) < 0.05

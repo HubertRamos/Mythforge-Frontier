@@ -16,6 +16,12 @@ export const HotbarSlot: React.FC<HotbarSlotProps> = React.memo(({ slot, selecte
   const isEmpty = !slot.itemId || !slot.iconId;
   const isBuildingBench = slot.kind === 'building_tool';
   const qty = slot.quantity ?? 1;
+  const hasDurability = !isEmpty && (slot.maxDurability ?? 0) > 0;
+  const durMax = slot.maxDurability ?? 1;
+  const durCur = slot.durability ?? durMax;
+  const durRatio = hasDurability ? Math.max(0, Math.min(1, durCur / durMax)) : 1;
+  const durColor =
+    durRatio > 0.5 ? '#34d399' : durRatio > 0.22 ? '#f59e0b' : '#ef4444';
 
   return (
     <button
@@ -25,6 +31,7 @@ export const HotbarSlot: React.FC<HotbarSlotProps> = React.memo(({ slot, selecte
       data-empty={isEmpty ? 'true' : 'false'}
       data-kind={slot.kind ?? 'empty'}
       data-quantity={isEmpty ? 0 : qty}
+      data-durability={hasDurability ? durCur : undefined}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={() => onSelect?.(slot.slotIndex)}
       title={slot.itemName ? `${slot.itemName} [${slot.slotIndex + 1}]` : `Espaço ${slot.slotIndex + 1}`}
@@ -53,6 +60,18 @@ export const HotbarSlot: React.FC<HotbarSlotProps> = React.memo(({ slot, selecte
       {!isEmpty && qty > 1 && (
         <span className="absolute top-0 left-0 px-1 h-[12px] flex items-center justify-center bg-[#090d13]/92 border-b border-r border-[#3e4c5e] text-[9px] font-extrabold tabular-nums text-[#f4efe6] leading-none">
           {qty}
+        </span>
+      )}
+
+      {hasDurability && (
+        <span
+          aria-hidden="true"
+          className="absolute bottom-[1px] left-[2px] right-[14px] h-[2.5px] bg-[#0b1017]/90 overflow-hidden"
+        >
+          <span
+            className="block h-full"
+            style={{ width: `${Math.round(durRatio * 100)}%`, backgroundColor: durColor }}
+          />
         </span>
       )}
 

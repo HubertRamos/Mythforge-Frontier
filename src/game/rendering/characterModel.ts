@@ -15,6 +15,12 @@ export interface CharacterRig {
   swordPivot: THREE.Group;
   swordBladeMat: THREE.MeshStandardMaterial;
   swordRuneMat: THREE.MeshStandardMaterial;
+  shovelPivot: THREE.Group;
+  shovelBladeMat: THREE.MeshStandardMaterial;
+  pickaxePivot: THREE.Group;
+  pickaxeHeadMat: THREE.MeshStandardMaterial;
+  levelerPivot: THREE.Group;
+  explosivePivot: THREE.Group;
   bowPivot: THREE.Group;
   bowString: THREE.Mesh;
   bowStaveMat: THREE.MeshStandardMaterial;
@@ -484,6 +490,157 @@ export function buildCharacterRig(
   runeStrip.position.set(0, 0.56, 0);
   swordPivot.add(runeStrip);
 
+  // Terraforming Tools attached to Right Hand (hidden unless equipped)
+  const shovelPivot = new THREE.Group();
+  shovelPivot.position.set(0, -0.27, 0.03);
+  shovelPivot.rotation.set(Math.PI * 0.45, 0, 0);
+  shovelPivot.visible = false;
+  rightArm.elbow.add(shovelPivot);
+
+  const shovelShaft = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.021, 0.023, 0.92, 8)),
+    bowStaveMat,
+  );
+  shovelShaft.position.y = 0.28;
+  shovelShaft.castShadow = true;
+  shovelPivot.add(shovelShaft);
+
+  const shovelHandle = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.02, 0.02, 0.16, 8)),
+    leatherMat,
+  );
+  shovelHandle.rotation.z = Math.PI * 0.5;
+  shovelHandle.position.y = -0.18;
+  shovelPivot.add(shovelHandle);
+
+  const shovelBladeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xb6c2ce,
+      roughness: 0.34,
+      metalness: 0.84,
+      bumpMap: metalBump,
+      bumpScale: 0.012,
+    }),
+  );
+  const shovelBlade = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.24, 0.32, 0.03)),
+    shovelBladeMat,
+  );
+  shovelBlade.position.set(0, 0.86, 0.025);
+  shovelBlade.rotation.x = 0.18;
+  shovelBlade.castShadow = true;
+  shovelPivot.add(shovelBlade);
+
+  const pickaxePivot = new THREE.Group();
+  pickaxePivot.position.set(0, -0.27, 0.03);
+  pickaxePivot.rotation.set(Math.PI * 0.45, 0, 0);
+  pickaxePivot.visible = false;
+  rightArm.elbow.add(pickaxePivot);
+
+  const pickShaft = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.022, 0.024, 0.86, 8)),
+    bowStaveMat,
+  );
+  pickShaft.position.y = 0.32;
+  pickShaft.castShadow = true;
+  pickaxePivot.add(pickShaft);
+
+  const pickaxeHeadMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xc2ccd6,
+      roughness: 0.28,
+      metalness: 0.88,
+      bumpMap: metalBump,
+      bumpScale: 0.014,
+    }),
+  );
+  const pickHeadHub = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.12, 0.11, 0.11)),
+    bronzeMat,
+  );
+  pickHeadHub.position.y = 0.72;
+  pickaxePivot.add(pickHeadHub);
+
+  const pickSpikeFwd = new THREE.Mesh(
+    trackGeo(new THREE.ConeGeometry(0.044, 0.34, 6)),
+    pickaxeHeadMat,
+  );
+  pickSpikeFwd.rotation.x = Math.PI * 0.58;
+  pickSpikeFwd.position.set(0, 0.71, 0.18);
+  pickSpikeFwd.castShadow = true;
+  pickaxePivot.add(pickSpikeFwd);
+
+  const pickSpikeBack = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.09, 0.055, 0.22)),
+    pickaxeHeadMat,
+  );
+  pickSpikeBack.position.set(0, 0.72, -0.14);
+  pickSpikeBack.rotation.x = -0.14;
+  pickaxePivot.add(pickSpikeBack);
+
+  const levelerPivot = new THREE.Group();
+  levelerPivot.position.set(0, -0.27, 0.03);
+  levelerPivot.rotation.set(Math.PI * 0.45, 0, 0);
+  levelerPivot.visible = false;
+  rightArm.elbow.add(levelerPivot);
+
+  const levelerShaft = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.022, 0.024, 0.94, 8)),
+    bowStaveMat,
+  );
+  levelerShaft.position.y = 0.24;
+  levelerShaft.castShadow = true;
+  levelerPivot.add(levelerShaft);
+
+  const levelerPlate = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.36, 0.08, 0.28)),
+    bronzeMat,
+  );
+  levelerPlate.position.set(0, 0.74, 0);
+  levelerPlate.castShadow = true;
+  levelerPivot.add(levelerPlate);
+
+  const levelerRuneRim = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.38, 0.025, 0.3)),
+    runeGlowMat,
+  );
+  levelerRuneRim.position.set(0, 0.76, 0);
+  levelerPivot.add(levelerRuneRim);
+
+  const explosivePivot = new THREE.Group();
+  explosivePivot.position.set(0, -0.28, 0.05);
+  explosivePivot.visible = false;
+  rightArm.elbow.add(explosivePivot);
+
+  const explosiveMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b2a26,
+      roughness: 0.65,
+      metalness: 0.3,
+    }),
+  );
+  const explosiveBody = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.125, 10, 8)),
+    explosiveMat,
+  );
+  explosiveBody.castShadow = true;
+  explosivePivot.add(explosiveBody);
+
+  const explosiveSparkMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      emissive: 0xf97316,
+      emissiveIntensity: 1.8,
+      roughness: 0.25,
+    }),
+  );
+  const explosiveFuse = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.015, 0.015, 0.1, 6)),
+    explosiveSparkMat,
+  );
+  explosiveFuse.position.set(0, 0.14, 0);
+  explosivePivot.add(explosiveFuse);
+
   // Build Curved Oak & Bronze Longbow attached to Left Hand
   const bowPivot = new THREE.Group();
   bowPivot.position.set(0, -0.27, 0.04);
@@ -677,6 +834,12 @@ export function buildCharacterRig(
     swordPivot,
     swordBladeMat,
     swordRuneMat: runeGlowMat,
+    shovelPivot,
+    shovelBladeMat,
+    pickaxePivot,
+    pickaxeHeadMat,
+    levelerPivot,
+    explosivePivot,
     bowPivot,
     bowString,
     bowStaveMat,
@@ -709,6 +872,7 @@ export function applyArmorVisualState(
   rig: CharacterRig,
   visual: CharacterArmorVisualState,
   bowEquipped = false,
+  equippedItemId?: string | null,
 ): void {
   rig.headArmorGroup.visible = visual.hasHeadArmor;
   const hoodParts = rig.headArmorGroup.userData.hoodParts as THREE.Mesh[] | undefined;
@@ -746,4 +910,6 @@ export function applyArmorVisualState(
   } else {
     rig.bowStaveMat.color.setHex(0x6e472c);
   }
+  rig.shovelBladeMat.color.setHex(equippedItemId === 'reinforced_shovel' ? 0xd8ecff : 0x9aa8b8);
+  rig.pickaxeHeadMat.color.setHex(equippedItemId === 'runesteel_pickaxe' ? 0x9ee8ff : 0xc2ccd6);
 }

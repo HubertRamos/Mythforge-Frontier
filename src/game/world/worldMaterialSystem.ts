@@ -539,8 +539,77 @@ export function resolveSubterraneanLayer(wy: number, depth: number): Subterranea
 }
 
 /**
+ * Deterministic 3D mineral vein / crystal cluster evaluator.
+ * Forms connected, elongated ore seams & crystal geodes in 3D space anchored to
+ * 6m/10m macro cells warped by local rock coordinates and world seed.
+ */
+function evaluateConnectedMineralVein(
+  wx: number,
+  wy: number,
+  wz: number,
+  seedNum: number,
+  cellSize: number,
+  thickness: number,
+  salt: number,
+): number {
+  const gx = Math.floor(wx / cellSize);
+  const gy = Math.floor(wy / cellSize);
+  const gz = Math.floor(wz / cellSize);
+  const lx = wx - gx * cellSize;
+  const ly = wy - gy * cellSize;
+  const lz = wz - gz * cellSize;
+
+  let bestScore = 0;
+  // Check neighboring 2x2x2 lattice anchors near cell corners so veins cross chunk & cell boundaries seamlessly
+  for (let dz = 0; dz <= 1; dz++) {
+    const cz = gz + dz;
+    for (let dy = 0; dy <= 1; dy++) {
+      const cy = gy + dy;
+      for (let dx = 0; dx <= 1; dx++) {
+        const cx = gx + dx;
+        const hGate = hash3i(cx, cy, cz, seedNum + salt);
+        if (hGate < 0.72) continue;
+
+        const hOffX = hash3i(cx, cy, cz, seedNum + salt + 101);
+        const hOffY = hash3i(cx, cy, cz, seedNum + salt + 211);
+        const hOffZ = hash3i(cx, cy, cz, seedNum + salt + 307);
+        const ax = (dx + 0.15 + hOffX * 0.7) * cellSize;
+        const ay = (dy + 0.15 + hOffY * 0.7) * cellSize;
+        const az = (dz + 0.15 + hOffZ * 0.7) * cellSize;
+
+        // Deterministic vein strike direction vector (dip & strike angled by geology)
+        const dirX = (hash3i(cx, cy, cz, seedNum + salt + 401) - 0.5) * 2.0;
+        const dirY = (hash3i(cx, cy, cz, seedNum + salt + 503) - 0.35) * 1.4;
+        const dirZ = (hash3i(cx, cy, cz, seedNum + salt + 607) - 0.5) * 2.0;
+        const dirLen = Math.hypot(dirX, dirY, dirZ) || 1;
+        const nx = dirX / dirLen;
+        const ny = dirY / dirLen;
+        const nz = dirZ / dirLen;
+
+        const rx = lx - ax;
+        const ry = ly - ay;
+        const rz = lz - az;
+        const along = rx * nx + ry * ny + rz * nz;
+        const halfLen = cellSize * (0.45 + (hGate - 0.72) * 1.65);
+        const clampedAlong = Math.max(-halfLen, Math.min(halfLen, along));
+
+        const px = rx - nx * clampedAlong;
+        const py = ry - ny * clampedAlong;
+        const pz = rz - nz * clampedAlong;
+        const dist = Math.hypot(px, py, pz);
+        if (dist < thickness) {
+          const s = 1 - dist / thickness;
+          if (s > bestScore) bestScore = s;
+        }
+      }
+    }
+  }
+  return bestScore;
+}
+
+/**
  * Classifies subterranean voxel layers by depth below surface, geological landform,
- * tectonic stress, volcanic activity, and deterministic 3D mineral/crystal vein noise.
+ * tectonic stress, volcanic activity, and connected deterministic 3D mineral/crystal veins.
  * Supports smooth transitions across Superficial -> Intermediaria -> Profunda -> Abissal strata.
  */
 export function classifySubterraneanVoxel(
@@ -586,9 +655,35 @@ export function classifySubterraneanVoxel(
     return layer === 'abissal' ? 9 : 15;
   }
 
-  // Volcanic thermal zones: basalt columns transitioning into obsidian/ember crust at depth
+  const tectonicRichness = clamp(geo.tectonicStress * 0.8 + geo.volcanicActivity * 0.55, 0, 1);
+
+  // Connected 3D ore seams & crystal geodes (higher frequency/density in high tectonic stress & deep strata)
+  const oreThickness =
+    layer === 'abissal'
+      ? 1.95 + tectonicRichness * 0.45
+      : layer === 'profunda'
+        ? 1.75 + tectonicRichness * 0.4
+        : layer === 'intermediaria'
+          ? 1.55 + tectonicRichness * 0.35
+          : 1.32 + tectonicRichness * 0.28;
+  const oreVein =
+    depth >= 5
+      ? evaluateConnectedMineralVein(wx, wy, wz, seedNum, 8, oreThickness, 1301)
+      : 0;
+  const crystalVein =
+    depth >= 12
+      ? evaluateConnectedMineralVein(wx, wy, wz, seedNum, 10, 1.38 + tectonicRichness * 0.38, 2909)
+      : 0;
+
+  // Volcanic thermal zones: basalt columns transitioning into obsidian/ember crust at depth + thermal crystal pockets
   if (geo.volcanicActivity > 0.44 || (layer === 'abissal' && wy < -176)) {
     const obsidianGate = hash3i(wx >> 1, wy >> 1, wz >> 1, seedNum + 409);
+    if (crystalVein > 0.36 && (depth > 16 || wy < -150)) {
+      return 21;
+    }
+    if (oreVein > 0.42 && depth > 10) {
+      return 16;
+    }
     if (layer === 'abissal' && obsidianGate > 0.62) {
       return 9;
     }
@@ -605,12 +700,12 @@ export function classifySubterraneanVoxel(
   const fineNoise = hash3i(wx, wy, wz, seedNum + 997);
   const strataWave = Math.sin(wx * 0.055 + wz * 0.048) * 3.5 + Math.cos(wx * 0.024 - wz * 0.031) * 2.5;
 
-  // Bioluminescent crystal & quartz pockets increase cleanly in deeper geological strata
+  // Bioluminescent crystal & quartz veins + ore seams scale cleanly across depth strata
   if (layer === 'abissal') {
-    if (cellNoise > 0.84 && fineNoise > 0.34) {
-      return fineNoise > 0.65 ? 21 : 17;
+    if (crystalVein > 0.24 || (cellNoise > 0.85 && fineNoise > 0.36)) {
+      return crystalVein > 0.48 || fineNoise > 0.56 ? 21 : 17;
     }
-    if (cellNoise > 0.72 && fineNoise > 0.42) {
+    if (oreVein > 0.24 || (cellNoise > 0.74 && fineNoise > 0.42)) {
       return 16;
     }
     if (wy <= -196 || fineNoise < 0.28) {
@@ -620,10 +715,10 @@ export function classifySubterraneanVoxel(
   }
 
   if (layer === 'profunda') {
-    if (cellNoise > 0.87 && fineNoise > 0.36) {
-      return fineNoise > 0.58 ? 21 : 17;
+    if (crystalVein > 0.28 || (cellNoise > 0.88 && fineNoise > 0.38)) {
+      return crystalVein > 0.52 || fineNoise > 0.58 ? 21 : 17;
     }
-    if (cellNoise > 0.78 && fineNoise > 0.38) {
+    if (oreVein > 0.26 || (cellNoise > 0.79 && fineNoise > 0.4)) {
       return 16;
     }
     if (wy + strataWave < -124) {
@@ -633,11 +728,11 @@ export function classifySubterraneanVoxel(
   }
 
   if (layer === 'intermediaria') {
-    if (depth >= 24 && cellNoise > 0.90 && fineNoise > 0.36) {
-      return 17; // Scattered cavern crystals
+    if (depth >= 22 && (crystalVein > 0.35 || (cellNoise > 0.91 && fineNoise > 0.38))) {
+      return 17; // Connected cavern quartz crystals
     }
-    if (cellNoise > 0.81 && fineNoise > 0.38) {
-      return 16; // Mineral ore seams
+    if (oreVein > 0.28 || (cellNoise > 0.82 && fineNoise > 0.4)) {
+      return 16; // Continuous granite/gneiss ore seams
     }
     if (depth > 48 + strataWave || geo.tectonicStress > 0.42) {
       return cellNoise > 0.42 ? 20 : 15; // Metamorphic gneiss / deep slate transition
@@ -645,11 +740,11 @@ export function classifySubterraneanVoxel(
     return 6; // Granite / compacted rock
   }
 
-  // Superficial layer (3..42m): sedimentary limestone, sandstone/travertine pockets, granite cores, slate roots & shallow ores
-  if (depth >= 14 && cellNoise > 0.93 && fineNoise > 0.4) {
+  // Superficial layer (3..42m): sedimentary limestone, sandstone/travertine pockets, granite cores, shallow connected ore seams
+  if (depth >= 14 && (crystalVein > 0.44 || (cellNoise > 0.94 && fineNoise > 0.42))) {
     return 17;
   }
-  if (depth >= 6 && cellNoise > 0.84 && fineNoise > 0.38) {
+  if (depth >= 5 && (oreVein > 0.32 || (cellNoise > 0.86 && fineNoise > 0.42))) {
     return 16;
   }
   if (depth >= 15 && (geo.tectonicStress > 0.34 || depth > 26 + strataWave) && cellNoise < 0.44) {

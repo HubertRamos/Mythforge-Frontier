@@ -610,6 +610,12 @@ export function generateVoxelChunkData(
     }
   }
 
+  // Always restore any persisted player-modified sections (e.g. elevated leveling fills or deep mines)
+  const editedSecYs = world.modifications.getEditedSectionsForChunk(cx, cz);
+  for (let i = 0; i < editedSecYs.length; i++) {
+    generateChunkSectionIfMissing(chunk, editedSecYs[i], world);
+  }
+
   return chunk;
 }
 
@@ -1409,8 +1415,31 @@ export class ChunkStreamingManager {
     return { modified: true, previousMaterial, exposedMaterials };
   }
 
-  public excavateVoxelAt(ix: number, iy: number, iz: number): VoxelEditResult {
-    return this.applyVoxelEdit(ix, iy, iz, 0);
+  public excavateVoxelAt(ix: number, iy: number, iz: number): VoxelEditResult & { flooded?: boolean } {
+    const flood = this.shouldFloodExcavatedVoxel(ix, iy, iz);
+    const res = this.applyVoxelEdit(ix, iy, iz, flood ? 1 : 0);
+    return { ...res, flooded: flood && res.modified };
+  }
+
+  /**
+   * Determines whether excavating a solid voxel opens directly into an adjacent water body
+   * (shoreline, riverbank, lake edge, or submerged pocket) so water fills the trench seamlessly.
+   */
+  private shouldFloodExcavatedVoxel(ix: number, iy: number, iz: number): boolean {
+    const neighbors: readonly [number, number, number][] = [
+      [1, 0, 0],
+      [-1, 0, 0],
+      [0, 0, 1],
+      [0, 0, -1],
+      [0, 1, 0],
+    ];
+    for (let i = 0; i < neighbors.length; i++) {
+      const [dx, dy, dz] = neighbors[i];
+      if (this.getVoxelMaterialAt(ix + dx, iy + dy, iz + dz) === 1) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private createSectionForEdit(chunk: VoxelChunk, cy: number): VoxelSection {
@@ -1441,10 +1470,8 @@ export class ChunkStreamingManager {
   private rebuildLoadedSectionIfPresent(cx: number, cy: number, cz: number): void {
     const chunk = this.chunks.get(chunkKey(cx, cz));
     if (!chunk || cy < MIN_SECTION_Y || cy > MAX_SECTION_Y) return;
-    let sec = chunk.sections.get(cy);
-    if (!sec) {
-      sec = this.createSectionForEdit(chunk, cy);
-    }
+    const sec = chunk.sections.get(cy);
+    if (!sec) return;
     this.rebuildSectionMesh(chunk, sec);
   }
 

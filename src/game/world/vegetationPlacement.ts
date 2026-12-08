@@ -105,6 +105,19 @@ export class VegetationModificationStore {
     return this.removedIds.size;
   }
 
+  public exportRemovedIds(): string[] {
+    return Array.from(this.removedIds);
+  }
+
+  public importRemovedIds(ids: readonly string[]): void {
+    this.removedIds.clear();
+    for (let i = 0; i < ids.length; i++) {
+      if (typeof ids[i] === 'string' && ids[i].length > 0) {
+        this.removedIds.add(ids[i]);
+      }
+    }
+  }
+
   public clear(): void {
     this.removedIds.clear();
     this.growthOverrides.clear();

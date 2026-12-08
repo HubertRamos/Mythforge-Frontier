@@ -194,6 +194,95 @@ export const ItemVisualIcon: React.FC<ItemVisualIconProps> = ({
     );
   }
 
+  if (iconId === 'earth_soil') {
+    return (
+      <svg viewBox="0 0 36 36" className={`${className} pointer-events-none`} role="img" aria-label={name}>
+        <polygon points="18,7 29,12.5 29,23.5 18,29 7,23.5 7,12.5" fill="#6f4f37" stroke="#0b1017" strokeWidth="1.4" strokeLinejoin="round" />
+        <polygon points="18,7 29,12.5 18,17.5 7,12.5" fill="#5c8b3f" stroke="#0b1017" strokeWidth="1.1" strokeLinejoin="round" />
+        <polygon points="18,17.5 29,12.5 29,23.5 18,29" fill="#553c29" />
+      </svg>
+    );
+  }
+
+  if (iconId === 'coastal_sand') {
+    return (
+      <svg viewBox="0 0 36 36" className={`${className} pointer-events-none`} role="img" aria-label={name}>
+        <path d="M6 26 Q13 13 20 17 Q26 11 31 26 Z" fill="#dfb97a" stroke="#0b1017" strokeWidth="1.5" strokeLinejoin="round" />
+        <path d="M9 24 Q15 17 21 20" fill="none" stroke="#f5deb3" strokeWidth="1.4" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (iconId === 'river_gravel') {
+    return (
+      <svg viewBox="0 0 36 36" className={`${className} pointer-events-none`} role="img" aria-label={name}>
+        <circle cx="13" cy="22" r="5" fill="#7c7a72" stroke="#0b1017" strokeWidth="1.3" />
+        <circle cx="22" cy="23" r="4.6" fill="#969285" stroke="#0b1017" strokeWidth="1.3" />
+        <circle cx="17.5" cy="14.5" r="4.8" fill="#a8a296" stroke="#0b1017" strokeWidth="1.3" />
+      </svg>
+    );
+  }
+
+  if (iconId === 'camp_shovel' || iconId === 'reinforced_shovel') {
+    const isTier2 = iconId === 'reinforced_shovel';
+    return (
+      <svg viewBox="0 0 36 36" className={`${className} pointer-events-none`} role="img" aria-label={name}>
+        <line x1="8" y1="28" x2="21.5" y2="14.5" stroke="#0b1017" strokeWidth="4.2" strokeLinecap="round" />
+        <line x1="8" y1="28" x2="21.5" y2="14.5" stroke="#9a6439" strokeWidth="2.4" strokeLinecap="round" />
+        <path d="M6.5 29.5 L10 26" stroke="#d4a054" strokeWidth="2.8" strokeLinecap="round" />
+        <path
+          d="M20 16 L24 12 L29 7 L28.5 14.5 L24 19 Z"
+          fill={isTier2 ? '#bae6fd' : '#94a3b8'}
+          stroke="#0b1017"
+          strokeWidth="1.4"
+          strokeLinejoin="round"
+        />
+        {isTier2 && <circle cx="23.5" cy="14.5" r="1.6" fill="#38bdf8" />}
+      </svg>
+    );
+  }
+
+  if (iconId === 'iron_pickaxe' || iconId === 'runesteel_pickaxe') {
+    const isTier2 = iconId === 'runesteel_pickaxe';
+    return (
+      <svg viewBox="0 0 36 36" className={`${className} pointer-events-none`} role="img" aria-label={name}>
+        <line x1="8" y1="28" x2="24" y2="12" stroke="#0b1017" strokeWidth="4.2" strokeLinecap="round" />
+        <line x1="8" y1="28" x2="24" y2="12" stroke="#8b5a36" strokeWidth="2.4" strokeLinecap="round" />
+        <path
+          d="M12 9.5 C19 8.5, 25.5 12, 27.5 24 L24.5 21.5 C23 15, 19.5 12.5, 14 12 Z"
+          fill={isTier2 ? '#7dd3fc' : '#cbd5e1'}
+          stroke="#0b1017"
+          strokeWidth="1.4"
+          strokeLinejoin="round"
+        />
+        {isTier2 && <circle cx="22.8" cy="13.2" r="2" fill="#e0f2fe" stroke="#0284c7" strokeWidth="0.9" />}
+      </svg>
+    );
+  }
+
+  if (iconId === 'terrain_leveler') {
+    return (
+      <svg viewBox="0 0 36 36" className={`${className} pointer-events-none`} role="img" aria-label={name}>
+        <line x1="18" y1="7" x2="18" y2="23" stroke="#0b1017" strokeWidth="4.4" strokeLinecap="round" />
+        <line x1="18" y1="7" x2="18" y2="23" stroke="#9a6439" strokeWidth="2.5" strokeLinecap="round" />
+        <rect x="8" y="21.5" width="20" height="7" rx="1" fill="#d4a054" stroke="#0b1017" strokeWidth="1.5" />
+        <line x1="11" y1="25" x2="25" y2="25" stroke="#475569" strokeWidth="1.8" />
+      </svg>
+    );
+  }
+
+  if (iconId === 'blasting_charge') {
+    return (
+      <svg viewBox="0 0 36 36" className={`${className} pointer-events-none`} role="img" aria-label={name}>
+        <circle cx="16.5" cy="20.5" r="8.5" fill="#334155" stroke="#0b1017" strokeWidth="1.6" />
+        <rect x="14" y="10.5" width="5" height="3.2" fill="#d4a054" stroke="#0b1017" strokeWidth="1" />
+        <path d="M18.5 11 Q23 7 27 9" fill="none" stroke="#cbd5e1" strokeWidth="1.6" strokeLinecap="round" />
+        <polygon points="28,6 29.5,9 32,8.5 29.8,10.8 31,13 28,11.5 25.5,13 26.8,10.5 25,8.5 27.2,9" fill="#fb923c" />
+        <circle cx="14" cy="18" r="2" fill="#f97316" opacity="0.85" />
+      </svg>
+    );
+  }
+
   // arcane_shard / fallback
   return (
     <svg viewBox="0 0 36 36" className={`${className} pointer-events-none`} role="img" aria-label={name}>

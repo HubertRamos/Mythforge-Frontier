@@ -1,0 +1,244 @@
+import * as THREE from 'three';
+import { WorldResourceDrop } from '../terrain/worldDropSystem';
+
+export interface ActiveExplosiveCharge {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  fuseRemaining: number;
+  totalFuse: number;
+  radius: number;
+  power: number;
+  nextTickBeep: number;
+}
+
+export interface TerraformingVisualTarget {
+  active: boolean;
+  ix: number;
+  iy: number;
+  iz: number;
+  damageRatio: number;
+  colorHex: number;
+  levelTargetY: number | null;
+}
+
+const DROP_COLOR_MAP: Partial<Record<string, number>> = {
+  earth_soil: 0x7c5334,
+  coastal_sand: 0xe6c884,
+  river_gravel: 0x9aa3ab,
+  forged_stone: 0x7e8794,
+  wood_timber: 0x8f5b34,
+  raw_iron: 0xd97706,
+  arcane_shard: 0x38bdf8,
+  healing_draught: 0x34d399,
+};
+
+/**
+ * Renders tactile 3D feedback for world excavation, progressive leveling pads,
+ * thrown blasting charges, and physical resource drops resting on voxel terrain.
+ */
+export class WorldTerraformingRenderer {
+  private readonly root = new THREE.Group();
+  private readonly aimWireframe: THREE.LineSegments;
+  private readonly aimWireMat: THREE.LineBasicMaterial;
+  private readonly aimCrackBox: THREE.Mesh;
+  private readonly aimCrackMat: THREE.MeshBasicMaterial;
+  private readonly levelRing: THREE.Mesh;
+  private readonly levelRingMat: THREE.MeshBasicMaterial;
+
+  private readonly dropGeo: THREE.BufferGeometry;
+  private readonly dropPool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial }> = [];
+  private readonly chargeGeo: THREE.BufferGeometry;
+  private readonly fuseGeo: THREE.BufferGeometry;
+  private readonly chargePool: Array<{
+    group: THREE.Group;
+    bodyMat: THREE.MeshStandardMaterial;
+    sparkMat: THREE.MeshStandardMaterial;
+  }> = [];
+
+  constructor(scene: THREE.Scene) {
+    this.root.name = 'TerraformingVisualRoot';
+
+    const boxGeo = new THREE.BoxGeometry(1.018, 1.018, 1.018);
+    const edgesGeo = new THREE.EdgesGeometry(boxGeo);
+    boxGeo.dispose();
+
+    this.aimWireMat = new THREE.LineBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.88,
+      depthTest: true,
+    });
+    this.aimWireframe = new THREE.LineSegments(edgesGeo, this.aimWireMat);
+    this.aimWireframe.visible = false;
+    this.root.add(this.aimWireframe);
+
+    this.aimCrackMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+    });
+    this.aimCrackBox = new THREE.Mesh(
+      new THREE.BoxGeometry(1.01, 1.01, 1.01),
+      this.aimCrackMat,
+    );
+    this.aimCrackBox.visible = false;
+    this.root.add(this.aimCrackBox);
+
+    this.levelRingMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.levelRing = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.85, 2.85),
+      this.levelRingMat,
+    );
+    this.levelRing.rotation.x = -Math.PI * 0.5;
+    this.levelRing.visible = false;
+    this.root.add(this.levelRing);
+
+    this.dropGeo = new THREE.OctahedronGeometry(0.18, 0);
+    this.chargeGeo = new THREE.SphereGeometry(0.16, 12, 10);
+    this.fuseGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.11, 6);
+
+    scene.add(this.root);
+  }
+
+  public sync(
+    elapsedSeconds: number,
+    target: TerraformingVisualTarget | null,
+    drops: readonly WorldResourceDrop[],
+    charges: readonly ActiveExplosiveCharge[],
+  ): void {
+    if (target && target.active) {
+      const cx = target.ix + 0.5;
+      const cy = target.iy + 0.5;
+      const cz = target.iz + 0.5;
+      this.aimWireframe.position.set(cx, cy, cz);
+      this.aimWireMat.color.setHex(target.colorHex);
+      this.aimWireframe.visible = true;
+
+      if (target.damageRatio > 0.01) {
+        this.aimCrackBox.position.set(cx, cy, cz);
+        this.aimCrackMat.color.setHex(target.colorHex);
+        this.aimCrackMat.opacity = Math.min(0.45, 0.08 + target.damageRatio * 0.36);
+        const s = 0.995 - target.damageRatio * 0.04;
+        this.aimCrackBox.scale.set(s, s, s);
+        this.aimCrackBox.visible = true;
+      } else {
+        this.aimCrackBox.visible = false;
+      }
+
+      if (target.levelTargetY !== null) {
+        this.levelRing.position.set(cx, target.levelTargetY + 0.04, cz);
+        this.levelRing.visible = true;
+      } else {
+        this.levelRing.visible = false;
+      }
+    } else {
+      this.aimWireframe.visible = false;
+      this.aimCrackBox.visible = false;
+      this.levelRing.visible = false;
+    }
+
+    // Sync world drops
+    while (this.dropPool.length < drops.length) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0x222222,
+        emissiveIntensity: 0.35,
+        roughness: 0.42,
+        metalness: 0.18,
+      });
+      const mesh = new THREE.Mesh(this.dropGeo, mat);
+      mesh.castShadow = true;
+      this.root.add(mesh);
+      this.dropPool.push({ mesh, mat });
+    }
+    for (let i = 0; i < this.dropPool.length; i++) {
+      const slot = this.dropPool[i];
+      if (i >= drops.length) {
+        slot.mesh.visible = false;
+        continue;
+      }
+      const d = drops[i];
+      const bob = Math.sin(elapsedSeconds * 3.6 + d.bobPhase) * 0.07;
+      slot.mesh.position.set(d.x, d.y + bob, d.z);
+      slot.mesh.rotation.y = elapsedSeconds * 2.1 + d.bobPhase;
+      const colorHex = DROP_COLOR_MAP[d.itemId] ?? 0xd6d3d1;
+      slot.mat.color.setHex(colorHex);
+      slot.mat.emissive.setHex(colorHex);
+      slot.mat.emissiveIntensity = d.itemId === 'runic_crystal' || d.itemId === 'arcane_shard' ? 0.65 : 0.2;
+      slot.mesh.visible = true;
+    }
+
+    // Sync thrown explosive charges
+    while (this.chargePool.length < charges.length) {
+      const group = new THREE.Group();
+      const bodyMat = new THREE.MeshStandardMaterial({
+        color: 0x3b2a26,
+        roughness: 0.58,
+        metalness: 0.34,
+      });
+      const sparkMat = new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xf97316,
+        emissiveIntensity: 2.2,
+        roughness: 0.2,
+      });
+      const body = new THREE.Mesh(this.chargeGeo, bodyMat);
+      body.castShadow = true;
+      group.add(body);
+      const fuse = new THREE.Mesh(this.fuseGeo, sparkMat);
+      fuse.position.set(0, 0.17, 0);
+      group.add(fuse);
+      this.root.add(group);
+      this.chargePool.push({ group, bodyMat, sparkMat });
+    }
+    for (let i = 0; i < this.chargePool.length; i++) {
+      const slot = this.chargePool[i];
+      if (i >= charges.length) {
+        slot.group.visible = false;
+        continue;
+      }
+      const c = charges[i];
+      slot.group.position.set(c.x, c.y, c.z);
+      const frac = 1 - Math.max(0, c.fuseRemaining / Math.max(0.1, c.totalFuse));
+      const blink = 0.5 + 0.5 * Math.sin(elapsedSeconds * (10 + frac * 34));
+      slot.sparkMat.emissiveIntensity = 1.2 + blink * 2.8;
+      slot.bodyMat.emissive.setHex(0x9a3412);
+      slot.bodyMat.emissiveIntensity = frac * blink * 0.9;
+      slot.group.visible = true;
+    }
+  }
+
+  public dispose(): void {
+    this.aimWireframe.geometry.dispose();
+    this.aimWireMat.dispose();
+    this.aimCrackBox.geometry.dispose();
+    this.aimCrackMat.dispose();
+    this.levelRing.geometry.dispose();
+    this.levelRingMat.dispose();
+    this.dropGeo.dispose();
+    this.chargeGeo.dispose();
+    this.fuseGeo.dispose();
+    for (const d of this.dropPool) {
+      d.mat.dispose();
+    }
+    for (const c of this.chargePool) {
+      c.bodyMat.dispose();
+      c.sparkMat.dispose();
+    }
+    if (this.root.parent) {
+      this.root.parent.remove(this.root);
+    }
+  }
+}

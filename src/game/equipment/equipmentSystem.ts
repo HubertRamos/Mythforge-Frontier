@@ -258,7 +258,10 @@ function syncMainHandFromActiveHotbar(inventory: EquipmentInventoryState): void 
  * Builds the starting hotbar + 27-slot backpack + 9-slot equipment state.
  */
 export function createInitialInventory(
-  environment?: Pick<GameEnvironmentConfig, 'freeEquipmentTesting' | 'infiniteBuildingResources'>,
+  environment?: Pick<
+    GameEnvironmentConfig,
+    'freeEquipmentTesting' | 'infiniteBuildingResources' | 'starterTerraformingKit'
+  >,
 ): EquipmentInventoryState {
   const slots: (EquipmentItemDef | null)[] = new Array<EquipmentItemDef | null>(
     HOTBAR_SLOT_COUNT,
@@ -301,6 +304,58 @@ export function createInitialInventory(
     backpackSlots[2] = { itemId: 'raw_iron', quantity: 4 };
   }
 
+  if (environment?.starterTerraformingKit) {
+    const shovelDef = getItemDefinition('camp_shovel');
+    const pickDef = getItemDefinition('iron_pickaxe');
+    const levelerDef = getItemDefinition('terrain_leveler');
+    const shovelMax = shovelDef?.maxDurability ?? 140;
+    const pickMax = pickDef?.maxDurability ?? 160;
+    const levelerMax = levelerDef?.maxDurability ?? 240;
+
+    slots[2] = createEquipmentItemDefFromId('camp_shovel');
+    hotbarStacks[2] = {
+      itemId: 'camp_shovel',
+      quantity: 1,
+      durability: shovelMax,
+      maxDurability: shovelMax,
+    };
+    slots[3] = createEquipmentItemDefFromId('iron_pickaxe');
+    hotbarStacks[3] = {
+      itemId: 'iron_pickaxe',
+      quantity: 1,
+      durability: pickMax,
+      maxDurability: pickMax,
+    };
+    slots[4] = createEquipmentItemDefFromId('terrain_leveler');
+    hotbarStacks[4] = {
+      itemId: 'terrain_leveler',
+      quantity: 1,
+      durability: levelerMax,
+      maxDurability: levelerMax,
+    };
+    slots[5] = createEquipmentItemDefFromId('blasting_charge');
+    hotbarStacks[5] = {
+      itemId: 'blasting_charge',
+      quantity: 4,
+    };
+
+    backpackSlots[14] = { itemId: 'earth_soil', quantity: 24 };
+    backpackSlots[15] = { itemId: 'coastal_sand', quantity: 16 };
+    backpackSlots[16] = { itemId: 'river_gravel', quantity: 16 };
+    backpackSlots[17] = {
+      itemId: 'reinforced_shovel',
+      quantity: 1,
+      durability: 260,
+      maxDurability: 260,
+    };
+    backpackSlots[18] = {
+      itemId: 'runesteel_pickaxe',
+      quantity: 1,
+      durability: 320,
+      maxDurability: 320,
+    };
+  }
+
   slots[BUILDING_BENCH_SLOT_INDEX] = BUILDING_BENCH_ITEM;
   hotbarStacks[BUILDING_BENCH_SLOT_INDEX] = { itemId: BUILDING_BENCH_ITEM.id, quantity: 1 };
 
@@ -313,6 +368,67 @@ export function createInitialInventory(
     environmentInfiniteCrafting: Boolean(environment?.infiniteBuildingResources),
     version: 1,
   };
+}
+
+export function isTerraformingToolEquipped(inventory: EquipmentInventoryState): boolean {
+  const kind = getEquippedItem(inventory)?.kind;
+  return (
+    kind === 'shovel' ||
+    kind === 'pickaxe' ||
+    kind === 'leveling_tool' ||
+    kind === 'explosive'
+  );
+}
+
+/**
+ * Reduces durability of the currently active terraforming tool in hotbar.
+ * Breaks & removes the tool when durability hits 0.
+ */
+export function damageEquippedTool(
+  inventory: EquipmentInventoryState,
+  amount = 1,
+): { damaged: boolean; broken: boolean; itemName: string | null; remaining: number | null } {
+  if (amount <= 0) return { damaged: false, broken: false, itemName: null, remaining: null };
+  const idx = inventory.selectedSlotIndex;
+  const stack = inventory.hotbarStacks[idx];
+  if (!stack) return { damaged: false, broken: false, itemName: null, remaining: null };
+  const def = getItemDefinition(stack.itemId);
+  const maxDur = stack.maxDurability ?? def?.maxDurability;
+  if (!maxDur || maxDur <= 0) {
+    return { damaged: false, broken: false, itemName: def?.name ?? null, remaining: null };
+  }
+  const current = stack.durability ?? maxDur;
+  const next = Math.max(0, current - amount);
+  stack.maxDurability = maxDur;
+  stack.durability = next;
+  if (next <= 0) {
+    inventory.hotbarStacks[idx] = null;
+    inventory.slots[idx] = null;
+    inventory.version++;
+    return { damaged: true, broken: true, itemName: def?.name ?? stack.itemId, remaining: 0 };
+  }
+  inventory.version++;
+  return { damaged: true, broken: false, itemName: def?.name ?? stack.itemId, remaining: next };
+}
+
+/**
+ * Consumes 1 unit from the currently selected hotbar stack (used for thrown blasting charges).
+ */
+export function consumeSelectedHotbarItem(
+  inventory: EquipmentInventoryState,
+  quantity = 1,
+): boolean {
+  const idx = inventory.selectedSlotIndex;
+  if (idx === BUILDING_BENCH_SLOT_INDEX || quantity <= 0) return false;
+  const stack = inventory.hotbarStacks[idx];
+  if (!stack || stack.quantity < quantity) return false;
+  stack.quantity -= quantity;
+  if (stack.quantity <= 0) {
+    inventory.hotbarStacks[idx] = null;
+    inventory.slots[idx] = null;
+  }
+  inventory.version++;
+  return true;
 }
 
 export function getEquippedItem(inventory: EquipmentInventoryState): EquipmentItemDef | null {
@@ -436,7 +552,12 @@ export function addItemToBackpack(
   for (let i = 0; i < inventory.backpackSlots.length && remaining > 0; i++) {
     if (!inventory.backpackSlots[i]) {
       const put = Math.min(remaining, maxStack);
-      inventory.backpackSlots[i] = { itemId, quantity: put };
+      const stack: InventoryStack = { itemId, quantity: put };
+      if (def.maxDurability && def.maxDurability > 0) {
+        stack.durability = def.maxDurability;
+        stack.maxDurability = def.maxDurability;
+      }
+      inventory.backpackSlots[i] = stack;
       remaining -= put;
     }
   }
@@ -945,15 +1066,22 @@ export function buildHotbarHudView(inventory: EquipmentInventoryState): HotbarSl
     return cache.hotbar;
   }
 
-  const view = inventory.slots.map((item, slotIndex) => ({
-    slotIndex,
-    itemId: item?.id ?? null,
-    itemName: item?.name ?? null,
-    iconId: item?.iconId ?? null,
-    kind: item?.kind ?? null,
-    weaponCategory: item?.weaponCategory ?? null,
-    quantity: inventory.hotbarStacks[slotIndex]?.quantity ?? (item ? 1 : 0),
-  }));
+  const view = inventory.slots.map((item, slotIndex) => {
+    const st = inventory.hotbarStacks[slotIndex];
+    const def = item ? getItemDefinition(item.id) : null;
+    const maxDur = st?.maxDurability ?? def?.maxDurability;
+    return {
+      slotIndex,
+      itemId: item?.id ?? null,
+      itemName: item?.name ?? null,
+      iconId: item?.iconId ?? null,
+      kind: item?.kind ?? null,
+      weaponCategory: item?.weaponCategory ?? null,
+      quantity: st?.quantity ?? (item ? 1 : 0),
+      durability: maxDur ? (st?.durability ?? maxDur) : undefined,
+      maxDurability: maxDur,
+    };
+  });
   cache.hotbar = view;
   cache.hotbarVersion = inventory.version;
   return view;
@@ -1020,7 +1148,18 @@ export function buildInventoryHudSnapshot(
   }
 
   const cloneStack = (s: InventoryStack | null) =>
-    s ? { itemId: s.itemId, quantity: s.quantity } : null;
+    s
+      ? {
+          itemId: s.itemId,
+          quantity: s.quantity,
+          ...(s.maxDurability !== undefined
+            ? {
+                durability: s.durability ?? s.maxDurability,
+                maxDurability: s.maxDurability,
+              }
+            : {}),
+        }
+      : null;
 
   const snap: InventoryHudSnapshot = {
     backpackSlots: inventory.backpackSlots.map(cloneStack),
