@@ -515,12 +515,27 @@ export const PieceIcon: React.FC<PieceIconProps> = ({
         </svg>
       );
 
-    case 'wall_tower_curved':
+    case 'wall_timber_tudor':
       return (
-        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Muro Curvo'}>
-          <path d="M5,11 Q18,5 31,11 V30 Q18,24 5,30 Z" fill="#8b96a6" stroke="#0b1017" strokeWidth="1.5" strokeLinejoin="round" />
-          <rect x="16.8" y="13" width="2.4" height="7" fill="#1e293b" />
-          <path d="M6,20 Q18,14 30,20" fill="none" stroke="#475569" strokeWidth="1.1" />
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Parede Enxaimel Tudor'}>
+          <rect x="4" y="6" width="28" height="24" fill="#efe3ca" stroke="#0b1017" strokeWidth="1.5" />
+          <line x1="4" y1="6" x2="32" y2="6" stroke="#5b3a1e" strokeWidth="3" />
+          <line x1="4" y1="30" x2="32" y2="30" stroke="#5b3a1e" strokeWidth="3" />
+          <line x1="6" y1="6" x2="6" y2="30" stroke="#5b3a1e" strokeWidth="2.4" />
+          <line x1="18" y1="6" x2="18" y2="30" stroke="#5b3a1e" strokeWidth="2.2" />
+          <line x1="30" y1="6" x2="30" y2="30" stroke="#5b3a1e" strokeWidth="2.4" />
+          <line x1="6" y1="18" x2="30" y2="18" stroke="#6b4420" strokeWidth="2" />
+          <line x1="6" y1="7" x2="17" y2="17" stroke="#6b4420" strokeWidth="1.6" />
+          <line x1="30" y1="7" x2="19" y2="17" stroke="#6b4420" strokeWidth="1.6" />
+        </svg>
+      );
+
+    case 'wall_arch_window':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Parede Arco Janela'}>
+          <rect x="4" y="6" width="28" height="24" fill="#8b96a6" stroke="#0b1017" strokeWidth="1.5" />
+          <path d="M11,26 V15 Q11,9 18,8 Q25,9 25,15 V26 Z" fill="#1e293b" stroke="#0b1017" strokeWidth="1.3" />
+          <path d="M13.5,24.5 V15.5 Q13.5,11 18,10 Q22.5,11 22.5,15.5 V24.5 Z" fill="#93c5fd" opacity="0.7" />
         </svg>
       );
 
@@ -807,6 +822,101 @@ export const PieceIcon: React.FC<PieceIconProps> = ({
           <rect x="7" y="18" width="22" height="13" fill="#94a3b8" stroke="#0b1017" strokeWidth="1.4" />
           <path d="M13,31 V23 A5,5 0 0 1 23,23 V31 Z" fill="#1e293b" stroke="#0b1017" strokeWidth="1.2" />
           <path d="M18,22 Q22,26 19,30 Q14,27 18,22 Z" fill="#f97316" />
+        </svg>
+      );
+
+    case 'door_iron_fortified':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Porta Fortificada'}>
+          <path d="M8,32 V13 Q8,5 18,5 Q28,5 28,13 V32 Z" fill="#475569" stroke="#0b1017" strokeWidth="1.6" />
+          <line x1="8" y1="15" x2="28" y2="15" stroke="#1e293b" strokeWidth="2.4" />
+          <line x1="8" y1="24" x2="28" y2="24" stroke="#1e293b" strokeWidth="2.4" />
+          <circle cx="12" cy="11" r="1.2" fill="#cbd5e1" />
+          <circle cx="24" cy="11" r="1.2" fill="#cbd5e1" />
+          <circle cx="22.5" cy="20" r="1.8" fill="#d4a054" stroke="#0b1017" strokeWidth="0.9" />
+        </svg>
+      );
+
+    case 'window_shuttered':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Janela com Veneziana'}>
+          <rect x="4" y="10" width="6" height="16" fill="#7c4f28" stroke="#0b1017" strokeWidth="1.3" />
+          <rect x="26" y="10" width="6" height="16" fill="#7c4f28" stroke="#0b1017" strokeWidth="1.3" />
+          <rect x="10" y="9" width="16" height="18" fill="#fde68a" stroke="#0b1017" strokeWidth="1.4" />
+          <line x1="18" y1="9" x2="18" y2="27" stroke="#475569" strokeWidth="1.2" />
+          <line x1="10" y1="18" x2="26" y2="18" stroke="#475569" strokeWidth="1.2" />
+        </svg>
+      );
+
+    case 'roof_hip_inner':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Telhado Canto Interno'}>
+          <polygon points="4,28 16,8 32,12 22,28" fill="#a85532" stroke="#0b1017" strokeWidth="1.4" strokeLinejoin="round" />
+          <polygon points="4,28 16,8 16,28" fill="#843e22" stroke="#0b1017" strokeWidth="1.3" strokeLinejoin="round" />
+          <line x1="16" y1="8" x2="22" y2="28" stroke="#fde68a" strokeWidth="1" opacity="0.6" />
+        </svg>
+      );
+
+    case 'roof_octagonal':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Telhado Octogonal'}>
+          <polygon points="18,4 7,22 13,29 23,29 29,22" fill="#526079" stroke="#0b1017" strokeWidth="1.4" strokeLinejoin="round" />
+          <line x1="18" y1="4" x2="13" y2="29" stroke="#0b1017" strokeWidth="1" />
+          <line x1="18" y1="4" x2="23" y2="29" stroke="#0b1017" strokeWidth="1" />
+          <polygon points="18,4 13,29 23,29" fill="#64748b" opacity="0.55" />
+          <circle cx="18" cy="4.2" r="2" fill="#d4a054" stroke="#0b1017" strokeWidth="1" />
+        </svg>
+      );
+
+    case 'floor_trapdoor':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Piso com Alçapão'}>
+          <polygon points="4,18 18,10 32,18 18,26" fill="#b67d46" stroke="#0b1017" strokeWidth="1.4" strokeLinejoin="round" />
+          <polygon points="12,18 18,14.5 24,18 18,21.5" fill="#6b4420" stroke="#0b1017" strokeWidth="1.2" strokeLinejoin="round" />
+          <circle cx="18" cy="18.2" r="1.4" fill="#cbd5e1" stroke="#0b1017" strokeWidth="0.8" />
+        </svg>
+      );
+
+    case 'stair_grand':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Escadaria Nobre'}>
+          <polygon points="4,29 32,29 32,24 4,24" fill="#94a3b8" stroke="#0b1017" strokeWidth="1.2" />
+          <polygon points="7,24 29,24 29,19 7,19" fill="#cbd5e1" stroke="#0b1017" strokeWidth="1.2" />
+          <polygon points="10,19 26,19 26,14 10,14" fill="#94a3b8" stroke="#0b1017" strokeWidth="1.2" />
+          <polygon points="12,14 24,14 24,9 12,9" fill="#e2e8f0" stroke="#0b1017" strokeWidth="1.2" />
+          <line x1="4" y1="29" x2="12" y2="9" stroke="#64748b" strokeWidth="2.2" />
+          <line x1="32" y1="29" x2="24" y2="9" stroke="#64748b" strokeWidth="2.2" />
+        </svg>
+      );
+
+    case 'ladder_wood':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Escada de Mão'}>
+          <line x1="12" y1="4" x2="12" y2="32" stroke="#8b5a2b" strokeWidth="2.8" strokeLinecap="round" />
+          <line x1="24" y1="4" x2="24" y2="32" stroke="#8b5a2b" strokeWidth="2.8" strokeLinecap="round" />
+          <line x1="12" y1="9" x2="24" y2="9" stroke="#b67d46" strokeWidth="2.2" />
+          <line x1="12" y1="15" x2="24" y2="15" stroke="#b67d46" strokeWidth="2.2" />
+          <line x1="12" y1="21" x2="24" y2="21" stroke="#b67d46" strokeWidth="2.2" />
+          <line x1="12" y1="27" x2="24" y2="27" stroke="#b67d46" strokeWidth="2.2" />
+        </svg>
+      );
+
+    case 'arch_pointed_gothic':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Arco Gótico'}>
+          <path d="M5,31 V7 H31 V31 H25 V17 Q25,10 18,7 Q11,10 11,17 V31 Z" fill="#94a3b8" stroke="#0b1017" strokeWidth="1.5" strokeLinejoin="round" />
+          <path d="M11,17 Q11,10 18,7 Q25,10 25,17" fill="none" stroke="#d4a054" strokeWidth="1.2" />
+        </svg>
+      );
+
+    case 'column_marble':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Coluna de Mármore'}>
+          <rect x="10" y="5" width="16" height="4" rx="1" fill="#e2e8f0" stroke="#0b1017" strokeWidth="1.3" />
+          <rect x="13" y="9" width="10" height="18" fill="#f8fafc" stroke="#0b1017" strokeWidth="1.4" />
+          <line x1="16" y1="10" x2="16" y2="26" stroke="#94a3b8" strokeWidth="1" />
+          <line x1="20" y1="10" x2="20" y2="26" stroke="#94a3b8" strokeWidth="1" />
+          <rect x="10" y="27" width="16" height="4.5" rx="1" fill="#cbd5e1" stroke="#0b1017" strokeWidth="1.3" />
         </svg>
       );
   }

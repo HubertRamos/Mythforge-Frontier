@@ -59,6 +59,10 @@ import {
   lerp,
 } from '../core/math';
 import {
+  ContextualInteractableSelection,
+  selectContextualInteractable,
+} from '../core/contextualInteraction';
+import {
   ArenaBounds,
   DamagePopupHudView,
   GamePhase,
@@ -101,6 +105,7 @@ import {
   buildCharacterRig,
   CharacterRig,
 } from '../rendering/characterModel';
+import { SelectionOutlineController } from '../rendering/selectionOutline';
 import { createProceduralTextures, ProceduralTextureSet } from '../rendering/materials';
 import {
   createWorldOceanMaterial,
@@ -410,8 +415,10 @@ export class WorldEngine {
   private readonly animController: AnimationController;
   private readonly buildingModels: BuildingModelLibrary;
   private readonly buildingManager: BuildingManager;
+  private readonly selectionOutline = new SelectionOutlineController(0x7dd3fc);
   private readonly sound = new SoundEngine();
   private readonly input: InputManager;
+  private activeContextualInteractable: ContextualInteractableSelection | null = null;
   private readonly environmentConfig: GameEnvironmentConfig = WORLD_EXPLORATION_CONFIG;
   private readonly clock = new THREE.Clock();
   private readonly resizeObserver: ResizeObserver;
@@ -967,6 +974,7 @@ export class WorldEngine {
           this.isoCamera.rotateHorizontal(deltaX);
         }
       },
+      onLeftClickContextual: () => this.handleLeftClickContextual(),
       onAttackPressed: () => this.handleAttack(),
       onAttackReleased: () => this.handleAttackRelease(),
       onRangedCancelPressed: () => this.handleRangedCancel(),
@@ -1297,6 +1305,7 @@ export class WorldEngine {
       this.phase = 'playing';
       this.input.setPhaseState(false, false);
       this.syncBuildingInputState();
+      this.updateContextualInteractable();
       const charUnderground =
         this.characterSpawned &&
         this.player.movement.y <
@@ -2262,6 +2271,7 @@ export class WorldEngine {
       this.input.setInventoryOpen(false);
       this.clock.getDelta();
     }
+    this.updateContextualInteractable();
     this.syncBodyDataset();
     this.emitHud(true);
   }
@@ -3014,6 +3024,7 @@ export class WorldEngine {
       },
       EMPTY_TERRAIN_ZONES,
       this.chunkStreamer,
+      this.input.getCursorNdc(),
     );
     const { snapChanged } = this.buildingManager.updateAimAndPreview(hit, this.buildSyncContext());
     if (snapChanged) {
@@ -3218,14 +3229,76 @@ export class WorldEngine {
     }
   }
 
-  private handleInteractKey(): void {
-    if (this.exploreMode !== 'character' || this.phase !== 'playing') return;
-    this.sound.unlock();
-    const door = this.buildingManager.toggleDoorNearOrTargeted({
-      x: this.player.movement.x,
-      y: this.player.movement.y,
-      z: this.player.movement.z,
+  private updateContextualInteractable(): void {
+    const blocked =
+      this.exploreMode !== 'character' ||
+      this.phase !== 'playing' ||
+      this.buildingManager.active ||
+      this.buildingManager.catalogOpen ||
+      this.inventoryOpen ||
+      this.mapOpen ||
+      !this.player.alive;
+
+    let rayOrigin: { x: number; y: number; z: number } | null = null;
+    let rayDir: { x: number; y: number; z: number } | null = null;
+    if (!blocked) {
+      this.isoCamera.camera.updateMatrixWorld();
+      _raycaster.setFromCamera(_centerNdc, this.isoCamera.camera);
+      rayOrigin = {
+        x: _raycaster.ray.origin.x,
+        y: _raycaster.ray.origin.y,
+        z: _raycaster.ray.origin.z,
+      };
+      rayDir = {
+        x: _raycaster.ray.direction.x,
+        y: _raycaster.ray.direction.y,
+        z: _raycaster.ray.direction.z,
+      };
+    }
+
+    const next = selectContextualInteractable({
+      playerPos: {
+        x: this.player.movement.x,
+        y: this.player.movement.y,
+        z: this.player.movement.z,
+      },
+      playerYaw: this.player.movement.yaw,
+      aimRayOrigin: rayOrigin,
+      aimRayDir: rayDir,
+      structures: this.buildingManager.structures,
+      waystone: null,
+      terrainZones: EMPTY_TERRAIN_ZONES,
+      blocked,
     });
+
+    this.activeContextualInteractable = next;
+    if (!next) {
+      this.selectionOutline.setTarget(null, null);
+      return;
+    }
+
+    this.selectionOutline.setColor(0x7dd3fc);
+    this.selectionOutline.setTarget(next.id, this.buildingManager.getDoorMeshGroup(next.id));
+  }
+
+  private handleLeftClickContextual(): boolean {
+    if (
+      this.exploreMode !== 'character' ||
+      this.phase !== 'playing' ||
+      this.buildingManager.active ||
+      this.inventoryOpen ||
+      this.mapOpen ||
+      !this.player.alive
+    ) {
+      return false;
+    }
+    this.updateContextualInteractable();
+    const target = this.activeContextualInteractable;
+    if (!target || target.kind !== 'door') {
+      return false;
+    }
+    this.sound.unlock();
+    const door = this.buildingManager.toggleDoorById(target.id);
     if (door) {
       if (door.settlementId) {
         const civMgr = this.world.getCivilizations();
@@ -3235,6 +3308,38 @@ export class WorldEngine {
       }
       this.sound.playDoorToggle();
       this.atmosphere.markShadowDirty();
+      this.updateContextualInteractable();
+      this.syncBodyDataset();
+      this.emitHud(true);
+      return true;
+    }
+    return false;
+  }
+
+  private handleInteractKey(): void {
+    if (this.exploreMode !== 'character' || this.phase !== 'playing' || this.buildingManager.active) {
+      return;
+    }
+    this.sound.unlock();
+    this.updateContextualInteractable();
+    const door =
+      this.activeContextualInteractable?.kind === 'door'
+        ? this.buildingManager.toggleDoorById(this.activeContextualInteractable.id)
+        : this.buildingManager.toggleDoorNearOrTargeted({
+            x: this.player.movement.x,
+            y: this.player.movement.y,
+            z: this.player.movement.z,
+          });
+    if (door) {
+      if (door.settlementId) {
+        const civMgr = this.world.getCivilizations();
+        if (civMgr.setSettlementDoorState(door.settlementId, door.id, Boolean(door.isOpen))) {
+          civMgr.saveToStorage();
+        }
+      }
+      this.sound.playDoorToggle();
+      this.atmosphere.markShadowDirty();
+      this.updateContextualInteractable();
       this.emitHud(true);
     }
   }
@@ -3931,6 +4036,7 @@ export class WorldEngine {
         if (this.buildingManager.active) {
           this.updateBuildingAim();
         }
+        this.updateContextualInteractable();
 
         this.applyBlendedCameraPose(cam, this.modeBlend);
 
@@ -4302,6 +4408,7 @@ export class WorldEngine {
       `${buildingSnap.active},${buildingSnap.catalogOpen},${buildingSnap.selectedBarIndex},${buildingSnap.placedCount},` +
       `${buildingSnap.isValidPlacement},${buildingSnap.targetBuilding?.id ?? ''},${buildingSnap.targetBuilding?.isDoorOpen ?? ''},` +
       `${buildingSnap.statusBanner ?? ''},${buildingSnap.rotationDeg},${buildingSnap.heightOffset}|` +
+      `${this.activeContextualInteractable ? `${this.activeContextualInteractable.id}:${this.activeContextualInteractable.actionLabel}` : 'ctx_none'}|` +
       `${terraformingSnap ? `${terraformingSnap.toolKind},${terraformingSnap.targetMaterialLabel ?? ''},${terraformingSnap.targetDamageRatio.toFixed(2)},${terraformingSnap.levelTargetY ?? ''},${terraformingSnap.carriedFillCount},${terraformingSnap.statusMessage ?? ''}` : 'none'}|` +
       `${waterSt.inWater},${waterSt.isSwimming},${waterSt.isUnderwater},${waterSt.pressureHazard},` +
       `${roundedOxygen},${waterSt.waterType},${waterSt.submersionDepth.toFixed(1)}|` +
@@ -4384,6 +4491,15 @@ export class WorldEngine {
       damageTaken: roundedTaken,
       elapsedSeconds: roundedElapsed,
       damagePopups: projectedPopups,
+      contextualInteractable: this.activeContextualInteractable
+        ? {
+            kind: this.activeContextualInteractable.kind,
+            id: this.activeContextualInteractable.id,
+            name: this.activeContextualInteractable.name,
+            actionLabel: this.activeContextualInteractable.actionLabel,
+          }
+        : null,
+      buildingCursorFree: this.buildingManager.active,
       aquatic: {
         inWater: waterSt.inWater,
         isSwimming: waterSt.isSwimming,
@@ -5747,6 +5863,7 @@ export class WorldEngine {
 
     this.input.dispose();
     this.sound.dispose();
+    this.selectionOutline.dispose();
     this.cameraEnv.dispose();
     this.buildingManager.dispose();
     this.terraformingRenderer.dispose();

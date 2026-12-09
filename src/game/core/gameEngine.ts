@@ -531,7 +531,7 @@ export class GameEngine {
       onBuildSnapToggle: () => this.toggleBuildingSnap(),
       onBuildRemovePressed: () => this.handleBuildRemove(),
       onBuildExitToggle: () => this.handleBuildExitToggle(),
-      onRightClickContextual: () => this.handleRightClickContextual(),
+      onLeftClickContextual: () => this.handleLeftClickContextual(),
     });
 
     this.input.setPhaseState(this.phase === 'title', this.phase === 'playing');
@@ -551,6 +551,8 @@ export class GameEngine {
           getBuildingCursorNdc: () => { x: number; y: number };
           getContextualTarget: () => ContextualInteractableSelection | null;
           setCameraAzimuth: (deg: number) => void;
+          getCameraAzimuthDeg: () => number;
+          getCameraElevationDeg: () => number;
         };
       }
     ).__mythforgeArenaTest = {
@@ -597,6 +599,8 @@ export class GameEngine {
           z: this.player.movement.z,
         });
       },
+      getCameraAzimuthDeg: () => this.cameraController.getAzimuthDeg(),
+      getCameraElevationDeg: () => this.cameraController.getElevationDeg(),
     };
     this.clock.start();
     this.tick();
@@ -1678,7 +1682,7 @@ export class GameEngine {
     }
   }
 
-  private handleRightClickContextual(): boolean {
+  private handleLeftClickContextual(): boolean {
     if (
       this.phase !== 'playing' ||
       this.buildingManager.active ||
@@ -1715,7 +1719,7 @@ export class GameEngine {
     if (this.activeContextualInteractable?.kind === 'door') {
       const door = this.buildingManager.toggleDoorById(this.activeContextualInteractable.id);
       if (door) {
-        this.sound.playDoorToggle(Boolean(door.isOpen));
+        this.sound.playDoorToggle();
         this.updateContextualInteractable();
         this.emitHud(true);
         return;
@@ -1730,7 +1734,7 @@ export class GameEngine {
         z: this.player.movement.z,
       });
       if (door) {
-        this.sound.playDoorToggle(Boolean(door.isOpen));
+        this.sound.playDoorToggle();
         this.updateContextualInteractable();
         this.emitHud(true);
       }

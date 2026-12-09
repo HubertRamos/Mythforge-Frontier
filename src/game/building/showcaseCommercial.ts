@@ -30,7 +30,7 @@ const R_H = BUILDING_ROOF_HEIGHT; // 1.45m
 /**
  * Builds the demonstrative Commercial Center ("Centro Comercial") directly in front
  * of the Royal Castle Gatehouse (x: 20.0..38.0, z: -20.5..-29.5), 100% assembled
- * from the player's V1 72-piece modular building library.
+ * from the modular building library.
  */
 export function buildArenaCommercialCenter(): {
   instances: BuildingInstance[];

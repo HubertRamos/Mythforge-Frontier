@@ -9,8 +9,11 @@ import {
 } from './buildingCatalog';
 import {
   BUILDING_MAX_REACH,
+  BUILDING_OCTAGON_OUTER_APOTHEM,
+  BUILDING_OCTAGON_OUTER_RADIUS,
   BuildingInstance,
   BuildingPieceDef,
+  BuildingPieceId,
   PlacementMode,
   PlacementValidationResult,
   SnapCandidate,
@@ -28,6 +31,125 @@ function toLocalXZ(px: number, pz: number, originX: number, originZ: number, yaw
     x: dx * c - dz * s,
     z: dx * s + dz * c,
   };
+}
+
+function isOctagonShapePiece(id: BuildingPieceId): boolean {
+  return id === 'foundation_octagonal' || id === 'floor_octagonal' || id === 'roof_octagonal';
+}
+
+const OCT_NORMALS_LOCAL: readonly Vec2[] = [
+  { x: 1, z: 0 },
+  { x: 0, z: 1 },
+  { x: Math.SQRT1_2, z: Math.SQRT1_2 },
+  { x: Math.SQRT1_2, z: -Math.SQRT1_2 },
+];
+
+const OCT_VERTICES_LOCAL: readonly Vec2[] = Array.from({ length: 8 }, (_, k) => {
+  const a = (k + 0.5) * (Math.PI / 4);
+  return { x: Math.cos(a), z: Math.sin(a) };
+});
+
+function octExtentAlongWorldAxis(
+  octYaw: number,
+  radius: number,
+  axisX: number,
+  axisZ: number,
+): number {
+  const c = Math.cos(octYaw);
+  const s = Math.sin(octYaw);
+  // Rotate world axis into octagon local frame
+  const lx = axisX * c - axisZ * s;
+  const lz = axisX * s + axisZ * c;
+  let maxProj = 0;
+  for (let i = 0; i < 8; i++) {
+    const v = OCT_VERTICES_LOCAL[i];
+    const p = Math.abs(v.x * lx + v.z * lz) * radius;
+    if (p > maxProj) maxProj = p;
+  }
+  return maxProj;
+}
+
+function boxExtentAlongWorldAxis(
+  boxYaw: number,
+  halfW: number,
+  halfD: number,
+  axisX: number,
+  axisZ: number,
+): number {
+  const c = Math.cos(boxYaw);
+  const s = Math.sin(boxYaw);
+  const lx = axisX * c - axisZ * s;
+  const lz = axisX * s + axisZ * c;
+  return halfW * Math.abs(lx) + halfD * Math.abs(lz);
+}
+
+function satShapeOverlapXZ(
+  aIsOct: boolean,
+  aPos: Vec3,
+  aYaw: number,
+  aHalfW: number,
+  aHalfD: number,
+  bIsOct: boolean,
+  bPos: Vec3,
+  bYaw: number,
+  bHalfW: number,
+  bHalfD: number,
+): boolean {
+  const dx = bPos.x - aPos.x;
+  const dz = bPos.z - aPos.z;
+  const insetOctR = Math.max(0.2, BUILDING_OCTAGON_OUTER_RADIUS - 0.24);
+  const insetOctA = Math.max(0.2, BUILDING_OCTAGON_OUTER_APOTHEM - 0.22);
+
+  const checkAxis = (ax: number, az: number): boolean => {
+    const dist = Math.abs(dx * ax + dz * az);
+    const extA = aIsOct
+      ? octExtentAlongWorldAxis(aYaw, insetOctR, ax, az)
+      : boxExtentAlongWorldAxis(aYaw, aHalfW, aHalfD, ax, az);
+    const extB = bIsOct
+      ? octExtentAlongWorldAxis(bYaw, insetOctR, ax, az)
+      : boxExtentAlongWorldAxis(bYaw, bHalfW, bHalfD, ax, az);
+    return dist < extA + extB;
+  };
+
+  if (aIsOct) {
+    const ca = Math.cos(aYaw);
+    const sa = Math.sin(aYaw);
+    for (let i = 0; i < 4; i++) {
+      const n = OCT_NORMALS_LOCAL[i];
+      const wx = n.x * ca + n.z * sa;
+      const wz = -n.x * sa + n.z * ca;
+      const extB = bIsOct
+        ? octExtentAlongWorldAxis(bYaw, insetOctR, wx, wz)
+        : boxExtentAlongWorldAxis(bYaw, bHalfW, bHalfD, wx, wz);
+      if (Math.abs(dx * wx + dz * wz) >= insetOctA + extB) return false;
+    }
+  } else {
+    const ca = Math.cos(aYaw);
+    const sa = Math.sin(aYaw);
+    if (!checkAxis(ca, -sa)) return false;
+    if (!checkAxis(sa, ca)) return false;
+  }
+
+  if (bIsOct) {
+    const cb = Math.cos(bYaw);
+    const sb = Math.sin(bYaw);
+    for (let i = 0; i < 4; i++) {
+      const n = OCT_NORMALS_LOCAL[i];
+      const wx = n.x * cb + n.z * sb;
+      const wz = -n.x * sb + n.z * cb;
+      const extA = aIsOct
+        ? octExtentAlongWorldAxis(aYaw, insetOctR, wx, wz)
+        : boxExtentAlongWorldAxis(aYaw, aHalfW, aHalfD, wx, wz);
+      if (Math.abs(dx * wx + dz * wz) >= extA + insetOctA) return false;
+    }
+  } else {
+    const cb = Math.cos(bYaw);
+    const sb = Math.sin(bYaw);
+    if (!checkAxis(cb, -sb)) return false;
+    if (!checkAxis(sb, cb)) return false;
+  }
+
+  return true;
 }
 
 function actorOverlapsBuildingBox(
@@ -50,7 +172,8 @@ function actorOverlapsBuildingBox(
       continue;
     }
 
-    const local = toLocalXZ(actorPos.x, actorPos.z, bPos.x, bPos.z, bYaw);
+    const colYaw = bYaw + (col.offsetYaw ?? 0);
+    const local = toLocalXZ(actorPos.x, actorPos.z, bPos.x, bPos.z, colYaw);
     const dx = Math.abs(local.x - col.offsetX);
     const dz = Math.abs(local.z - col.offsetZ);
     if (dx < col.halfWidth + actorRadius - margin && dz < col.halfDepth + actorRadius - margin) {
@@ -66,6 +189,7 @@ function overlapsArenaObstacles(
   yaw: number,
   obstacles: readonly ObstacleShape[],
 ): boolean {
+  const isOct = isOctagonShapePiece(pieceDef.id);
   const halfW = pieceDef.dimensions.width * 0.5 - 0.12;
   const halfD = pieceDef.dimensions.depth * 0.5 - 0.12;
   const minY = pos.y;
@@ -77,11 +201,37 @@ function overlapsArenaObstacles(
 
     if (obs.kind === 'circle') {
       const local = toLocalXZ(obs.x, obs.z, pos.x, pos.z, yaw);
-      const cx = Math.max(-halfW, Math.min(halfW, local.x));
-      const cz = Math.max(-halfD, Math.min(halfD, local.z));
-      const dx = local.x - cx;
-      const dz = local.z - cz;
-      if (dx * dx + dz * dz < (obs.radius - 0.1) * (obs.radius - 0.1)) {
+      if (isOct) {
+        const ax = Math.abs(local.x);
+        const az = Math.abs(local.z);
+        const octDist = Math.max(ax, az, (ax + az) * Math.SQRT1_2);
+        if (octDist < BUILDING_OCTAGON_OUTER_APOTHEM - 0.12 + obs.radius - 0.1) {
+          return true;
+        }
+      } else {
+        const cx = Math.max(-halfW, Math.min(halfW, local.x));
+        const cz = Math.max(-halfD, Math.min(halfD, local.z));
+        const dx = local.x - cx;
+        const dz = local.z - cz;
+        if (dx * dx + dz * dz < (obs.radius - 0.1) * (obs.radius - 0.1)) {
+          return true;
+        }
+      }
+    } else if (isOct) {
+      if (
+        satShapeOverlapXZ(
+          true,
+          pos,
+          yaw,
+          halfW,
+          halfD,
+          false,
+          { x: obs.x, y: obsBaseY, z: obs.z },
+          obs.rotationY ?? 0,
+          Math.max(0.1, obs.halfWidth - 0.15),
+          Math.max(0.1, obs.halfDepth - 0.15),
+        )
+      ) {
         return true;
       }
     } else {
@@ -101,11 +251,17 @@ function isExtendedWindowHost(hostId: BuildingPieceDef['id'], windowId: Building
   if (isWindowWallPiece(hostId)) return true;
   if (
     windowId === 'window_lancet' &&
-    (hostId === 'wall_stone' || hostId === 'wall_battlement' || hostId === 'wall_tower_curved')
+    (hostId === 'wall_stone' || hostId === 'wall_battlement')
   ) {
     return true;
   }
   if (windowId === 'window_rose' && (hostId === 'wall_gable' || hostId === 'wall_stone')) {
+    return true;
+  }
+  if (
+    windowId === 'window_shuttered' &&
+    (hostId === 'wall_timber_tudor' || hostId === 'wall_plaster')
+  ) {
     return true;
   }
   return false;
@@ -122,6 +278,7 @@ function overlapsExistingStructure(
   const aHalfD = Math.max(0.1, pieceDef.dimensions.depth * 0.5 - 0.22);
   const aMinY = pos.y + 0.12;
   const aMaxY = pos.y + pieceDef.dimensions.height - 0.12;
+  const aIsOct = isOctagonShapePiece(pieceDef.id);
 
   for (const s of structures) {
     // Allow doors inside their matching doorframe or arch openings
@@ -169,9 +326,16 @@ function overlapsExistingStructure(
       return true;
     }
 
-    // Approximate OBB overlap using symmetric bounding test in each local frame
     const bHalfW = Math.max(0.1, bDef.dimensions.width * 0.5 - 0.22);
     const bHalfD = Math.max(0.1, bDef.dimensions.depth * 0.5 - 0.22);
+    const bIsOct = isOctagonShapePiece(s.pieceId);
+
+    if (aIsOct || bIsOct) {
+      if (satShapeOverlapXZ(aIsOct, pos, yaw, aHalfW, aHalfD, bIsOct, s.position, s.yaw, bHalfW, bHalfD)) {
+        return true;
+      }
+      continue;
+    }
 
     const localInA = toLocalXZ(s.position.x, s.position.z, pos.x, pos.z, yaw);
     const localInB = toLocalXZ(pos.x, pos.z, s.position.x, s.position.z, s.yaw);
@@ -323,8 +487,8 @@ export function validatePlacement(
       pieceDef.id === 'door_double'
         ? ['doorframe_double']
         : pieceDef.id === 'gate_portcullis'
-          ? ['doorframe_double', 'arch']
-          : ['doorframe'];
+          ? ['doorframe_double', 'arch', 'arch_pointed_gothic']
+          : ['doorframe', 'arch_pointed_gothic'];
     const hasDoorframe =
       (snapCandidate && allowedFrames.includes(snapCandidate.hostPieceId)) ||
       ctx.structures.some(
@@ -355,10 +519,12 @@ export function validatePlacement(
       pieceDef.id === 'window_large'
         ? ['window_wall_wide']
         : pieceDef.id === 'window_lancet'
-          ? ['window_wall', 'wall_stone', 'wall_battlement', 'wall_tower_curved']
+          ? ['window_wall', 'wall_arch_window', 'wall_stone', 'wall_battlement']
           : pieceDef.id === 'window_rose'
-            ? ['window_wall', 'window_wall_wide', 'wall_gable', 'wall_stone']
-            : ['window_wall'];
+            ? ['window_wall', 'window_wall_wide', 'wall_arch_window', 'wall_gable', 'wall_stone']
+            : pieceDef.id === 'window_shuttered'
+              ? ['window_wall', 'wall_arch_window', 'wall_timber_tudor', 'wall_plaster']
+              : ['window_wall', 'wall_arch_window'];
     const expectedOffsetY = pieceDef.id === 'window_large' ? 0.85 : 0.9;
     const yTol = pieceDef.id === 'window_rose' || pieceDef.id === 'window_lancet' ? 1.25 : 0.45;
     const hasWindowWall =

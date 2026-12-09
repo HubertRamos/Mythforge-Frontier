@@ -72,7 +72,7 @@ export const BuildingCatalogModal: React.FC<BuildingCatalogModalProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 bg-[#121a26] border-b border-[#3a4759]">
           <div>
             <p className="text-[10px] uppercase tracking-[0.22em] text-[#d4a054] font-semibold">
-              Mesa de Construção · Biblioteca V1 ({BUILDING_PIECE_LIST.length} peças)
+              Mesa de Construção · Biblioteca Modular ({BUILDING_PIECE_LIST.length} peças)
             </p>
             <h2
               className="text-lg sm:text-xl font-bold tracking-wide text-[#f8f3ea]"

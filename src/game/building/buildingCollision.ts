@@ -5,6 +5,8 @@ import {
   BUILDING_ELEVATED_FOUNDATION_HEIGHT,
   BUILDING_FLOOR_THICKNESS,
   BUILDING_FOUNDATION_HEIGHT,
+  BUILDING_OCTAGON_OUTER_APOTHEM,
+  BUILDING_OCTAGON_ROOF_HEIGHT,
   BUILDING_PLAZA_HEIGHT,
   BUILDING_PYRAMID_ROOF_HEIGHT,
   BUILDING_RAMP_HEIGHT,
@@ -102,7 +104,7 @@ export function buildObstaclesForStructures(
         baseY: minY,
         height: Math.max(0.1, maxY - minY),
         label: def.shortName,
-        rotationY: s.yaw,
+        rotationY: s.yaw + (col.offsetYaw ?? 0),
       });
     }
   }
@@ -147,7 +149,7 @@ export function buildObstaclesForProjectiles(
         baseY: minY,
         height: Math.max(0.1, maxY - minY),
         label: def.shortName,
-        rotationY: s.yaw,
+        rotationY: s.yaw + (col.offsetYaw ?? 0),
       });
     }
   }
@@ -155,9 +157,16 @@ export function buildObstaclesForProjectiles(
   return out;
 }
 
+export function isInsideOctagonXZ(lx: number, lz: number, apothem: number): boolean {
+  const ax = Math.abs(lx);
+  const az = Math.abs(lz);
+  const octDist = Math.max(ax, az, (ax + az) * Math.SQRT1_2);
+  return octDist <= apothem;
+}
+
 /**
  * Computes the effective walkable surface height at `(x, z)` considering both base terrain
- * and any walkable placed structures (foundations, floors, stairs, ramps, bridges, roofs) beneath `actorY`.
+ * and any walkable placed structures (foundations, floors, stairs, ladders, ramps, bridges, roofs) beneath `actorY`.
  */
 export function getWalkableGroundHeightAt(
   x: number,
@@ -175,12 +184,15 @@ export function getWalkableGroundHeightAt(
   for (const s of structures) {
     const local = worldToLocalXZ(x, z, s.position.x, s.position.z, s.yaw);
 
-    if (
-      s.pieceId === 'foundation' ||
-      s.pieceId === 'foundation_stone' ||
-      s.pieceId === 'foundation_octagonal'
-    ) {
+    if (s.pieceId === 'foundation' || s.pieceId === 'foundation_stone') {
       if (Math.abs(local.x) <= halfCell + 0.08 && Math.abs(local.z) <= halfCell + 0.08) {
+        const deckY = s.position.y + BUILDING_FOUNDATION_HEIGHT;
+        if (deckY <= actorY + 0.42 && deckY > highestY) {
+          highestY = deckY;
+        }
+      }
+    } else if (s.pieceId === 'foundation_octagonal') {
+      if (isInsideOctagonXZ(local.x, local.z, BUILDING_OCTAGON_OUTER_APOTHEM + 0.08)) {
         const deckY = s.position.y + BUILDING_FOUNDATION_HEIGHT;
         if (deckY <= actorY + 0.42 && deckY > highestY) {
           highestY = deckY;
@@ -206,10 +218,17 @@ export function getWalkableGroundHeightAt(
       s.pieceId === 'floor_cobble' ||
       s.pieceId === 'floor_marble' ||
       s.pieceId === 'floor_grate' ||
-      s.pieceId === 'floor_octagonal' ||
+      s.pieceId === 'floor_trapdoor' ||
       s.pieceId === 'bridge_span'
     ) {
       if (Math.abs(local.x) <= halfCell + 0.08 && Math.abs(local.z) <= halfCell + 0.08) {
+        const deckY = s.position.y + BUILDING_FLOOR_THICKNESS;
+        if (deckY <= actorY + 0.42 && deckY > highestY) {
+          highestY = deckY;
+        }
+      }
+    } else if (s.pieceId === 'floor_octagonal') {
+      if (isInsideOctagonXZ(local.x, local.z, BUILDING_OCTAGON_OUTER_APOTHEM + 0.08)) {
         const deckY = s.position.y + BUILDING_FLOOR_THICKNESS;
         if (deckY <= actorY + 0.42 && deckY > highestY) {
           highestY = deckY;
@@ -227,12 +246,20 @@ export function getWalkableGroundHeightAt(
           highestY = deckY;
         }
       }
-    } else if (s.pieceId === 'stair') {
-      if (Math.abs(local.x) <= halfCell + 0.06 && Math.abs(local.z) <= halfCell + 0.16) {
+    } else if (s.pieceId === 'stair' || s.pieceId === 'stair_grand') {
+      if (Math.abs(local.x) <= halfCell + 0.06 && Math.abs(local.z) <= halfCell + 0.18) {
         const t = Math.max(0, Math.min(1, (halfCell - local.z) / BUILDING_CELL_SIZE));
         const stairY = s.position.y + t * BUILDING_WALL_HEIGHT;
         if (stairY <= actorY + 0.65 && stairY > highestY) {
           highestY = stairY;
+        }
+      }
+    } else if (s.pieceId === 'ladder_wood') {
+      if (Math.abs(local.x) <= 0.56 && Math.abs(local.z) <= 0.62) {
+        const t = Math.max(0, Math.min(1, (0.48 - local.z) / 0.88));
+        const ladderY = s.position.y + t * BUILDING_WALL_HEIGHT;
+        if (ladderY <= actorY + 0.82 && ladderY > highestY) {
+          highestY = ladderY;
         }
       }
     } else if (s.pieceId === 'stair_stone') {
@@ -294,10 +321,31 @@ export function getWalkableGroundHeightAt(
           highestY = roofY;
         }
       }
+    } else if (s.pieceId === 'roof_hip_inner') {
+      if (Math.abs(local.x) <= halfCell + 0.06 && Math.abs(local.z) <= halfCell + 0.06) {
+        const tx = Math.max(0, Math.min(1, (halfCell - local.x) / BUILDING_CELL_SIZE));
+        const tz = Math.max(0, Math.min(1, (halfCell - local.z) / BUILDING_CELL_SIZE));
+        const roofY = s.position.y + 0.1 + Math.max(tx, tz) * BUILDING_ROOF_HEIGHT;
+        if (roofY <= actorY + 0.48 && roofY > highestY) {
+          highestY = roofY;
+        }
+      }
     } else if (s.pieceId === 'roof_conical') {
       const r = Math.hypot(local.x, local.z);
       if (r <= 1.65) {
         const roofY = s.position.y + 0.1 + (1 - r / 1.65) * BUILDING_CONICAL_ROOF_HEIGHT;
+        if (roofY <= actorY + 0.48 && roofY > highestY) {
+          highestY = roofY;
+        }
+      }
+    } else if (s.pieceId === 'roof_octagonal') {
+      const ax = Math.abs(local.x);
+      const az = Math.abs(local.z);
+      const octDist = Math.max(ax, az, (ax + az) * Math.SQRT1_2);
+      const maxSpan = BUILDING_OCTAGON_OUTER_APOTHEM + 0.16;
+      if (octDist <= maxSpan) {
+        const t = 1 - Math.max(0, Math.min(1, octDist / maxSpan));
+        const roofY = s.position.y + 0.12 + t * BUILDING_OCTAGON_ROOF_HEIGHT;
         if (roofY <= actorY + 0.48 && roofY > highestY) {
           highestY = roofY;
         }

@@ -6,11 +6,16 @@ import {
   BUILDING_PIECES,
   DEFAULT_BUILD_BAR_SLOTS,
   isDoorPiece,
+  normalizeLegacyPieceId,
 } from '../building/buildingCatalog';
 import { getWalkableGroundHeightAt } from '../building/buildingCollision';
 import { BuildingManager, BuildingManagerSyncContext } from '../building/buildingManager';
 import { BuildingRayHit } from '../building/buildingRaycast';
-import { BuildingPieceId } from '../building/buildingTypes';
+import {
+  BUILDING_OCTAGON_OUTER_APOTHEM,
+  BUILDING_WALL_HEIGHT,
+  BuildingPieceId,
+} from '../building/buildingTypes';
 import { buildArenaCastle } from '../building/showcaseCastle';
 import { buildArenaCommercialCenter } from '../building/showcaseCommercial';
 import { buildArenaShowcaseHouses } from '../building/showcaseHouses';
@@ -54,12 +59,32 @@ function makeBuildSyncContext(playerPos = { x: 0, y: 0, z: 12 }): BuildingManage
   };
 }
 
-test('E1. Building Library V1 defines 72 unique modular pieces across 10 categories (39 original + 33 new)', () => {
+test('E1. Expanded Building Library defines 82 unique modular pieces, adds 11 new pieces, and removes wall_tower_curved (with legacy migration)', () => {
   assert.equal(BUILDING_CATEGORIES.length, 10);
-  assert.equal(BUILDING_PIECE_LIST.length, 72);
+  assert.equal(BUILDING_PIECE_LIST.length, 82);
 
   const uniqueIds = new Set(BUILDING_PIECE_LIST.map((p) => p.id));
-  assert.equal(uniqueIds.size, 72);
+  assert.equal(uniqueIds.size, 82);
+  assert.equal('wall_tower_curved' in BUILDING_PIECES, false);
+  assert.equal(uniqueIds.has('wall_tower_curved' as BuildingPieceId), false);
+  assert.equal(normalizeLegacyPieceId('wall_tower_curved'), 'wall_stone');
+
+  const expectedNewPieces: BuildingPieceId[] = [
+    'wall_timber_tudor',
+    'wall_arch_window',
+    'door_iron_fortified',
+    'window_shuttered',
+    'roof_hip_inner',
+    'roof_octagonal',
+    'floor_trapdoor',
+    'stair_grand',
+    'ladder_wood',
+    'arch_pointed_gothic',
+    'column_marble',
+  ];
+  for (const id of expectedNewPieces) {
+    assert.ok(uniqueIds.has(id), `expected newly added piece ${id} in catalog`);
+  }
 
   for (const cat of BUILDING_CATEGORIES) {
     const count = BUILDING_PIECE_LIST.filter((p) => p.category === cat.id).length;
@@ -178,7 +203,18 @@ test('E3. Showcase Houses (Área F) + Royal Castle & Commercial Center (Área G)
     }
   }
 
-  // Across Houses + Castle + Commercial Center, nearly all 72 catalog pieces are demonstrated in-world
+  // Verify octagonal bastion integration and complete removal of wall_tower_curved from castle
+  assert.ok(castle.instances.some((s) => s.pieceId === 'foundation_octagonal'));
+  assert.ok(castle.instances.some((s) => s.pieceId === 'floor_octagonal'));
+  assert.ok(castle.instances.some((s) => s.pieceId === 'roof_octagonal'));
+  assert.ok(castle.instances.some((s) => s.pieceId === 'door_iron_fortified'));
+  assert.equal(
+    result.structures.some((s) => (s.pieceId as string) === 'wall_tower_curved'),
+    false,
+    'wall_tower_curved must never appear in showcases',
+  );
+
+  // Across Houses + Castle + Commercial Center, nearly all expanded catalog pieces are demonstrated in-world
   assert.ok(
     placedIds.size >= 60,
     `expected showcase complexes to demonstrate >= 60 distinct piece types, used ${placedIds.size}`,
@@ -199,7 +235,7 @@ test('E3. Showcase Houses (Área F) + Royal Castle & Commercial Center (Área G)
   assert.ok(Math.abs(hKeepFloor2 - 4.12) < 0.08, `Castle Keep 2nd floor expected ~4.12m, got ${hKeepFloor2}`);
 });
 
-test('E4. Contextual interaction selects at most one valid door/gate/shrine, ignores static props, and prioritizes RMB over defend', () => {
+test('E4. Contextual interaction selects at most one valid door/gate/shrine and ignores static props', () => {
   const result = buildArenaShowcaseHouses(TERRAIN_ZONES);
   const gateInst = result.structures.find((s) => s.pieceId === 'gate_portcullis');
   assert.ok(gateInst, 'Castle gate_portcullis must exist');
@@ -244,7 +280,7 @@ test('E4. Contextual interaction selects at most one valid door/gate/shrine, ign
   assert.equal(blockedSel, null);
 });
 
-test('E5. Build mode releases pointer lock without pausing, tracks free cursor without rotating camera, and prioritizes RMB interaction', () => {
+test('E5. LMB interacts contextually without attacking, RMB strictly defends, E opens inventory, and Build Mode orbits horizontally only on MMB/Alt while keeping cursor free', () => {
   const events: string[] = [];
   let defendHeld = false;
   let contextualConsumed = false;
@@ -336,9 +372,11 @@ test('E5. Build mode releases pointer lock without pausing, tracks free cursor w
       onZoom: () => {},
       onTitleStartKey: () => {},
       onInventoryToggle: () => events.push('inventory'),
-      onRightClickContextual: () => {
+      onBuildConfirmPressed: () => events.push('build_confirm'),
+      onBuildCancelPressed: () => events.push('build_cancel'),
+      onLeftClickContextual: () => {
         if (!contextualConsumed) return false;
-        events.push('rmb_interact');
+        events.push('lmb_interact');
         return true;
       },
     });
@@ -346,25 +384,49 @@ test('E5. Build mode releases pointer lock without pausing, tracks free cursor w
     mgr.requestPointerLock();
     assert.equal(mgr.isPointerLocked(), true);
 
-    // 1. Contextual RMB consumes right click without triggering defend
+    // 1. Contextual LMB consumes left click WITHOUT triggering attack
     contextualConsumed = true;
     for (const fn of domListeners.get('pointerdown') ?? []) {
-      fn({ button: 2, clientX: 500, clientY: 250, preventDefault() {} });
+      fn({ button: 0, buttons: 1, clientX: 500, clientY: 250, preventDefault() {} });
     }
-    assert.equal(defendHeld, false);
-    assert.ok(events.includes('rmb_interact'));
-    assert.ok(!events.includes('defend:true'));
+    assert.ok(events.includes('lmb_interact'));
+    assert.ok(!events.includes('attack'), 'Contextual LMB must not trigger attack simultaneously');
+    for (const fn of winListeners.get('pointerup') ?? []) {
+      fn({ button: 0, buttons: 0 });
+    }
 
-    // 2. Without contextual target, RMB defends normally
+    // 2. RMB strictly triggers defend even while a contextual target is active
     events.length = 0;
-    contextualConsumed = false;
     for (const fn of domListeners.get('pointerdown') ?? []) {
-      fn({ button: 2, clientX: 500, clientY: 250, preventDefault() {} });
+      fn({ button: 2, buttons: 2, clientX: 500, clientY: 250, preventDefault() {} });
     }
     assert.equal(defendHeld, true);
     assert.ok(events.includes('defend:true'));
+    for (const fn of winListeners.get('pointerup') ?? []) {
+      fn({ button: 2, buttons: 0 });
+    }
+    assert.equal(defendHeld, false);
 
-    // 3. Entering Build Mode exits pointer lock without pausing, shows visible cursor, and suppresses camera rotation
+    // 3. Without contextual target, LMB attacks normally
+    events.length = 0;
+    contextualConsumed = false;
+    for (const fn of domListeners.get('pointerdown') ?? []) {
+      fn({ button: 0, buttons: 1, clientX: 500, clientY: 250, preventDefault() {} });
+    }
+    assert.ok(events.includes('attack'));
+    for (const fn of winListeners.get('pointerup') ?? []) {
+      fn({ button: 0, buttons: 0 });
+    }
+
+    // 4. KeyE toggles inventory exclusively (never contextual interact)
+    events.length = 0;
+    for (const fn of winListeners.get('keydown') ?? []) {
+      fn({ code: 'KeyE', altKey: false, ctrlKey: false, metaKey: false, repeat: false, target: null, preventDefault() {} });
+    }
+    assert.deepEqual(events, ['inventory']);
+
+    // 5. Entering Build Mode exits pointer lock without pausing, keeps cursor visible,
+    //    moves cursor freely without rotating camera unless MMB drag or Alt+Mouse is used
     events.length = 0;
     mgr.setBuildingState(true, false, false);
     assert.ok(lockExitCount >= 1);
@@ -372,17 +434,48 @@ test('E5. Build mode releases pointer lock without pausing, tracks free cursor w
     assert.equal(domStub.style.cursor, 'default');
     assert.ok(!events.includes('pause'), 'Entering Build Mode must NEVER trigger pause');
 
-    for (const fn of domListeners.get('pointermove') ?? []) {
-      fn({ clientX: 750, clientY: 125, movementX: 60, movementY: -20 });
+    for (const fn of winListeners.get('pointermove') ?? []) {
+      fn({ clientX: 750, clientY: 125, movementX: 60, movementY: -20, buttons: 0, altKey: false });
     }
     const ndc = mgr.getCursorNdc();
     assert.ok(Math.abs(ndc.x - 0.5) < 0.01 && Math.abs(ndc.y - 0.5) < 0.01);
     assert.ok(
       !events.some((ev) => ev.startsWith('cam:')),
-      'Mouse movement in Build Mode must NEVER rotate camera',
+      'Plain mouse movement in Build Mode must NOT rotate camera',
     );
 
-    // 4. Exiting Build Mode restores gameplay pointer lock & hidden cursor
+    // 5b. Middle Mouse Button drag rotates camera horizontally while cursor stays unlocked
+    events.length = 0;
+    for (const fn of domListeners.get('pointerdown') ?? []) {
+      fn({ button: 1, buttons: 4, clientX: 600, clientY: 250, preventDefault() {} });
+    }
+    assert.equal(domStub.style.cursor, 'grabbing');
+    for (const fn of winListeners.get('pointermove') ?? []) {
+      fn({ clientX: 642, clientY: 250, movementX: 42, movementY: 0, buttons: 4, altKey: false });
+    }
+    assert.ok(events.includes('cam:42'), 'MMB drag in Build Mode must rotate camera horizontally');
+    for (const fn of winListeners.get('pointerup') ?? []) {
+      fn({ button: 1, buttons: 0 });
+    }
+    assert.equal(domStub.style.cursor, 'default');
+    assert.equal(mgr.isPointerLocked(), false);
+
+    // 5c. Alt + mouse move also rotates camera horizontally
+    events.length = 0;
+    for (const fn of winListeners.get('pointermove') ?? []) {
+      fn({ clientX: 670, clientY: 250, movementX: 28, movementY: -12, buttons: 0, altKey: true });
+    }
+    assert.ok(events.includes('cam:28'), 'Alt + Mouse Move in Build Mode must rotate camera horizontally');
+
+    // 5d. LMB confirms and RMB cancels in Build Mode
+    events.length = 0;
+    for (const fn of domListeners.get('pointerdown') ?? []) {
+      fn({ button: 0, buttons: 1, clientX: 500, clientY: 250, preventDefault() {} });
+      fn({ button: 2, buttons: 2, clientX: 500, clientY: 250, preventDefault() {} });
+    }
+    assert.deepEqual(events, ['build_confirm', 'build_cancel']);
+
+    // 6. Exiting Build Mode restores gameplay pointer lock & hidden cursor
     mgr.setBuildingState(false, false, false);
     assert.equal(domStub.style.cursor, 'none');
     assert.equal(mgr.isPointerLocked(), true);
@@ -390,5 +483,107 @@ test('E5. Build mode releases pointer lock without pausing, tracks free cursor w
     mgr?.dispose();
     (globalThis as Record<string, unknown>).window = prevWindow;
     (globalThis as Record<string, unknown>).document = prevDocument;
+  }
+});
+
+test('E6. Octagonal base snaps standard 3m walls on all 8 faces with floor/roof_octagonal and prevents floor-slab Z-fighting overlap', () => {
+  const mgr = new BuildingManager();
+  mgr.enterBuildMode();
+  const baseY = 0.08;
+  const ox = -36;
+  const oz = 6;
+  const ctx = makeBuildSyncContext({ x: ox, y: baseY, z: oz + 9 });
+
+  // Place enlarged foundation_octagonal on Área C flat build pad (-36, 0.08, 6)
+  mgr.selectPieceFromCatalog('foundation_octagonal');
+  mgr.updateAimAndPreview(makeHit(ox, baseY, oz, 9, null), ctx);
+  const octBase = mgr.confirmPlacement(ctx);
+  assert.equal(octBase.placed, true, `foundation_octagonal must place: ${octBase.reason}`);
+  const deckY = baseY + 0.65;
+
+  // Snap 8 standard 3.0m wall pieces cleanly onto all 8 edges around the octagonal deck
+  const wallTypes: BuildingPieceId[] = [
+    'doorframe',
+    'wall',
+    'wall_arch_window',
+    'wall_stone',
+    'window_wall',
+    'wall_timber_tudor',
+    'wall',
+    'wall_stone',
+  ];
+  const placedWalls = [];
+  for (let i = 0; i < 8; i++) {
+    const angle = (i * Math.PI) / 4;
+    const tx = ox + Math.sin(angle) * BUILDING_OCTAGON_OUTER_APOTHEM;
+    const tz = oz + Math.cos(angle) * BUILDING_OCTAGON_OUTER_APOTHEM;
+    mgr.selectPieceFromCatalog(wallTypes[i]);
+    mgr.updateAimAndPreview(makeHit(tx, deckY, tz, 9, octBase.instance!.id), ctx);
+    const placed = mgr.confirmPlacement(ctx);
+    assert.equal(placed.placed, true, `octagonal face ${i} (${wallTypes[i]}) must snap: ${placed.reason}`);
+    placedWalls.push(placed.instance!);
+  }
+  assert.equal(placedWalls.length, 8);
+
+  // Snap door_iron_fortified inside doorframe (face 0) and window_shuttered inside window_wall (face 4)
+  mgr.selectPieceFromCatalog('door_iron_fortified');
+  mgr.updateAimAndPreview(
+    makeHit(placedWalls[0].position.x, deckY + 1.0, placedWalls[0].position.z, 9, placedWalls[0].id),
+    ctx,
+  );
+  const ironDoor = mgr.confirmPlacement(ctx);
+  assert.equal(ironDoor.placed, true, `door_iron_fortified must snap into doorframe: ${ironDoor.reason}`);
+  assert.equal(mgr.toggleDoorById(ironDoor.instance!.id)?.isOpen, true);
+
+  mgr.selectPieceFromCatalog('window_shuttered');
+  mgr.updateAimAndPreview(
+    makeHit(placedWalls[4].position.x, deckY + 1.2, placedWalls[4].position.z, 9, placedWalls[4].id),
+    ctx,
+  );
+  const shutteredWin = mgr.confirmPlacement(ctx);
+  assert.equal(shutteredWin.placed, true, `window_shuttered must snap into window_wall: ${shutteredWin.reason}`);
+
+  // Snap floor_octagonal onto wall top_octa_in socket (at y = deckY + BUILDING_WALL_HEIGHT)
+  const roofLevelY = deckY + BUILDING_WALL_HEIGHT;
+  mgr.selectPieceFromCatalog('floor_octagonal');
+  mgr.updateAimAndPreview(makeHit(ox, roofLevelY, oz, 9, placedWalls[0].id), ctx);
+  const octFloor = mgr.confirmPlacement(ctx);
+  assert.equal(octFloor.placed, true, `floor_octagonal must snap cleanly to octagonal ring: ${octFloor.reason}`);
+  assert.ok(Math.abs(octFloor.instance!.position.x - ox) < 0.05 && Math.abs(octFloor.instance!.position.z - oz) < 0.05);
+
+  // Snap roof_octagonal atop floor_octagonal
+  mgr.selectPieceFromCatalog('roof_octagonal');
+  mgr.updateAimAndPreview(makeHit(ox, roofLevelY + 0.25, oz, 9, octFloor.instance!.id), ctx);
+  const octRoof = mgr.confirmPlacement(ctx);
+  assert.equal(octRoof.placed, true, `roof_octagonal must snap cleanly onto floor_octagonal: ${octRoof.reason}`);
+
+  // Anti-overlap check: a square room with a floor slab at y = deckY + H must NOT allow wall_top to overlap the floor deck
+  const sx = -26;
+  const sz = 6;
+  const sqCtx = makeBuildSyncContext({ x: sx, y: baseY, z: sz + 9 });
+  mgr.selectPieceFromCatalog('foundation');
+  mgr.updateAimAndPreview(makeHit(sx, baseY, sz, 9, null), sqCtx);
+  const sqBase = mgr.confirmPlacement(sqCtx);
+  assert.equal(sqBase.placed, true);
+
+  mgr.selectPieceFromCatalog('wall');
+  mgr.updateAimAndPreview(makeHit(sx, deckY, sz - 1.45, 9, sqBase.instance!.id), sqCtx);
+  const sqWall = mgr.confirmPlacement(sqCtx);
+  assert.equal(sqWall.placed, true);
+
+  mgr.selectPieceFromCatalog('floor');
+  mgr.updateAimAndPreview(makeHit(sx, roofLevelY - 0.05, sz, 9, sqWall.instance!.id), sqCtx);
+  const sqFloor = mgr.confirmPlacement(sqCtx);
+  assert.equal(sqFloor.placed, true);
+
+  // Aiming near the top of sqWall while aiming at the floor junction should place on top of sqFloor (roofLevelY + 0.12), NEVER overlapping sqWall's raw y = roofLevelY
+  mgr.selectPieceFromCatalog('wall');
+  mgr.updateAimAndPreview(makeHit(sx, roofLevelY - 0.1, sz - 1.45, 9, sqWall.instance!.id), sqCtx);
+  const upperWall = mgr.confirmPlacement(sqCtx);
+  if (upperWall.placed && upperWall.instance) {
+    assert.ok(
+      upperWall.instance.position.y >= sqFloor.instance!.position.y + 0.05,
+      `upper wall y=${upperWall.instance.position.y.toFixed(3)} must sit cleanly atop floor slab (${sqFloor.instance!.position.y.toFixed(3)}), never coplanar`,
+    );
   }
 });

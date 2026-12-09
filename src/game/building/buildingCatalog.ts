@@ -6,6 +6,10 @@ import {
   BUILDING_FLOOR_THICKNESS,
   BUILDING_FOUNDATION_HEIGHT,
   BUILDING_HALF_WALL_HEIGHT,
+  BUILDING_OCTAGON_OUTER_APOTHEM,
+  BUILDING_OCTAGON_ROOF_HEIGHT,
+  BUILDING_OCTAGON_VERTEX_RADIUS,
+  BUILDING_OCTAGON_WALL_APOTHEM,
   BUILDING_PILLAR_SIZE,
   BUILDING_PLAZA_HEIGHT,
   BUILDING_PYRAMID_ROOF_HEIGHT,
@@ -33,8 +37,12 @@ const R_H = BUILDING_ROOF_HEIGHT;
 const SR_H = BUILDING_STEEP_ROOF_HEIGHT;
 const CR_H = BUILDING_CONICAL_ROOF_HEIGHT;
 const PR_H = BUILDING_PYRAMID_ROOF_HEIGHT;
+const OR_H = BUILDING_OCTAGON_ROOF_HEIGHT;
 const BH = BUILDING_BATTLEMENT_HEIGHT;
 const RM_H = BUILDING_RAMP_HEIGHT;
+const OCT_WALL_A = BUILDING_OCTAGON_WALL_APOTHEM;
+const OCT_VERTEX_R = BUILDING_OCTAGON_VERTEX_RADIUS;
+const OCT_OUTER_A = BUILDING_OCTAGON_OUTER_APOTHEM;
 
 export const BUILDING_CATEGORIES: readonly { id: BuildingCategory; label: string }[] = [
   { id: 'fundacoes', label: 'Fundações e Estruturas' },
@@ -63,6 +71,7 @@ export const PILLAR_PIECE_IDS: readonly BuildingPieceId[] = [
   'pillar_stone',
   'structural_corner',
   'column_ornate',
+  'column_marble',
   'buttress',
 ];
 
@@ -70,14 +79,16 @@ export const WALL_SEGMENT_PIECE_IDS: readonly BuildingPieceId[] = [
   'wall',
   'wall_stone',
   'wall_plaster',
+  'wall_timber_tudor',
   'half_wall',
   'window_wall',
   'window_wall_wide',
+  'wall_arch_window',
   'doorframe',
   'doorframe_double',
   'arch',
+  'arch_pointed_gothic',
   'wall_battlement',
-  'wall_tower_curved',
 ];
 
 export const FLOOR_PIECE_IDS: readonly BuildingPieceId[] = [
@@ -86,6 +97,7 @@ export const FLOOR_PIECE_IDS: readonly BuildingPieceId[] = [
   'floor_cobble',
   'floor_marble',
   'floor_grate',
+  'floor_trapdoor',
   'floor_octagonal',
   'bridge_span',
 ];
@@ -95,27 +107,37 @@ export const ROOF_PIECE_IDS: readonly BuildingPieceId[] = [
   'roof_steep',
   'roof_gable',
   'roof_corner',
+  'roof_hip_inner',
   'roof_conical',
   'roof_pyramid',
+  'roof_octagonal',
 ];
 
 export const DOOR_PIECE_IDS: readonly BuildingPieceId[] = [
   'door',
   'door_ornate',
   'door_double',
+  'door_iron_fortified',
   'gate_portcullis',
 ];
-export const DOORFRAME_PIECE_IDS: readonly BuildingPieceId[] = ['doorframe', 'doorframe_double', 'arch'];
+export const DOORFRAME_PIECE_IDS: readonly BuildingPieceId[] = [
+  'doorframe',
+  'doorframe_double',
+  'arch',
+  'arch_pointed_gothic',
+];
 export const WINDOW_PIECE_IDS: readonly BuildingPieceId[] = [
   'window_small',
   'window_large',
   'window_arched',
+  'window_shuttered',
   'window_lancet',
   'window_rose',
 ];
 export const WINDOW_WALL_PIECE_IDS: readonly BuildingPieceId[] = [
   'window_wall',
   'window_wall_wide',
+  'wall_arch_window',
 ];
 
 export const BALCONY_PIECE_IDS: readonly BuildingPieceId[] = [
@@ -186,6 +208,345 @@ export function isBalconyPiece(id: BuildingPieceId): boolean {
 
 export function isTrimOrAttachmentPiece(id: BuildingPieceId): boolean {
   return TRIM_ATTACHMENT_PIECE_IDS.includes(id);
+}
+
+/**
+ * Maps deprecated legacy piece IDs from older serialized saves to supported pieces.
+ */
+export function normalizeLegacyPieceId(rawId: string): BuildingPieceId {
+  if (rawId === 'wall_tower_curved') {
+    return 'wall_stone';
+  }
+  if (Object.prototype.hasOwnProperty.call(BUILDING_PIECES, rawId)) {
+    return rawId as BuildingPieceId;
+  }
+  return 'wall_stone';
+}
+
+function makeOctagonEdgeSockets(baseY: number, isFoundation: boolean): SnapSocketDef[] {
+  const edgeAccepts: BuildingPieceId[] = isFoundation
+    ? [...WALL_SEGMENT_PIECE_IDS, 'railing', 'parapet_crenellated', 'cornice', 'beam_horizontal', 'buttress']
+    : [
+        ...WALL_SEGMENT_PIECE_IDS,
+        'wall_gable',
+        'railing',
+        'parapet_crenellated',
+        'cornice',
+        'beam_horizontal',
+        'roof_eave',
+      ];
+  const sockets: SnapSocketDef[] = [];
+  for (let k = 0; k < 8; k++) {
+    const theta = k * (Math.PI / 4);
+    sockets.push({
+      id: `edge_oct_${k}`,
+      socketType: isFoundation ? 'foundation_edge' : 'floor_edge',
+      acceptsTypes: edgeAccepts,
+      localPos: {
+        x: Number((OCT_WALL_A * Math.sin(theta)).toFixed(4)),
+        y: baseY,
+        z: Number((-OCT_WALL_A * Math.cos(theta)).toFixed(4)),
+      },
+      localYaw: -theta,
+      providesSupport: true,
+      rotationMode: 'flip180',
+    });
+  }
+  for (let k = 0; k < 8; k++) {
+    const vertexAngle = (k + 0.5) * (Math.PI / 4);
+    sockets.push({
+      id: `corner_oct_${k}`,
+      socketType: isFoundation ? 'foundation_corner' : 'floor_corner',
+      acceptsTypes: PILLAR_PIECE_IDS,
+      localPos: {
+        x: Number((OCT_VERTEX_R * Math.sin(vertexAngle)).toFixed(4)),
+        y: baseY,
+        z: Number((-OCT_VERTEX_R * Math.cos(vertexAngle)).toFixed(4)),
+      },
+      localYaw: -vertexAngle,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    });
+  }
+  return sockets;
+}
+
+function makeOctagonFoundationSockets(): readonly SnapSocketDef[] {
+  const octaSpan = Number((OCT_OUTER_A * 2).toFixed(4));
+  const sqBridge = Number((OCT_WALL_A + HALF_CELL).toFixed(4));
+  const stairDist = Number((OCT_OUTER_A + 0.75).toFixed(4));
+  return [
+    {
+      id: 'side_octa_n',
+      socketType: 'foundation_side',
+      acceptsTypes: ['foundation_octagonal'],
+      localPos: { x: 0, y: 0, z: -octaSpan },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'side_octa_s',
+      socketType: 'foundation_side',
+      acceptsTypes: ['foundation_octagonal'],
+      localPos: { x: 0, y: 0, z: octaSpan },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'side_octa_e',
+      socketType: 'foundation_side',
+      acceptsTypes: ['foundation_octagonal'],
+      localPos: { x: octaSpan, y: 0, z: 0 },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'side_octa_w',
+      socketType: 'foundation_side',
+      acceptsTypes: ['foundation_octagonal'],
+      localPos: { x: -octaSpan, y: 0, z: 0 },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'bridge_n',
+      socketType: 'foundation_side',
+      acceptsTypes: FOUNDATION_PIECE_IDS,
+      localPos: { x: 0, y: 0, z: -sqBridge },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'bridge_s',
+      socketType: 'foundation_side',
+      acceptsTypes: FOUNDATION_PIECE_IDS,
+      localPos: { x: 0, y: 0, z: sqBridge },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'bridge_e',
+      socketType: 'foundation_side',
+      acceptsTypes: FOUNDATION_PIECE_IDS,
+      localPos: { x: sqBridge, y: 0, z: 0 },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'bridge_w',
+      socketType: 'foundation_side',
+      acceptsTypes: FOUNDATION_PIECE_IDS,
+      localPos: { x: -sqBridge, y: 0, z: 0 },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'deck_n',
+      socketType: 'foundation_side',
+      acceptsTypes: FLOOR_PIECE_IDS,
+      localPos: { x: 0, y: F_H - FL_H, z: -sqBridge },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'deck_s',
+      socketType: 'foundation_side',
+      acceptsTypes: FLOOR_PIECE_IDS,
+      localPos: { x: 0, y: F_H - FL_H, z: sqBridge },
+      localYaw: Math.PI,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'deck_e',
+      socketType: 'foundation_side',
+      acceptsTypes: FLOOR_PIECE_IDS,
+      localPos: { x: sqBridge, y: F_H - FL_H, z: 0 },
+      localYaw: -Math.PI * 0.5,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'deck_w',
+      socketType: 'foundation_side',
+      acceptsTypes: FLOOR_PIECE_IDS,
+      localPos: { x: -sqBridge, y: F_H - FL_H, z: 0 },
+      localYaw: Math.PI * 0.5,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'stair_n',
+      socketType: 'foundation_stair',
+      acceptsTypes: ['stair_stone', 'ramp_stone'],
+      localPos: { x: 0, y: 0, z: -stairDist },
+      localYaw: Math.PI,
+      providesSupport: true,
+      rotationMode: 'flip180',
+    },
+    {
+      id: 'stair_s',
+      socketType: 'foundation_stair',
+      acceptsTypes: ['stair_stone', 'ramp_stone'],
+      localPos: { x: 0, y: 0, z: stairDist },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'flip180',
+    },
+    {
+      id: 'stair_e',
+      socketType: 'foundation_stair',
+      acceptsTypes: ['stair_stone', 'ramp_stone'],
+      localPos: { x: stairDist, y: 0, z: 0 },
+      localYaw: Math.PI * 0.5,
+      providesSupport: true,
+      rotationMode: 'flip180',
+    },
+    {
+      id: 'stair_w',
+      socketType: 'foundation_stair',
+      acceptsTypes: ['stair_stone', 'ramp_stone'],
+      localPos: { x: -stairDist, y: 0, z: 0 },
+      localYaw: -Math.PI * 0.5,
+      providesSupport: true,
+      rotationMode: 'flip180',
+    },
+    {
+      id: 'top_center',
+      socketType: 'foundation_top_center',
+      acceptsTypes: [
+        'stair',
+        'stair_stone',
+        'stair_grand',
+        'stair_spiral',
+        'ladder_wood',
+        'floor_octagonal',
+        'roof_octagonal',
+        'brazier_standing',
+        'lantern_post',
+        'market_stall',
+        'market_counter',
+        'fountain_basin',
+        'hearth_fireplace',
+        ...PILLAR_PIECE_IDS,
+      ],
+      localPos: { x: 0, y: F_H, z: 0 },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    ...makeOctagonEdgeSockets(F_H, true),
+  ];
+}
+
+function makeOctagonFloorSockets(): readonly SnapSocketDef[] {
+  const octaSpan = Number((OCT_OUTER_A * 2).toFixed(4));
+  const sqBridge = Number((OCT_WALL_A + HALF_CELL).toFixed(4));
+  return [
+    {
+      id: 'side_octa_n',
+      socketType: 'floor_side',
+      acceptsTypes: ['floor_octagonal'],
+      localPos: { x: 0, y: 0, z: -octaSpan },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'side_octa_s',
+      socketType: 'floor_side',
+      acceptsTypes: ['floor_octagonal'],
+      localPos: { x: 0, y: 0, z: octaSpan },
+      localYaw: Math.PI,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'side_octa_e',
+      socketType: 'floor_side',
+      acceptsTypes: ['floor_octagonal'],
+      localPos: { x: octaSpan, y: 0, z: 0 },
+      localYaw: -Math.PI * 0.5,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'side_octa_w',
+      socketType: 'floor_side',
+      acceptsTypes: ['floor_octagonal'],
+      localPos: { x: -octaSpan, y: 0, z: 0 },
+      localYaw: Math.PI * 0.5,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'side_n',
+      socketType: 'floor_side',
+      acceptsTypes: [...FLOOR_PIECE_IDS, 'stair', 'stair_grand'],
+      localPos: { x: 0, y: 0, z: -sqBridge },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'side_s',
+      socketType: 'floor_side',
+      acceptsTypes: [...FLOOR_PIECE_IDS, 'stair', 'stair_grand'],
+      localPos: { x: 0, y: 0, z: sqBridge },
+      localYaw: Math.PI,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'side_e',
+      socketType: 'floor_side',
+      acceptsTypes: [...FLOOR_PIECE_IDS, 'stair', 'stair_grand'],
+      localPos: { x: sqBridge, y: 0, z: 0 },
+      localYaw: -Math.PI * 0.5,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'side_w',
+      socketType: 'floor_side',
+      acceptsTypes: [...FLOOR_PIECE_IDS, 'stair', 'stair_grand'],
+      localPos: { x: -sqBridge, y: 0, z: 0 },
+      localYaw: Math.PI * 0.5,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'top_center',
+      socketType: 'floor_top',
+      acceptsTypes: [
+        'roof_octagonal',
+        'roof_conical',
+        'roof_pyramid',
+        'stair',
+        'stair_grand',
+        'stair_spiral',
+        'ladder_wood',
+        'brazier_standing',
+        'lantern_post',
+        'hearth_fireplace',
+        'chimney',
+      ],
+      localPos: { x: 0, y: FL_H, z: 0 },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    ...makeOctagonEdgeSockets(FL_H, false),
+  ];
 }
 
 function makeFoundationSockets(topHeight: number, stairBaseY: number): readonly SnapSocketDef[] {
@@ -340,7 +701,9 @@ function makeFoundationSockets(topHeight: number, stairBaseY: number): readonly 
       acceptsTypes: [
         'stair',
         'stair_stone',
+        'stair_grand',
         'stair_spiral',
+        'ladder_wood',
         'brazier_standing',
         'lantern_post',
         'market_stall',
@@ -617,6 +980,15 @@ const WALL_SOCKETS: readonly SnapSocketDef[] = [
     rotationMode: 'quarter',
   },
   {
+    id: 'top_octa_in',
+    socketType: 'wall_floor',
+    acceptsTypes: ['floor_octagonal', 'roof_octagonal'],
+    localPos: { x: 0, y: H, z: Number(OCT_WALL_A.toFixed(4)) },
+    localYaw: 0,
+    providesSupport: true,
+    rotationMode: 'quarter',
+  },
+  {
     id: 'top_balcony_out',
     socketType: 'wall_floor',
     acceptsTypes: BALCONY_PIECE_IDS,
@@ -761,7 +1133,9 @@ function makeFloorSockets(): readonly SnapSocketDef[] {
       acceptsTypes: [
         'stair',
         'stair_stone',
+        'stair_grand',
         'stair_spiral',
+        'ladder_wood',
         'vault_rib',
         'brazier_standing',
         'lantern_post',
@@ -971,32 +1345,57 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     shortName: 'Base Octog.',
     category: 'fundacoes',
     categoryLabel: 'Fundações e Estruturas',
-    description: 'Plinto chanfrado em cantaria de oito faces preparado para torres de vigia.',
+    description:
+      'Plataforma octogonal ampla de oito faces de 3m preparada para paredes padrão, torres e salões circulares.',
     materialTier: 'stone',
-    dimensions: { width: BUILDING_CELL_SIZE, height: F_H, depth: BUILDING_CELL_SIZE },
+    dimensions: {
+      width: Number((OCT_OUTER_A * 2).toFixed(4)),
+      height: F_H,
+      depth: Number((OCT_OUTER_A * 2).toFixed(4)),
+    },
     supportRole: 'anchor',
     canPlaceOnTerrain: true,
     rotatesInFreeMode: true,
-    sockets: [
-      ...makeFoundationSockets(F_H, 0),
-      {
-        id: 'tower_deck_top',
-        socketType: 'foundation_top_center',
-        acceptsTypes: ['floor_octagonal', 'roof_conical', 'roof_pyramid'],
-        localPos: { x: 0, y: F_H, z: 0 },
-        localYaw: 0,
-        providesSupport: true,
-        rotationMode: 'quarter',
-      },
-    ],
+    sockets: makeOctagonFoundationSockets(),
     colliders: [
       {
         offsetX: 0,
         offsetY: F_H * 0.5,
         offsetZ: 0,
-        halfWidth: HALF_CELL - 0.14,
+        halfWidth: HALF_CELL - 0.04,
         halfHeight: F_H * 0.5,
-        halfDepth: HALF_CELL - 0.14,
+        halfDepth: Number((OCT_OUTER_A - 0.06).toFixed(4)),
+        offsetYaw: 0,
+        isStepBlocked: true,
+      },
+      {
+        offsetX: 0,
+        offsetY: F_H * 0.5,
+        offsetZ: 0,
+        halfWidth: HALF_CELL - 0.04,
+        halfHeight: F_H * 0.5,
+        halfDepth: Number((OCT_OUTER_A - 0.06).toFixed(4)),
+        offsetYaw: Math.PI * 0.25,
+        isStepBlocked: true,
+      },
+      {
+        offsetX: 0,
+        offsetY: F_H * 0.5,
+        offsetZ: 0,
+        halfWidth: HALF_CELL - 0.04,
+        halfHeight: F_H * 0.5,
+        halfDepth: Number((OCT_OUTER_A - 0.06).toFixed(4)),
+        offsetYaw: Math.PI * 0.5,
+        isStepBlocked: true,
+      },
+      {
+        offsetX: 0,
+        offsetY: F_H * 0.5,
+        offsetZ: 0,
+        halfWidth: HALF_CELL - 0.04,
+        halfHeight: F_H * 0.5,
+        halfDepth: Number((OCT_OUTER_A - 0.06).toFixed(4)),
+        offsetYaw: -Math.PI * 0.25,
         isStepBlocked: true,
       },
     ],
@@ -1191,6 +1590,24 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     ],
   },
 
+  wall_timber_tudor: {
+    id: 'wall_timber_tudor',
+    name: 'Parede Enxaimel em X',
+    shortName: 'Enxaimel X',
+    category: 'paredes',
+    categoryLabel: 'Paredes e Fachadas',
+    description: 'Painel enxaimel nobre com vigas de carvalho em aspa e escoras angulares.',
+    materialTier: 'wood',
+    dimensions: { width: BUILDING_CELL_SIZE, height: H, depth: WT },
+    supportRole: 'span_support',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: WALL_SOCKETS,
+    colliders: [
+      { offsetX: 0, offsetY: H * 0.5, offsetZ: 0, halfWidth: HALF_CELL - 0.04, halfHeight: H * 0.5, halfDepth: WT * 0.5 },
+    ],
+  },
+
   half_wall: {
     id: 'half_wall',
     name: 'Meia-Parede de Alvenaria',
@@ -1279,7 +1696,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
       {
         id: 'window_slot',
         socketType: 'window_slot',
-        acceptsTypes: ['window_small', 'window_arched', 'window_lancet', 'window_rose'],
+        acceptsTypes: ['window_small', 'window_arched', 'window_shuttered', 'window_lancet', 'window_rose'],
         localPos: { x: 0, y: 0.9, z: 0 },
         localYaw: 0,
         providesSupport: true,
@@ -1326,6 +1743,38 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     ],
   },
 
+  wall_arch_window: {
+    id: 'wall_arch_window',
+    name: 'Parede de Pedra com Arco',
+    shortName: 'Par. Arco Jan.',
+    category: 'paredes',
+    categoryLabel: 'Paredes e Fachadas',
+    description: 'Muro espesso em cantaria com vão central arqueado para vitrais e venezianas.',
+    materialTier: 'stone',
+    dimensions: { width: BUILDING_CELL_SIZE, height: H, depth: 0.32 },
+    supportRole: 'span_support',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: [
+      ...WALL_SOCKETS,
+      {
+        id: 'window_slot',
+        socketType: 'window_slot',
+        acceptsTypes: ['window_arched', 'window_lancet', 'window_shuttered', 'window_small', 'window_rose'],
+        localPos: { x: 0, y: 0.9, z: 0 },
+        localYaw: 0,
+        providesSupport: true,
+        rotationMode: 'flip180',
+      },
+    ],
+    colliders: [
+      { offsetX: -1.03, offsetY: H * 0.5, offsetZ: 0, halfWidth: 0.47, halfHeight: H * 0.5, halfDepth: 0.16 },
+      { offsetX: 1.03, offsetY: H * 0.5, offsetZ: 0, halfWidth: 0.47, halfHeight: H * 0.5, halfDepth: 0.16 },
+      { offsetX: 0, offsetY: 0.45, offsetZ: 0, halfWidth: 0.56, halfHeight: 0.45, halfDepth: 0.16 },
+      { offsetX: 0, offsetY: 2.3, offsetZ: 0, halfWidth: 0.56, halfHeight: 0.3, halfDepth: 0.16 },
+    ],
+  },
+
   doorframe: {
     id: 'doorframe',
     name: 'Parede com Porta',
@@ -1343,7 +1792,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
       {
         id: 'door_slot',
         socketType: 'door_slot',
-        acceptsTypes: ['door', 'door_ornate'],
+        acceptsTypes: ['door', 'door_ornate', 'door_iron_fortified'],
         localPos: { x: 0, y: 0, z: 0 },
         localYaw: 0,
         providesSupport: true,
@@ -1452,34 +1901,6 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     ],
   },
 
-  wall_tower_curved: {
-    id: 'wall_tower_curved',
-    name: 'Módulo de Torre Cilíndrica',
-    shortName: 'Torre Curva',
-    category: 'paredes',
-    categoryLabel: 'Paredes e Fachadas',
-    description: 'Corpo cilíndrico facetado em alvenaria medieval com adarve circular para torres.',
-    materialTier: 'stone',
-    dimensions: { width: BUILDING_CELL_SIZE, height: H, depth: BUILDING_CELL_SIZE },
-    supportRole: 'span_support',
-    canPlaceOnTerrain: true,
-    rotatesInFreeMode: true,
-    sockets: [
-      {
-        id: 'tower_top',
-        socketType: 'wall_top',
-        acceptsTypes: ['wall_tower_curved', 'roof_conical', 'roof_pyramid', 'floor_octagonal'],
-        localPos: { x: 0, y: H, z: 0 },
-        localYaw: 0,
-        providesSupport: true,
-        rotationMode: 'quarter',
-      },
-    ],
-    colliders: [
-      { offsetX: 0, offsetY: H * 0.5, offsetZ: 0, halfWidth: HALF_CELL - 0.26, halfHeight: H * 0.5, halfDepth: HALF_CELL - 0.26 },
-    ],
-  },
-
   // =========================================================================
   // 3. PORTAS E JANELAS
   // =========================================================================
@@ -1489,7 +1910,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     shortName: 'Porta',
     category: 'aberturas',
     categoryLabel: 'Portas e Janelas',
-    description: 'Folha de carvalho com dobradiças de ferro. Use o Botão Direito perto para abrir.',
+    description: 'Folha de carvalho com dobradiças de ferro. Use o Botão Esquerdo perto para abrir.',
     materialTier: 'wood',
     dimensions: { width: 1.24, height: 2.02, depth: 0.14 },
     supportRole: 'attachment',
@@ -1525,7 +1946,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     shortName: 'Porta Dupla',
     category: 'aberturas',
     categoryLabel: 'Portas e Janelas',
-    description: 'Par simétrico de folhas de carvalho e bronze para portais duplos. Botão Direito abre.',
+    description: 'Par simétrico de folhas de carvalho e bronze para portais duplos. Botão Esquerdo abre.',
     materialTier: 'wood',
     dimensions: { width: 1.82, height: 2.12, depth: 0.16 },
     supportRole: 'attachment',
@@ -1537,13 +1958,31 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     ],
   },
 
+  door_iron_fortified: {
+    id: 'door_iron_fortified',
+    name: 'Porta Blindada de Ferro',
+    shortName: 'Porta Ferro',
+    category: 'aberturas',
+    categoryLabel: 'Portas e Janelas',
+    description: 'Folha pesada chapeada em ferro com rebites e visores blindados para torres e fortes.',
+    materialTier: 'metal',
+    dimensions: { width: 1.24, height: 2.02, depth: 0.16 },
+    supportRole: 'attachment',
+    canPlaceOnTerrain: false,
+    rotatesInFreeMode: true,
+    sockets: [],
+    colliders: [
+      { offsetX: 0, offsetY: 1.01, offsetZ: 0, halfWidth: 0.62, halfHeight: 1.01, halfDepth: 0.11, onlyWhenClosed: true },
+    ],
+  },
+
   gate_portcullis: {
     id: 'gate_portcullis',
     name: 'Grade Levadiça de Fortaleza',
     shortName: 'Levadiça',
     category: 'aberturas',
     categoryLabel: 'Portas e Janelas',
-    description: 'Rastrilho pesado de ferro e vigas de carvalho para portões de castelo. Botão Direito ergue.',
+    description: 'Rastrilho pesado de ferro e vigas de carvalho para portões de castelo. Botão Esquerdo ergue.',
     materialTier: 'metal',
     dimensions: { width: 1.98, height: 2.32, depth: 0.22 },
     supportRole: 'attachment',
@@ -1606,6 +2045,24 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     sockets: [],
     colliders: [
       { offsetX: 0, offsetY: 0.56, offsetZ: 0, halfWidth: 0.54, halfHeight: 0.56, halfDepth: 0.1 },
+    ],
+  },
+
+  window_shuttered: {
+    id: 'window_shuttered',
+    name: 'Janela com Venezianas',
+    shortName: 'Jan. Venez.',
+    category: 'aberturas',
+    categoryLabel: 'Portas e Janelas',
+    description: 'Caixilho com folhas laterais de madeira abertas em ângulo e jardineira inferior.',
+    materialTier: 'wood',
+    dimensions: { width: 1.38, height: 1.12, depth: 0.22 },
+    supportRole: 'attachment',
+    canPlaceOnTerrain: false,
+    rotatesInFreeMode: true,
+    sockets: [],
+    colliders: [
+      { offsetX: 0, offsetY: 0.56, offsetZ: 0, halfWidth: 0.56, halfHeight: 0.56, halfDepth: 0.1 },
     ],
   },
 
@@ -1860,6 +2317,41 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     colliders: [],
   },
 
+  roof_hip_inner: {
+    id: 'roof_hip_inner',
+    name: 'Água Furtada Interna (Vale)',
+    shortName: 'Vale Telh.',
+    category: 'coberturas',
+    categoryLabel: 'Telhados',
+    description: 'Encontro côncavo em L de duas águas para fechar intersecções internas sem frestas.',
+    materialTier: 'wood',
+    dimensions: { width: BUILDING_CELL_SIZE, height: R_H, depth: BUILDING_CELL_SIZE },
+    supportRole: 'dependent',
+    canPlaceOnTerrain: false,
+    rotatesInFreeMode: true,
+    sockets: [
+      {
+        id: 'side_n',
+        socketType: 'roof_side',
+        acceptsTypes: ['roof', 'roof_corner'],
+        localPos: { x: 0, y: 0, z: -BUILDING_CELL_SIZE },
+        localYaw: 0,
+        providesSupport: true,
+        rotationMode: 'quarter',
+      },
+      {
+        id: 'side_w',
+        socketType: 'roof_side',
+        acceptsTypes: ['roof', 'roof_corner'],
+        localPos: { x: -BUILDING_CELL_SIZE, y: 0, z: 0 },
+        localYaw: Math.PI * 0.5,
+        providesSupport: true,
+        rotationMode: 'quarter',
+      },
+    ],
+    colliders: [],
+  },
+
   roof_ridge: {
     id: 'roof_ridge',
     name: 'Cumeeira Ornada',
@@ -1898,7 +2390,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     shortName: 'Telh. Cônico',
     category: 'coberturas',
     categoryLabel: 'Telhados',
-    description: 'Cobertura cônica em ardósia azulada com remate de latão para torres cilíndricas.',
+    description: 'Cobertura cônica em ardósia azulada com remate de latão para torres e torreões.',
     materialTier: 'stone',
     dimensions: { width: 3.3, height: CR_H, depth: 3.3 },
     supportRole: 'dependent',
@@ -1936,6 +2428,36 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
         socketType: 'roof_top',
         acceptsTypes: ['roof_spire', 'chimney'],
         localPos: { x: 0, y: PR_H, z: 0 },
+        localYaw: 0,
+        providesSupport: true,
+        rotationMode: 'quarter',
+      },
+    ],
+    colliders: [],
+  },
+
+  roof_octagonal: {
+    id: 'roof_octagonal',
+    name: 'Telhado Octogonal de Torreão',
+    shortName: 'Telh. Octog.',
+    category: 'coberturas',
+    categoryLabel: 'Telhados',
+    description: 'Cobertura piramidal em oito águas com beiral moldurado para fechar torres octogonais.',
+    materialTier: 'stone',
+    dimensions: {
+      width: Number((OCT_OUTER_A * 2 + 0.36).toFixed(4)),
+      height: OR_H,
+      depth: Number((OCT_OUTER_A * 2 + 0.36).toFixed(4)),
+    },
+    supportRole: 'dependent',
+    canPlaceOnTerrain: false,
+    rotatesInFreeMode: true,
+    sockets: [
+      {
+        id: 'spire_top',
+        socketType: 'roof_top',
+        acceptsTypes: ['roof_spire', 'chimney'],
+        localPos: { x: 0, y: OR_H, z: 0 },
         localYaw: 0,
         providesSupport: true,
         rotationMode: 'quarter',
@@ -2059,19 +2581,39 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     colliders: [],
   },
 
+  floor_trapdoor: {
+    id: 'floor_trapdoor',
+    name: 'Piso com Alçapão',
+    shortName: 'Piso Alçapão',
+    category: 'pisos',
+    categoryLabel: 'Pisos e Pavimentos',
+    description: 'Laje de madeira reforçada com abertura central de acesso e aro metálico para escadas de mão.',
+    materialTier: 'wood',
+    dimensions: { width: BUILDING_CELL_SIZE, height: FL_H, depth: BUILDING_CELL_SIZE },
+    supportRole: 'dependent',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: makeFloorSockets(),
+    colliders: [],
+  },
+
   floor_octagonal: {
     id: 'floor_octagonal',
     name: 'Piso Octogonal de Torre',
     shortName: 'Piso Octog.',
     category: 'pisos',
     categoryLabel: 'Pisos e Pavimentos',
-    description: 'Plataforma chanfrada de oito lados para pisos intermediários de torres redondas.',
+    description: 'Plataforma octogonal proporcional para pisos superiores de torres com 8 faces de parede padrão (3,0m).',
     materialTier: 'stone',
-    dimensions: { width: BUILDING_CELL_SIZE, height: FL_H, depth: BUILDING_CELL_SIZE },
+    dimensions: {
+      width: Number((OCT_OUTER_A * 2).toFixed(4)),
+      height: FL_H,
+      depth: Number((OCT_OUTER_A * 2).toFixed(4)),
+    },
     supportRole: 'dependent',
     canPlaceOnTerrain: true,
     rotatesInFreeMode: true,
-    sockets: makeFloorSockets(),
+    sockets: makeOctagonFloorSockets(),
     colliders: [],
   },
 
@@ -2103,7 +2645,42 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
       {
         id: 'top_stair',
         socketType: 'stair_top_stair',
-        acceptsTypes: ['stair', 'stair_spiral'],
+        acceptsTypes: ['stair', 'stair_grand', 'stair_spiral', 'ladder_wood'],
+        localPos: { x: 0, y: H, z: -BUILDING_CELL_SIZE },
+        localYaw: 0,
+        providesSupport: true,
+        rotationMode: 'quarter',
+      },
+    ],
+    colliders: [],
+  },
+
+  stair_grand: {
+    id: 'stair_grand',
+    name: 'Escadaria Nobre de Pedra',
+    shortName: 'Esc. Nobre',
+    category: 'escadas',
+    categoryLabel: 'Escadas e Conexões',
+    description: 'Escadaria interna monumental em pedra clara e balaústres bronzeados para salões e palácios.',
+    materialTier: 'stone',
+    dimensions: { width: BUILDING_CELL_SIZE, height: H, depth: BUILDING_CELL_SIZE },
+    supportRole: 'dependent',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: [
+      {
+        id: 'top_floor',
+        socketType: 'stair_top_floor',
+        acceptsTypes: FLOOR_PIECE_IDS,
+        localPos: { x: 0, y: H, z: -BUILDING_CELL_SIZE },
+        localYaw: 0,
+        providesSupport: true,
+        rotationMode: 'quarter',
+      },
+      {
+        id: 'top_stair',
+        socketType: 'stair_top_stair',
+        acceptsTypes: ['stair', 'stair_grand', 'stair_spiral'],
         localPos: { x: 0, y: H, z: -BUILDING_CELL_SIZE },
         localYaw: 0,
         providesSupport: true,
@@ -2155,6 +2732,41 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     colliders: [
       { offsetX: 0, offsetY: H * 0.5, offsetZ: 0, halfWidth: 0.24, halfHeight: H * 0.5, halfDepth: 0.24 },
     ],
+  },
+
+  ladder_wood: {
+    id: 'ladder_wood',
+    name: 'Escada de Mão Vertical',
+    shortName: 'Esc. Mão',
+    category: 'escadas',
+    categoryLabel: 'Escadas e Conexões',
+    description: 'Escada de mão compacta em carvalho com degraus reforçados para acesso vertical em torres e alçapões.',
+    materialTier: 'wood',
+    dimensions: { width: 0.9, height: H, depth: 0.48 },
+    supportRole: 'dependent',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: [
+      {
+        id: 'top_floor',
+        socketType: 'stair_top_floor',
+        acceptsTypes: FLOOR_PIECE_IDS,
+        localPos: { x: 0, y: H, z: -HALF_CELL },
+        localYaw: 0,
+        providesSupport: true,
+        rotationMode: 'quarter',
+      },
+      {
+        id: 'top_ladder',
+        socketType: 'stair_top_stair',
+        acceptsTypes: ['ladder_wood'],
+        localPos: { x: 0, y: H, z: 0 },
+        localYaw: 0,
+        providesSupport: true,
+        rotationMode: 'quarter',
+      },
+    ],
+    colliders: [],
   },
 
   ramp_stone: {
@@ -2378,6 +2990,36 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     ],
   },
 
+  arch_pointed_gothic: {
+    id: 'arch_pointed_gothic',
+    name: 'Pórtico em Arco Ogival',
+    shortName: 'Arco Ogival',
+    category: 'estruturais',
+    categoryLabel: 'Elementos Estruturais',
+    description: 'Vão gótico pontiagudo em cantaria esculpida compatível com portas simples e blindadas.',
+    materialTier: 'stone',
+    dimensions: { width: BUILDING_CELL_SIZE, height: H, depth: 0.34 },
+    supportRole: 'span_support',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: [
+      ...WALL_SOCKETS,
+      {
+        id: 'door_slot',
+        socketType: 'door_slot',
+        acceptsTypes: ['door', 'door_ornate', 'door_iron_fortified', 'gate_portcullis'],
+        localPos: { x: 0, y: 0, z: 0 },
+        localYaw: 0,
+        providesSupport: true,
+        rotationMode: 'flip180',
+      },
+    ],
+    colliders: [
+      { offsetX: -1.08, offsetY: H * 0.5, offsetZ: 0, halfWidth: 0.42, halfHeight: H * 0.5, halfDepth: 0.17 },
+      { offsetX: 1.08, offsetY: H * 0.5, offsetZ: 0, halfWidth: 0.42, halfHeight: H * 0.5, halfDepth: 0.17 },
+    ],
+  },
+
   column_ornate: {
     id: 'column_ornate',
     name: 'Coluna Decorativa com Capitel',
@@ -2393,6 +3035,24 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     sockets: makePillarSockets(H),
     colliders: [
       { offsetX: 0, offsetY: H * 0.5, offsetZ: 0, halfWidth: 0.23, halfHeight: H * 0.5, halfDepth: 0.23 },
+    ],
+  },
+
+  column_marble: {
+    id: 'column_marble',
+    name: 'Coluna Clássica de Mármore',
+    shortName: 'Col. Mármore',
+    category: 'estruturais',
+    categoryLabel: 'Elementos Estruturais',
+    description: 'Coluna esbelta em mármore branco com base ática, fuste estriado e capitel dourado.',
+    materialTier: 'stone',
+    dimensions: { width: 0.46, height: H, depth: 0.46 },
+    supportRole: 'vertical_support',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: makePillarSockets(H),
+    colliders: [
+      { offsetX: 0, offsetY: H * 0.5, offsetZ: 0, halfWidth: 0.24, halfHeight: H * 0.5, halfDepth: 0.24 },
     ],
   },
 
@@ -2651,50 +3311,58 @@ export const BUILDING_PIECE_LIST: readonly BuildingPieceDef[] = [
   BUILDING_PIECES.foundation_octagonal,
   BUILDING_PIECES.foundation_bastion,
   BUILDING_PIECES.foundation_plaza,
-  // 2. Paredes e Fachadas (11)
+  // 2. Paredes e Fachadas (12)
   BUILDING_PIECES.wall,
   BUILDING_PIECES.wall_stone,
   BUILDING_PIECES.wall_plaster,
+  BUILDING_PIECES.wall_timber_tudor,
   BUILDING_PIECES.half_wall,
   BUILDING_PIECES.window_wall,
   BUILDING_PIECES.window_wall_wide,
+  BUILDING_PIECES.wall_arch_window,
   BUILDING_PIECES.doorframe,
   BUILDING_PIECES.doorframe_double,
   BUILDING_PIECES.wall_gable,
   BUILDING_PIECES.wall_battlement,
-  BUILDING_PIECES.wall_tower_curved,
-  // 3. Portas e Janelas (9)
+  // 3. Portas e Janelas (11)
   BUILDING_PIECES.door,
   BUILDING_PIECES.door_ornate,
   BUILDING_PIECES.door_double,
+  BUILDING_PIECES.door_iron_fortified,
   BUILDING_PIECES.gate_portcullis,
   BUILDING_PIECES.window_small,
   BUILDING_PIECES.window_large,
   BUILDING_PIECES.window_arched,
+  BUILDING_PIECES.window_shuttered,
   BUILDING_PIECES.window_lancet,
   BUILDING_PIECES.window_rose,
-  // 4. Telhados (10)
+  // 4. Telhados (12)
   BUILDING_PIECES.roof,
   BUILDING_PIECES.roof_steep,
   BUILDING_PIECES.roof_gable,
   BUILDING_PIECES.roof_corner,
+  BUILDING_PIECES.roof_hip_inner,
   BUILDING_PIECES.roof_ridge,
   BUILDING_PIECES.roof_eave,
   BUILDING_PIECES.roof_conical,
   BUILDING_PIECES.roof_pyramid,
+  BUILDING_PIECES.roof_octagonal,
   BUILDING_PIECES.roof_dormer,
   BUILDING_PIECES.roof_spire,
-  // 5. Pisos e Pavimentos (6)
+  // 5. Pisos e Pavimentos (7)
   BUILDING_PIECES.floor,
   BUILDING_PIECES.floor_stone,
   BUILDING_PIECES.floor_cobble,
   BUILDING_PIECES.floor_marble,
   BUILDING_PIECES.floor_grate,
+  BUILDING_PIECES.floor_trapdoor,
   BUILDING_PIECES.floor_octagonal,
-  // 6. Escadas e Conexões (5)
+  // 6. Escadas e Conexões (7)
   BUILDING_PIECES.stair,
   BUILDING_PIECES.stair_stone,
+  BUILDING_PIECES.stair_grand,
   BUILDING_PIECES.stair_spiral,
+  BUILDING_PIECES.ladder_wood,
   BUILDING_PIECES.ramp_stone,
   BUILDING_PIECES.bridge_span,
   // 7. Varandas e Sacadas (5)
@@ -2703,13 +3371,15 @@ export const BUILDING_PIECE_LIST: readonly BuildingPieceDef[] = [
   BUILDING_PIECES.balcony_stone,
   BUILDING_PIECES.gallery_overhang,
   BUILDING_PIECES.parapet_crenellated,
-  // 8. Elementos Estruturais (8)
+  // 8. Elementos Estruturais (10)
   BUILDING_PIECES.pillar,
   BUILDING_PIECES.pillar_stone,
   BUILDING_PIECES.beam_horizontal,
   BUILDING_PIECES.structural_corner,
   BUILDING_PIECES.column_ornate,
+  BUILDING_PIECES.column_marble,
   BUILDING_PIECES.arch,
+  BUILDING_PIECES.arch_pointed_gothic,
   BUILDING_PIECES.buttress,
   BUILDING_PIECES.vault_rib,
   // 9. Elementos Ornamentais (7)

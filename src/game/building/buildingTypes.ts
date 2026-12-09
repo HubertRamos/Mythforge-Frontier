@@ -10,50 +10,58 @@ export type BuildingPieceId =
   | 'foundation_octagonal'
   | 'foundation_bastion'
   | 'foundation_plaza'
-  // 2. Paredes e Fachadas (11: 9 originais + 2 novas)
+  // 2. Paredes e Fachadas (12)
   | 'wall'
   | 'wall_stone'
   | 'wall_plaster'
+  | 'wall_timber_tudor'
   | 'half_wall'
   | 'window_wall'
   | 'window_wall_wide'
+  | 'wall_arch_window'
   | 'doorframe'
   | 'doorframe_double'
   | 'wall_gable'
   | 'wall_battlement'
-  | 'wall_tower_curved'
-  // 3. Portas e Janelas (9: 6 originais + 3 novas)
+  // 3. Portas e Janelas (11)
   | 'door'
   | 'door_ornate'
   | 'door_double'
+  | 'door_iron_fortified'
   | 'window_small'
   | 'window_large'
   | 'window_arched'
+  | 'window_shuttered'
   | 'gate_portcullis'
   | 'window_lancet'
   | 'window_rose'
-  // 4. Telhados (10: 6 originais + 4 novas)
+  // 4. Telhados (12)
   | 'roof'
   | 'roof_steep'
   | 'roof_gable'
   | 'roof_corner'
+  | 'roof_hip_inner'
   | 'roof_ridge'
   | 'roof_eave'
   | 'roof_conical'
   | 'roof_pyramid'
+  | 'roof_octagonal'
   | 'roof_dormer'
   | 'roof_spire'
-  // 5. Pisos e Pavimentos (6: 2 originais + 4 novas)
+  // 5. Pisos e Pavimentos (7)
   | 'floor'
   | 'floor_stone'
   | 'floor_cobble'
   | 'floor_marble'
   | 'floor_grate'
+  | 'floor_trapdoor'
   | 'floor_octagonal'
-  // 6. Escadas e Conexões (5: 2 originais + 3 novas)
+  // 6. Escadas e Conexões (7)
   | 'stair'
   | 'stair_stone'
+  | 'stair_grand'
   | 'stair_spiral'
+  | 'ladder_wood'
   | 'ramp_stone'
   | 'bridge_span'
   // 7. Varandas e Sacadas (5: 2 originais + 3 novas)
@@ -62,13 +70,15 @@ export type BuildingPieceId =
   | 'balcony_stone'
   | 'gallery_overhang'
   | 'parapet_crenellated'
-  // 8. Elementos Estruturais (8: 6 originais + 2 novas)
+  // 8. Elementos Estruturais (10)
   | 'pillar'
   | 'pillar_stone'
   | 'beam_horizontal'
   | 'structural_corner'
   | 'column_ornate'
+  | 'column_marble'
   | 'arch'
+  | 'arch_pointed_gothic'
   | 'buttress'
   | 'vault_rib'
   // 9. Elementos Ornamentais (7: 3 originais + 4 novas)
@@ -150,6 +160,8 @@ export interface BuildingColliderBoxDef {
   halfWidth: number;
   halfHeight: number;
   halfDepth: number;
+  /** Optional local Y-axis rotation relative to the structure yaw (used for octagonal slabs) */
+  offsetYaw?: number;
   /** If true, blocks horizontal character/enemy movement only when player feet are below blockThresholdY */
   isStepBlocked?: boolean;
   /** Only active when door is closed */
@@ -325,5 +337,10 @@ export const BUILDING_CONICAL_ROOF_HEIGHT = 2.65;
 export const BUILDING_PYRAMID_ROOF_HEIGHT = 1.85;
 export const BUILDING_BATTLEMENT_HEIGHT = 3.2;
 export const BUILDING_RAMP_HEIGHT = 1.3;
+export const BUILDING_OCTAGON_WALL_APOTHEM = BUILDING_CELL_SIZE / (2 * Math.tan(Math.PI / 8));
+export const BUILDING_OCTAGON_VERTEX_RADIUS = BUILDING_CELL_SIZE / (2 * Math.sin(Math.PI / 8));
+export const BUILDING_OCTAGON_OUTER_APOTHEM = BUILDING_OCTAGON_WALL_APOTHEM + 0.26;
+export const BUILDING_OCTAGON_OUTER_RADIUS = BUILDING_OCTAGON_OUTER_APOTHEM / Math.cos(Math.PI / 8);
+export const BUILDING_OCTAGON_ROOF_HEIGHT = 2.95;
 export const BUILDING_MAX_REACH = 14.5;
 export const BUILDING_SNAP_RADIUS = 2.15;

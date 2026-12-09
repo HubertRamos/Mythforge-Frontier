@@ -15,6 +15,7 @@ import {
   evaluateGeographicSite,
   sampleOrganicSectorRadius,
 } from './civilizationGeography';
+import { normalizeLegacyPieceId } from '../building/buildingCatalog';
 import { BuildingInstance } from '../building/buildingTypes';
 import {
   CivilizationPointQueryResult,
@@ -963,13 +964,27 @@ export class CivilizationWorldManager {
       simulationTick: payload.simulationTick ?? 0,
       societies: payload.societies,
       territories: payload.territories,
-      settlements: payload.settlements,
+      settlements: payload.settlements.map((s) => this.normalizeSettlementPieces(s)),
       historicalEvents: Array.isArray(payload.historicalEvents) ? payload.historicalEvents : [],
     };
     this.nextIdSeq = typeof payload.nextIdSeq === 'number' ? payload.nextIdSeq : 1000;
     this.rebuildIndices();
     this.dirty = false;
     return true;
+  }
+
+  private normalizeSettlementPieces(settlement: SettlementRecord): SettlementRecord {
+    for (const bp of settlement.physicalLayout.buildings) {
+      for (const piece of bp.structuralPieces) {
+        piece.pieceId = normalizeLegacyPieceId(piece.pieceId as string);
+      }
+    }
+    if (settlement.physicalLayout.extraPlayerPieces) {
+      for (const piece of settlement.physicalLayout.extraPlayerPieces) {
+        piece.pieceId = normalizeLegacyPieceId(piece.pieceId as string);
+      }
+    }
+    return settlement;
   }
 
   public saveToStorage(storageOverride: CivilizationStorageAdapter | null = this.storage): boolean {
@@ -1012,6 +1027,7 @@ export class CivilizationWorldManager {
       ) {
         return null;
       }
+      parsed.settlements = parsed.settlements.map((s) => this.normalizeSettlementPieces(s));
       return parsed;
     } catch {
       return null;

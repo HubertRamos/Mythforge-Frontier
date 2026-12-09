@@ -5,6 +5,9 @@ import {
   BUILDING_ELEVATED_FOUNDATION_HEIGHT,
   BUILDING_FLOOR_THICKNESS,
   BUILDING_FOUNDATION_HEIGHT,
+  BUILDING_OCTAGON_OUTER_APOTHEM,
+  BUILDING_OCTAGON_ROOF_HEIGHT,
+  BUILDING_OCTAGON_WALL_APOTHEM,
   BUILDING_WALL_HEIGHT,
   BuildingInstance,
   BuildingMaterialTier,
@@ -29,11 +32,13 @@ const EF_H = BUILDING_ELEVATED_FOUNDATION_HEIGHT; // 1.30m
 const H = BUILDING_WALL_HEIGHT; // 2.60m
 const FL_H = BUILDING_FLOOR_THICKNESS; // 0.22m
 const CR_H = BUILDING_CONICAL_ROOF_HEIGHT; // 2.65m
+const OCT_WALL_A = BUILDING_OCTAGON_WALL_APOTHEM;
+const OCT_OUTER_A = BUILDING_OCTAGON_OUTER_APOTHEM;
+const OCT_R_H = BUILDING_OCTAGON_ROOF_HEIGHT;
 
 /**
  * Builds the demonstrative Royal Castle ("Cidadela Real") in the NE quadrant
- * of the Test Arena (x: 21.5..36.5, z: -30.0..-43.5), 100% assembled from
- * the player's V1 72-piece modular building library.
+ * of the Test Arena, 100% assembled from the modular building library.
  */
 export function buildArenaCastle(): {
   instances: BuildingInstance[];
@@ -93,33 +98,87 @@ export function buildArenaCastle(): {
   add('parapet_crenellated', 29.0, F_H + H + FL_H, -34.5, Math.PI, { tier: 'stone' });
   add('banner_standard', 29.0, F_H + H + FL_H, -31.5, 0, { tier: 'wood', accent: '#1d4ed8' });
 
-  // Twin Flanking Round Gatehouse Turrets (x = 26.0 & x = 32.0, z = -33.0)
+  // Twin Flanking Square Gatehouse Turrets (x = 26.0 & x = 32.0, z = -33.0)
   for (const tx of [26.0, 32.0]) {
     add('foundation_bastion', tx, 0, zsGate, 0, { tier: 'stone' });
-    add('wall_tower_curved', tx, EF_H, zsGate, 0, { tier: 'stone' });
-    add('floor_octagonal', tx, EF_H + H, zsGate, 0, { tier: 'stone' });
+    add('window_wall', tx, EF_H, -31.5, 0, { tier: 'stone' });
+    add('window_lancet', tx, EF_H + 0.72, -31.5, 0, { tier: 'stone' });
+    add('wall_stone', tx, EF_H, -34.5, Math.PI, { tier: 'stone' });
+    add('wall_stone', tx - HALF, EF_H, zsGate, Math.PI * 0.5, { tier: 'stone' });
+    add('wall_stone', tx + HALF, EF_H, zsGate, -Math.PI * 0.5, { tier: 'stone' });
+    add('floor_stone', tx, EF_H + H, zsGate, 0, { tier: 'stone' });
+
     const upperY = EF_H + H + FL_H;
-    add('wall_tower_curved', tx, upperY, zsGate, 0, { tier: 'stone' });
-    add('floor_octagonal', tx, upperY + H, zsGate, 0, { tier: 'stone' });
+    add('window_wall', tx, upperY, -31.5, 0, { tier: 'stone' });
+    add('window_lancet', tx, upperY + 0.72, -31.5, 0, { tier: 'stone' });
+    add('wall_stone', tx, upperY, -34.5, Math.PI, { tier: 'stone' });
+    add('wall_stone', tx - HALF, upperY, zsGate, Math.PI * 0.5, { tier: 'stone' });
+    add('wall_stone', tx + HALF, upperY, zsGate, -Math.PI * 0.5, { tier: 'stone' });
+    add('floor_stone', tx, upperY + H, zsGate, 0, { tier: 'stone' });
+
     const roofY = upperY + H + FL_H;
     add('roof_conical', tx, roofY, zsGate, 0, { tier: 'stone', accent: '#2563eb' });
     add('roof_spire', tx, roofY + CR_H, zsGate, 0, { tier: 'metal' });
     add('banner_standard', tx, EF_H, -31.4, 0, { tier: 'wood', accent: '#b91c1c' });
   }
 
-  // SW & SE Octagonal Corner Watchtowers (x = 23.0 & x = 35.0, z = -33.0)
-  for (const [cx, cornerYaw] of [
-    [23.0, Math.PI * 0.5],
-    [35.0, -Math.PI * 0.5],
+  // SW & SE Bastion Corner Watchtowers (x = 23.0 & x = 35.0, z = -33.0)
+  for (const [cx, isWest] of [
+    [23.0, true],
+    [35.0, false],
   ] as const) {
-    add('foundation_octagonal', cx, 0, zsGate, 0, { tier: 'stone' });
-    add('wall_tower_curved', cx, F_H, zsGate, cornerYaw, { tier: 'stone' });
-    add('floor_octagonal', cx, F_H + H, zsGate, 0, { tier: 'stone' });
+    const outerX = cx + (isWest ? -HALF : HALF);
+    const outerYaw = isWest ? Math.PI * 0.5 : -Math.PI * 0.5;
+    add('foundation_stone', cx, 0, zsGate, 0, { tier: 'stone' });
+    add('window_wall', cx, F_H, -31.5, 0, { tier: 'stone' });
+    add('window_lancet', cx, F_H + 0.72, -31.5, 0, { tier: 'stone' });
+    add('wall_stone', outerX, F_H, zsGate, outerYaw, { tier: 'stone' });
+    add('arch_pointed_gothic', cx, F_H, -34.5, Math.PI, { tier: 'stone' });
+    add('floor_stone', cx, F_H + H, zsGate, 0, { tier: 'stone' });
     add('parapet_crenellated', cx, F_H + H + FL_H, -31.5, 0, { tier: 'stone' });
-    add('parapet_crenellated', cx + (cx < 29 ? -HALF : HALF), F_H + H + FL_H, zsGate, cornerYaw, {
-      tier: 'stone',
-    });
+    add('parapet_crenellated', outerX, F_H + H + FL_H, zsGate, outerYaw, { tier: 'stone' });
     add('brazier_standing', cx, F_H + H + FL_H, zsGate, 0, { tier: 'metal' });
+  }
+
+  // Flanking Grand 8-Wall Octagonal Bastion Towers (West: x = 21.5 - OCT_OUTER_A, East: x = 36.5 + OCT_OUTER_A)
+  for (const [octX, entryK] of [
+    [Number((21.5 - OCT_OUTER_A).toFixed(4)), 4], // West tower: unobstructed South entrance (k=4)
+    [Number((36.5 + OCT_OUTER_A).toFixed(4)), 4], // East tower: unobstructed South entrance (k=4)
+  ] as const) {
+    const octZ = -35.0;
+    add('foundation_octagonal', octX, 0, octZ, 0, { tier: 'stone' });
+    add('stair_spiral', octX, F_H, octZ, 0, { tier: 'stone' });
+
+    const octUpperY = F_H + H + FL_H;
+    for (let k = 0; k < 8; k++) {
+      const theta = k * (Math.PI / 4);
+      const wx = octX + OCT_WALL_A * Math.sin(theta);
+      const wz = octZ - OCT_WALL_A * Math.cos(theta);
+      const wyaw = -theta;
+
+      if (k === entryK) {
+        add('doorframe', wx, F_H, wz, wyaw, { tier: 'stone' });
+        add('door_iron_fortified', wx, F_H, wz, wyaw, { tier: 'metal' });
+      } else if (k % 2 === 0) {
+        add('wall_arch_window', wx, F_H, wz, wyaw, { tier: 'stone' });
+        add('window_shuttered', wx, F_H + 0.9, wz, wyaw, { tier: 'wood' });
+      } else {
+        add('wall_stone', wx, F_H, wz, wyaw, { tier: 'stone' });
+      }
+
+      if (k % 2 === 0) {
+        add('window_wall', wx, octUpperY, wz, wyaw, { tier: 'stone' });
+        add('window_lancet', wx, octUpperY + 0.72, wz, wyaw, { tier: 'stone' });
+      } else {
+        add('wall_stone', wx, octUpperY, wz, wyaw, { tier: 'stone' });
+      }
+    }
+
+    add('floor_octagonal', octX, F_H + H, octZ, 0, { tier: 'stone' });
+    add('floor_octagonal', octX, octUpperY + H, octZ, 0, { tier: 'stone' });
+    const octRoofY = octUpperY + H + FL_H;
+    add('roof_octagonal', octX, octRoofY, octZ, 0, { tier: 'stone', accent: '#1e3a8a' });
+    add('roof_spire', octX, octRoofY + OCT_R_H, octZ, 0, { tier: 'metal' });
   }
 
   // 3. Courtyard Floor & Central Fountain (x = 23..35, z = -36..-39)
@@ -135,8 +194,8 @@ export function buildArenaCastle(): {
   add('lantern_post', 31.8, F_H, -38.8, 0, { tier: 'metal' });
 
   // 4. West & East Curtain Walls + Walkable Wall-Walks + Spiral Stair Towers
-  // Outer curtain walls sit along x = 21.5 (facing +X outward yaw +Math.PI/2) & x = 36.5 (yaw -Math.PI/2)
-  for (const z of zsYard) {
+  // Curtain segments along z = -39.0 (clear of the flanking octagonal bastion towers at z = -35.0)
+  for (const z of [-39.0]) {
     // West Curtain Wall + Buttress + Gargoyle
     add('wall_battlement', 21.5, F_H, z, Math.PI * 0.5, { tier: 'stone' });
     add('buttress', 21.5, F_H, z, Math.PI * 0.5, { tier: 'stone' });
@@ -157,18 +216,28 @@ export function buildArenaCastle(): {
   add('bridge_span', 35.0, F_H + H, -39.0, 0, { tier: 'stone' });
   add('parapet_crenellated', 33.5, F_H + H + FL_H, -39.0, Math.PI * 0.5, { tier: 'stone' });
 
-  // NW & NE Corner Great Towers (x = 23.0 & x = 35.0, z = -42.0)
-  for (const [cx, cornerYaw] of [
-    [23.0, Math.PI * 0.5],
-    [35.0, -Math.PI * 0.5],
+  // NW & NE Corner Keep Flanking Square Towers (x = 23.0 & x = 35.0, z = -42.0)
+  for (const [cx, isWest] of [
+    [23.0, true],
+    [35.0, false],
   ] as const) {
-    add('foundation_octagonal', cx, 0, zKeep, 0, { tier: 'stone' });
-    add('stair_spiral', cx, F_H, zKeep, cornerYaw, { tier: 'stone' });
-    add('wall_tower_curved', cx, F_H, zKeep, cornerYaw, { tier: 'stone' });
-    add('floor_octagonal', cx, F_H + H, zKeep, 0, { tier: 'stone' });
-    const upperY = F_H + H + FL_H;
-    add('wall_tower_curved', cx, upperY, zKeep, cornerYaw, { tier: 'stone' });
-    add('floor_octagonal', cx, upperY + H, zKeep, 0, { tier: 'stone' });
+    const outerX = cx + (isWest ? -HALF : HALF);
+    const outerYaw = isWest ? Math.PI * 0.5 : -Math.PI * 0.5;
+    add('foundation_bastion', cx, 0, zKeep, 0, { tier: 'stone' });
+    add('stair_spiral', cx, EF_H, zKeep, outerYaw, { tier: 'stone' });
+    add('window_wall', cx, EF_H, zKeep + HALF, 0, { tier: 'stone' });
+    add('window_lancet', cx, EF_H + 0.72, zKeep + HALF, 0, { tier: 'stone' });
+    add('wall_stone', cx, EF_H, zKeep - HALF, Math.PI, { tier: 'stone' });
+    add('wall_stone', outerX, EF_H, zKeep, outerYaw, { tier: 'stone' });
+    add('floor_stone', cx, EF_H + H, zKeep, 0, { tier: 'stone' });
+
+    const upperY = EF_H + H + FL_H;
+    add('window_wall', cx, upperY, zKeep + HALF, 0, { tier: 'stone' });
+    add('window_lancet', cx, upperY + 0.72, zKeep + HALF, 0, { tier: 'stone' });
+    add('wall_stone', cx, upperY, zKeep - HALF, Math.PI, { tier: 'stone' });
+    add('wall_stone', outerX, upperY, zKeep, outerYaw, { tier: 'stone' });
+    add('floor_stone', cx, upperY + H, zKeep, 0, { tier: 'stone' });
+
     const roofY = upperY + H + FL_H;
     add('roof_conical', cx, roofY, zKeep, 0, { tier: 'stone', accent: '#1e3a8a' });
     add('roof_spire', cx, roofY + CR_H, zKeep, 0, { tier: 'metal' });

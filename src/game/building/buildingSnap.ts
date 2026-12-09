@@ -4,11 +4,13 @@ import {
   isDoorPiece,
   isFloorPiece,
   isFoundationPiece,
+  isPillarPiece,
   isRoofPiece,
   isWallSegmentPiece,
   isWindowPiece,
 } from './buildingCatalog';
 import {
+  BUILDING_OCTAGON_WALL_APOTHEM,
   BUILDING_SNAP_RADIUS,
   BuildingInstance,
   BuildingPieceDef,
@@ -45,6 +47,23 @@ function isDuplicateAtPose(
     if (isDoorPiece(pieceDef.id) && isDoorPiece(s.pieceId)) return true;
     if (isWindowPiece(pieceDef.id) && isWindowPiece(s.pieceId)) return true;
     if (isBalconyPiece(pieceDef.id) && isBalconyPiece(s.pieceId)) return true;
+    if (isPillarPiece(pieceDef.id) && isPillarPiece(s.pieceId)) return true;
+  }
+  return false;
+}
+
+function hasAdjacentFloorAtBase(
+  worldPos: Vec3,
+  structures: readonly BuildingInstance[],
+): boolean {
+  for (const s of structures) {
+    if (!isFloorPiece(s.pieceId)) continue;
+    if (Math.abs(s.position.y - worldPos.y) > 0.16) continue;
+    const dXZ = Math.hypot(s.position.x - worldPos.x, s.position.z - worldPos.z);
+    const maxEdgeSpan = s.pieceId === 'floor_octagonal' ? BUILDING_OCTAGON_WALL_APOTHEM + 0.25 : 1.72;
+    if (dXZ <= maxEdgeSpan) {
+      return true;
+    }
   }
   return false;
 }
@@ -75,13 +94,26 @@ export function findBestSnapCandidate(
         z: host.position.z + offset.z,
       };
 
+      // Avoid snapping a wall directly onto another wall's top at y=H when a floor deck
+      // already occupies that slab height (prefer the floor's perimeter edge at y=H+FL_H).
+      if (socket.socketType === 'wall_top' && isWallSegmentPiece(pieceDef.id)) {
+        if (hasAdjacentFloorAtBase(worldPos, structures)) {
+          continue;
+        }
+      }
+
       const dist = Math.hypot(
         worldPos.x - cursorPoint.x,
         (worldPos.y - cursorPoint.y) * 0.85,
         worldPos.z - cursorPoint.z,
       );
 
-      if (dist > BUILDING_SNAP_RADIUS) continue;
+      const radiusLimit =
+        socket.id === 'top_octa_in' && hitBuildingId && host.id === hitBuildingId
+          ? BUILDING_OCTAGON_WALL_APOTHEM + 0.85
+          : BUILDING_SNAP_RADIUS;
+
+      if (dist > radiusLimit) continue;
 
       let yawOffset = 0;
       if (socket.rotationMode === 'quarter') {
@@ -97,7 +129,8 @@ export function findBestSnapCandidate(
 
       // Give slight priority to sockets belonging to the structure directly under the crosshair
       const hostBias = hitBuildingId && host.id === hitBuildingId ? -0.35 : 0;
-      const score = dist + hostBias;
+      const octBias = socket.id === 'top_octa_in' ? 0.3 : 0;
+      const score = dist + hostBias + octBias;
 
       if (score < bestScore) {
         bestScore = score;

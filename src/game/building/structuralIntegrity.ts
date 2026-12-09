@@ -8,6 +8,7 @@ import {
 } from './buildingCatalog';
 import {
   BUILDING_CELL_SIZE,
+  BUILDING_OCTAGON_OUTER_APOTHEM,
   BuildingInstance,
   BuildingPieceId,
 } from './buildingTypes';
@@ -49,7 +50,9 @@ export function isPieceGroundedOnTerrain(
     isWallSegmentPiece(pieceId) ||
     pieceId === 'stair' ||
     pieceId === 'stair_stone' ||
+    pieceId === 'stair_grand' ||
     pieceId === 'stair_spiral' ||
+    pieceId === 'ladder_wood' ||
     pieceId === 'ramp_stone' ||
     pieceId === 'bridge_span' ||
     pieceId === 'chimney' ||
@@ -113,7 +116,10 @@ function areStructuresConnected(a: BuildingInstance, b: BuildingInstance): boole
   ) {
     const dx = Math.abs(upper.position.x - lower.position.x);
     const dz = Math.abs(upper.position.z - lower.position.z);
-    const maxSpan = BUILDING_CELL_SIZE * 0.55;
+    const maxSpan =
+      lower.pieceId === 'foundation_octagonal' || lower.pieceId === 'floor_octagonal'
+        ? BUILDING_OCTAGON_OUTER_APOTHEM + 0.15
+        : BUILDING_CELL_SIZE * 0.55;
     if (dx <= maxSpan && dz <= maxSpan && !isFoundationPiece(upperDef.id)) {
       return true;
     }

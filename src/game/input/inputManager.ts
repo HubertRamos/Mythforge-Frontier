@@ -37,7 +37,7 @@ export interface InputCallbacks {
   onBuildExitToggle?: () => void;
   onMapToggle?: () => void;
   onMapClose?: () => void;
-  onRightClickContextual?: () => boolean;
+  onLeftClickContextual?: () => boolean;
 }
 
 const MAX_MOUSE_DELTA_PX = 140;
@@ -57,6 +57,7 @@ export class InputManager {
   private isShiftHeld = false;
   private isLeftMouseHeld = false;
   private isRightMouseHeld = false;
+  private isMiddleMouseHeld = false;
   private holdAttackTimer = 0;
   private gameActive = false;
   private titleActive = true;
@@ -90,6 +91,8 @@ export class InputManager {
   private readonly boundVisibility: () => void;
   private readonly boundPointerLockChange: () => void;
   private readonly boundPointerLockError: () => void;
+  private readonly boundMouseDown: (e: MouseEvent) => void;
+  private readonly boundAuxClick: (e: MouseEvent) => void;
   private readonly boundContextMenu: (e: MouseEvent) => void;
 
   constructor(domElement: HTMLElement, callbacks: InputCallbacks) {
@@ -125,10 +128,22 @@ export class InputManager {
     this.boundPointerLockError = () => {
       this.pointerLocked = document.pointerLockElement === this.domElement;
     };
+    this.boundMouseDown = (e: MouseEvent) => {
+      if (e.button === 1 && this.gameActive && this.buildingActive) {
+        e.preventDefault();
+      }
+    };
+    this.boundAuxClick = (e: MouseEvent) => {
+      if (e.button === 1 && this.gameActive && this.buildingActive) {
+        e.preventDefault();
+      }
+    };
     this.boundContextMenu = (e: MouseEvent) => e.preventDefault();
 
-    domElement.addEventListener('pointermove', this.boundPointerMove);
+    window.addEventListener('pointermove', this.boundPointerMove);
     domElement.addEventListener('pointerdown', this.boundPointerDown);
+    domElement.addEventListener('mousedown', this.boundMouseDown);
+    domElement.addEventListener('auxclick', this.boundAuxClick);
     window.addEventListener('pointerup', this.boundPointerUp);
     domElement.addEventListener('wheel', this.boundWheel, { passive: false });
     domElement.addEventListener('contextmenu', this.boundContextMenu);
@@ -254,7 +269,10 @@ export class InputManager {
       if (!wasBuildingActive) {
         this.cursorNdcX = 0;
         this.cursorNdcY = 0;
+        this.isMiddleMouseHeld = false;
       }
+    } else {
+      this.isMiddleMouseHeld = false;
     }
 
     if (this.gameActive) {
@@ -329,7 +347,11 @@ export class InputManager {
       this.callbacks.onSpecialCancelPressed?.();
     }
     this.isLeftMouseHeld = false;
+    this.isMiddleMouseHeld = false;
     this.holdAttackTimer = 0;
+    if (this.buildingActive && this.gameActive && !this.isUiModalOpen()) {
+      this.domElement.style.cursor = 'default';
+    }
   }
 
   public getMoveAxes(): MoveInputAxes {
@@ -382,8 +404,25 @@ export class InputManager {
     if (!this.gameActive || this.isUiModalOpen()) return;
 
     if (this.buildingActive) {
-      // Free visible cursor inside Build Mode: update raycast NDC without rotating camera
+      // Free visible cursor inside Build Mode: update raycast NDC; allow horizontal camera orbit via MMB drag or Alt+Mouse
       this.updateCursorNdcFromEvent(e);
+      const isAltHeld = Boolean(e.altKey) || this.keysHeld.has('AltLeft') || this.keysHeld.has('AltRight');
+      const isOrbitGesture = this.isMiddleMouseHeld || (e.buttons & 4) !== 0 || isAltHeld;
+      if (isOrbitGesture) {
+        let dx = 0;
+        if (typeof e.movementX === 'number' && e.movementX !== 0) {
+          dx = e.movementX;
+        } else if (this.lastClientX !== null) {
+          dx = e.clientX - this.lastClientX;
+        }
+        this.domElement.style.cursor = 'grabbing';
+        if (Math.abs(dx) <= 240 && dx !== 0) {
+          const clampedDx = Math.max(-MAX_MOUSE_DELTA_PX, Math.min(MAX_MOUSE_DELTA_PX, dx));
+          this.callbacks.onCameraRotate(clampedDx);
+        }
+      } else {
+        this.domElement.style.cursor = 'default';
+      }
       this.lastClientX = e.clientX;
       this.lastClientY = e.clientY;
       return;
@@ -442,7 +481,18 @@ export class InputManager {
 
     if (this.buildingActive) {
       this.updateCursorNdcFromEvent(e);
-      if (e.button === 0) {
+      if (e.button === 1) {
+        e.preventDefault();
+        this.isMiddleMouseHeld = true;
+        this.lastClientX = e.clientX;
+        this.lastClientY = e.clientY;
+        this.domElement.style.cursor = 'grabbing';
+        try {
+          this.domElement.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore synthetic events without active pointer
+        }
+      } else if (e.button === 0) {
         this.callbacks.onBuildConfirmPressed?.();
       } else if (e.button === 2) {
         e.preventDefault();
@@ -456,6 +506,9 @@ export class InputManager {
     }
 
     if (e.button === 0) {
+      if (this.callbacks.onLeftClickContextual?.()) {
+        return;
+      }
       this.isLeftMouseHeld = true;
       this.holdAttackTimer = 0.16;
       this.callbacks.onAttackPressed();
@@ -469,9 +522,6 @@ export class InputManager {
         this.callbacks.onRangedCancelPressed?.();
         return;
       }
-      if (this.callbacks.onRightClickContextual?.()) {
-        return;
-      }
       if (!this.isRightMouseHeld) {
         this.isRightMouseHeld = true;
         this.callbacks.onDefendChanged(true);
@@ -480,7 +530,12 @@ export class InputManager {
   }
 
   private handlePointerUp(e: PointerEvent): void {
-    if (e.button === 0) {
+    if (e.button === 1) {
+      this.isMiddleMouseHeld = false;
+      if (this.buildingActive && this.gameActive && !this.isUiModalOpen()) {
+        this.domElement.style.cursor = 'default';
+      }
+    } else if (e.button === 0) {
       if (this.isLeftMouseHeld) {
         this.isLeftMouseHeld = false;
         this.callbacks.onAttackReleased?.();
@@ -572,7 +627,9 @@ export class InputManager {
       e.code === 'ArrowLeft' ||
       e.code === 'ArrowRight' ||
       e.code === 'Space' ||
-      e.code === 'Tab'
+      e.code === 'Tab' ||
+      e.code === 'AltLeft' ||
+      e.code === 'AltRight'
     ) {
       e.preventDefault();
     }
@@ -694,8 +751,10 @@ export class InputManager {
 
   public dispose(): void {
     this.exitPointerLock();
-    this.domElement.removeEventListener('pointermove', this.boundPointerMove);
+    window.removeEventListener('pointermove', this.boundPointerMove);
     this.domElement.removeEventListener('pointerdown', this.boundPointerDown);
+    this.domElement.removeEventListener('mousedown', this.boundMouseDown);
+    this.domElement.removeEventListener('auxclick', this.boundAuxClick);
     window.removeEventListener('pointerup', this.boundPointerUp);
     this.domElement.removeEventListener('wheel', this.boundWheel);
     this.domElement.removeEventListener('contextmenu', this.boundContextMenu);

@@ -163,7 +163,9 @@ export const BuildingBar: React.FC<BuildingBarProps> = React.memo(({
         <span>·</span>
         <span><strong className="text-[#e2e8f0]">RMB</strong> Cancelar</span>
         <span>·</span>
-        <span><strong className="text-[#e2e8f0]">R</strong> Girar</span>
+        <span><strong className="text-[#e2e8f0]">MMB / Alt+Mouse</strong> Girar Câmera</span>
+        <span>·</span>
+        <span><strong className="text-[#e2e8f0]">R</strong> Girar Peça</span>
         <span>·</span>
         <span><strong className="text-[#e2e8f0]">Scroll</strong> Altura</span>
         <span>·</span>

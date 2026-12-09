@@ -558,7 +558,7 @@ export interface ShowcaseBuildResult {
 /**
  * Generates and structurally validates the 3 demonstrative houses in Área F plus
  * the Royal Castle & integrated Commercial Center in Área G of the permanent test arena,
- * using exclusively the player's V1 72-piece modular building library.
+ * using exclusively the modular building library.
  */
 export function buildArenaShowcaseHouses(
   zones: readonly TerrainZone[],

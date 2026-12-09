@@ -217,7 +217,7 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
         </div>
       )}
 
-      {/* Contextual World Interaction Prompt ([Botão Direito] on outlined doors, gates, or waystone) */}
+      {/* Contextual World Interaction Prompt ([Botão Esquerdo] on outlined doors, gates, or waystone) */}
       {hud.phase === 'playing' && !anyModalOpen && !inBuildMode && hud.contextualInteractable && (
         <div
           data-testid="contextual-interact-prompt"
@@ -227,7 +227,7 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
             {hud.contextualInteractable.name}
           </span>
           <span className="ml-2 font-semibold text-[#7dd3fc]">
-            [Botão Direito] {hud.contextualInteractable.actionLabel}
+            [Botão Esquerdo] {hud.contextualInteractable.actionLabel}
           </span>
         </div>
       )}

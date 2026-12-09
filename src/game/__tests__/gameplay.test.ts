@@ -879,7 +879,7 @@ test('20. Mesa de Construção occupies Hotbar Slot 7, swaps HUD cleanly, and lo
   assert.equal(commandAttack(player), true);
 });
 
-test('21. Building Catalog and 9-slot Building Bar preserve all 8 initial pieces and expose the V1 72-piece library', () => {
+test('21. Building Catalog and 9-slot Building Bar preserve all 8 initial pieces and expose the expanded 82-piece modular library without wall_tower_curved', () => {
   const initialPieces: BuildingPieceId[] = [
     'foundation',
     'pillar',
@@ -890,7 +890,12 @@ test('21. Building Catalog and 9-slot Building Bar preserve all 8 initial pieces
     'stair',
     'roof',
   ];
-  assert.equal(BUILDING_PIECE_LIST.length, 72);
+  assert.equal(BUILDING_PIECE_LIST.length, 82);
+  assert.equal('wall_tower_curved' in BUILDING_PIECES, false);
+  assert.equal(
+    BUILDING_PIECE_LIST.some((p) => (p.id as string) === 'wall_tower_curved'),
+    false,
+  );
   for (let i = 0; i < initialPieces.length; i++) {
     const id = initialPieces[i];
     const def = BUILDING_PIECES[id];

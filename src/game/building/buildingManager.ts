@@ -276,7 +276,9 @@ export class BuildingManager {
         b.pieceId === 'wall' ||
         b.pieceId === 'wall_stone' ||
         b.pieceId === 'wall_plaster' ||
-        b.pieceId === 'wall_battlement';
+        b.pieceId === 'wall_battlement' ||
+        b.pieceId === 'wall_timber_tudor' ||
+        b.pieceId === 'wall_arch_window';
       if (!isOpaqueWall && !(isDoorPiece(b.pieceId) && !b.isOpen)) continue;
       const dx = b.centerX - camX;
       const dz = b.centerZ - camZ;
