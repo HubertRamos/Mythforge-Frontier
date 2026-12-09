@@ -15,6 +15,7 @@ export interface ArenaSceneHandles {
   interactableProxies: THREE.Mesh[];
   clickRippleMesh: THREE.Mesh;
   clickRippleMat: THREE.MeshBasicMaterial;
+  waystoneGroup: THREE.Group;
   waystoneCrystal: THREE.Mesh;
   waystoneLight: THREE.PointLight;
   triggerClickRipple: (x: number, y: number, z: number, colorHex: number) => void;
@@ -43,6 +44,7 @@ export function buildArenaScene(
   const geometries: THREE.BufferGeometry[] = [];
   const sharedGeoMap = new Map<string, THREE.BufferGeometry>();
   const materials: THREE.Material[] = [];
+  const disposableTextures: THREE.Texture[] = [];
   const obstacleMeshes: THREE.Object3D[] = [];
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
@@ -137,13 +139,17 @@ export function buildArenaScene(
       isOnPathSegment(x, z, -11, 2, -32, 6, 2.3) || // West -> Area C
       isOnPathSegment(x, z, 10, 10, 24, 22, 2.1) || // SE -> Area D
       isOnPathSegment(x, z, -12, -12, -26, -26, 2.1) || // NW -> Area E
-      isOnPathSegment(x, z, -2, 12, -8, 36, 2.3); // South -> Area F
+      isOnPathSegment(x, z, -2, 12, -6, 35, 2.4) || // South -> Area F arrival
+      isOnPathSegment(x, z, -26, 36.5, 16, 33.5, 1.9) || // Area F Vila Demonstrativa promenade
+      isOnPathSegment(x, z, 10, -10, 24, -18, 2.2) || // NE -> Commercial Center plaza
+      isOnPathSegment(x, z, 24, -18, 29, -22, 2.4); // Plaza approach
 
     const inBuildPad = x >= -48.5 && x <= -23.5 && z >= -6.5 && z <= 18.5;
+    const inCitadelPlaza = x >= 18.5 && x <= 39.5 && z >= -45.5 && z <= -18.0;
 
     if (radial > ARENA_BOUNDS.radius) {
       tmpColor.copy(cRidge);
-    } else if (inBuildPad) {
+    } else if (inBuildPad || inCitadelPlaza) {
       tmpColor.copy(cBuildPad);
     } else if (y > 0.2) {
       tmpColor.copy(cTerrace);
@@ -228,6 +234,7 @@ export function buildArenaScene(
   const beaconGemGeo = trackGeo(new THREE.OctahedronGeometry(0.24, 0));
   for (let zIdx = 1; zIdx < ARENA_TEST_ZONES.length; zIdx++) {
     const zone = ARENA_TEST_ZONES[zIdx];
+    if (zone.code === 'AREA_G') continue;
     const dirLen = Math.max(1, Math.hypot(zone.centerX, zone.centerZ));
     const entryDist = Math.max(16, dirLen - zone.radius * 0.65);
     const mx = (zone.centerX / dirLen) * entryDist;
@@ -255,6 +262,72 @@ export function buildArenaScene(
     gem.position.y = 1.72;
     beaconGroup.add(gem);
     scene.add(beaconGroup);
+  }
+
+  // Carved village signposts identifying the 3 modular showcase houses in Área F
+  const signPostGeo = trackGeo(new THREE.BoxGeometry(0.14, 1.42, 0.14));
+  const signBoardGeo = trackGeo(new THREE.BoxGeometry(2.25, 0.72, 0.1));
+  const signPlateGeo = trackGeo(new THREE.PlaneGeometry(2.12, 0.6));
+  const signWoodMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x5c3a20, roughness: 0.85, metalness: 0.04 }),
+  );
+  const showcaseSigns: { title: string; sub: string; accent: string; x: number; z: number; yaw?: number }[] = [
+    { title: 'CASA 1 · SIMPLES', sub: 'Cabana 2×2 · Madeira', accent: '#d99b4e', x: -21.4, z: 37.2 },
+    { title: 'CASA 2 · INTERMEDIÁRIA', sub: 'Varanda · Pórtico · Chaminé', accent: '#ea7b46', x: -2.2, z: 34.4 },
+    { title: 'CASA 3 · SOFISTICADA', sub: 'Solar 2 Pav. · Ala Ardósia', accent: '#60b6f7', x: 17.8, z: 33.2 },
+    { title: 'CENTRO COMERCIAL', sub: 'Praça · Lojas · Taverna Real', accent: '#fbbf24', x: 24.5, z: -18.5, yaw: -0.45 },
+    { title: 'CIDADELA REAL', sub: 'Castelo Modular · 72 Peças V1', accent: '#38bdf8', x: 25.0, z: -30.2, yaw: 0 },
+  ];
+  for (const s of showcaseSigns) {
+    const sy = getTerrainHeightAt(s.x, s.z, TERRAIN_ZONES);
+    const sg = new THREE.Group();
+    sg.position.set(s.x, sy, s.z);
+    sg.rotation.y = s.yaw ?? Math.PI; // default faces North (-Z); override supported
+    sg.userData.cameraFadeUnit = true;
+
+    const pL = new THREE.Mesh(signPostGeo, signWoodMat);
+    pL.position.set(-0.88, 0.71, 0);
+    pL.castShadow = true;
+    sg.add(pL);
+
+    const pR = new THREE.Mesh(signPostGeo, signWoodMat);
+    pR.position.set(0.88, 0.71, 0);
+    pR.castShadow = true;
+    sg.add(pR);
+
+    const board = new THREE.Mesh(signBoardGeo, signWoodMat);
+    board.position.set(0, 1.18, 0);
+    board.castShadow = true;
+    sg.add(board);
+
+    const cvs = document.createElement('canvas');
+    cvs.width = 512;
+    cvs.height = 148;
+    const ctx2d = cvs.getContext('2d');
+    if (ctx2d) {
+      ctx2d.fillStyle = '#141b26';
+      ctx2d.fillRect(0, 0, cvs.width, cvs.height);
+      ctx2d.strokeStyle = s.accent;
+      ctx2d.lineWidth = 6;
+      ctx2d.strokeRect(8, 8, cvs.width - 16, cvs.height - 16);
+      ctx2d.fillStyle = '#f8f3ea';
+      ctx2d.font = 'bold 28px Georgia, serif';
+      ctx2d.textAlign = 'center';
+      ctx2d.fillText(s.title, cvs.width / 2, 64, cvs.width - 44);
+      ctx2d.fillStyle = s.accent;
+      ctx2d.font = 'bold 21px system-ui, sans-serif';
+      ctx2d.fillText(s.sub, cvs.width / 2, 110, cvs.width - 44);
+    }
+    const tex = new THREE.CanvasTexture(cvs);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    disposableTextures.push(tex);
+    const plateMat = trackMat(
+      new THREE.MeshBasicMaterial({ map: tex }),
+    );
+    const plate = new THREE.Mesh(signPlateGeo, plateMat);
+    plate.position.set(0, 1.18, 0.056);
+    sg.add(plate);
+    scene.add(sg);
   }
 
   // 2. Arena Obstacles (Composite Multi-Part Pillars, Parapet Walls, and Boulders)
@@ -420,6 +493,7 @@ export function buildArenaScene(
   const waystoneDef = ARENA_INTERACTABLES[0];
   const wsY = getTerrainHeightAt(waystoneDef.x, waystoneDef.z, TERRAIN_ZONES);
   const wsGroup = new THREE.Group();
+  wsGroup.name = 'ArenaWaystoneGroup';
   wsGroup.position.set(waystoneDef.x, wsY, waystoneDef.z);
   wsGroup.userData.cameraFadeUnit = true;
 
@@ -554,6 +628,7 @@ export function buildArenaScene(
     interactableProxies: [wsProxy],
     clickRippleMesh,
     clickRippleMat,
+    waystoneGroup: wsGroup,
     waystoneCrystal,
     waystoneLight,
     triggerClickRipple: (x: number, y: number, z: number, colorHex: number) => {
@@ -598,6 +673,7 @@ export function buildArenaScene(
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
+      disposableTextures.forEach((t) => t.dispose());
     },
   };
 }

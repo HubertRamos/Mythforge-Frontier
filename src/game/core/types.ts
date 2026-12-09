@@ -363,6 +363,13 @@ export interface HUDStateSnapshot {
   damageTaken: number;
   elapsedSeconds: number;
   damagePopups: readonly DamagePopupHudView[];
+  contextualInteractable?: {
+    kind: 'door' | 'waystone';
+    id: string;
+    name: string;
+    actionLabel: string;
+  } | null;
+  buildingCursorFree?: boolean;
   aquatic?: AquaticHudSnapshot;
   terraforming?: TerraformingHudSnapshot | null;
 }

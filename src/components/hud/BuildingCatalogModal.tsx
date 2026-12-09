@@ -21,9 +21,16 @@ interface BuildingCatalogModalProps {
 const SUPPORT_ROLE_LABEL: Record<string, string> = {
   anchor: 'Ancoragem no solo',
   vertical_support: 'Suporte vertical',
-  span_support: 'Parede estrutural',
+  span_support: 'Estrutura / Parede',
   dependent: 'Requer apoio',
-  attachment: 'Encaixe em portal',
+  attachment: 'Acoplamento',
+};
+
+const MATERIAL_TIER_LABEL: Record<string, string> = {
+  wood: 'Madeira',
+  stone: 'Pedra',
+  metal: 'Metal',
+  arcane: 'Arcano',
 };
 
 /**
@@ -38,11 +45,20 @@ export const BuildingCatalogModal: React.FC<BuildingCatalogModalProps> = ({
   onExitBuildMode,
 }) => {
   const [activeCategory, setActiveCategory] = useState<'all' | BuildingCategory>('all');
+  const [query, setQuery] = useState('');
 
   const filteredPieces = useMemo(() => {
-    if (activeCategory === 'all') return BUILDING_PIECE_LIST;
-    return BUILDING_PIECE_LIST.filter((p) => p.category === activeCategory);
-  }, [activeCategory]);
+    const q = query.trim().toLowerCase();
+    return BUILDING_PIECE_LIST.filter((p) => {
+      if (activeCategory !== 'all' && p.category !== activeCategory) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.shortName.toLowerCase().includes(q) ||
+        p.categoryLabel.toLowerCase().includes(q)
+      );
+    });
+  }, [activeCategory, query]);
 
   return (
     <div
@@ -51,12 +67,12 @@ export const BuildingCatalogModal: React.FC<BuildingCatalogModalProps> = ({
       aria-label="Catálogo de Construção"
       className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#070b10]/76 pointer-events-auto"
     >
-      <div className="w-full max-w-3xl bg-[#0e141d] border-2 border-[#c79248]/80 shadow-[0_24px_64px_rgba(0,0,0,0.78)] text-[#f4efe6]">
+      <div className="w-full max-w-5xl bg-[#0e141d] border-2 border-[#c79248]/80 shadow-[0_24px_64px_rgba(0,0,0,0.78)] text-[#f4efe6]">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 bg-[#121a26] border-b border-[#3a4759]">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 bg-[#121a26] border-b border-[#3a4759]">
           <div>
             <p className="text-[10px] uppercase tracking-[0.22em] text-[#d4a054] font-semibold">
-              Mesa de Construção · Madeira Medieval
+              Mesa de Construção · Biblioteca V1 ({BUILDING_PIECE_LIST.length} peças)
             </p>
             <h2
               className="text-lg sm:text-xl font-bold tracking-wide text-[#f8f3ea]"
@@ -66,12 +82,21 @@ export const BuildingCatalogModal: React.FC<BuildingCatalogModalProps> = ({
             </h2>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              type="text"
+              data-testid="catalog-search-input"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Buscar peça..."
+              aria-label="Buscar peça no catálogo"
+              className="w-40 sm:w-48 px-2.5 py-1.5 text-xs bg-[#0b1017] border border-[#3a4759] focus:border-[#e0b266] text-[#f4efe6] placeholder-[#64748b] outline-none"
+            />
             <button
               type="button"
               data-testid="catalog-snap-toggle"
               onClick={onToggleSnap}
-              className={`px-2.5 py-1.5 text-xs font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
+              className={`px-2.5 py-1.5 text-xs font-bold uppercase tracking-wider border transition-colors cursor-pointer whitespace-nowrap ${
                 building.snapEnabled
                   ? 'bg-[#13293a] border-[#38bdf8]/80 text-[#7dd3fc]'
                   : 'bg-[#142a24] border-[#34d399]/80 text-[#6ee7b7]'
@@ -83,7 +108,7 @@ export const BuildingCatalogModal: React.FC<BuildingCatalogModalProps> = ({
               type="button"
               data-testid="catalog-exit-build"
               onClick={onExitBuildMode}
-              className="px-2.5 py-1.5 text-xs font-semibold uppercase tracking-wider bg-[#1a2230] hover:bg-[#253042] border border-[#475569] text-[#cbd5e1] transition-colors cursor-pointer"
+              className="px-2.5 py-1.5 text-xs font-semibold uppercase tracking-wider bg-[#1a2230] hover:bg-[#253042] border border-[#475569] text-[#cbd5e1] transition-colors cursor-pointer whitespace-nowrap"
             >
               [B] Voltar à Arma
             </button>
@@ -91,7 +116,7 @@ export const BuildingCatalogModal: React.FC<BuildingCatalogModalProps> = ({
               type="button"
               data-testid="catalog-close-button"
               onClick={onClose}
-              className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-[#221a12] hover:bg-[#312418] border border-[#e0b266]/80 text-[#f4d799] transition-colors cursor-pointer"
+              className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-[#221a12] hover:bg-[#312418] border border-[#e0b266]/80 text-[#f4d799] transition-colors cursor-pointer whitespace-nowrap"
             >
               [Tab] Fechar
             </button>
@@ -99,12 +124,12 @@ export const BuildingCatalogModal: React.FC<BuildingCatalogModalProps> = ({
         </div>
 
         {/* Category Filter Tabs */}
-        <div className="flex flex-wrap items-center gap-1.5 px-5 py-2.5 bg-[#0c1118] border-b border-[#293444]">
+        <div className="flex flex-wrap items-center gap-1.5 px-5 py-2 bg-[#0c1118] border-b border-[#293444]">
           <button
             type="button"
             data-testid="catalog-cat-all"
             onClick={() => setActiveCategory('all')}
-            className={`px-3 py-1 text-xs font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
+            className={`px-2 py-1 text-[10px] font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
               activeCategory === 'all'
                 ? 'bg-[#251d14] border-[#e0b266] text-[#f4d799]'
                 : 'bg-[#141c27] border-[#334155] text-[#94a3b8] hover:text-[#e2e8f0]'
@@ -121,7 +146,7 @@ export const BuildingCatalogModal: React.FC<BuildingCatalogModalProps> = ({
                 type="button"
                 data-testid={`catalog-cat-${cat.id}`}
                 onClick={() => setActiveCategory(cat.id)}
-                className={`px-3 py-1 text-xs font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
+                className={`px-2 py-1 text-[10px] font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#251d14] border-[#e0b266] text-[#f4d799]'
                     : 'bg-[#141c27] border-[#334155] text-[#94a3b8] hover:text-[#e2e8f0]'
@@ -134,7 +159,7 @@ export const BuildingCatalogModal: React.FC<BuildingCatalogModalProps> = ({
         </div>
 
         {/* Modular Piece Grid */}
-        <div className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 max-h-[60vh] overflow-y-auto">
+        <div className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 max-h-[55vh] overflow-y-auto">
           {filteredPieces.map((piece) => {
             const isSelected = building.selectedPieceId === piece.id;
             const barSlotIdx = building.barSlots.findIndex((s) => s.pieceId === piece.id);
@@ -176,12 +201,12 @@ export const BuildingCatalogModal: React.FC<BuildingCatalogModalProps> = ({
                   </p>
                 </div>
 
-                <div className="mt-3 pt-2 border-t border-[#263140] flex items-center justify-between text-[10px] text-[#cbd5e1]">
+                <div className="mt-3 pt-2 border-t border-[#263140] flex items-center justify-between gap-2 text-[10px] text-[#cbd5e1]">
                   <span>
                     {piece.dimensions.width.toFixed(1)}×{piece.dimensions.height.toFixed(1)}×
-                    {piece.dimensions.depth.toFixed(1)}m
+                    {piece.dimensions.depth.toFixed(1)}m · {MATERIAL_TIER_LABEL[piece.materialTier] ?? 'Madeira'}
                   </span>
-                  <span className="text-[#7dd3fc] font-semibold">
+                  <span className="text-[#7dd3fc] font-semibold text-right shrink-0">
                     {SUPPORT_ROLE_LABEL[piece.supportRole] ?? 'Modular'}
                   </span>
                 </div>

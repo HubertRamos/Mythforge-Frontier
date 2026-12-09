@@ -879,8 +879,8 @@ test('20. Mesa de Construção occupies Hotbar Slot 7, swaps HUD cleanly, and lo
   assert.equal(commandAttack(player), true);
 });
 
-test('21. Building Catalog and 9-slot Building Bar cover all 8 initial medieval modular pieces', () => {
-  const expectedPieces: BuildingPieceId[] = [
+test('21. Building Catalog and 9-slot Building Bar preserve all 8 initial pieces and expose the V1 72-piece library', () => {
+  const initialPieces: BuildingPieceId[] = [
     'foundation',
     'pillar',
     'wall',
@@ -890,11 +890,13 @@ test('21. Building Catalog and 9-slot Building Bar cover all 8 initial medieval 
     'stair',
     'roof',
   ];
-  assert.equal(BUILDING_PIECE_LIST.length, 8);
-  for (const id of expectedPieces) {
+  assert.equal(BUILDING_PIECE_LIST.length, 72);
+  for (let i = 0; i < initialPieces.length; i++) {
+    const id = initialPieces[i];
     const def = BUILDING_PIECES[id];
     assert.ok(def, `piece ${id} exists`);
     assert.ok(def.dimensions.width > 0 && def.dimensions.height > 0 && def.dimensions.depth > 0);
+    assert.equal(DEFAULT_BUILD_BAR_SLOTS[i], id, `slot ${i} preserves ${id}`);
   }
   assert.equal(DEFAULT_BUILD_BAR_SLOTS.length, 9);
 

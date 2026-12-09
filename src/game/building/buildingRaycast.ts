@@ -13,7 +13,7 @@ export interface BuildingRayHit {
 }
 
 const _raycaster = new THREE.Raycaster();
-const _centerNdc = new THREE.Vector2(0, 0);
+const _cursorNdcVec = new THREE.Vector2(0, 0);
 const _worldNormal = new THREE.Vector3();
 const _normalMat = new THREE.Matrix3();
 const _targets: THREE.Object3D[] = [];
@@ -46,8 +46,8 @@ function isOccludedBetweenCameraAndPlayer(
 }
 
 /**
- * Raycasts from the existing center-screen aiming reticle against placed structures
- * and arena terrain (using analytical heightfield evaluation when `zones` is supplied).
+ * Raycasts from the active aiming cursor (center-screen by default, or free screen NDC in Build Mode)
+ * against placed structures and arena terrain.
  */
 export function raycastBuildingAim(
   camera: THREE.Camera,
@@ -56,9 +56,11 @@ export function raycastBuildingAim(
   playerPos: Vec3,
   zones?: readonly TerrainZone[],
   voxelCollider?: VoxelColliderQuery,
+  cursorNdc?: { x: number; y: number } | null,
 ): BuildingRayHit | null {
   camera.updateMatrixWorld();
-  _raycaster.setFromCamera(_centerNdc, camera);
+  _cursorNdcVec.set(cursorNdc?.x ?? 0, cursorNdc?.y ?? 0);
+  _raycaster.setFromCamera(_cursorNdcVec, camera);
   _raycaster.far = 90;
 
   const camToPlayerDist = camera.position.distanceTo(

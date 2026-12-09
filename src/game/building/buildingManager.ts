@@ -3,6 +3,7 @@ import {
   BUILDING_PIECES,
   buildBarHudView,
   DEFAULT_BUILD_BAR_SLOTS,
+  isDoorPiece,
 } from './buildingCatalog';
 import {
   buildObstaclesForProjectiles,
@@ -233,6 +234,28 @@ export class BuildingManager {
     return this.placedMeshesArrayCache;
   }
 
+  public getPlacedMeshObjectsNear(x: number, z: number, radius: number): THREE.Object3D[] {
+    const rSq = radius * radius;
+    const out: THREE.Object3D[] = [];
+    for (const [id, group] of this.placedMeshes) {
+      const b = this.placedBounds.get(id);
+      if (!b) {
+        out.push(group);
+        continue;
+      }
+      const dx = b.centerX - x;
+      const dz = b.centerZ - z;
+      if (dx * dx + dz * dz <= rSq) {
+        out.push(group);
+      }
+    }
+    return out;
+  }
+
+  public getDoorMeshGroup(id: string): THREE.Group | null {
+    return this.placedMeshes.get(id) ?? null;
+  }
+
   public getStructureVersion(): number {
     return this.structureVersion;
   }
@@ -249,7 +272,12 @@ export class BuildingManager {
   ): void {
     const maxDistSq = maxDist * maxDist;
     for (const b of this.placedBounds.values()) {
-      if (b.pieceId !== 'wall' && !(b.pieceId === 'door' && !b.isOpen)) continue;
+      const isOpaqueWall =
+        b.pieceId === 'wall' ||
+        b.pieceId === 'wall_stone' ||
+        b.pieceId === 'wall_plaster' ||
+        b.pieceId === 'wall_battlement';
+      if (!isOpaqueWall && !(isDoorPiece(b.pieceId) && !b.isOpen)) continue;
       const dx = b.centerX - camX;
       const dz = b.centerZ - camZ;
       if (dx * dx + dz * dz > maxDistSq || Math.abs(b.centerY - camY) > maxDist) continue;
@@ -493,7 +521,7 @@ export class BuildingManager {
           pieceId: target.pieceId,
           name: def.name,
           stability: target.stability,
-          isDoor: target.pieceId === 'door',
+          isDoor: isDoorPiece(target.pieceId),
           isDoorOpen: Boolean(target.isOpen),
         };
       } else {
@@ -636,7 +664,7 @@ export class BuildingManager {
       supported: true,
       supportDepth: recheck.supportDepth,
       stability: recheck.stability,
-      isOpen: pieceDef.id === 'door' ? false : undefined,
+      isOpen: isDoorPiece(pieceDef.id) ? false : undefined,
     };
 
     this.structures.push(instance);
@@ -745,26 +773,8 @@ export class BuildingManager {
     return this.removeBuildingById(this.targetBuilding.id, zones, terrainHeightAt);
   }
 
-  public toggleDoorNearOrTargeted(playerPos: Vec3): BuildingInstance | null {
-    let targetDoor: BuildingInstance | null = null;
-    if (this.targetBuilding?.isDoor) {
-      targetDoor = this.structures.find((s) => s.id === this.targetBuilding!.id) ?? null;
-    }
-    if (!targetDoor) {
-      let bestDist = 3.2;
-      for (const s of this.structures) {
-        if (s.pieceId !== 'door') continue;
-        const d = Math.hypot(
-          s.position.x - playerPos.x,
-          s.position.y - playerPos.y,
-          s.position.z - playerPos.z,
-        );
-        if (d < bestDist) {
-          bestDist = d;
-          targetDoor = s;
-        }
-      }
-    }
+  public toggleDoorById(id: string): BuildingInstance | null {
+    const targetDoor = this.structures.find((s) => s.id === id && isDoorPiece(s.pieceId)) ?? null;
     if (!targetDoor) return null;
 
     targetDoor.isOpen = !targetDoor.isOpen;
@@ -781,6 +791,30 @@ export class BuildingManager {
       };
     }
     return targetDoor;
+  }
+
+  public toggleDoorNearOrTargeted(playerPos: Vec3): BuildingInstance | null {
+    let targetDoor: BuildingInstance | null = null;
+    if (this.targetBuilding?.isDoor) {
+      targetDoor = this.structures.find((s) => s.id === this.targetBuilding!.id) ?? null;
+    }
+    if (!targetDoor) {
+      let bestDist = 3.35;
+      for (const s of this.structures) {
+        if (!isDoorPiece(s.pieceId)) continue;
+        const d = Math.hypot(
+          s.position.x - playerPos.x,
+          s.position.y - playerPos.y,
+          s.position.z - playerPos.z,
+        );
+        if (d < bestDist) {
+          bestDist = d;
+          targetDoor = s;
+        }
+      }
+    }
+    if (!targetDoor) return null;
+    return this.toggleDoorById(targetDoor.id);
   }
 
   /**
@@ -952,7 +986,7 @@ export class BuildingManager {
     group.userData.pieceId = inst.pieceId;
     group.userData.settlementId = inst.settlementId ?? null;
     group.userData.cameraFadeUnit = true;
-    if (inst.pieceId === 'door') {
+    if (isDoorPiece(inst.pieceId)) {
       this.modelLib.setDoorOpenVisual(group, Boolean(inst.isOpen), 1);
     }
     this.scene.add(group);

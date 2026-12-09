@@ -105,8 +105,8 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
         </div>
       )}
 
-      {/* Discrete Fixed Center-Screen 3D Aiming Reticle */}
-      {hud.phase === 'playing' && !anyModalOpen && (
+      {/* Discrete Fixed Center-Screen 3D Aiming Reticle (hidden in free-cursor Build Mode) */}
+      {hud.phase === 'playing' && !anyModalOpen && !inBuildMode && (
         <div
           data-testid="center-crosshair"
           className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
@@ -217,23 +217,31 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
         </div>
       )}
 
-      {/* Target Structure / Door Interaction Prompt below reticle */}
-      {hud.phase === 'playing' && !anyModalOpen && hud.building.targetBuilding && (
+      {/* Contextual World Interaction Prompt ([Botão Direito] on outlined doors, gates, or waystone) */}
+      {hud.phase === 'playing' && !anyModalOpen && !inBuildMode && hud.contextualInteractable && (
+        <div
+          data-testid="contextual-interact-prompt"
+          className="fixed left-1/2 top-[calc(50%+26px)] -translate-x-1/2 px-3 py-1 bg-[#0b1017]/92 border border-[#38bdf8]/75 text-[11px] text-[#f4efe6] whitespace-nowrap shadow-[0_6px_18px_rgba(0,0,0,0.55)]"
+        >
+          <span className="font-semibold text-[#f4d799]">
+            {hud.contextualInteractable.name}
+          </span>
+          <span className="ml-2 font-semibold text-[#7dd3fc]">
+            [Botão Direito] {hud.contextualInteractable.actionLabel}
+          </span>
+        </div>
+      )}
+
+      {/* Building Removal Target Prompt (only active inside Building Mode) */}
+      {hud.phase === 'playing' && !anyModalOpen && inBuildMode && hud.building.targetBuilding && (
         <div
           data-testid="building-target-prompt"
-          className="fixed left-1/2 top-[calc(50%+24px)] -translate-x-1/2 px-2.5 py-1 bg-[#0b1017]/90 border border-[#455365]/85 text-[11px] text-[#f4efe6] whitespace-nowrap shadow-[0_6px_18px_rgba(0,0,0,0.5)]"
+          className="fixed left-1/2 bottom-[148px] sm:bottom-[156px] -translate-x-1/2 px-2.5 py-1 bg-[#0b1017]/90 border border-[#455365]/85 text-[11px] text-[#f4efe6] whitespace-nowrap shadow-[0_6px_18px_rgba(0,0,0,0.5)]"
         >
           <span className="font-semibold text-[#f4d799]">
             {hud.building.targetBuilding.name}
           </span>
-          {hud.building.targetBuilding.isDoor && !inBuildMode && (
-            <span className="ml-2 text-[#7dd3fc]">
-              [F] {hud.building.targetBuilding.isDoorOpen ? 'Fechar' : 'Abrir'}
-            </span>
-          )}
-          {inBuildMode && (
-            <span className="ml-2 text-[#fca5a5]">[F] Remover</span>
-          )}
+          <span className="ml-2 text-[#fca5a5]">[F] Remover</span>
         </div>
       )}
 

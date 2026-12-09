@@ -1,9 +1,15 @@
 import { BUILDING_PIECES } from './buildingCatalog';
 import {
   BUILDING_CELL_SIZE,
+  BUILDING_CONICAL_ROOF_HEIGHT,
+  BUILDING_ELEVATED_FOUNDATION_HEIGHT,
   BUILDING_FLOOR_THICKNESS,
   BUILDING_FOUNDATION_HEIGHT,
+  BUILDING_PLAZA_HEIGHT,
+  BUILDING_PYRAMID_ROOF_HEIGHT,
+  BUILDING_RAMP_HEIGHT,
   BUILDING_ROOF_HEIGHT,
+  BUILDING_STEEP_ROOF_HEIGHT,
   BUILDING_WALL_HEIGHT,
   BuildingInstance,
 } from './buildingTypes';
@@ -151,7 +157,7 @@ export function buildObstaclesForProjectiles(
 
 /**
  * Computes the effective walkable surface height at `(x, z)` considering both base terrain
- * and any walkable placed structures (foundations, floors, stairs, roofs) beneath `actorY`.
+ * and any walkable placed structures (foundations, floors, stairs, ramps, bridges, roofs) beneath `actorY`.
  */
 export function getWalkableGroundHeightAt(
   x: number,
@@ -169,15 +175,53 @@ export function getWalkableGroundHeightAt(
   for (const s of structures) {
     const local = worldToLocalXZ(x, z, s.position.x, s.position.z, s.yaw);
 
-    if (s.pieceId === 'foundation') {
+    if (
+      s.pieceId === 'foundation' ||
+      s.pieceId === 'foundation_stone' ||
+      s.pieceId === 'foundation_octagonal'
+    ) {
       if (Math.abs(local.x) <= halfCell + 0.08 && Math.abs(local.z) <= halfCell + 0.08) {
         const deckY = s.position.y + BUILDING_FOUNDATION_HEIGHT;
         if (deckY <= actorY + 0.42 && deckY > highestY) {
           highestY = deckY;
         }
       }
-    } else if (s.pieceId === 'floor') {
+    } else if (s.pieceId === 'foundation_elevated' || s.pieceId === 'foundation_bastion') {
       if (Math.abs(local.x) <= halfCell + 0.08 && Math.abs(local.z) <= halfCell + 0.08) {
+        const deckY = s.position.y + BUILDING_ELEVATED_FOUNDATION_HEIGHT;
+        if (deckY <= actorY + 0.42 && deckY > highestY) {
+          highestY = deckY;
+        }
+      }
+    } else if (s.pieceId === 'foundation_plaza') {
+      if (Math.abs(local.x) <= halfCell + 0.08 && Math.abs(local.z) <= halfCell + 0.08) {
+        const deckY = s.position.y + BUILDING_PLAZA_HEIGHT;
+        if (deckY <= actorY + 0.42 && deckY > highestY) {
+          highestY = deckY;
+        }
+      }
+    } else if (
+      s.pieceId === 'floor' ||
+      s.pieceId === 'floor_stone' ||
+      s.pieceId === 'floor_cobble' ||
+      s.pieceId === 'floor_marble' ||
+      s.pieceId === 'floor_grate' ||
+      s.pieceId === 'floor_octagonal' ||
+      s.pieceId === 'bridge_span'
+    ) {
+      if (Math.abs(local.x) <= halfCell + 0.08 && Math.abs(local.z) <= halfCell + 0.08) {
+        const deckY = s.position.y + BUILDING_FLOOR_THICKNESS;
+        if (deckY <= actorY + 0.42 && deckY > highestY) {
+          highestY = deckY;
+        }
+      }
+    } else if (
+      s.pieceId === 'balcony' ||
+      s.pieceId === 'balcony_stone' ||
+      s.pieceId === 'gallery_overhang'
+    ) {
+      const halfD = s.pieceId === 'gallery_overhang' ? 0.68 + 0.08 : 0.75 + 0.08;
+      if (Math.abs(local.x) <= halfCell + 0.08 && Math.abs(local.z) <= halfD) {
         const deckY = s.position.y + BUILDING_FLOOR_THICKNESS;
         if (deckY <= actorY + 0.42 && deckY > highestY) {
           highestY = deckY;
@@ -185,17 +229,84 @@ export function getWalkableGroundHeightAt(
       }
     } else if (s.pieceId === 'stair') {
       if (Math.abs(local.x) <= halfCell + 0.06 && Math.abs(local.z) <= halfCell + 0.16) {
-        // Ascends from +halfCell (0) to -halfCell (+WALL_HEIGHT)
         const t = Math.max(0, Math.min(1, (halfCell - local.z) / BUILDING_CELL_SIZE));
         const stairY = s.position.y + t * BUILDING_WALL_HEIGHT;
         if (stairY <= actorY + 0.65 && stairY > highestY) {
           highestY = stairY;
         }
       }
+    } else if (s.pieceId === 'stair_stone') {
+      if (Math.abs(local.x) <= halfCell + 0.06 && Math.abs(local.z) <= 0.75 + 0.16) {
+        const t = Math.max(0, Math.min(1, (0.75 - local.z) / 1.5));
+        const stairY = s.position.y + t * BUILDING_FOUNDATION_HEIGHT;
+        if (stairY <= actorY + 0.48 && stairY > highestY) {
+          highestY = stairY;
+        }
+      }
+    } else if (s.pieceId === 'stair_spiral') {
+      const r = Math.hypot(local.x, local.z);
+      if (r >= 0.2 && r <= 1.32) {
+        const rawAngle = Math.atan2(local.x, local.z);
+        const t = (rawAngle < 0 ? rawAngle + Math.PI * 2 : rawAngle) / (Math.PI * 2);
+        const spiralY = s.position.y + t * BUILDING_WALL_HEIGHT;
+        if (spiralY <= actorY + 0.65 && spiralY > highestY) {
+          highestY = spiralY;
+        }
+      }
+    } else if (s.pieceId === 'ramp_stone') {
+      if (Math.abs(local.x) <= halfCell + 0.06 && Math.abs(local.z) <= halfCell + 0.16) {
+        const t = Math.max(0, Math.min(1, (halfCell - local.z) / BUILDING_CELL_SIZE));
+        const rampY = s.position.y + t * BUILDING_RAMP_HEIGHT;
+        if (rampY <= actorY + 0.55 && rampY > highestY) {
+          highestY = rampY;
+        }
+      }
     } else if (s.pieceId === 'roof') {
       if (Math.abs(local.x) <= halfCell + 0.06 && Math.abs(local.z) <= halfCell + 0.06) {
         const t = Math.max(0, Math.min(1, (halfCell - local.z) / BUILDING_CELL_SIZE));
         const roofY = s.position.y + 0.1 + t * BUILDING_ROOF_HEIGHT;
+        if (roofY <= actorY + 0.48 && roofY > highestY) {
+          highestY = roofY;
+        }
+      }
+    } else if (s.pieceId === 'roof_steep') {
+      if (Math.abs(local.x) <= halfCell + 0.06 && Math.abs(local.z) <= halfCell + 0.06) {
+        const t = Math.max(0, Math.min(1, (halfCell - local.z) / BUILDING_CELL_SIZE));
+        const roofY = s.position.y + 0.1 + t * BUILDING_STEEP_ROOF_HEIGHT;
+        if (roofY <= actorY + 0.48 && roofY > highestY) {
+          highestY = roofY;
+        }
+      }
+    } else if (s.pieceId === 'roof_gable') {
+      if (Math.abs(local.x) <= halfCell + 0.06 && Math.abs(local.z) <= halfCell + 0.06) {
+        const t = 1 - Math.max(0, Math.min(1, Math.abs(local.x) / halfCell));
+        const roofY = s.position.y + 0.1 + t * BUILDING_ROOF_HEIGHT;
+        if (roofY <= actorY + 0.48 && roofY > highestY) {
+          highestY = roofY;
+        }
+      }
+    } else if (s.pieceId === 'roof_corner') {
+      if (Math.abs(local.x) <= halfCell + 0.06 && Math.abs(local.z) <= halfCell + 0.06) {
+        const tx = Math.max(0, Math.min(1, (halfCell - local.x) / BUILDING_CELL_SIZE));
+        const tz = Math.max(0, Math.min(1, (halfCell - local.z) / BUILDING_CELL_SIZE));
+        const roofY = s.position.y + 0.1 + Math.min(tx, tz) * BUILDING_ROOF_HEIGHT;
+        if (roofY <= actorY + 0.48 && roofY > highestY) {
+          highestY = roofY;
+        }
+      }
+    } else if (s.pieceId === 'roof_conical') {
+      const r = Math.hypot(local.x, local.z);
+      if (r <= 1.65) {
+        const roofY = s.position.y + 0.1 + (1 - r / 1.65) * BUILDING_CONICAL_ROOF_HEIGHT;
+        if (roofY <= actorY + 0.48 && roofY > highestY) {
+          highestY = roofY;
+        }
+      }
+    } else if (s.pieceId === 'roof_pyramid') {
+      if (Math.abs(local.x) <= halfCell + 0.06 && Math.abs(local.z) <= halfCell + 0.06) {
+        const m = Math.max(Math.abs(local.x), Math.abs(local.z));
+        const t = 1 - Math.max(0, Math.min(1, m / halfCell));
+        const roofY = s.position.y + 0.1 + t * BUILDING_PYRAMID_ROOF_HEIGHT;
         if (roofY <= actorY + 0.48 && roofY > highestY) {
           highestY = roofY;
         }

@@ -8,6 +8,7 @@ import {
   createBuildingModelLibrary,
 } from '../building/buildingModels';
 import { raycastBuildingAim } from '../building/buildingRaycast';
+import { buildArenaShowcaseHouses } from '../building/showcaseHouses';
 import { BuildingPieceId } from '../building/buildingTypes';
 import { SceneCameraEnvironment } from '../camera/cameraEnvironment';
 import { IsometricCameraController } from '../camera/isometricCamera';
@@ -49,6 +50,10 @@ import {
   DEFAULT_TEST_ARENA_CONFIG,
   GameEnvironmentConfig,
 } from './environmentConfig';
+import {
+  ContextualInteractableSelection,
+  selectContextualInteractable,
+} from './contextualInteraction';
 import {
   advanceFixedAccumulator,
   cameraInputToWorldDir,
@@ -92,6 +97,7 @@ import { getItemDefinition } from '../inventory/itemRegistry';
 import { InputManager } from '../input/inputManager';
 import { AnimationController } from '../rendering/animationController';
 import { ArenaSceneHandles, buildArenaScene } from '../rendering/arenaScene';
+import { SelectionOutlineController } from '../rendering/selectionOutline';
 import {
   applyArmorVisualState,
   buildCharacterRig,
@@ -306,6 +312,7 @@ export class GameEngine {
   private readonly animController: AnimationController;
   private readonly buildingModels: BuildingModelLibrary;
   private readonly buildingManager: BuildingManager;
+  private readonly selectionOutline = new SelectionOutlineController(0x7dd3fc);
   private readonly sound = new SoundEngine();
   private readonly input: InputManager;
   private readonly resizeObserver: ResizeObserver;
@@ -377,6 +384,7 @@ export class GameEngine {
   private rangedTargetDistance: number | null = null;
   private bowChargeMidPlayed = false;
   private specialChargeMidPlayed = false;
+  private activeContextualInteractable: ContextualInteractableSelection | null = null;
 
   constructor(
     container: HTMLElement,
@@ -431,6 +439,7 @@ export class GameEngine {
     );
     this.buildingManager = new BuildingManager(this.environmentConfig);
     this.buildingManager.attachScene(this.scene, this.buildingModels);
+    this.mountArenaShowcaseHouses();
 
     this.player = createPlayerCharacter(
       PLAYER_SPAWN,
@@ -522,6 +531,7 @@ export class GameEngine {
       onBuildSnapToggle: () => this.toggleBuildingSnap(),
       onBuildRemovePressed: () => this.handleBuildRemove(),
       onBuildExitToggle: () => this.handleBuildExitToggle(),
+      onRightClickContextual: () => this.handleRightClickContextual(),
     });
 
     this.input.setPhaseState(this.phase === 'title', this.phase === 'playing');
@@ -532,6 +542,62 @@ export class GameEngine {
     this.resizeObserver.observe(container);
 
     this.emitHud(true);
+    (
+      window as unknown as {
+        __mythforgeArenaTest?: {
+          moveTo: (x: number, z: number, y?: number, azimuthDeg?: number, distance?: number) => void;
+          toggleDoorAt: (x: number, y: number, z: number) => boolean;
+          getStructures: () => number;
+          getBuildingCursorNdc: () => { x: number; y: number };
+          getContextualTarget: () => ContextualInteractableSelection | null;
+          setCameraAzimuth: (deg: number) => void;
+        };
+      }
+    ).__mythforgeArenaTest = {
+      moveTo: (x, z, y, azimuthDeg, distance) => {
+        this.player.movement.x = x;
+        this.player.movement.z = z;
+        if (typeof y === 'number') {
+          this.player.movement.y = y;
+        }
+        if (typeof azimuthDeg === 'number') {
+          this.cameraController.resetOrientation(azimuthDeg);
+        }
+        if (typeof distance === 'number') {
+          this.cameraController.adjustZoom((distance - this.cameraController.getTargetDistance()) / 1.15);
+          this.cameraController.resetOrientation(
+            typeof azimuthDeg === 'number' ? azimuthDeg : this.cameraController.getAzimuthDeg(),
+          );
+        }
+        this.cameraController.snapToTarget({
+          x: this.player.movement.x,
+          y: this.player.movement.y,
+          z: this.player.movement.z,
+        });
+        this.updateContextualInteractable();
+        this.syncBodyDataset();
+        this.emitHud(true);
+      },
+      toggleDoorAt: (x, y, z) => {
+        const res = this.buildingManager.toggleDoorNearOrTargeted({ x, y, z });
+        if (res) {
+          this.updateContextualInteractable();
+          this.emitHud(true);
+        }
+        return Boolean(res);
+      },
+      getStructures: () => this.buildingManager.structures.length,
+      getBuildingCursorNdc: () => this.input.getCursorNdc(),
+      getContextualTarget: () => this.activeContextualInteractable,
+      setCameraAzimuth: (deg) => {
+        this.cameraController.resetOrientation(deg);
+        this.cameraController.snapToTarget({
+          x: this.player.movement.x,
+          y: this.player.movement.y,
+          z: this.player.movement.z,
+        });
+      },
+    };
     this.clock.start();
     this.tick();
   }
@@ -622,6 +688,10 @@ export class GameEngine {
     this.setBodyDatasetKey(
       'activeZone',
       resolveArenaZoneAt(this.player.movement.x, this.player.movement.z).code,
+    );
+    this.setBodyDatasetKey(
+      'contextualTarget',
+      this.activeContextualInteractable?.id ?? '',
     );
     this.setBodyDatasetKey(
       'maxHpBonus',
@@ -904,13 +974,19 @@ export class GameEngine {
     const hit = raycastBuildingAim(
       this.cameraController.camera,
       this.arena.terrainMesh,
-      this.buildingManager.getPlacedMeshObjects(),
+      this.buildingManager.getPlacedMeshObjectsNear(
+        this.player.movement.x,
+        this.player.movement.z,
+        19,
+      ),
       {
         x: this.player.movement.x,
         y: this.player.movement.y,
         z: this.player.movement.z,
       },
       TERRAIN_ZONES,
+      undefined,
+      this.input.getCursorNdc(),
     );
     const { snapChanged } = this.buildingManager.updateAimAndPreview(hit, this.buildSyncContext());
     if (snapChanged) {
@@ -1314,8 +1390,14 @@ export class GameEngine {
     this.emitHud(true);
   }
 
+  private mountArenaShowcaseHouses(): void {
+    const showcase = buildArenaShowcaseHouses(TERRAIN_ZONES);
+    this.buildingManager.mountExternalStructures(showcase.structures);
+  }
+
   private resetWorldState(): void {
     this.buildingManager.resetAll();
+    this.mountArenaShowcaseHouses();
     this.projectileWorld = createProjectileWorld();
     this.activeDamagePopups = [];
     this.player = createPlayerCharacter(
@@ -1343,6 +1425,8 @@ export class GameEngine {
     this.waystoneActiveGlow = true;
     this.lastCombatSlotIndex = 0;
     this.specialChargeMidPlayed = false;
+    this.activeContextualInteractable = null;
+    this.selectionOutline.clear();
 
     this.cameraController.resetOrientation(0);
     this.rangedAimCam.reset(0);
@@ -1539,9 +1623,104 @@ export class GameEngine {
     }
   }
 
-  private handleInteractKey(): void {
-    if (this.phase !== 'playing') return;
+  private updateContextualInteractable(): void {
+    const blocked =
+      this.phase !== 'playing' ||
+      this.buildingManager.active ||
+      this.buildingManager.catalogOpen ||
+      this.inventoryOpen ||
+      !this.player.alive;
+
+    let rayOrigin: { x: number; y: number; z: number } | null = null;
+    let rayDir: { x: number; y: number; z: number } | null = null;
+    if (!blocked) {
+      this.cameraController.camera.updateMatrixWorld();
+      _raycaster.setFromCamera(_centerNdc, this.cameraController.camera);
+      rayOrigin = {
+        x: _raycaster.ray.origin.x,
+        y: _raycaster.ray.origin.y,
+        z: _raycaster.ray.origin.z,
+      };
+      rayDir = {
+        x: _raycaster.ray.direction.x,
+        y: _raycaster.ray.direction.y,
+        z: _raycaster.ray.direction.z,
+      };
+    }
+
+    const next = selectContextualInteractable({
+      playerPos: {
+        x: this.player.movement.x,
+        y: this.player.movement.y,
+        z: this.player.movement.z,
+      },
+      playerYaw: this.player.movement.yaw,
+      aimRayOrigin: rayOrigin,
+      aimRayDir: rayDir,
+      structures: this.buildingManager.structures,
+      waystone: ARENA_INTERACTABLES[0] ?? null,
+      terrainZones: TERRAIN_ZONES,
+      blocked,
+    });
+
+    this.activeContextualInteractable = next;
+    if (!next) {
+      this.selectionOutline.setTarget(null, null);
+      return;
+    }
+
+    if (next.kind === 'waystone') {
+      this.selectionOutline.setColor(0xfbbf24);
+      this.selectionOutline.setTarget(next.id, this.arena.waystoneGroup);
+    } else {
+      this.selectionOutline.setColor(0x7dd3fc);
+      this.selectionOutline.setTarget(next.id, this.buildingManager.getDoorMeshGroup(next.id));
+    }
+  }
+
+  private handleRightClickContextual(): boolean {
+    if (
+      this.phase !== 'playing' ||
+      this.buildingManager.active ||
+      this.inventoryOpen ||
+      !this.player.alive
+    ) {
+      return false;
+    }
+    this.updateContextualInteractable();
+    const target = this.activeContextualInteractable;
+    if (!target) {
+      return false;
+    }
     this.sound.unlock();
+    if (target.kind === 'waystone') {
+      this.activateWaystone();
+      return true;
+    }
+    const door = this.buildingManager.toggleDoorById(target.id);
+    if (door) {
+      this.sound.playDoorToggle();
+      this.updateContextualInteractable();
+      this.syncBodyDataset();
+      this.emitHud(true);
+      return true;
+    }
+    return false;
+  }
+
+  private handleInteractKey(): void {
+    if (this.phase !== 'playing' || this.buildingManager.active) return;
+    this.sound.unlock();
+    this.updateContextualInteractable();
+    if (this.activeContextualInteractable?.kind === 'door') {
+      const door = this.buildingManager.toggleDoorById(this.activeContextualInteractable.id);
+      if (door) {
+        this.sound.playDoorToggle(Boolean(door.isOpen));
+        this.updateContextualInteractable();
+        this.emitHud(true);
+        return;
+      }
+    }
     const ws = ARENA_INTERACTABLES[0];
     const usedWaystone = commandInteract(this.player, ws, () => this.activateWaystone());
     if (!usedWaystone) {
@@ -1551,7 +1730,8 @@ export class GameEngine {
         z: this.player.movement.z,
       });
       if (door) {
-        this.sound.playDoorToggle();
+        this.sound.playDoorToggle(Boolean(door.isOpen));
+        this.updateContextualInteractable();
         this.emitHud(true);
       }
     }
@@ -2060,6 +2240,7 @@ export class GameEngine {
       if (this.buildingManager.active) {
         this.updateBuildingAim();
       }
+      this.updateContextualInteractable();
       camEnvMs += performance.now() - c1;
 
       if (!this.player.alive) {
@@ -2183,6 +2364,7 @@ export class GameEngine {
       `${buildingSnap.active},${buildingSnap.catalogOpen},${buildingSnap.selectedBarIndex},${buildingSnap.placedCount},` +
       `${buildingSnap.isValidPlacement},${buildingSnap.targetBuilding?.id ?? ''},${buildingSnap.targetBuilding?.isDoorOpen ?? ''},` +
       `${buildingSnap.statusBanner ?? ''},${buildingSnap.rotationDeg},${buildingSnap.heightOffset}|` +
+      `${this.activeContextualInteractable?.id ?? ''},${this.activeContextualInteractable?.actionLabel ?? ''}|` +
       `${roundedDealt}|${roundedTaken}|${roundedElapsed}|${this.activeDamagePopups.length}`;
 
     if (!force && dirtyKey === this.lastHudDirtyKey && this.activeDamagePopups.length === 0) {
@@ -2262,6 +2444,15 @@ export class GameEngine {
       damageTaken: roundedTaken,
       elapsedSeconds: roundedElapsed,
       damagePopups: projectedPopups,
+      contextualInteractable: this.activeContextualInteractable
+        ? {
+            kind: this.activeContextualInteractable.kind,
+            id: this.activeContextualInteractable.id,
+            name: this.activeContextualInteractable.name,
+            actionLabel: this.activeContextualInteractable.actionLabel,
+          }
+        : null,
+      buildingCursorFree: this.buildingManager.active,
     });
   }
 
@@ -2273,6 +2464,7 @@ export class GameEngine {
     this.input.dispose();
     this.sound.dispose();
     this.cameraEnv.dispose();
+    this.selectionOutline.dispose();
     this.buildingManager.dispose();
     this.animController.dispose();
     this.heroRig.dispose();
@@ -2286,5 +2478,6 @@ export class GameEngine {
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }
+    delete (window as unknown as { __mythforgeArenaTest?: unknown }).__mythforgeArenaTest;
   }
 }

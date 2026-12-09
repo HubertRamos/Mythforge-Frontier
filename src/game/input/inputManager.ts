@@ -37,6 +37,7 @@ export interface InputCallbacks {
   onBuildExitToggle?: () => void;
   onMapToggle?: () => void;
   onMapClose?: () => void;
+  onRightClickContextual?: () => boolean;
 }
 
 const MAX_MOUSE_DELTA_PX = 140;
@@ -73,6 +74,8 @@ export class InputManager {
   private skipDeltaEvents = 0;
   private lastClientX: number | null = null;
   private lastClientY: number | null = null;
+  private cursorNdcX = 0;
+  private cursorNdcY = 0;
   private ignoreNextUnlockPause = false;
   private lastUnlockPauseMs = 0;
 
@@ -173,6 +176,19 @@ export class InputManager {
     return up - down;
   }
 
+  public getCursorNdc(): { x: number; y: number } {
+    return { x: this.cursorNdcX, y: this.cursorNdcY };
+  }
+
+  private updateCursorNdcFromEvent(e: { clientX: number; clientY: number }): void {
+    const rect = this.domElement.getBoundingClientRect?.();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+    this.cursorNdcX = Math.max(-1, Math.min(1, nx));
+    this.cursorNdcY = Math.max(-1, Math.min(1, ny));
+  }
+
   public setInventoryOpen(open: boolean): void {
     if (this.inventoryOpen === open) return;
     this.inventoryOpen = open;
@@ -182,8 +198,12 @@ export class InputManager {
       this.exitPointerLock();
       this.domElement.style.cursor = 'default';
     } else if (this.gameActive && !this.catalogOpen && !this.mapOpen) {
-      this.domElement.style.cursor = 'none';
-      this.requestPointerLock();
+      if (this.buildingActive) {
+        this.domElement.style.cursor = 'default';
+      } else {
+        this.domElement.style.cursor = 'none';
+        this.requestPointerLock();
+      }
     }
   }
 
@@ -196,15 +216,19 @@ export class InputManager {
       this.exitPointerLock();
       this.domElement.style.cursor = 'default';
     } else if (this.gameActive && !this.catalogOpen && !this.inventoryOpen) {
-      this.domElement.style.cursor = 'none';
-      this.requestPointerLock();
+      if (this.buildingActive) {
+        this.domElement.style.cursor = 'default';
+      } else {
+        this.domElement.style.cursor = 'none';
+        this.requestPointerLock();
+      }
     }
   }
 
   public setRangedAimActive(active: boolean): void {
     if (this.rangedAimActive === active) return;
     this.rangedAimActive = active;
-    if (this.gameActive && !this.isUiModalOpen()) {
+    if (this.gameActive && !this.isUiModalOpen() && !this.buildingActive) {
       this.domElement.style.cursor = 'none';
       if (!this.pointerLocked) {
         this.requestPointerLock();
@@ -213,7 +237,7 @@ export class InputManager {
   }
 
   public setBuildingState(active: boolean, catalogOpen: boolean, placementCancelled: boolean): void {
-    const prevCatalog = this.catalogOpen;
+    const wasBuildingActive = this.buildingActive;
     this.buildingActive = active;
     this.catalogOpen = catalogOpen;
     this.placementCancelled = placementCancelled;
@@ -227,21 +251,27 @@ export class InputManager {
         this.isRightMouseHeld = false;
         this.callbacks.onDefendChanged(false);
       }
+      if (!wasBuildingActive) {
+        this.cursorNdcX = 0;
+        this.cursorNdcY = 0;
+      }
     }
 
     if (this.gameActive) {
-      if ((catalogOpen || this.inventoryOpen) && !prevCatalog) {
+      if (active || this.isUiModalOpen()) {
         this.exitPointerLock();
         this.domElement.style.cursor = 'default';
-      } else if (!this.isUiModalOpen() && prevCatalog) {
+      } else if (wasBuildingActive || !this.isUiModalOpen()) {
         this.domElement.style.cursor = 'none';
-        this.requestPointerLock();
+        if (wasBuildingActive) {
+          this.requestPointerLock();
+        }
       }
     }
   }
 
   public requestPointerLock(): void {
-    if (!this.gameActive || this.isUiModalOpen()) return;
+    if (!this.gameActive || this.isUiModalOpen() || this.buildingActive) return;
     if (document.pointerLockElement === this.domElement) return;
     this.skipDeltaEvents = 2;
     this.lastClientX = null;
@@ -277,7 +307,8 @@ export class InputManager {
       this.clearHeldInputs();
       this.exitPointerLock();
     } else {
-      this.domElement.style.cursor = this.catalogOpen ? 'default' : 'none';
+      this.domElement.style.cursor =
+        this.isUiModalOpen() || this.buildingActive ? 'default' : 'none';
       this.skipDeltaEvents = 2;
       this.lastClientX = null;
       this.lastClientY = null;
@@ -329,13 +360,14 @@ export class InputManager {
       return;
     }
 
-    this.domElement.style.cursor = this.gameActive && !this.isUiModalOpen() ? 'none' : 'default';
+    this.domElement.style.cursor =
+      this.gameActive && !this.isUiModalOpen() && !this.buildingActive ? 'none' : 'default';
     this.lastClientX = null;
     this.lastClientY = null;
     this.callbacks.onPointerLockChanged?.(false);
 
     // If Esc released PointerLock while playing in a focused window (and no modal open), open Pause cleanly
-    if (wasLocked && this.gameActive && !this.isUiModalOpen()) {
+    if (wasLocked && this.gameActive && !this.isUiModalOpen() && !this.buildingActive) {
       if (this.ignoreNextUnlockPause) {
         this.ignoreNextUnlockPause = false;
       } else if (document.visibilityState === 'visible' && document.hasFocus()) {
@@ -348,6 +380,14 @@ export class InputManager {
 
   private handlePointerMove(e: PointerEvent): void {
     if (!this.gameActive || this.isUiModalOpen()) return;
+
+    if (this.buildingActive) {
+      // Free visible cursor inside Build Mode: update raycast NDC without rotating camera
+      this.updateCursorNdcFromEvent(e);
+      this.lastClientX = e.clientX;
+      this.lastClientY = e.clientY;
+      return;
+    }
 
     if (this.skipDeltaEvents > 0) {
       this.skipDeltaEvents--;
@@ -400,11 +440,8 @@ export class InputManager {
   private handlePointerDown(e: PointerEvent): void {
     if (!this.gameActive || this.isUiModalOpen()) return;
 
-    if (!this.pointerLocked) {
-      this.requestPointerLock();
-    }
-
     if (this.buildingActive) {
+      this.updateCursorNdcFromEvent(e);
       if (e.button === 0) {
         this.callbacks.onBuildConfirmPressed?.();
       } else if (e.button === 2) {
@@ -412,6 +449,10 @@ export class InputManager {
         this.callbacks.onBuildCancelPressed?.();
       }
       return;
+    }
+
+    if (!this.pointerLocked) {
+      this.requestPointerLock();
     }
 
     if (e.button === 0) {
@@ -426,6 +467,9 @@ export class InputManager {
       }
       if (this.rangedAimActive) {
         this.callbacks.onRangedCancelPressed?.();
+        return;
+      }
+      if (this.callbacks.onRightClickContextual?.()) {
         return;
       }
       if (!this.isRightMouseHeld) {

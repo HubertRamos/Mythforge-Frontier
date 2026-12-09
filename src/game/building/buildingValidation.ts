@@ -1,4 +1,12 @@
-import { BUILDING_PIECES } from './buildingCatalog';
+import {
+  BUILDING_PIECES,
+  isBalconyPiece,
+  isDoorPiece,
+  isDoorframePiece,
+  isTrimOrAttachmentPiece,
+  isWindowPiece,
+  isWindowWallPiece,
+} from './buildingCatalog';
 import {
   BUILDING_MAX_REACH,
   BuildingInstance,
@@ -89,6 +97,20 @@ function overlapsArenaObstacles(
   return false;
 }
 
+function isExtendedWindowHost(hostId: BuildingPieceDef['id'], windowId: BuildingPieceDef['id']): boolean {
+  if (isWindowWallPiece(hostId)) return true;
+  if (
+    windowId === 'window_lancet' &&
+    (hostId === 'wall_stone' || hostId === 'wall_battlement' || hostId === 'wall_tower_curved')
+  ) {
+    return true;
+  }
+  if (windowId === 'window_rose' && (hostId === 'wall_gable' || hostId === 'wall_stone')) {
+    return true;
+  }
+  return false;
+}
+
 function overlapsExistingStructure(
   pieceDef: BuildingPieceDef,
   pos: Vec3,
@@ -102,19 +124,37 @@ function overlapsExistingStructure(
   const aMaxY = pos.y + pieceDef.dimensions.height - 0.12;
 
   for (const s of structures) {
-    // Allow door to sit inside its snapped doorframe opening
-    if (
-      pieceDef.id === 'door' &&
-      s.pieceId === 'doorframe' &&
-      snapCandidate?.hostId === s.id
-    ) {
-      continue;
-    }
-    if (pieceDef.id === 'door' && s.pieceId === 'doorframe') {
+    // Allow doors inside their matching doorframe or arch openings
+    if (isDoorPiece(pieceDef.id) && isDoorframePiece(s.pieceId)) {
+      if (snapCandidate?.hostId === s.id) continue;
       const dXZ = Math.hypot(s.position.x - pos.x, s.position.z - pos.z);
       if (dXZ < 0.35 && Math.abs(s.position.y - pos.y) < 0.35) continue;
     }
-    if (s.pieceId === 'door' && pieceDef.id === 'doorframe') {
+    if (isDoorPiece(s.pieceId) && isDoorframePiece(pieceDef.id)) {
+      continue;
+    }
+
+    // Allow windows inside their matching window walls or gothic stone walls
+    if (isWindowPiece(pieceDef.id) && isExtendedWindowHost(s.pieceId, pieceDef.id)) {
+      if (snapCandidate?.hostId === s.id) continue;
+      const dXZ = Math.hypot(s.position.x - pos.x, s.position.z - pos.z);
+      if (dXZ < 0.38 && Math.abs(pos.y - s.position.y) < 1.35) continue;
+    }
+    if (isWindowPiece(s.pieceId) && isExtendedWindowHost(pieceDef.id, s.pieceId)) {
+      continue;
+    }
+
+    // Allow architectural trims/chimneys/awnings/vaults/balconies without blocking hosts
+    if ((isTrimOrAttachmentPiece(pieceDef.id) || pieceDef.id === 'chimney') && snapCandidate?.hostId === s.id) {
+      continue;
+    }
+    if (isTrimOrAttachmentPiece(pieceDef.id) && s.pieceId !== pieceDef.id && !isTrimOrAttachmentPiece(s.pieceId)) {
+      continue;
+    }
+    if (isTrimOrAttachmentPiece(s.pieceId) && !isTrimOrAttachmentPiece(pieceDef.id)) {
+      continue;
+    }
+    if (isBalconyPiece(pieceDef.id) && !isBalconyPiece(s.pieceId) && snapCandidate?.hostId === s.id) {
       continue;
     }
 
@@ -277,20 +317,65 @@ export function validatePlacement(
     };
   }
 
-  // Door requires a doorframe snap or alignment in an existing doorframe
-  if (pieceDef.id === 'door') {
+  // Doors require matching doorframe or arch snap or alignment
+  if (isDoorPiece(pieceDef.id)) {
+    const allowedFrames: readonly BuildingPieceDef['id'][] =
+      pieceDef.id === 'door_double'
+        ? ['doorframe_double']
+        : pieceDef.id === 'gate_portcullis'
+          ? ['doorframe_double', 'arch']
+          : ['doorframe'];
     const hasDoorframe =
-      (snapCandidate && snapCandidate.hostPieceId === 'doorframe') ||
+      (snapCandidate && allowedFrames.includes(snapCandidate.hostPieceId)) ||
       ctx.structures.some(
         (s) =>
-          s.pieceId === 'doorframe' &&
+          allowedFrames.includes(s.pieceId) &&
           Math.hypot(s.position.x - pos.x, s.position.z - pos.z) < 0.35 &&
           Math.abs(s.position.y - pos.y) < 0.35,
       );
     if (!hasDoorframe) {
       return {
         valid: false,
-        reason: 'Requer parede com porta',
+        reason:
+          pieceDef.id === 'door_double' || pieceDef.id === 'gate_portcullis'
+            ? 'Requer portal duplo ou arco'
+            : 'Requer parede com porta',
+        hasSurface: false,
+        hasSupport: false,
+        stability: 0,
+        supportDepth: 99,
+        connectedIds: [],
+      };
+    }
+  }
+
+  // Windows require matching window wall (or stone/gable wall for gothic windows)
+  if (isWindowPiece(pieceDef.id)) {
+    const allowedWalls: readonly BuildingPieceDef['id'][] =
+      pieceDef.id === 'window_large'
+        ? ['window_wall_wide']
+        : pieceDef.id === 'window_lancet'
+          ? ['window_wall', 'wall_stone', 'wall_battlement', 'wall_tower_curved']
+          : pieceDef.id === 'window_rose'
+            ? ['window_wall', 'window_wall_wide', 'wall_gable', 'wall_stone']
+            : ['window_wall'];
+    const expectedOffsetY = pieceDef.id === 'window_large' ? 0.85 : 0.9;
+    const yTol = pieceDef.id === 'window_rose' || pieceDef.id === 'window_lancet' ? 1.25 : 0.45;
+    const hasWindowWall =
+      (snapCandidate && allowedWalls.includes(snapCandidate.hostPieceId)) ||
+      ctx.structures.some(
+        (s) =>
+          allowedWalls.includes(s.pieceId) &&
+          Math.hypot(s.position.x - pos.x, s.position.z - pos.z) < 0.38 &&
+          Math.abs(s.position.y + expectedOffsetY - pos.y) < yTol,
+      );
+    if (!hasWindowWall) {
+      return {
+        valid: false,
+        reason:
+          pieceDef.id === 'window_large'
+            ? 'Requer parede com janela dupla'
+            : 'Requer parede compatível com janela',
         hasSurface: false,
         hasSupport: false,
         stability: 0,

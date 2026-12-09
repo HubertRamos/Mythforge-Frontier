@@ -1,4 +1,13 @@
-import { BUILDING_PIECES } from './buildingCatalog';
+import {
+  BUILDING_PIECES,
+  isBalconyPiece,
+  isDoorPiece,
+  isFloorPiece,
+  isFoundationPiece,
+  isRoofPiece,
+  isWallSegmentPiece,
+  isWindowPiece,
+} from './buildingCatalog';
 import {
   BUILDING_SNAP_RADIUS,
   BuildingInstance,
@@ -20,28 +29,22 @@ function rotateXZ(x: number, z: number, yaw: number): { x: number; z: number } {
 function isDuplicateAtPose(
   pieceDef: BuildingPieceDef,
   pos: Vec3,
-  yaw: number,
+  _yaw: number,
   structures: readonly BuildingInstance[],
 ): boolean {
   for (const s of structures) {
-    if (s.pieceId === pieceDef.id) {
-      const dXZ = Math.hypot(s.position.x - pos.x, s.position.z - pos.z);
-      const dY = Math.abs(s.position.y - pos.y);
-      if (dXZ < 0.35 && dY < 0.35) {
-        return true;
-      }
-    }
-    // Prevent placing wall & doorframe on the exact same edge segment
-    if (
-      (pieceDef.id === 'wall' || pieceDef.id === 'doorframe') &&
-      (s.pieceId === 'wall' || s.pieceId === 'doorframe')
-    ) {
-      const dXZ = Math.hypot(s.position.x - pos.x, s.position.z - pos.z);
-      const dY = Math.abs(s.position.y - pos.y);
-      if (dXZ < 0.35 && dY < 0.35) {
-        return true;
-      }
-    }
+    const dXZ = Math.hypot(s.position.x - pos.x, s.position.z - pos.z);
+    const dY = Math.abs(s.position.y - pos.y);
+    if (dXZ >= 0.35 || dY >= 0.35) continue;
+
+    if (s.pieceId === pieceDef.id) return true;
+    if (isFoundationPiece(pieceDef.id) && isFoundationPiece(s.pieceId)) return true;
+    if (isFloorPiece(pieceDef.id) && isFloorPiece(s.pieceId)) return true;
+    if (isRoofPiece(pieceDef.id) && isRoofPiece(s.pieceId)) return true;
+    if (isWallSegmentPiece(pieceDef.id) && isWallSegmentPiece(s.pieceId)) return true;
+    if (isDoorPiece(pieceDef.id) && isDoorPiece(s.pieceId)) return true;
+    if (isWindowPiece(pieceDef.id) && isWindowPiece(s.pieceId)) return true;
+    if (isBalconyPiece(pieceDef.id) && isBalconyPiece(s.pieceId)) return true;
   }
   return false;
 }

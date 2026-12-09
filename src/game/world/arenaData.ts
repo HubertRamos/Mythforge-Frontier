@@ -13,7 +13,7 @@ export const ENEMY_RADIUS = 0.72;
 
 export interface ArenaZoneDescriptor {
   id: string;
-  code: 'CENTER' | 'AREA_A' | 'AREA_B' | 'AREA_C' | 'AREA_D' | 'AREA_E' | 'AREA_F';
+  code: 'CENTER' | 'AREA_A' | 'AREA_B' | 'AREA_C' | 'AREA_D' | 'AREA_E' | 'AREA_F' | 'AREA_G';
   name: string;
   subtitle: string;
   centerX: number;
@@ -99,12 +99,22 @@ export const ARENA_TEST_ZONES: readonly ArenaZoneDescriptor[] = [
   {
     id: 'area-f-expansion',
     code: 'AREA_F',
-    name: 'Área F — Expansão Livre',
-    subtitle: 'Campo Aberto para Novos Desafios',
-    centerX: -8,
-    centerZ: 39,
-    radius: 16,
+    name: 'Área F — Vila Demonstrativa',
+    subtitle: 'Casas Modulares: Simples, Intermediária e Sofisticada',
+    centerX: -5,
+    centerZ: 41,
+    radius: 26,
     accentHex: 0x14b8a6,
+  },
+  {
+    id: 'area-g-citadel',
+    code: 'AREA_G',
+    name: 'Cidadela Real e Praça Comercial',
+    subtitle: 'Castelo Modular Completo e Centro Comercial Integrado',
+    centerX: 29,
+    centerZ: -32,
+    radius: 17,
+    accentHex: 0xf4d799,
   },
 ];
 

@@ -1,7 +1,13 @@
-import { BUILDING_PIECES } from './buildingCatalog';
+import {
+  BUILDING_PIECES,
+  isBalconyPiece,
+  isFloorPiece,
+  isFoundationPiece,
+  isPillarPiece,
+  isWallSegmentPiece,
+} from './buildingCatalog';
 import {
   BUILDING_CELL_SIZE,
-  BUILDING_FOUNDATION_HEIGHT,
   BuildingInstance,
   BuildingPieceId,
 } from './buildingTypes';
@@ -35,12 +41,27 @@ export function isPieceGroundedOnTerrain(
   const terrainY = terrainHeightAt
     ? terrainHeightAt(pos.x, pos.z, pos.y)
     : getTerrainHeightAt(pos.x, pos.z, zones);
-  if (pieceId === 'foundation') {
-    // Foundation has stone footings extending ~0.75m down and can rest on terrain within tolerance
+  if (isFoundationPiece(pieceId)) {
     return pos.y >= terrainY - 0.55 && pos.y <= terrainY + 0.85;
   }
-  if (pieceId === 'pillar' || pieceId === 'stair' || pieceId === 'wall' || pieceId === 'doorframe') {
-    return Math.abs(pos.y - terrainY) <= 0.25;
+  if (
+    isPillarPiece(pieceId) ||
+    isWallSegmentPiece(pieceId) ||
+    pieceId === 'stair' ||
+    pieceId === 'stair_stone' ||
+    pieceId === 'stair_spiral' ||
+    pieceId === 'ramp_stone' ||
+    pieceId === 'bridge_span' ||
+    pieceId === 'chimney' ||
+    pieceId === 'fountain_basin' ||
+    pieceId === 'market_stall' ||
+    pieceId === 'market_counter' ||
+    pieceId === 'brazier_standing' ||
+    pieceId === 'lantern_post' ||
+    pieceId === 'banner_standard' ||
+    pieceId === 'hearth_fireplace'
+  ) {
+    return Math.abs(pos.y - terrainY) <= 0.28;
   }
   return false;
 }
@@ -75,28 +96,25 @@ function areStructuresConnected(a: BuildingInstance, b: BuildingInstance): boole
     }
   }
 
-  // Also check physical vertical resting contact (e.g. free-placed pillar/wall resting atop foundation/floor)
+  // Also check physical vertical resting contact (e.g. free-placed pillar/wall/ornament resting atop foundation/floor)
   const lower = a.position.y <= b.position.y ? a : b;
   const upper = a.position.y <= b.position.y ? b : a;
   const lowerDef = BUILDING_PIECES[lower.pieceId];
   const upperDef = BUILDING_PIECES[upper.pieceId];
-  const lowerTopY =
-    lower.pieceId === 'foundation'
-      ? lower.position.y + BUILDING_FOUNDATION_HEIGHT
-      : lower.position.y + lowerDef.dimensions.height;
+  const lowerTopY = lower.position.y + lowerDef.dimensions.height;
 
   if (
     Math.abs(upper.position.y - lowerTopY) <= 0.16 &&
-    (lower.pieceId === 'foundation' ||
-      lower.pieceId === 'floor' ||
-      lower.pieceId === 'pillar' ||
-      lower.pieceId === 'wall' ||
-      lower.pieceId === 'doorframe')
+    (isFoundationPiece(lower.pieceId) ||
+      isFloorPiece(lower.pieceId) ||
+      isBalconyPiece(lower.pieceId) ||
+      isPillarPiece(lower.pieceId) ||
+      isWallSegmentPiece(lower.pieceId))
   ) {
     const dx = Math.abs(upper.position.x - lower.position.x);
     const dz = Math.abs(upper.position.z - lower.position.z);
     const maxSpan = BUILDING_CELL_SIZE * 0.55;
-    if (dx <= maxSpan && dz <= maxSpan && upperDef.id !== 'foundation') {
+    if (dx <= maxSpan && dz <= maxSpan && !isFoundationPiece(upperDef.id)) {
       return true;
     }
   }
@@ -107,11 +125,10 @@ function areStructuresConnected(a: BuildingInstance, b: BuildingInstance): boole
 function getSupportPenalty(from: BuildingInstance, to: BuildingInstance): number {
   const toRole = BUILDING_PIECES[to.pieceId].supportRole;
   // Grounded foundations & pillars transfer strong support; horizontal spans lose stability per hop
-  if (from.pieceId === 'foundation' && to.pieceId === 'foundation') {
-    return 0.18; // Max ~5 foundation spans over slopes/air from a grounded foundation
+  if (isFoundationPiece(from.pieceId) && isFoundationPiece(to.pieceId)) {
+    return 0.18;
   }
   if (toRole === 'vertical_support' || toRole === 'span_support') {
-    // Vertical stacking of walls/pillars stays sturdy up to ~4-5 stories
     if (Math.abs(to.position.y - from.position.y) > 0.5) {
       return 0.16;
     }
@@ -120,12 +137,10 @@ function getSupportPenalty(from: BuildingInstance, to: BuildingInstance): number
   if (toRole === 'attachment') {
     return 0.05;
   }
-  // Floors, stairs, roofs cantilevered horizontally away from a vertical support lose 0.34 per hop (max 2 hops)
   if (
-    from.pieceId === 'wall' ||
-    from.pieceId === 'doorframe' ||
-    from.pieceId === 'pillar' ||
-    from.pieceId === 'foundation'
+    isWallSegmentPiece(from.pieceId) ||
+    isPillarPiece(from.pieceId) ||
+    isFoundationPiece(from.pieceId)
   ) {
     return 0.18;
   }
@@ -189,7 +204,7 @@ export function recomputeStructuralIntegrity(
       const next = byId.get(neighborId);
       if (!next) continue;
       // Only propagate upward or horizontally (or foundation-to-foundation); a hanging floor doesn't support a foundation
-      if (next.position.y < curr.position.y - 0.35 && next.pieceId !== 'foundation') {
+      if (next.position.y < curr.position.y - 0.35 && !isFoundationPiece(next.pieceId)) {
         continue;
       }
 
@@ -253,7 +268,7 @@ export function evaluateCandidateSupport(
     connectedIds.push(existing.id);
 
     if (!existing.supported || existing.stability <= 0.05) continue;
-    if (pos.y < existing.position.y - 0.35 && pieceId !== 'foundation') continue;
+    if (pos.y < existing.position.y - 0.35 && !isFoundationPiece(pieceId)) continue;
 
     const stab = Number((existing.stability - getSupportPenalty(existing, temp)).toFixed(3));
     if (stab > 0.05 && stab > bestStability) {

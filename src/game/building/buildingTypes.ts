@@ -3,22 +3,100 @@ import { Vec3 } from '../core/types';
 export type BuildingMaterialTier = 'wood' | 'stone' | 'metal' | 'arcane';
 
 export type BuildingPieceId =
+  // 1. Fundações e Estruturas (6: 3 originais + 3 novas)
   | 'foundation'
-  | 'pillar'
+  | 'foundation_stone'
+  | 'foundation_elevated'
+  | 'foundation_octagonal'
+  | 'foundation_bastion'
+  | 'foundation_plaza'
+  // 2. Paredes e Fachadas (11: 9 originais + 2 novas)
   | 'wall'
+  | 'wall_stone'
+  | 'wall_plaster'
+  | 'half_wall'
+  | 'window_wall'
+  | 'window_wall_wide'
   | 'doorframe'
+  | 'doorframe_double'
+  | 'wall_gable'
+  | 'wall_battlement'
+  | 'wall_tower_curved'
+  // 3. Portas e Janelas (9: 6 originais + 3 novas)
   | 'door'
+  | 'door_ornate'
+  | 'door_double'
+  | 'window_small'
+  | 'window_large'
+  | 'window_arched'
+  | 'gate_portcullis'
+  | 'window_lancet'
+  | 'window_rose'
+  // 4. Telhados (10: 6 originais + 4 novas)
+  | 'roof'
+  | 'roof_steep'
+  | 'roof_gable'
+  | 'roof_corner'
+  | 'roof_ridge'
+  | 'roof_eave'
+  | 'roof_conical'
+  | 'roof_pyramid'
+  | 'roof_dormer'
+  | 'roof_spire'
+  // 5. Pisos e Pavimentos (6: 2 originais + 4 novas)
   | 'floor'
+  | 'floor_stone'
+  | 'floor_cobble'
+  | 'floor_marble'
+  | 'floor_grate'
+  | 'floor_octagonal'
+  // 6. Escadas e Conexões (5: 2 originais + 3 novas)
   | 'stair'
-  | 'roof';
+  | 'stair_stone'
+  | 'stair_spiral'
+  | 'ramp_stone'
+  | 'bridge_span'
+  // 7. Varandas e Sacadas (5: 2 originais + 3 novas)
+  | 'balcony'
+  | 'railing'
+  | 'balcony_stone'
+  | 'gallery_overhang'
+  | 'parapet_crenellated'
+  // 8. Elementos Estruturais (8: 6 originais + 2 novas)
+  | 'pillar'
+  | 'pillar_stone'
+  | 'beam_horizontal'
+  | 'structural_corner'
+  | 'column_ornate'
+  | 'arch'
+  | 'buttress'
+  | 'vault_rib'
+  // 9. Elementos Ornamentais (7: 3 originais + 4 novas)
+  | 'cornice'
+  | 'facade_ornament'
+  | 'chimney'
+  | 'banner_standard'
+  | 'brazier_standing'
+  | 'lantern_post'
+  | 'gargoyle_corbel'
+  // 10. Componentes Arquitetônicos Especiais (5: 5 novas)
+  | 'market_stall'
+  | 'market_counter'
+  | 'shop_awning'
+  | 'fountain_basin'
+  | 'hearth_fireplace';
 
 export type BuildingCategory =
   | 'fundacoes'
-  | 'suportes'
   | 'paredes'
-  | 'pisos_tetos'
-  | 'acesso'
-  | 'coberturas';
+  | 'aberturas'
+  | 'coberturas'
+  | 'pisos'
+  | 'escadas'
+  | 'varandas'
+  | 'estruturais'
+  | 'ornamentais'
+  | 'especiais';
 
 export type BuildingSupportRole =
   | 'anchor'
@@ -32,6 +110,7 @@ export type SnapSocketType =
   | 'foundation_top_center'
   | 'foundation_edge'
   | 'foundation_corner'
+  | 'foundation_stair'
   | 'pillar_top'
   | 'pillar_wall'
   | 'pillar_floor'
@@ -39,13 +118,19 @@ export type SnapSocketType =
   | 'wall_side'
   | 'wall_floor'
   | 'wall_corner'
+  | 'wall_facade'
   | 'door_slot'
+  | 'window_slot'
   | 'floor_side'
   | 'floor_edge'
   | 'floor_top'
   | 'floor_corner'
   | 'stair_top_floor'
-  | 'stair_top_stair';
+  | 'stair_top_stair'
+  | 'roof_ridge_slot'
+  | 'roof_eave_slot'
+  | 'roof_side'
+  | 'roof_top';
 
 export interface SnapSocketDef {
   id: string;
@@ -227,10 +312,18 @@ export interface BuildingHudSnapshot {
 
 export const BUILDING_CELL_SIZE = 3.0;
 export const BUILDING_WALL_HEIGHT = 2.6;
+export const BUILDING_HALF_WALL_HEIGHT = 1.3;
 export const BUILDING_FOUNDATION_HEIGHT = 0.65;
+export const BUILDING_ELEVATED_FOUNDATION_HEIGHT = 1.3;
+export const BUILDING_PLAZA_HEIGHT = 0.28;
 export const BUILDING_FLOOR_THICKNESS = 0.22;
 export const BUILDING_WALL_THICKNESS = 0.28;
 export const BUILDING_PILLAR_SIZE = 0.36;
 export const BUILDING_ROOF_HEIGHT = 1.45;
+export const BUILDING_STEEP_ROOF_HEIGHT = 2.15;
+export const BUILDING_CONICAL_ROOF_HEIGHT = 2.65;
+export const BUILDING_PYRAMID_ROOF_HEIGHT = 1.85;
+export const BUILDING_BATTLEMENT_HEIGHT = 3.2;
+export const BUILDING_RAMP_HEIGHT = 1.3;
 export const BUILDING_MAX_REACH = 14.5;
 export const BUILDING_SNAP_RADIUS = 2.15;
