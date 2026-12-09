@@ -251,16 +251,50 @@ function isExtendedWindowHost(hostId: BuildingPieceDef['id'], windowId: Building
   if (isWindowWallPiece(hostId)) return true;
   if (
     windowId === 'window_lancet' &&
-    (hostId === 'wall_stone' || hostId === 'wall_battlement')
+    (hostId === 'wall_stone' ||
+      hostId === 'wall_battlement' ||
+      hostId === 'wall_tall_stone' ||
+      hostId === 'wall_fortress_tall' ||
+      hostId === 'wall_hall_lancet')
   ) {
     return true;
   }
-  if (windowId === 'window_rose' && (hostId === 'wall_gable' || hostId === 'wall_stone')) {
+  if (
+    windowId === 'window_rose' &&
+    (hostId === 'wall_gable' ||
+      hostId === 'wall_gable_wide' ||
+      hostId === 'wall_stone' ||
+      hostId === 'wall_tall_stone' ||
+      hostId === 'wall_fortress_tall' ||
+      hostId === 'wall_hall_lancet')
+  ) {
+    return true;
+  }
+  if (
+    windowId === 'window_rose_grand' &&
+    (hostId === 'wall_gable_wide' ||
+      hostId === 'wall_fortress_tall' ||
+      hostId === 'wall_hall_lancet' ||
+      hostId === 'gatehouse_arch_wide' ||
+      hostId === 'wall_tall_stone')
+  ) {
+    return true;
+  }
+  if (
+    windowId === 'window_tall_mullioned' &&
+    (hostId === 'window_wall_tall' ||
+      hostId === 'wall_tall_timber' ||
+      hostId === 'wall_tall_plaster' ||
+      hostId === 'wall_tall_stone')
+  ) {
     return true;
   }
   if (
     windowId === 'window_shuttered' &&
-    (hostId === 'wall_timber_tudor' || hostId === 'wall_plaster')
+    (hostId === 'wall_timber_tudor' ||
+      hostId === 'wall_plaster' ||
+      hostId === 'wall_tall_timber' ||
+      hostId === 'wall_tall_plaster')
   ) {
     return true;
   }
@@ -295,7 +329,7 @@ function overlapsExistingStructure(
     if (isWindowPiece(pieceDef.id) && isExtendedWindowHost(s.pieceId, pieceDef.id)) {
       if (snapCandidate?.hostId === s.id) continue;
       const dXZ = Math.hypot(s.position.x - pos.x, s.position.z - pos.z);
-      if (dXZ < 0.38 && Math.abs(pos.y - s.position.y) < 1.35) continue;
+      if (dXZ < 0.42 && Math.abs(pos.y - s.position.y) < 3.2) continue;
     }
     if (isWindowPiece(s.pieceId) && isExtendedWindowHost(pieceDef.id, s.pieceId)) {
       continue;
@@ -486,24 +520,30 @@ export function validatePlacement(
     const allowedFrames: readonly BuildingPieceDef['id'][] =
       pieceDef.id === 'door_double'
         ? ['doorframe_double']
-        : pieceDef.id === 'gate_portcullis'
-          ? ['doorframe_double', 'arch', 'arch_pointed_gothic']
-          : ['doorframe', 'arch_pointed_gothic'];
+        : pieceDef.id === 'gate_double_grand' || pieceDef.id === 'gate_portcullis_grand'
+          ? ['gatehouse_arch_wide']
+          : pieceDef.id === 'door_tall'
+            ? ['doorframe_tall', 'colonnade_arch_tall', 'wall_storefront_wide', 'doorframe_double']
+            : pieceDef.id === 'gate_portcullis'
+              ? ['doorframe_double', 'arch', 'arch_pointed_gothic', 'doorframe_tall']
+              : ['doorframe', 'arch_pointed_gothic', 'doorframe_tall'];
     const hasDoorframe =
       (snapCandidate && allowedFrames.includes(snapCandidate.hostPieceId)) ||
       ctx.structures.some(
         (s) =>
           allowedFrames.includes(s.pieceId) &&
-          Math.hypot(s.position.x - pos.x, s.position.z - pos.z) < 0.35 &&
-          Math.abs(s.position.y - pos.y) < 0.35,
+          Math.hypot(s.position.x - pos.x, s.position.z - pos.z) < 0.45 &&
+          Math.abs(s.position.y - pos.y) < 0.45,
       );
     if (!hasDoorframe) {
       return {
         valid: false,
         reason:
-          pieceDef.id === 'door_double' || pieceDef.id === 'gate_portcullis'
-            ? 'Requer portal duplo ou arco'
-            : 'Requer parede com porta',
+          pieceDef.id === 'gate_double_grand' || pieceDef.id === 'gate_portcullis_grand'
+            ? 'Requer pórtico monumental de 6m'
+            : pieceDef.id === 'door_double' || pieceDef.id === 'gate_portcullis'
+              ? 'Requer portal duplo ou arco'
+              : 'Requer parede com porta',
         hasSurface: false,
         hasSupport: false,
         stability: 0,
@@ -518,21 +558,37 @@ export function validatePlacement(
     const allowedWalls: readonly BuildingPieceDef['id'][] =
       pieceDef.id === 'window_large'
         ? ['window_wall_wide']
-        : pieceDef.id === 'window_lancet'
-          ? ['window_wall', 'wall_arch_window', 'wall_stone', 'wall_battlement']
-          : pieceDef.id === 'window_rose'
-            ? ['window_wall', 'window_wall_wide', 'wall_arch_window', 'wall_gable', 'wall_stone']
-            : pieceDef.id === 'window_shuttered'
-              ? ['window_wall', 'wall_arch_window', 'wall_timber_tudor', 'wall_plaster']
-              : ['window_wall', 'wall_arch_window'];
-    const expectedOffsetY = pieceDef.id === 'window_large' ? 0.85 : 0.9;
-    const yTol = pieceDef.id === 'window_rose' || pieceDef.id === 'window_lancet' ? 1.25 : 0.45;
+        : pieceDef.id === 'window_tall_mullioned'
+          ? ['window_wall_tall', 'wall_tall_timber', 'wall_tall_plaster', 'wall_tall_stone']
+          : pieceDef.id === 'window_lancet'
+            ? ['window_wall', 'wall_arch_window', 'wall_stone', 'wall_battlement', 'wall_tall_stone', 'wall_fortress_tall', 'wall_hall_lancet']
+            : pieceDef.id === 'window_rose'
+              ? ['window_wall', 'window_wall_wide', 'wall_arch_window', 'wall_gable', 'wall_gable_wide', 'wall_stone', 'wall_tall_stone', 'wall_hall_lancet']
+              : pieceDef.id === 'window_rose_grand'
+                ? ['wall_gable_wide', 'wall_fortress_tall', 'wall_hall_lancet', 'gatehouse_arch_wide', 'wall_tall_stone']
+                : pieceDef.id === 'window_shuttered'
+                  ? ['window_wall', 'wall_arch_window', 'wall_timber_tudor', 'wall_plaster', 'wall_tall_timber', 'wall_tall_plaster']
+                  : ['window_wall', 'wall_arch_window', 'window_wall_tall'];
+    const expectedOffsetY =
+      pieceDef.id === 'window_large'
+        ? 0.85
+        : pieceDef.id === 'window_tall_mullioned'
+          ? 1.15
+          : pieceDef.id === 'window_rose_grand'
+            ? 2.2
+            : 0.9;
+    const yTol =
+      pieceDef.id === 'window_rose' ||
+      pieceDef.id === 'window_rose_grand' ||
+      pieceDef.id === 'window_lancet'
+        ? 2.6
+        : 0.65;
     const hasWindowWall =
       (snapCandidate && allowedWalls.includes(snapCandidate.hostPieceId)) ||
       ctx.structures.some(
         (s) =>
           allowedWalls.includes(s.pieceId) &&
-          Math.hypot(s.position.x - pos.x, s.position.z - pos.z) < 0.38 &&
+          Math.hypot(s.position.x - pos.x, s.position.z - pos.z) < 0.42 &&
           Math.abs(s.position.y + expectedOffsetY - pos.y) < yTol,
       );
     if (!hasWindowWall) {

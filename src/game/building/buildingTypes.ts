@@ -23,19 +23,33 @@ export type BuildingPieceId =
   | 'doorframe_double'
   | 'wall_gable'
   | 'wall_battlement'
-  // 3. Portas e Janelas (11)
+  | 'wall_tall_timber'
+  | 'wall_tall_plaster'
+  | 'wall_tall_stone'
+  | 'window_wall_tall'
+  | 'doorframe_tall'
+  | 'wall_gable_wide'
+  | 'wall_fortress_tall'
+  | 'wall_hall_lancet'
+  | 'wall_storefront_wide'
+  // 3. Portas e Janelas (16)
   | 'door'
   | 'door_ornate'
   | 'door_double'
   | 'door_iron_fortified'
+  | 'door_tall'
+  | 'gate_double_grand'
+  | 'gate_portcullis_grand'
   | 'window_small'
   | 'window_large'
   | 'window_arched'
   | 'window_shuttered'
+  | 'window_tall_mullioned'
   | 'gate_portcullis'
   | 'window_lancet'
   | 'window_rose'
-  // 4. Telhados (12)
+  | 'window_rose_grand'
+  // 4. Telhados (18)
   | 'roof'
   | 'roof_steep'
   | 'roof_gable'
@@ -48,6 +62,12 @@ export type BuildingPieceId =
   | 'roof_octagonal'
   | 'roof_dormer'
   | 'roof_spire'
+  | 'roof_gable_wide'
+  | 'roof_steep_wide'
+  | 'roof_hip_tall'
+  | 'roof_corner_tall'
+  | 'roof_conical_grand'
+  | 'roof_cupola_lantern'
   // 5. Pisos e Pavimentos (7)
   | 'floor'
   | 'floor_stone'
@@ -56,21 +76,25 @@ export type BuildingPieceId =
   | 'floor_grate'
   | 'floor_trapdoor'
   | 'floor_octagonal'
-  // 6. Escadas e Conexões (7)
+  // 6. Escadas e Conexões (10)
   | 'stair'
   | 'stair_stone'
   | 'stair_grand'
   | 'stair_spiral'
+  | 'stair_tall_hall'
+  | 'stair_ceremonial_wide'
+  | 'stair_spiral_tall'
   | 'ladder_wood'
   | 'ramp_stone'
   | 'bridge_span'
-  // 7. Varandas e Sacadas (5: 2 originais + 3 novas)
+  // 7. Varandas e Sacadas (6: 2 originais + 4 novas)
   | 'balcony'
   | 'railing'
   | 'balcony_stone'
   | 'gallery_overhang'
   | 'parapet_crenellated'
-  // 8. Elementos Estruturais (10)
+  | 'machicolation_parapet'
+  // 8. Elementos Estruturais (14)
   | 'pillar'
   | 'pillar_stone'
   | 'beam_horizontal'
@@ -81,6 +105,10 @@ export type BuildingPieceId =
   | 'arch_pointed_gothic'
   | 'buttress'
   | 'vault_rib'
+  | 'gatehouse_arch_wide'
+  | 'colonnade_arch_tall'
+  | 'pillar_monumental'
+  | 'vault_hammerbeam'
   // 9. Elementos Ornamentais (7: 3 originais + 4 novas)
   | 'cornice'
   | 'facade_ornament'
@@ -89,10 +117,11 @@ export type BuildingPieceId =
   | 'brazier_standing'
   | 'lantern_post'
   | 'gargoyle_corbel'
-  // 10. Componentes Arquitetônicos Especiais (5: 5 novas)
+  // 10. Componentes Arquitetônicos Especiais (6: 6 novas)
   | 'market_stall'
   | 'market_counter'
   | 'shop_awning'
+  | 'awning_wide'
   | 'fountain_basin'
   | 'hearth_fireplace';
 
@@ -324,6 +353,8 @@ export interface BuildingHudSnapshot {
 
 export const BUILDING_CELL_SIZE = 3.0;
 export const BUILDING_WALL_HEIGHT = 2.6;
+export const BUILDING_TALL_WALL_HEIGHT = 3.6;
+export const BUILDING_MONUMENTAL_WALL_HEIGHT = 5.2;
 export const BUILDING_HALF_WALL_HEIGHT = 1.3;
 export const BUILDING_FOUNDATION_HEIGHT = 0.65;
 export const BUILDING_ELEVATED_FOUNDATION_HEIGHT = 1.3;
@@ -333,9 +364,15 @@ export const BUILDING_WALL_THICKNESS = 0.28;
 export const BUILDING_PILLAR_SIZE = 0.36;
 export const BUILDING_ROOF_HEIGHT = 1.45;
 export const BUILDING_STEEP_ROOF_HEIGHT = 2.15;
+export const BUILDING_TALL_ROOF_HEIGHT = 2.2;
+export const BUILDING_WIDE_ROOF_HEIGHT = 2.4;
+export const BUILDING_WIDE_STEEP_ROOF_HEIGHT = 3.2;
 export const BUILDING_CONICAL_ROOF_HEIGHT = 2.65;
+export const BUILDING_GRAND_CONICAL_ROOF_HEIGHT = 5.2;
+export const BUILDING_CUPOLA_ROOF_HEIGHT = 2.8;
 export const BUILDING_PYRAMID_ROOF_HEIGHT = 1.85;
 export const BUILDING_BATTLEMENT_HEIGHT = 3.2;
+export const BUILDING_MACHICOLATION_HEIGHT = 1.45;
 export const BUILDING_RAMP_HEIGHT = 1.3;
 export const BUILDING_OCTAGON_WALL_APOTHEM = BUILDING_CELL_SIZE / (2 * Math.tan(Math.PI / 8));
 export const BUILDING_OCTAGON_VERTEX_RADIUS = BUILDING_CELL_SIZE / (2 * Math.sin(Math.PI / 8));

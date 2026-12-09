@@ -51,7 +51,10 @@ export function isPieceGroundedOnTerrain(
     pieceId === 'stair' ||
     pieceId === 'stair_stone' ||
     pieceId === 'stair_grand' ||
+    pieceId === 'stair_tall_hall' ||
+    pieceId === 'stair_ceremonial_wide' ||
     pieceId === 'stair_spiral' ||
+    pieceId === 'stair_spiral_tall' ||
     pieceId === 'ladder_wood' ||
     pieceId === 'ramp_stone' ||
     pieceId === 'bridge_span' ||
@@ -64,7 +67,7 @@ export function isPieceGroundedOnTerrain(
     pieceId === 'banner_standard' ||
     pieceId === 'hearth_fireplace'
   ) {
-    return Math.abs(pos.y - terrainY) <= 0.28;
+    return Math.abs(pos.y - terrainY) <= 0.32;
   }
   return false;
 }
@@ -81,7 +84,7 @@ function areStructuresConnected(a: BuildingInstance, b: BuildingInstance): boole
     const sy = a.position.y + sock.localPos.y;
     const sz = a.position.z + off.z;
     const dXZ = Math.hypot(sx - b.position.x, sz - b.position.z);
-    if (dXZ <= 0.28 && Math.abs(sy - b.position.y) <= 0.25) {
+    if (dXZ <= 0.32 && Math.abs(sy - b.position.y) <= 0.28) {
       return true;
     }
   }
@@ -94,12 +97,12 @@ function areStructuresConnected(a: BuildingInstance, b: BuildingInstance): boole
     const sy = b.position.y + sock.localPos.y;
     const sz = b.position.z + off.z;
     const dXZ = Math.hypot(sx - a.position.x, sz - a.position.z);
-    if (dXZ <= 0.28 && Math.abs(sy - a.position.y) <= 0.25) {
+    if (dXZ <= 0.32 && Math.abs(sy - a.position.y) <= 0.28) {
       return true;
     }
   }
 
-  // Also check physical vertical resting contact (e.g. free-placed pillar/wall/ornament resting atop foundation/floor)
+  // Also check physical vertical resting contact (including wide 6m upper pieces spanning multiple 3m bays)
   const lower = a.position.y <= b.position.y ? a : b;
   const upper = a.position.y <= b.position.y ? b : a;
   const lowerDef = BUILDING_PIECES[lower.pieceId];
@@ -107,7 +110,7 @@ function areStructuresConnected(a: BuildingInstance, b: BuildingInstance): boole
   const lowerTopY = lower.position.y + lowerDef.dimensions.height;
 
   if (
-    Math.abs(upper.position.y - lowerTopY) <= 0.16 &&
+    Math.abs(upper.position.y - lowerTopY) <= 0.26 &&
     (isFoundationPiece(lower.pieceId) ||
       isFloorPiece(lower.pieceId) ||
       isBalconyPiece(lower.pieceId) ||
@@ -116,11 +119,37 @@ function areStructuresConnected(a: BuildingInstance, b: BuildingInstance): boole
   ) {
     const dx = Math.abs(upper.position.x - lower.position.x);
     const dz = Math.abs(upper.position.z - lower.position.z);
-    const maxSpan =
+    const lowerSpanX =
       lower.pieceId === 'foundation_octagonal' || lower.pieceId === 'floor_octagonal'
         ? BUILDING_OCTAGON_OUTER_APOTHEM + 0.15
-        : BUILDING_CELL_SIZE * 0.55;
-    if (dx <= maxSpan && dz <= maxSpan && !isFoundationPiece(upperDef.id)) {
+        : lowerDef.dimensions.width * 0.52 + 0.15;
+    const lowerSpanZ =
+      lower.pieceId === 'foundation_octagonal' || lower.pieceId === 'floor_octagonal'
+        ? BUILDING_OCTAGON_OUTER_APOTHEM + 0.15
+        : Math.max(BUILDING_CELL_SIZE * 0.55, lowerDef.dimensions.depth * 0.52 + 0.15);
+    const upperExtraX = upperDef.dimensions.width > 3.5 ? upperDef.dimensions.width * 0.45 : 0;
+    const upperExtraZ = upperDef.dimensions.depth > 3.5 ? upperDef.dimensions.depth * 0.45 : 0;
+    if (
+      dx <= lowerSpanX + upperExtraX &&
+      dz <= lowerSpanZ + upperExtraZ &&
+      !isFoundationPiece(upperDef.id)
+    ) {
+      return true;
+    }
+  }
+
+  // Roof attachments (dormers, chimneys, ridges, spires, cupola lanterns) seated on a roof bay
+  if (
+    lowerDef.category === 'coberturas' &&
+    upperDef.supportRole === 'attachment' &&
+    upper.position.y >= lower.position.y - 0.08 &&
+    upper.position.y <= lower.position.y + lowerDef.dimensions.height + 0.28
+  ) {
+    const dx = Math.abs(upper.position.x - lower.position.x);
+    const dz = Math.abs(upper.position.z - lower.position.z);
+    const spanX = Math.max(BUILDING_CELL_SIZE * 0.55, lowerDef.dimensions.width * 0.52) + 0.15;
+    const spanZ = Math.max(BUILDING_CELL_SIZE * 0.55, lowerDef.dimensions.depth * 0.52) + 0.15;
+    if (dx <= spanX && dz <= spanZ) {
       return true;
     }
   }
@@ -135,7 +164,7 @@ function getSupportPenalty(from: BuildingInstance, to: BuildingInstance): number
     return 0.18;
   }
   if (toRole === 'vertical_support' || toRole === 'span_support') {
-    if (Math.abs(to.position.y - from.position.y) > 0.5) {
+    if (Math.abs(to.position.y - from.position.y) > 0.15) {
       return 0.16;
     }
     return 0.28;

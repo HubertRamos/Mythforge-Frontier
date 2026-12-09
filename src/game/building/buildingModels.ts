@@ -5,9 +5,13 @@ import {
   BUILDING_BATTLEMENT_HEIGHT,
   BUILDING_CELL_SIZE,
   BUILDING_CONICAL_ROOF_HEIGHT,
+  BUILDING_CUPOLA_ROOF_HEIGHT,
   BUILDING_ELEVATED_FOUNDATION_HEIGHT,
   BUILDING_FLOOR_THICKNESS,
   BUILDING_FOUNDATION_HEIGHT,
+  BUILDING_GRAND_CONICAL_ROOF_HEIGHT,
+  BUILDING_MACHICOLATION_HEIGHT,
+  BUILDING_MONUMENTAL_WALL_HEIGHT,
   BUILDING_OCTAGON_OUTER_RADIUS,
   BUILDING_OCTAGON_ROOF_HEIGHT,
   BUILDING_OCTAGON_WALL_APOTHEM,
@@ -15,8 +19,12 @@ import {
   BUILDING_PYRAMID_ROOF_HEIGHT,
   BUILDING_RAMP_HEIGHT,
   BUILDING_ROOF_HEIGHT,
+  BUILDING_TALL_ROOF_HEIGHT,
+  BUILDING_TALL_WALL_HEIGHT,
   BUILDING_WALL_HEIGHT,
   BUILDING_WALL_THICKNESS,
+  BUILDING_WIDE_ROOF_HEIGHT,
+  BUILDING_WIDE_STEEP_ROOF_HEIGHT,
   BuildingMaterialTier,
   BuildingPieceId,
   SettlementArchitecturalModuleId,
@@ -595,6 +603,144 @@ export function createBuildingModelLibrary(
     return g;
   };
 
+  // Extruded wide gable wall infill (6.0m base, 2.40m peak)
+  const buildWideGablePanelGeo = (): THREE.BufferGeometry => {
+    const key = 'wall_gable_wide_panel';
+    let g = geoCache.get(key);
+    if (g) return g;
+    const half = BUILDING_CELL_SIZE;
+    const wrH = BUILDING_WIDE_ROOF_HEIGHT;
+    const shape = new THREE.Shape();
+    shape.moveTo(-half + 0.06, 0.06);
+    shape.lineTo(half - 0.06, 0.06);
+    shape.lineTo(0, wrH - 0.04);
+    shape.closePath();
+    g = trackGeo(
+      new THREE.ExtrudeGeometry(shape, {
+        depth: 0.18,
+        bevelEnabled: true,
+        bevelThickness: 0.015,
+        bevelSize: 0.015,
+        bevelSegments: 1,
+      }),
+    );
+    g.translate(0, 0, -0.09);
+    geoCache.set(key, g);
+    return g;
+  };
+
+  // Extruded monumental wide gatehouse stone arch (6.0m wide x 5.20m tall, 3.80m x 4.05m opening)
+  const buildGatehouseWideArchGeo = (): THREE.BufferGeometry => {
+    const key = 'gatehouse_arch_wide_wall';
+    let g = geoCache.get(key);
+    if (g) return g;
+    const half = BUILDING_CELL_SIZE;
+    const MH = BUILDING_MONUMENTAL_WALL_HEIGHT;
+    const archR = 1.9;
+    const springY = 2.15;
+    const shape = new THREE.Shape();
+    shape.moveTo(-half, 0);
+    shape.lineTo(-archR, 0);
+    shape.lineTo(-archR, springY);
+    shape.absarc(0, springY, archR, Math.PI, 0, true);
+    shape.lineTo(archR, 0);
+    shape.lineTo(half, 0);
+    shape.lineTo(half, MH);
+    shape.lineTo(-half, MH);
+    shape.closePath();
+    g = trackGeo(
+      new THREE.ExtrudeGeometry(shape, {
+        depth: 0.96,
+        bevelEnabled: true,
+        bevelThickness: 0.02,
+        bevelSize: 0.02,
+        bevelSegments: 1,
+        curveSegments: 18,
+      }),
+    );
+    g.translate(0, 0, -0.48);
+    geoCache.set(key, g);
+    return g;
+  };
+
+  // Extruded tall cloister stone arch (3.0m wide x 3.60m tall, 2.40m wide opening)
+  const buildTallColonnadeArchGeo = (): THREE.BufferGeometry => {
+    const key = 'colonnade_arch_tall_wall';
+    let g = geoCache.get(key);
+    if (g) return g;
+    const half = BUILDING_CELL_SIZE * 0.5;
+    const TH = BUILDING_TALL_WALL_HEIGHT;
+    const archR = 1.2;
+    const springY = 1.85;
+    const shape = new THREE.Shape();
+    shape.moveTo(-half, 0);
+    shape.lineTo(-archR, 0);
+    shape.lineTo(-archR, springY);
+    shape.absarc(0, springY, archR, Math.PI, 0, true);
+    shape.lineTo(archR, 0);
+    shape.lineTo(half, 0);
+    shape.lineTo(half, TH);
+    shape.lineTo(-half, TH);
+    shape.closePath();
+    g = trackGeo(
+      new THREE.ExtrudeGeometry(shape, {
+        depth: 0.38,
+        bevelEnabled: true,
+        bevelThickness: 0.015,
+        bevelSize: 0.015,
+        bevelSegments: 1,
+        curveSegments: 16,
+      }),
+    );
+    g.translate(0, 0, -0.19);
+    geoCache.set(key, g);
+    return g;
+  };
+
+  // Tall hipped corner roof slopes matching TR_H = 2.20m
+  const buildTallHipCornerRoofSlopeGeo = (): THREE.BufferGeometry => {
+    const key = 'roof_corner_tall_slope';
+    let g = geoCache.get(key);
+    if (g) return g;
+    const h = BUILDING_CELL_SIZE * 0.5;
+    const rH = BUILDING_TALL_ROOF_HEIGHT;
+    const ov = 0.14;
+    const th = 0.15;
+    const pTop = [-h, rH + th, -h];
+    const swTop = [-h, th, h + ov];
+    const seTop = [h + ov, th, h + ov];
+    const neTop = [h + ov, th, -h];
+    const pBot = [-h, rH - 0.04, -h];
+    const swBot = [-h, -0.04, h + ov];
+    const seBot = [h + ov, -0.04, h + ov];
+    const neBot = [h + ov, -0.04, -h];
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const pushTri = (a: number[], b: number[], c: number[], ua: number[], ub: number[], uc: number[]) => {
+      positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+      uvs.push(ua[0], ua[1], ub[0], ub[1], uc[0], uc[1]);
+    };
+    const pushQuad = (a: number[], b: number[], c: number[], d: number[]) => {
+      pushTri(a, b, c, [0, 0], [1, 0], [1, 1]);
+      pushTri(a, c, d, [0, 0], [1, 1], [0, 1]);
+    };
+    pushTri(pTop, swTop, seTop, [0, 1], [0, 0], [1, 0]);
+    pushTri(pBot, seBot, swBot, [0, 1], [1, 0], [0, 0]);
+    pushTri(pTop, seTop, neTop, [0, 1], [1, 0], [1, 1]);
+    pushTri(pBot, neBot, seBot, [0, 1], [1, 1], [1, 0]);
+    pushQuad(swBot, seBot, seTop, swTop);
+    pushQuad(seBot, neBot, neTop, seTop);
+    pushQuad(pBot, swBot, swTop, pTop);
+    pushQuad(neBot, pBot, pTop, neTop);
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geom.computeVertexNormals();
+    g = trackGeo(geom);
+    geoCache.set(key, g);
+    return g;
+  };
+
   const paletteCache = new Map<string, BuildingMaterialPalette>();
   const highlightPaletteCache = new Map<string, BuildingMaterialPalette>();
   interface MergedPartSpec {
@@ -960,9 +1106,15 @@ export function createBuildingModelLibrary(
     const cachedPieceKey = `piece:${pieceId}`;
     const cachedMain = mergedPartsCache.get(cachedPieceKey);
     const isSingleHingeDoor =
-      pieceId === 'door' || pieceId === 'door_ornate' || pieceId === 'door_iron_fortified';
-    const isDoubleHingeDoor = pieceId === 'door_double';
-    const isLiftGate = pieceId === 'gate_portcullis';
+      pieceId === 'door' ||
+      pieceId === 'door_ornate' ||
+      pieceId === 'door_iron_fortified' ||
+      pieceId === 'door_tall';
+    const isDoubleHingeDoor = pieceId === 'door_double' || pieceId === 'gate_double_grand';
+    const isLiftGate = pieceId === 'gate_portcullis' || pieceId === 'gate_portcullis_grand';
+    if (pieceId === 'gate_portcullis_grand') {
+      root.userData.doorLiftHeight = 3.55;
+    }
 
     if (cachedMain && !isPreview && !isSingleHingeDoor && !isDoubleHingeDoor && !isLiftGate) {
       appendMergedParts(root, cachedMain, palette, false);
@@ -978,7 +1130,7 @@ export function createBuildingModelLibrary(
         appendMergedParts(root, cachedMain, palette, false);
         const hinge = new THREE.Group();
         hinge.name = 'DoorHinge';
-        hinge.position.set(-0.61, 0, 0);
+        hinge.position.set(pieceId === 'door_tall' ? -0.73 : -0.61, 0, 0);
         appendMergedParts(hinge, cachedHinge, palette, false);
         root.add(hinge);
         root.userData.buildingPalette = palette;
@@ -989,17 +1141,18 @@ export function createBuildingModelLibrary(
       }
     }
     if (cachedMain && !isPreview && isDoubleHingeDoor) {
-      const cachedL = mergedPartsCache.get('piece:door_double:hingeL');
-      const cachedR = mergedPartsCache.get('piece:door_double:hingeR');
+      const cachedL = mergedPartsCache.get(`piece:${pieceId}:hingeL`);
+      const cachedR = mergedPartsCache.get(`piece:${pieceId}:hingeR`);
       if (cachedL && cachedR) {
+        const hingeX = pieceId === 'gate_double_grand' ? 1.42 : 0.9;
         appendMergedParts(root, cachedMain, palette, false);
         const hingeL = new THREE.Group();
         hingeL.name = 'DoorHingeLeft';
-        hingeL.position.set(-0.9, 0, 0);
+        hingeL.position.set(-hingeX, 0, 0);
         appendMergedParts(hingeL, cachedL, palette, false);
         const hingeR = new THREE.Group();
         hingeR.name = 'DoorHingeRight';
-        hingeR.position.set(0.9, 0, 0);
+        hingeR.position.set(hingeX, 0, 0);
         appendMergedParts(hingeR, cachedR, palette, false);
         root.add(hingeL, hingeR);
         root.userData.buildingPalette = palette;
@@ -1010,7 +1163,7 @@ export function createBuildingModelLibrary(
       }
     }
     if (cachedMain && !isPreview && isLiftGate) {
-      const cachedLift = mergedPartsCache.get('piece:gate_portcullis:lift');
+      const cachedLift = mergedPartsCache.get(`piece:${pieceId}:lift`);
       if (cachedLift) {
         appendMergedParts(root, cachedMain, palette, false);
         const lift = new THREE.Group();
@@ -1028,6 +1181,8 @@ export function createBuildingModelLibrary(
     const CELL = BUILDING_CELL_SIZE;
     const HALF = CELL * 0.5;
     const H = BUILDING_WALL_HEIGHT;
+    const TH = BUILDING_TALL_WALL_HEIGHT;
+    const MH = BUILDING_MONUMENTAL_WALL_HEIGHT;
     const F_H = BUILDING_FOUNDATION_HEIGHT;
     const FL_H = BUILDING_FLOOR_THICKNESS;
     const WT = BUILDING_WALL_THICKNESS;
@@ -2214,6 +2369,391 @@ export function createBuildingModelLibrary(
       // Flared Corinthian-inspired capital + abacus plate
       addMesh(root, getCyl(0.27, 0.17, 0.18, 12), matOf(palette.plankAltMat), 0, H - 0.2, 0, isPreview);
       addMesh(root, getBox(0.5, 0.12, 0.5), matOf(palette.plasterMat), 0, H - 0.06, 0, isPreview, 0, 0, 0, 'plasterMat');
+    } else if (pieceId === 'wall_tall_timber') {
+      addWallCornerPosts(root, matOf(palette.timberMat), matOf(palette.timberMat), WT * 0.5, TH, isPreview);
+      addMesh(root, getBox(CELL - 0.24, 0.72, WT + 0.02), matOf(palette.stoneMat), 0, 0.36, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(CELL - 0.24, 0.16, WT + 0.03), matOf(palette.timberMat), 0, 0.78, 0, isPreview);
+      addMesh(root, getBox(CELL - 0.26, 0.16, WT + 0.01), matOf(palette.timberMat), 0, 2.25, 0, isPreview);
+      addMesh(root, getBox(CELL - 0.24, 0.22, WT + 0.02), matOf(palette.timberMat), 0, TH - 0.11, 0, isPreview);
+      addMesh(root, getBox(CELL - 0.28, TH - 1.0, WT * 0.66), matOf(palette.plankMat), 0, 2.16, 0, isPreview);
+      addMesh(root, getBox(0.16, TH - 1.0, WT - 0.01), matOf(palette.timberMat), 0, 2.16, 0, isPreview);
+      for (const sx of [-0.68, 0.68]) {
+        addMesh(root, getBox(0.12, 1.45, WT - 0.03), matOf(palette.plankAltMat), sx, 1.52, 0, isPreview, 0, 0, 0.58);
+        addMesh(root, getBox(0.12, 1.35, WT - 0.03), matOf(palette.plankAltMat), sx, 2.9, 0, isPreview, 0, 0, -0.62);
+      }
+    } else if (pieceId === 'wall_tall_plaster') {
+      addWallCornerPosts(root, matOf(palette.timberMat), matOf(palette.timberMat), WT * 0.5, TH, isPreview);
+      addMesh(root, getBox(CELL - 0.24, 0.74, WT + 0.02), matOf(palette.stoneMat), 0, 0.37, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(CELL - 0.24, 0.16, WT + 0.03), matOf(palette.timberMat), 0, 0.8, 0, isPreview);
+      addMesh(root, getBox(CELL - 0.26, 0.14, WT - 0.01), matOf(palette.timberMat), 0, 2.24, 0, isPreview);
+      addMesh(root, getBox(CELL - 0.24, 0.22, WT + 0.02), matOf(palette.timberMat), 0, TH - 0.11, 0, isPreview);
+      addMesh(root, getBox(CELL - 0.28, TH - 1.02, WT * 0.64), matOf(palette.plasterMat), 0, 2.16, 0, isPreview, 0, 0, 0, 'plasterMat');
+      addMesh(root, getBox(0.16, TH - 1.02, WT - 0.02), matOf(palette.timberMat), 0, 2.16, 0, isPreview);
+      for (const sx of [-0.68, 0.68]) {
+        addMesh(root, getBox(0.12, 1.36, WT - 0.04), matOf(palette.timberMat), sx, 2.86, 0, isPreview, 0, 0, sx < 0 ? 0.58 : -0.58);
+      }
+    } else if (pieceId === 'wall_tall_stone') {
+      addWallCornerPosts(root, matOf(palette.plankAltMat), matOf(palette.plankAltMat), 0.172, TH, isPreview);
+      addMesh(root, getBox(CELL - 0.24, 0.28, 0.35), matOf(palette.plankAltMat), 0, 0.14, 0, isPreview);
+      addMesh(root, getBox(CELL - 0.24, 0.18, 0.36), matOf(palette.plankAltMat), 0, 1.85, 0, isPreview);
+      addMesh(root, getBox(CELL - 0.24, 0.24, 0.35), matOf(palette.plankAltMat), 0, TH - 0.12, 0, isPreview);
+      addMesh(root, getBox(CELL - 0.24, TH - 0.48, 0.27), matOf(palette.stoneMat), 0, TH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+      for (let row = 0; row < 6; row++) {
+        const y = 0.52 + row * 0.52;
+        const shift = (row % 2) * 0.34 - 0.17;
+        for (let col = -1; col <= 1; col++) {
+          const bx = col * 0.88 + shift;
+          if (Math.abs(bx) > HALF - 0.5) continue;
+          addMesh(root, getBox(0.76, 0.42, 0.32), matOf((row + col) % 2 === 0 ? palette.stoneMat : palette.plankAltMat), bx, y, 0, isPreview);
+        }
+      }
+    } else if (pieceId === 'window_wall_tall') {
+      addWallCornerPosts(root, matOf(palette.timberMat), matOf(palette.timberMat), WT * 0.5, TH, isPreview);
+      addMesh(root, getBox(CELL - 0.24, 0.22, WT + 0.02), matOf(palette.stoneMat), 0, 0.11, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(CELL - 0.24, 0.22, WT + 0.02), matOf(palette.timberMat), 0, TH - 0.11, 0, isPreview);
+      for (const side of [-1, 1]) {
+        addMesh(root, getBox(0.64, TH - 0.44, WT * 0.68), matOf(palette.plasterMat), side * 1.06, TH * 0.5, 0, isPreview, 0, 0, 0, 'plasterMat');
+        addMesh(root, getBox(0.16, 2.02, WT - 0.01), matOf(palette.timberMat), side * 0.74, 2.04, 0, isPreview);
+      }
+      addMesh(root, getBox(1.48, 0.86, WT * 0.68), matOf(palette.stoneMat), 0, 0.62, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(1.74, 0.14, WT + 0.08), matOf(palette.plankAltMat), 0, 1.04, 0, isPreview);
+      addMesh(root, getBox(1.74, 0.16, WT + 0.05), matOf(palette.timberMat), 0, 3.04, 0, isPreview);
+      addMesh(root, getBox(1.48, 0.42, WT * 0.68), matOf(palette.plasterMat), 0, 3.3, 0, isPreview, 0, 0, 0, 'plasterMat');
+    } else if (pieceId === 'doorframe_tall') {
+      addWallCornerPosts(root, matOf(palette.stoneMat), matOf(palette.stoneMat), 0.172, TH, isPreview);
+      for (const side of [-1, 1]) {
+        addMesh(root, getBox(0.56, TH - 0.24, 0.32), matOf(palette.stoneMat), side * 1.12, TH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+        addMesh(root, getBox(0.18, 2.58, 0.36), matOf(palette.plankAltMat), side * 0.83, 1.29, 0, isPreview);
+        addMesh(root, getBox(0.62, 0.24, 0.38), matOf(palette.stoneMat), side * 1.09, 0.12, 0, isPreview);
+      }
+      addMesh(root, getBox(1.94, 0.26, 0.38), matOf(palette.timberMat), 0, 2.66, 0, isPreview);
+      addMesh(root, getBox(0.36, 0.42, 0.42), matOf(palette.plankAltMat), 0, 2.86, 0, isPreview);
+      addMesh(root, getBox(1.56, 0.64, 0.26), matOf(palette.plasterMat), 0, 3.08, 0, isPreview, 0, 0, 0, 'plasterMat');
+      addMesh(root, getBox(CELL - 0.24, 0.24, 0.34), matOf(palette.stoneMat), 0, TH - 0.12, 0, isPreview);
+    } else if (pieceId === 'wall_gable_wide') {
+      const wideGableGeo = buildWideGablePanelGeo();
+      const WR_H = BUILDING_WIDE_ROOF_HEIGHT;
+      addMesh(root, wideGableGeo, matOf(palette.plasterMat), 0, 0, 0, isPreview, 0, 0, 0, 'plasterMat');
+      addMesh(root, getBox(CELL * 2, 0.18, WT + 0.04), matOf(palette.timberMat), 0, 0.09, 0, isPreview);
+      addMesh(root, getBox(0.2, WR_H - 0.14, WT + 0.02), matOf(palette.timberMat), 0, WR_H * 0.5, 0, isPreview);
+      addMesh(root, getBox(CELL * 0.9, 0.16, WT + 0.02), matOf(palette.timberMat), 0, WR_H * 0.52, 0, isPreview);
+      const rLen = Math.hypot(CELL, WR_H);
+      const rAng = Math.atan2(WR_H, CELL);
+      addMesh(root, getBox(rLen + 0.16, 0.18, WT + 0.06), matOf(palette.timberMat), -HALF, WR_H * 0.5, 0, isPreview, 0, 0, rAng);
+      addMesh(root, getBox(rLen + 0.16, 0.18, WT + 0.06), matOf(palette.timberMat), HALF, WR_H * 0.5, 0, isPreview, 0, 0, -rAng);
+    } else if (pieceId === 'wall_fortress_tall') {
+      addWallCornerPosts(root, matOf(palette.stoneMat), matOf(palette.stoneMat), 0.48, MH, isPreview);
+      addMesh(root, getBox(CELL - 0.06, 0.65, 1.08), matOf(palette.stoneMat), 0, 0.325, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(CELL - 0.06, MH - 0.25, 0.92), matOf(palette.stoneMat), 0, MH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(CELL - 0.02, 0.24, 1.06), matOf(palette.plankAltMat), 0, MH - 0.12, 0, isPreview);
+      addMesh(root, getBox(CELL - 0.04, 0.18, 1.02), matOf(palette.plankAltMat), 0, 2.75, 0, isPreview);
+      addMesh(root, getBox(0.16, 1.24, 0.2), matOf(palette.slateMat), 0, 3.65, -0.44, isPreview);
+      addMesh(root, getBox(0.42, 0.96, 1.02), matOf(palette.plankAltMat), 0, 1.4, 0, isPreview);
+    } else if (pieceId === 'wall_hall_lancet') {
+      addWallCornerPosts(root, matOf(palette.stoneMat), matOf(palette.stoneMat), 0.23, MH, isPreview);
+      addMesh(root, getBox(CELL - 0.24, 0.32, 0.48), matOf(palette.stoneMat), 0, 0.16, 0, isPreview);
+      addMesh(root, getBox(CELL - 0.24, 0.26, 0.48), matOf(palette.plankAltMat), 0, MH - 0.13, 0, isPreview);
+      for (const side of [-1, 1]) {
+        addMesh(root, getBox(0.64, MH - 0.52, 0.44), matOf(palette.stoneMat), side * 1.08, MH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+        addMesh(root, getCyl(0.12, 0.14, 2.75, 8), matOf(palette.plankAltMat), side * 0.72, 2.8, 0, isPreview);
+      }
+      addMesh(root, getBox(1.56, 1.28, 0.44), matOf(palette.stoneMat), 0, 0.82, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(1.82, 0.18, 0.52), matOf(palette.plankAltMat), 0, 1.5, 0, isPreview);
+      addMesh(root, getBox(1.66, 0.98, 0.44), matOf(palette.stoneMat), 0, 4.54, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(0.34, 0.36, 0.5), matOf(palette.bronzeMat), 0, 4.18, 0, isPreview);
+    } else if (pieceId === 'wall_storefront_wide') {
+      addMesh(root, getCyl(0.2, 0.2, TH, 12), matOf(palette.timberMat), -CELL, TH * 0.5, 0, isPreview);
+      addMesh(root, getCyl(0.2, 0.2, TH, 12), matOf(palette.timberMat), CELL, TH * 0.5, 0, isPreview);
+      // Left portal pier + mid pier + right shop corner pier
+      addMesh(root, getBox(0.66, TH, 0.38), matOf(palette.stoneMat), -2.65, TH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(0.72, TH, 0.38), matOf(palette.stoneMat), -0.1, TH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(0.64, TH, 0.38), matOf(palette.stoneMat), 2.68, TH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+      // Over-door transom beam & upper plaster fascia
+      addMesh(root, getBox(1.94, 0.24, 0.4), matOf(palette.timberMat), -1.42, 2.66, 0, isPreview);
+      addMesh(root, getBox(1.94, 0.88, 0.3), matOf(palette.plasterMat), -1.42, 3.16, 0, isPreview, 0, 0, 0, 'plasterMat');
+      // Right large glazed display bay + timber shop counter sill
+      addMesh(root, getBox(2.14, 0.98, 0.36), matOf(palette.stoneMat), 1.32, 0.49, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(2.26, 0.14, 0.56), matOf(palette.plankMat), 1.32, 1.02, -0.06, isPreview);
+      addMesh(root, getBox(2.04, 1.48, 0.08), matOf(palette.glassMat), 1.32, 1.82, 0, isPreview, 0, 0, 0, 'glassMat');
+      addMesh(root, getBox(0.1, 1.48, 0.14), matOf(palette.timberMat), 0.92, 1.82, 0, isPreview);
+      addMesh(root, getBox(0.1, 1.48, 0.14), matOf(palette.timberMat), 1.72, 1.82, 0, isPreview);
+      addMesh(root, getBox(2.04, 0.1, 0.14), matOf(palette.timberMat), 1.32, 2.08, 0, isPreview);
+      addMesh(root, getBox(2.14, 0.92, 0.3), matOf(palette.plasterMat), 1.32, 3.12, 0, isPreview, 0, 0, 0, 'plasterMat');
+      // Continuous upper timber fascia + hanging guild crest sign
+      addMesh(root, getBox(CELL * 2 + 0.08, 0.24, 0.42), matOf(palette.timberMat), 0, TH - 0.12, 0, isPreview);
+      addMesh(root, getBox(1.2, 0.46, 0.1), matOf(palette.clothMat), 1.32, 3.1, -0.24, isPreview, 0, 0, 0, 'clothMat');
+    } else if (pieceId === 'door_tall') {
+      const hinge = new THREE.Group();
+      hinge.name = 'DoorHinge';
+      hinge.position.set(-0.73, 0, 0);
+      root.add(hinge);
+      const leafW = 1.46;
+      const leafH = 2.52;
+      const leafD = 0.14;
+      const cx = leafW * 0.5;
+      addMesh(hinge, getBox(leafW, leafH, leafD), matOf(palette.timberMat), cx, leafH * 0.5, 0, isPreview);
+      addMesh(hinge, getBox(leafW - 0.22, leafH - 0.26, leafD + 0.025), matOf(palette.plankMat), cx, leafH * 0.5, 0, isPreview);
+      addMesh(hinge, getBox(0.68, 0.42, leafD + 0.03), matOf(palette.glassMat), cx, 1.98, 0, isPreview, 0, 0, 0, 'glassMat');
+      addMesh(hinge, getBox(0.06, 0.44, leafD + 0.05), matOf(palette.ironMat), cx, 1.98, 0, isPreview);
+      for (const hy of [0.38, 1.18, 2.26]) {
+        addMesh(hinge, getBox(1.18, 0.1, leafD + 0.05), matOf(palette.ironMat), 0.62, hy, 0, isPreview);
+      }
+      addMesh(hinge, getCyl(0.09, 0.09, leafD + 0.1, 10), matOf(palette.bronzeMat), leafW - 0.22, 1.14, 0, isPreview, Math.PI * 0.5, 0, 0);
+    } else if (pieceId === 'gate_double_grand') {
+      const leafW = 1.41;
+      const leafH = 3.35;
+      const leafD = 0.18;
+      const hingeL = new THREE.Group();
+      hingeL.name = 'DoorHingeLeft';
+      hingeL.position.set(-1.42, 0, 0);
+      root.add(hingeL);
+      addMesh(hingeL, getBox(leafW, leafH, leafD), matOf(palette.timberMat), leafW * 0.5, leafH * 0.5, 0, isPreview);
+      addMesh(hingeL, getBox(leafW - 0.24, leafH - 0.36, leafD + 0.03), matOf(palette.plankMat), leafW * 0.5, leafH * 0.5, 0, isPreview);
+      for (const hy of [0.46, 1.48, 2.52, 3.05]) {
+        addMesh(hingeL, getBox(1.12, 0.12, leafD + 0.06), matOf(palette.ironMat), 0.58, hy, 0, isPreview);
+      }
+      addMesh(hingeL, getCyl(0.11, 0.11, leafD + 0.1, 10), matOf(palette.bronzeMat), leafW - 0.22, 1.38, 0, isPreview, Math.PI * 0.5, 0, 0);
+
+      const hingeR = new THREE.Group();
+      hingeR.name = 'DoorHingeRight';
+      hingeR.position.set(1.42, 0, 0);
+      root.add(hingeR);
+      addMesh(hingeR, getBox(leafW, leafH, leafD), matOf(palette.timberMat), -leafW * 0.5, leafH * 0.5, 0, isPreview);
+      addMesh(hingeR, getBox(leafW - 0.24, leafH - 0.36, leafD + 0.03), matOf(palette.plankMat), -leafW * 0.5, leafH * 0.5, 0, isPreview);
+      for (const hy of [0.46, 1.48, 2.52, 3.05]) {
+        addMesh(hingeR, getBox(1.12, 0.12, leafD + 0.06), matOf(palette.ironMat), -0.58, hy, 0, isPreview);
+      }
+      addMesh(hingeR, getCyl(0.11, 0.11, leafD + 0.1, 10), matOf(palette.bronzeMat), -leafW + 0.22, 1.38, 0, isPreview, Math.PI * 0.5, 0, 0);
+    } else if (pieceId === 'gate_portcullis_grand') {
+      addMesh(root, getBox(3.86, 0.28, 0.34), matOf(palette.timberMat), 0, 3.92, 0, isPreview);
+      addMesh(root, getBox(3.92, 0.16, 0.38), matOf(palette.ironMat), 0, 4.08, 0, isPreview);
+      const lift = new THREE.Group();
+      lift.name = 'DoorLift';
+      root.add(lift);
+      for (let bx = -1.5; bx <= 1.501; bx += 0.5) {
+        addMesh(lift, getBox(0.11, 3.65, 0.11), matOf(palette.ironMat), bx, 1.98, 0, isPreview, 0, 0, 0, 'ironMat');
+        addMesh(lift, getCone(0.075, 0.26, 6), matOf(palette.ironMat), bx, 0.12, 0, isPreview, Math.PI, 0, 0, 'ironMat');
+      }
+      for (const hy of [0.48, 1.35, 2.25, 3.15, 3.72]) {
+        addMesh(lift, getBox(3.56, 0.11, 0.15), matOf(palette.ironMat), 0, hy, 0, isPreview, 0, 0, 0, 'ironMat');
+        for (let bx = -1.5; bx <= 1.501; bx += 0.5) {
+          addMesh(lift, getBox(0.15, 0.15, 0.18), matOf(palette.bronzeMat), bx, hy, 0, isPreview);
+        }
+      }
+      root.userData.doorLiftHeight = 3.55;
+    } else if (pieceId === 'window_tall_mullioned') {
+      addMesh(root, getBox(1.52, 0.14, 0.28), matOf(palette.stoneMat), 0, 0.07, 0, isPreview);
+      addMesh(root, getBox(1.48, 0.16, 0.24), matOf(palette.stoneMat), 0, 1.84, 0, isPreview);
+      addMesh(root, getBox(0.14, 1.82, 0.22), matOf(palette.stoneMat), -0.64, 0.96, 0, isPreview);
+      addMesh(root, getBox(0.14, 1.82, 0.22), matOf(palette.stoneMat), 0.64, 0.96, 0, isPreview);
+      addMesh(root, getBox(0.12, 1.72, 0.22), matOf(palette.stoneMat), 0, 0.96, 0, isPreview);
+      addMesh(root, getBox(1.24, 0.12, 0.2), matOf(palette.stoneMat), 0, 1.24, 0, isPreview);
+      addMesh(root, getBox(1.18, 1.62, 0.06), matOf(palette.glassMat), 0, 0.96, 0, isPreview, 0, 0, 0, 'glassMat');
+      for (const gx of [-0.32, 0.32]) {
+        addMesh(root, getBox(0.04, 1.62, 0.09), matOf(palette.ironMat), gx, 0.96, 0, isPreview);
+      }
+      addMesh(root, getBox(1.18, 0.05, 0.09), matOf(palette.ironMat), 0, 0.64, 0, isPreview);
+    } else if (pieceId === 'window_rose_grand') {
+      const cy = 1.2;
+      addMesh(root, getCyl(1.18, 1.18, 0.24, 24), matOf(palette.stoneMat), 0, cy, 0, isPreview, Math.PI * 0.5, 0, 0, 'stoneMat');
+      addMesh(root, getCyl(0.98, 0.98, 0.08, 24), matOf(palette.glassMat), 0, cy, 0, isPreview, Math.PI * 0.5, 0, 0, 'glassMat');
+      addMesh(root, getCyl(0.36, 0.36, 0.12, 16), matOf(palette.crystalMat), 0, cy, 0, isPreview, Math.PI * 0.5, 0, 0, 'crystalMat');
+      for (let i = 0; i < 6; i++) {
+        addMesh(root, getBox(1.94, 0.075, 0.16), matOf(palette.stoneMat), 0, cy, 0, isPreview, 0, 0, (i * Math.PI) / 6);
+      }
+      addMesh(root, getCyl(0.22, 0.22, 0.2, 16), matOf(palette.bronzeMat), 0, cy, 0, isPreview, Math.PI * 0.5, 0, 0);
+    } else if (pieceId === 'roof_gable_wide') {
+      const WR_H = BUILDING_WIDE_ROOF_HEIGHT;
+      const slopeLen = Math.hypot(CELL + 0.24, WR_H);
+      const slopeAngle = Math.atan2(WR_H, CELL + 0.24);
+      for (const side of [-1, 1]) {
+        addMesh(root, getBox(slopeLen, 0.14, CELL + 0.22), matOf(palette.plankAltMat), side * (HALF + 0.06), WR_H * 0.5 + 0.05, 0, isPreview, 0, 0, -side * slopeAngle);
+        const courses = 6;
+        for (let i = 0; i < courses; i++) {
+          const t = (i + 0.5) / courses;
+          const cx = side * (CELL + 0.14 - t * (CELL + 0.12));
+          const cy = t * WR_H + 0.14;
+          addMesh(root, getBox((CELL + 0.28) / courses + 0.12, 0.09, CELL + 0.26), matOf(palette.shingleMat), cx, cy, 0, isPreview, 0, 0, -side * (slopeAngle + 0.04), 'shingleMat');
+        }
+      }
+      addMesh(root, getBox(0.28, 0.28, CELL + 0.28), matOf(palette.timberMat), 0, WR_H + 0.14, 0, isPreview);
+      addMesh(root, getBox(CELL * 2 - 0.14, 0.16, 0.18), matOf(palette.timberMat), 0, 0.14, -HALF + 0.1, isPreview);
+      addMesh(root, getBox(CELL * 2 - 0.14, 0.16, 0.18), matOf(palette.timberMat), 0, 0.14, HALF - 0.1, isPreview);
+    } else if (pieceId === 'roof_steep_wide') {
+      const WSR_H = BUILDING_WIDE_STEEP_ROOF_HEIGHT;
+      const slopeLen = Math.hypot(CELL + 0.26, WSR_H);
+      const slopeAngle = Math.atan2(WSR_H, CELL + 0.26);
+      for (const side of [-1, 1]) {
+        addMesh(root, getBox(slopeLen, 0.14, CELL + 0.22), matOf(palette.plankAltMat), side * (HALF + 0.06), WSR_H * 0.5 + 0.05, 0, isPreview, 0, 0, -side * slopeAngle);
+        const courses = 7;
+        for (let i = 0; i < courses; i++) {
+          const t = (i + 0.5) / courses;
+          const cx = side * (CELL + 0.16 - t * (CELL + 0.14));
+          const cy = t * WSR_H + 0.14;
+          addMesh(root, getBox((CELL + 0.3) / courses + 0.14, 0.09, CELL + 0.26), matOf(palette.slateMat), cx, cy, 0, isPreview, 0, 0, -side * (slopeAngle + 0.04), 'slateMat');
+        }
+      }
+      addMesh(root, getBox(0.3, 0.32, CELL + 0.28), matOf(palette.ironMat), 0, WSR_H + 0.14, 0, isPreview);
+      for (const fz of [-HALF + 0.3, 0, HALF - 0.3]) {
+        addMesh(root, getCyl(0.06, 0.12, 0.34, 8), matOf(palette.bronzeMat), 0, WSR_H + 0.42, fz, isPreview);
+      }
+    } else if (pieceId === 'roof_hip_tall') {
+      const TR_H = BUILDING_TALL_ROOF_HEIGHT;
+      const slopeLen = Math.hypot(CELL + 0.2, TR_H);
+      const slopeAngle = Math.atan2(TR_H, CELL + 0.2);
+      addMesh(root, getBox(CELL + 0.18, 0.14, slopeLen), matOf(palette.plankAltMat), 0, TR_H * 0.5 + 0.04, -0.04, isPreview, slopeAngle, 0, 0);
+      const courses = 7;
+      for (let i = 0; i < courses; i++) {
+        const t = (i + 0.5) / courses;
+        const cz = HALF + 0.08 - t * (CELL + 0.12);
+        const cy = t * TR_H + 0.13;
+        addMesh(root, getBox(CELL + 0.22, 0.09, (CELL + 0.22) / courses + 0.14), matOf(palette.slateMat), 0, cy, cz, isPreview, slopeAngle + 0.04, 0, 0, 'slateMat');
+      }
+      addMesh(root, getBox(CELL + 0.24, 0.16, 0.24), matOf(palette.ironMat), 0, TR_H + 0.12, -HALF + 0.02, isPreview);
+    } else if (pieceId === 'roof_corner_tall') {
+      const TR_H = BUILDING_TALL_ROOF_HEIGHT;
+      const tallHipGeo = buildTallHipCornerRoofSlopeGeo();
+      addMesh(root, tallHipGeo, matOf(palette.slateMat), 0, 0, 0, isPreview, 0, 0, 0, 'slateMat');
+      addMesh(root, getBox(CELL, 0.14, 0.14), matOf(palette.timberMat), 0, 0.07, HALF - 0.08, isPreview);
+      addMesh(root, getBox(0.14, 0.14, CELL), matOf(palette.timberMat), HALF - 0.08, 0.07, 0, isPreview);
+      const hSpan = Math.hypot(CELL + 0.14, CELL + 0.14);
+      const hipLen = Math.hypot(hSpan, TR_H);
+      const hipPitch = Math.atan2(TR_H, hSpan);
+      const hipCap = addMesh(root, getBox(0.18, 0.16, hipLen), matOf(palette.ironMat), 0.06, TR_H * 0.5 + 0.12, 0.06, isPreview);
+      hipCap.rotation.order = 'YXZ';
+      hipCap.rotation.set(hipPitch, Math.PI * 0.25, 0);
+    } else if (pieceId === 'roof_conical_grand') {
+      const octR = BUILDING_OCTAGON_OUTER_RADIUS + 0.42;
+      const GCR_H = BUILDING_GRAND_CONICAL_ROOF_HEIGHT;
+      addMesh(root, getCone(octR, GCR_H, 8), matOf(palette.slateMat), 0, GCR_H * 0.5 + 0.08, 0, isPreview, 0, Math.PI / 8, 0, 'slateMat');
+      addMesh(root, getCyl(octR + 0.06, octR - 0.12, 0.24, 8), matOf(palette.plankAltMat), 0, 0.12, 0, isPreview, 0, Math.PI / 8, 0);
+      addMesh(root, getCyl(1.9, 2.25, 0.34, 8), matOf(palette.stoneMat), 0, GCR_H * 0.58, 0, isPreview, 0, Math.PI / 8, 0);
+      addMesh(root, getCyl(0.42, 0.62, 0.42, 8), matOf(palette.bronzeMat), 0, GCR_H - 0.14, 0, isPreview, 0, Math.PI / 8, 0);
+      const hipLen = Math.hypot(octR, GCR_H);
+      const hipTilt = Math.atan2(octR, GCR_H);
+      for (let k = 0; k < 8; k++) {
+        const az = Math.PI / 8 + (k * Math.PI) / 4;
+        const hip = addMesh(root, getBox(0.14, hipLen * 0.96, 0.14), matOf(palette.ironMat), Math.sin(az) * (octR * 0.48), GCR_H * 0.52, Math.cos(az) * (octR * 0.48), isPreview);
+        hip.rotation.order = 'YXZ';
+        hip.rotation.set(-hipTilt, az, 0);
+      }
+    } else if (pieceId === 'roof_cupola_lantern') {
+      const CUP_H = BUILDING_CUPOLA_ROOF_HEIGHT;
+      addMesh(root, getCyl(1.18, 1.28, 0.32, 8), matOf(palette.stoneMat), 0, 0.16, 0, isPreview, 0, Math.PI / 8, 0);
+      addMesh(root, getCyl(0.92, 0.92, 1.12, 8), matOf(palette.glassMat), 0, 0.88, 0, isPreview, 0, Math.PI / 8, 0, 'glassMat');
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4;
+        addMesh(root, getCyl(0.08, 0.09, 1.18, 6), matOf(palette.timberMat), Math.sin(a) * 1.02, 0.9, Math.cos(a) * 1.02, isPreview);
+      }
+      addMesh(root, getCyl(1.22, 1.12, 0.18, 8), matOf(palette.plankAltMat), 0, 1.52, 0, isPreview, 0, Math.PI / 8, 0);
+      addMesh(root, getCone(1.26, CUP_H - 1.56, 8), matOf(palette.slateMat), 0, 1.58 + (CUP_H - 1.56) * 0.5, 0, isPreview, 0, Math.PI / 8, 0, 'slateMat');
+      addMesh(root, getCyl(0.14, 0.2, 0.24, 8), matOf(palette.bronzeMat), 0, CUP_H - 0.08, 0, isPreview);
+    } else if (pieceId === 'stair_tall_hall') {
+      const steps = 12;
+      const runD = 4.5;
+      const halfD = runD * 0.5;
+      for (let i = 0; i < steps; i++) {
+        const t = (i + 0.5) / steps;
+        const sy = t * TH;
+        const sz = halfD - t * runD;
+        addMesh(root, getBox(CELL - 0.18, 0.14, runD / steps + 0.08), matOf(i % 2 === 0 ? palette.plankMat : palette.plankAltMat), 0, sy, sz, isPreview);
+        addMesh(root, getBox(CELL - 0.36, 0.12, runD / steps), matOf(palette.timberMat), 0, sy - 0.12, sz, isPreview);
+      }
+      const railLen = Math.hypot(runD, TH) + 0.16;
+      const slopeAngle = Math.atan2(TH, runD);
+      for (const side of [-1, 1]) {
+        const rx = side * (HALF - 0.14);
+        addMesh(root, getBox(0.16, 1.06, 0.16), matOf(palette.timberMat), rx, 0.53, halfD - 0.16, isPreview);
+        addMesh(root, getBox(0.16, 1.06, 0.16), matOf(palette.timberMat), rx, TH + 0.53, -halfD + 0.16, isPreview);
+        addMesh(root, getBox(0.12, 0.12, railLen), matOf(palette.plankAltMat), rx, TH * 0.5 + 0.94, 0, isPreview, slopeAngle, 0, 0);
+        addMesh(root, getBox(0.14, 0.22, railLen), matOf(palette.timberMat), rx, TH * 0.5 - 0.04, 0, isPreview, slopeAngle, 0, 0);
+      }
+    } else if (pieceId === 'stair_ceremonial_wide') {
+      const EF_H = BUILDING_ELEVATED_FOUNDATION_HEIGHT;
+      const steps = 6;
+      const runD = 2.4;
+      const halfD = runD * 0.5;
+      for (let i = 0; i < steps; i++) {
+        const t = (i + 0.5) / steps;
+        const sy = t * EF_H;
+        const sz = halfD - t * runD;
+        const w = CELL * 2 - 0.44 + (steps - 1 - i) * 0.08;
+        addMesh(root, getBox(w, sy + 0.18, runD / steps + 0.06), matOf(i % 2 === 0 ? palette.stoneMat : palette.plankAltMat), 0, (sy - 0.14) * 0.5, sz, isPreview);
+      }
+      for (const side of [-1, 1]) {
+        const rx = side * (CELL - 0.24);
+        addMesh(root, getBox(0.46, EF_H + 0.55, 0.52), matOf(palette.stoneMat), rx, (EF_H + 0.55) * 0.5, -halfD + 0.28, isPreview);
+        addMesh(root, getBox(0.46, 0.92, 0.52), matOf(palette.stoneMat), rx, 0.46, halfD - 0.26, isPreview);
+        addMesh(root, getCyl(0.16, 0.2, 0.22, 8), matOf(palette.bronzeMat), rx, 1.02, halfD - 0.26, isPreview);
+      }
+    } else if (pieceId === 'stair_spiral_tall') {
+      addMesh(root, getCyl(0.28, 0.34, MH + 0.1, 12), matOf(palette.stoneMat), 0, MH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+      const steps = 24;
+      for (let i = 0; i < steps; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const stepY = ((i + 0.5) / steps) * MH;
+        const cx = Math.sin(a) * 0.86;
+        const cz = Math.cos(a) * 0.86;
+        addMesh(root, getBox(0.62, 0.14, 1.12), matOf(i % 2 === 0 ? palette.plankAltMat : palette.stoneMat), cx, stepY, cz, isPreview, 0, a, 0);
+        if (i % 2 === 0) {
+          addMesh(root, getBox(0.07, 0.92, 0.07), matOf(palette.ironMat), Math.sin(a) * 1.32, stepY + 0.44, Math.cos(a) * 1.32, isPreview);
+        }
+      }
+    } else if (pieceId === 'machicolation_parapet') {
+      const MACH_H = BUILDING_MACHICOLATION_HEIGHT;
+      for (const cx of [-1.1, -0.36, 0.36, 1.1]) {
+        addMesh(root, getBox(0.26, 0.42, 0.54), matOf(palette.plankAltMat), cx, 0.18, -0.06, isPreview);
+      }
+      addMesh(root, getBox(CELL, 0.48, 0.58), matOf(palette.stoneMat), 0, 0.58, -0.04, isPreview, 0, 0, 0, 'stoneMat');
+      for (const mx of [-1.02, 0, 1.02]) {
+        addMesh(root, getBox(0.68, 0.58, 0.34), matOf(palette.stoneMat), mx, 1.1, -0.14, isPreview, 0, 0, 0, 'stoneMat');
+        addMesh(root, getBox(0.74, 0.1, 0.4), matOf(palette.plankAltMat), mx, MACH_H - 0.05, -0.14, isPreview);
+      }
+    } else if (pieceId === 'gatehouse_arch_wide') {
+      const wideArchGeo = buildGatehouseWideArchGeo();
+      addMesh(root, wideArchGeo, matOf(palette.stoneMat), 0, 0, 0, isPreview, 0, 0, 0, 'stoneMat');
+      for (const side of [-1, 1]) {
+        addMesh(root, getBox(1.16, 0.38, 1.14), matOf(palette.plankAltMat), side * 2.42, 0.19, 0, isPreview);
+        addMesh(root, getCyl(0.18, 0.2, 2.25, 8), matOf(palette.plankAltMat), side * 1.88, 1.12, 0.46, isPreview);
+        addMesh(root, getCyl(0.18, 0.2, 2.25, 8), matOf(palette.plankAltMat), side * 1.88, 1.12, -0.46, isPreview);
+        addMesh(root, getBox(1.12, 0.24, 1.18), matOf(palette.plankAltMat), side * 2.42, 2.18, 0, isPreview);
+      }
+      addMesh(root, getBox(CELL * 2 + 0.04, 0.26, 1.18), matOf(palette.plankAltMat), 0, MH - 0.13, 0, isPreview);
+      addMesh(root, getBox(0.42, 0.54, 1.14), matOf(palette.bronzeMat), 0, 4.18, 0, isPreview);
+    } else if (pieceId === 'colonnade_arch_tall') {
+      const archGeo = buildTallColonnadeArchGeo();
+      addWallCornerPosts(root, matOf(palette.stoneMat), matOf(palette.stoneMat), 0.21, TH, isPreview);
+      addMesh(root, archGeo, matOf(palette.stoneMat), 0, 0, 0, isPreview, 0, 0, 0, 'stoneMat');
+      for (const side of [-1, 1]) {
+        addMesh(root, getBox(0.36, 0.26, 0.48), matOf(palette.plankAltMat), side * 1.32, 0.13, 0, isPreview);
+        addMesh(root, getBox(0.36, 0.18, 0.48), matOf(palette.plankAltMat), side * 1.32, 1.84, 0, isPreview);
+      }
+      addMesh(root, getBox(CELL, 0.2, 0.46), matOf(palette.plankAltMat), 0, TH - 0.1, 0, isPreview);
+      addMesh(root, getBox(0.28, 0.32, 0.48), matOf(palette.bronzeMat), 0, 3.1, 0, isPreview);
+    } else if (pieceId === 'pillar_monumental') {
+      addMesh(root, getBox(0.76, 0.34, 0.76), matOf(palette.stoneMat), 0, 0.17, 0, isPreview);
+      addMesh(root, getBox(0.64, 0.22, 0.64), matOf(palette.plankAltMat), 0, 0.45, 0, isPreview);
+      addMesh(root, getCyl(0.26, 0.3, MH - 1.0, 8), matOf(palette.stoneMat), 0, 0.56 + (MH - 1.0) * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getCyl(0.31, 0.31, 0.1, 8), matOf(palette.bronzeMat), 0, 2.6, 0, isPreview);
+      addMesh(root, getCyl(0.38, 0.28, 0.24, 8), matOf(palette.plankAltMat), 0, MH - 0.34, 0, isPreview);
+      addMesh(root, getBox(0.74, 0.22, 0.74), matOf(palette.stoneMat), 0, MH - 0.11, 0, isPreview);
+    } else if (pieceId === 'vault_hammerbeam') {
+      for (const side of [-1, 1]) {
+        addMesh(root, getBox(0.26, 1.15, 0.34), matOf(palette.timberMat), side * (CELL - 0.22), 0.58, 0, isPreview);
+        addMesh(root, getBox(1.25, 0.26, 0.34), matOf(palette.timberMat), side * (CELL - 0.78), 1.06, 0, isPreview);
+        addMesh(root, getBox(0.2, 1.15, 0.28), matOf(palette.plankAltMat), side * (CELL - 0.85), 0.58, 0, isPreview, 0, 0, side * 0.62);
+        addMesh(root, getBox(0.22, 1.1, 0.28), matOf(palette.timberMat), side * 1.15, 1.56, 0, isPreview);
+        addMesh(root, getBox(0.24, 2.5, 0.32), matOf(palette.timberMat), side * 1.45, 1.65, 0, isPreview, 0, 0, side * 1.02);
+      }
+      addMesh(root, getBox(2.65, 0.24, 0.34), matOf(palette.timberMat), 0, 2.02, 0, isPreview);
+      addMesh(root, getBox(0.26, 0.58, 0.38), matOf(palette.bronzeMat), 0, 1.72, 0, isPreview);
+    } else if (pieceId === 'awning_wide') {
+      addMesh(root, getBox(CELL * 2, 0.18, 0.24), matOf(palette.timberMat), 0, 0.94, 0.8, isPreview);
+      addMesh(root, getBox(CELL * 2 - 0.06, 0.1, 1.85), matOf(palette.clothMat), 0, 0.56, -0.02, isPreview, 0.38, 0, 0, 'clothMat');
+      addMesh(root, getBox(CELL * 2 - 0.06, 0.2, 0.07), matOf(palette.plasterMat), 0, 0.16, -0.88, isPreview, 0, 0, 0, 'plasterMat');
+      for (const sx of [-2.6, -0.9, 0.9, 2.6]) {
+        addMesh(root, getBox(0.12, 0.14, 1.75), matOf(palette.timberMat), sx, 0.5, -0.02, isPreview, 0.38, 0, 0);
+      }
     }
 
     // Store palette keys & material slot references for shared fast highlighting
@@ -2229,15 +2769,15 @@ export function createBuildingModelLibrary(
       }
       const hingeL = root.getObjectByName('DoorHingeLeft');
       if (hingeL) {
-        bakeDirectMeshChildren(hingeL, 'piece:door_double:hingeL', palette, false);
+        bakeDirectMeshChildren(hingeL, `piece:${pieceId}:hingeL`, palette, false);
       }
       const hingeR = root.getObjectByName('DoorHingeRight');
       if (hingeR) {
-        bakeDirectMeshChildren(hingeR, 'piece:door_double:hingeR', palette, false);
+        bakeDirectMeshChildren(hingeR, `piece:${pieceId}:hingeR`, palette, false);
       }
       const lift = root.getObjectByName('DoorLift');
       if (lift) {
-        bakeDirectMeshChildren(lift, 'piece:gate_portcullis:lift', palette, false);
+        bakeDirectMeshChildren(lift, `piece:${pieceId}:lift`, palette, false);
       }
     }
     return root;
@@ -2843,7 +3383,8 @@ export function createBuildingModelLibrary(
   function setDoorOpenVisual(group: THREE.Group, isOpen: boolean, dt = 1): void {
     const lift = group.getObjectByName('DoorLift');
     if (lift) {
-      const targetY = isOpen ? 2.05 : 0;
+      const openLiftY = (group.userData.doorLiftHeight as number | undefined) ?? 2.05;
+      const targetY = isOpen ? openLiftY : 0;
       if (dt >= 0.99) {
         lift.position.y = targetY;
       } else {

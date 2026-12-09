@@ -1,7 +1,7 @@
 import { ArenaBounds, InteractableDef, ObstacleShape, TerrainZone, Vec2 } from '../core/types';
 
 export const ARENA_BOUNDS: ArenaBounds = {
-  radius: 62,
+  radius: 145,
 };
 
 export const PLAYER_SPAWN: Vec2 = { x: 0, z: 8.5 };
@@ -100,20 +100,20 @@ export const ARENA_TEST_ZONES: readonly ArenaZoneDescriptor[] = [
     id: 'area-f-expansion',
     code: 'AREA_F',
     name: 'Área F — Vila Demonstrativa',
-    subtitle: 'Casas Modulares: Simples, Intermediária e Sofisticada',
-    centerX: -5,
-    centerZ: 41,
-    radius: 26,
+    subtitle: 'Residências Modulares em Grande Escala',
+    centerX: 0,
+    centerZ: 64,
+    radius: 44,
     accentHex: 0x14b8a6,
   },
   {
     id: 'area-g-citadel',
     code: 'AREA_G',
-    name: 'Cidadela Real e Praça Comercial',
-    subtitle: 'Castelo Modular Completo e Centro Comercial Integrado',
-    centerX: 29,
-    centerZ: -32,
-    radius: 17,
+    name: 'Cidadela Real e Centro Comercial',
+    subtitle: 'Castelo Monumental e Distrito Urbano Integrado',
+    centerX: 44,
+    centerZ: -64,
+    radius: 54,
     accentHex: 0xf4d799,
   },
 ];

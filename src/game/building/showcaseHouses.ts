@@ -4,6 +4,7 @@ import {
   BUILDING_ELEVATED_FOUNDATION_HEIGHT,
   BUILDING_FLOOR_THICKNESS,
   BUILDING_FOUNDATION_HEIGHT,
+  BUILDING_PLAZA_HEIGHT,
   BUILDING_ROOF_HEIGHT,
   BUILDING_WALL_HEIGHT,
   BUILDING_WALL_THICKNESS,
@@ -45,10 +46,11 @@ const CELL = BUILDING_CELL_SIZE; // 3.0m
 const HALF = CELL * 0.5; // 1.5m
 const F_H = BUILDING_FOUNDATION_HEIGHT; // 0.65m
 const EF_H = BUILDING_ELEVATED_FOUNDATION_HEIGHT; // 1.30m
+const PL_H = BUILDING_PLAZA_HEIGHT; // 0.28m
 const H = BUILDING_WALL_HEIGHT; // 2.60m
 const FL_H = BUILDING_FLOOR_THICKNESS; // 0.22m
 const R_H = BUILDING_ROOF_HEIGHT; // 1.45m
-const WT = BUILDING_WALL_THICKNESS; // 0.22m
+const WT = BUILDING_WALL_THICKNESS; // 0.28m
 
 interface BlueprintBuilder {
   add: (
@@ -115,396 +117,625 @@ function createHouseBuilder(
 }
 
 /**
- * Casa 1 — Simples (Cabana Camponesa 2×2 · 6m × 6m)
- * Compact rural cottage showcasing basic modular assembly on Área F West.
- * Facing North (-Z) toward the courtyard arrival road.
+ * Casa 1 — Simples (Residência Camponesa Ampliada 4×2 + Varanda Frontal · 12m × 9m)
+ * Centered around x = -33.5, z = 60.0 in Área F West.
+ * Real walkable interior layout: Entry Living Hall + Dining Kitchen + Private Bedroom,
+ * hearth fireplace, covered gable front portico + open deck porch, hipped roof + chimney.
  */
 function buildCasa1Simples(): { instances: BuildingInstance[]; summary: ShowcaseHouseSummary } {
-  const cx = -24.0;
-  const cz = 42.0;
   const b = createHouseBuilder('casa_1_simples', 'wood', '#8f5d38');
 
-  const xs = [cx - HALF, cx + HALF]; // -25.5, -22.5
-  const zs = [cz - HALF, cz + HALF]; // 40.5, 43.5
+  // 4×2 Main Residence (12m wide × 6m deep): x = -38, -35, -32, -29; z = 58.5, 61.5
+  const xs = [-38.0, -35.0, -32.0, -29.0];
+  const zs = [58.5, 61.5];
+  const northWallZ = 57.0;
+  const midWallZ = 60.0;
+  const southWallZ = 63.0;
+  const westWallX = -39.5;
+  const eastWallX = -27.5;
+  const divWallX = -33.5; // Separates West (Bedroom/Kitchen) from East (Living/Dining Hall)
+  const porchZ = 55.5;
+  const porchFrontZ = 54.0;
 
-  // 2×2 Ground Foundation + Front Stone Entry Steps (-Z)
+  // Foundations + Front Porch Deck + Stone Entry Steps + Garden Lantern
   for (const x of xs) {
     for (const z of zs) {
       b.add('foundation', x, 0, z, 0);
     }
   }
-  b.add('stair_stone', xs[0], 0, zs[0] - HALF - 0.75, Math.PI, { tier: 'stone' });
+  b.add('foundation', -35.0, 0, porchZ, 0);
+  b.add('foundation', -32.0, 0, porchZ, 0);
+  b.add('stair_stone', -32.0, 0, porchFrontZ - 0.75, Math.PI, { tier: 'stone' });
+  b.add('lantern_post', -30.1, 0, porchFrontZ - 0.4, 0, { tier: 'metal' });
 
-  // Ground-floor Perimeter Walls (y = 0.65 -> 3.25)
-  const wy = F_H;
-  // North Front (z = 39.0, yaw = 0 facing -Z)
-  b.add('doorframe', xs[0], wy, cz - CELL, 0);
-  b.add('door', xs[0], wy, cz - CELL, 0);
-  b.add('window_wall', xs[1], wy, cz - CELL, 0);
-  b.add('window_small', xs[1], wy + 0.9, cz - CELL, 0);
+  const wy = F_H; // 0.65m
 
-  // South Rear (z = 45.0, yaw = Math.PI)
-  b.add('wall', xs[0], wy, cz + CELL, Math.PI);
-  b.add('window_wall', xs[1], wy, cz + CELL, Math.PI);
-  b.add('window_small', xs[1], wy + 0.9, cz + CELL, Math.PI);
+  // North Front Exterior Facade (z = 57.0, yaw = 0)
+  b.add('window_wall', xs[0], wy, northWallZ, 0);
+  b.add('window_shuttered', xs[0], wy + 0.9, northWallZ, 0);
+  b.add('window_wall', xs[1], wy, northWallZ, 0);
+  b.add('window_small', xs[1], wy + 0.9, northWallZ, 0);
+  b.add('doorframe', xs[2], wy, northWallZ, 0);
+  b.add('door', xs[2], wy, northWallZ, 0);
+  b.add('window_wall_wide', xs[3], wy, northWallZ, 0);
+  b.add('window_large', xs[3], wy + 0.85, northWallZ, 0);
 
-  // West Wall (x = -27.0, yaw = +Math.PI/2)
-  b.add('window_wall', cx - CELL, wy, zs[0], Math.PI * 0.5);
-  b.add('window_small', cx - CELL, wy + 0.9, zs[0], Math.PI * 0.5);
-  b.add('wall', cx - CELL, wy, zs[1], Math.PI * 0.5);
+  // South Rear Exterior Wall (z = 63.0, yaw = Math.PI)
+  b.add('window_wall', xs[0], wy, southWallZ, Math.PI);
+  b.add('window_small', xs[0], wy + 0.9, southWallZ, Math.PI);
+  b.add('wall', xs[1], wy, southWallZ, Math.PI);
+  b.add('window_wall', xs[2], wy, southWallZ, Math.PI);
+  b.add('window_shuttered', xs[2], wy + 0.9, southWallZ, Math.PI);
+  b.add('wall_stone', xs[3], wy, southWallZ, Math.PI, { tier: 'stone' });
+  b.add('hearth_fireplace', xs[3], wy, southWallZ - 0.55, Math.PI, { tier: 'stone' });
 
-  // East Wall (x = -21.0, yaw = -Math.PI/2)
-  b.add('wall', cx + CELL, wy, zs[0], -Math.PI * 0.5);
-  b.facadeOrnamentOnWall(cx + CELL, wy, zs[0], -Math.PI * 0.5, { accent: '#4d7c3f' });
-  b.add('window_wall', cx + CELL, wy, zs[1], -Math.PI * 0.5);
-  b.add('window_small', cx + CELL, wy + 0.9, zs[1], -Math.PI * 0.5);
+  // West Side Wall (x = -39.5, yaw = +Math.PI/2)
+  b.add('window_wall', westWallX, wy, zs[0], Math.PI * 0.5);
+  b.add('window_small', westWallX, wy + 0.9, zs[0], Math.PI * 0.5);
+  b.add('wall', westWallX, wy, zs[1], Math.PI * 0.5);
+  b.facadeOrnamentOnWall(westWallX, wy, zs[1], Math.PI * 0.5, { accent: '#4d7c3f' });
 
-  // Ceiling Deck (y = 3.25 -> 3.47)
+  // East Side Wall (x = -27.5, yaw = -Math.PI/2)
+  b.add('window_wall', eastWallX, wy, zs[0], -Math.PI * 0.5);
+  b.add('window_small', eastWallX, wy + 0.9, zs[0], -Math.PI * 0.5);
+  b.add('wall', eastWallX, wy, zs[1], -Math.PI * 0.5);
+  b.facadeOrnamentOnWall(eastWallX, wy, zs[1], -Math.PI * 0.5, { accent: '#4d7c3f' });
+
+  // Interior Partitions dividing Living Hall, Kitchen & Private Bedroom
+  b.add('doorframe', divWallX, wy, zs[0], Math.PI * 0.5); // Open passage between Hall and West side
+  b.add('wall', divWallX, wy, zs[1], Math.PI * 0.5);
+  b.add('doorframe', xs[1], wy, midWallZ, 0); // Doorway into private SW Bedroom (-35..-38, 61.5)
+  b.add('door', xs[1], wy, midWallZ, 0);
+  b.add('wall', xs[0], wy, midWallZ, 0);
+
+  // Front Porch Framing (z = 54.0..57.0)
+  b.add('pillar', -36.5, wy, porchFrontZ, 0);
+  b.add('pillar', -33.5, wy, porchFrontZ, 0);
+  b.add('pillar', -30.5, wy, porchFrontZ, 0);
+  b.add('railing', -35.0, wy, porchFrontZ, 0);
+  b.add('half_wall', -36.5, wy, porchZ, Math.PI * 0.5);
+  b.add('railing', -30.5, wy, porchZ, -Math.PI * 0.5);
+  b.add('beam_horizontal', -35.0, wy + H - 0.24, porchFrontZ, 0);
+  b.add('beam_horizontal', -36.5, wy + H - 0.24, porchZ, Math.PI * 0.5);
+  b.add('beam_horizontal', -32.0, wy + H - 0.24, porchFrontZ, 0);
+
+  // Ceiling Deck (y = 3.25m -> 3.47m)
   const fy = wy + H;
   for (const x of xs) {
     for (const z of zs) {
       b.add('floor', x, fy, z, 0);
     }
   }
+  b.add('floor', -32.0, fy, porchZ, 0); // Covered ceiling over Front Entry Portico
 
-  // 4-Corner Hipped Roof (y = 3.47 -> 4.92)
-  const ry = fy + FL_H;
-  b.add('roof_corner', xs[0], ry, zs[0], Math.PI); // NW corner
-  b.add('roof_corner', xs[1], ry, zs[0], Math.PI * 0.5); // NE corner
-  b.add('roof_corner', xs[1], ry, zs[1], 0); // SE corner
-  b.add('roof_corner', xs[0], ry, zs[1], -Math.PI * 0.5); // SW corner
+  // Full 4×2 Hipped Main Roof + Front Entry Gable + Stone Chimney
+  const ry = fy + FL_H; // 3.47m
+  b.add('roof_corner', xs[0], ry, zs[0], Math.PI); // NW
+  b.add('roof', xs[1], ry, zs[0], Math.PI);
+  b.add('roof', xs[2], ry, zs[0], Math.PI);
+  b.add('roof_corner', xs[3], ry, zs[0], Math.PI * 0.5); // NE
+  b.add('roof_corner', xs[3], ry, zs[1], 0); // SE
+  b.add('roof', xs[2], ry, zs[1], 0);
+  b.add('roof', xs[1], ry, zs[1], 0);
+  b.add('roof_corner', xs[0], ry, zs[1], -Math.PI * 0.5); // SW
+
+  b.add('roof_ridge', xs[1], ry + R_H, midWallZ, 0, { tier: 'stone' });
+  b.add('roof_ridge', xs[2], ry + R_H, midWallZ, 0, { tier: 'stone' });
+  b.add('roof_eave', xs[1], ry, northWallZ, Math.PI);
+  b.add('roof_eave', xs[3], ry, northWallZ, Math.PI);
+
+  // Projecting Front Entry Portico Gable over (-32.0, 55.5)
+  b.add('wall_gable', -32.0, ry, porchFrontZ, 0);
+  b.add('wall_gable', -32.0, ry, northWallZ, Math.PI);
+  b.add('roof_gable', -32.0, ry, porchZ, 0);
+  b.add('roof_ridge', -32.0, ry + R_H, porchZ, Math.PI * 0.5, { tier: 'stone' });
+
+  // Masonry Chimney rising cleanly over East Living Hearth
+  b.add('chimney', xs[3], ry, zs[1], 0, { tier: 'stone' });
 
   return {
     instances: b.items,
     summary: summarizeHouse(
       'casa_1_simples',
       'Casa 1 · Simples',
-      'Cabana Camponesa (2×2)',
-      'Estrutura compacta com fundação de madeira, escadaria frontal, paredes enxaimel, janelas simples e telhado em quatro águas.',
-      cx,
-      cz,
-      cx - 1.5,
-      36.2,
+      'Residência Camponesa (4×2 + Varanda)',
+      'Residência térrea ampla com sala com lareira, cozinha e quarto privativo separados por paredes internas, varanda frontal coberta por pórtico em duas águas, telhado completo e chaminé.',
+      -33.5,
+      60.0,
+      -34.5,
+      47.6,
       b.items,
     ),
   };
 }
 
 /**
- * Casa 2 — Intermediária (Residência com Varanda Coberta e Chaminé · 3×2 + Pórtico Frontal)
- * Richer mid-tier home blending masonry, lime plaster, timber porch, arched entry,
- * gable projection, ridge ornaments, and stone chimney.
+ * Casa 2 — Intermediária (Residência Multi-Volumes em L com Anexo e Sobrado · 15m × 12m)
+ * Centered around x = -3.0, z = 62.0 in Área F Center.
+ * Features: West Stone Service Annex (1-story gable), Central Reception/Dining Spine (hip + dormer),
+ * East 2-Story Half-Timbered Wing with upper suite, cantilevered balcony & front arcaded veranda.
  */
 function buildCasa2Intermediaria(): { instances: BuildingInstance[]; summary: ShowcaseHouseSummary } {
-  const cx = -6.0;
-  const cz = 42.0;
   const b = createHouseBuilder('casa_2_intermediaria', 'wood', '#a34a28');
 
-  const xs = [cx - CELL, cx, cx + CELL]; // -9.0, -6.0, -3.0
-  const zs = [cz - HALF, cz + HALF]; // 40.5, 43.5
-  const porchZ = cz - CELL - HALF; // 37.5
+  // West Stone Kitchen/Bakehouse Annex: x = -9.0, z = 60.5, 63.5
+  // Central Spine: x = -6.0, -3.0, 0.0; z = 60.5, 63.5
+  // East 2-Story Tudor Wing: x = +3.0; z = 57.5, 60.5, 63.5
+  // Front Arcaded Veranda: x = -6.0, -3.0, 0.0; z = 57.5
+  const mainXs = [-6.0, -3.0, 0.0];
+  const zs = [60.5, 63.5];
+  const porchZ = 57.5;
+  const frontEdgeZ = 56.0;
+  const spineNorthZ = 59.0;
+  const midZ = 62.0;
+  const rearEdgeZ = 65.0;
 
-  // Main 3×2 Stone Foundation + 3×1 Front Timber Veranda Deck + Center Stone Steps
-  for (const x of xs) {
-    for (const z of zs) {
+  // 1. Foundations + Arrival Courtyard Steps + Garden Lanterns
+  for (const z of zs) {
+    b.add('foundation_stone', -9.0, 0, z, 0, { tier: 'stone' }); // West Stone Annex
+    for (const x of mainXs) {
       b.add('foundation_stone', x, 0, z, 0, { tier: 'stone' });
     }
-    b.add('foundation', x, 0, porchZ, 0);
   }
-  b.add('stair_stone', cx, 0, porchZ - HALF - 0.75, Math.PI, { tier: 'stone' });
+  for (const x of mainXs) {
+    b.add('foundation', x, 0, porchZ, 0); // Front Timber Veranda
+  }
+  for (const z of [57.5, 60.5, 63.5]) {
+    b.add('foundation_stone', 3.0, 0, z, 0, { tier: 'stone' }); // East 2-Story Wing
+  }
+  b.add('stair_stone', -3.0, 0, frontEdgeZ - 0.75, Math.PI, { tier: 'stone' });
+  b.add('lantern_post', -4.8, 0, frontEdgeZ - 0.4, 0, { tier: 'metal' });
+  b.add('lantern_post', -1.2, 0, frontEdgeZ - 0.4, 0, { tier: 'metal' });
 
-  // Ground-floor Main Volume Walls (y = 0.65 -> 3.25)
-  const wy = F_H;
-  // North Wall separating house & veranda (z = 39.0, yaw = 0)
-  b.add('window_wall', xs[0], wy, cz - CELL, 0);
-  b.add('window_small', xs[0], wy + 0.9, cz - CELL, 0);
-  b.add('doorframe', xs[1], wy, cz - CELL, 0);
-  b.add('door_ornate', xs[1], wy, cz - CELL, 0);
-  b.add('window_wall', xs[2], wy, cz - CELL, 0);
-  b.add('window_small', xs[2], wy + 0.9, cz - CELL, 0);
+  const wy1 = F_H; // 0.65m
 
-  // South Rear Wall (z = 45.0, yaw = Math.PI)
-  b.add('wall_stone', xs[0], wy, cz + CELL, Math.PI, { tier: 'stone' });
-  b.add('window_wall_wide', xs[1], wy, cz + CELL, Math.PI);
-  b.add('window_large', xs[1], wy + 0.85, cz + CELL, Math.PI);
-  b.add('wall_plaster', xs[2], wy, cz + CELL, Math.PI);
+  // 2. Ground Floor Interior & Perimeter Walls
+  // West Stone Service Annex (x = -9.0, z = 60.5..63.5)
+  b.add('wall_arch_window', -9.0, wy1, spineNorthZ, 0, { tier: 'stone' });
+  b.add('window_shuttered', -9.0, wy1 + 0.9, spineNorthZ, 0);
+  b.add('wall_stone', -9.0, wy1, rearEdgeZ, Math.PI, { tier: 'stone' });
+  b.add('hearth_fireplace', -9.0, wy1, rearEdgeZ - 0.55, Math.PI, { tier: 'stone' });
+  b.add('window_wall', -10.5, wy1, zs[0], Math.PI * 0.5, { tier: 'stone' });
+  b.add('window_arched', -10.5, wy1 + 0.9, zs[0], Math.PI * 0.5, { tier: 'stone' });
+  b.add('wall_stone', -10.5, wy1, zs[1], Math.PI * 0.5, { tier: 'stone' });
+  b.facadeOrnamentOnWall(-10.5, wy1, zs[1], Math.PI * 0.5, { accent: '#c78a32' });
+  // Passage between West Annex and Central Kitchen (x = -7.5)
+  b.add('doorframe', -7.5, wy1, zs[0], Math.PI * 0.5);
+  b.add('wall_stone', -7.5, wy1, zs[1], Math.PI * 0.5, { tier: 'stone' });
 
-  // West Wall (x = -10.5, yaw = +Math.PI/2)
-  b.add('wall_stone', cx - CELL - HALF, wy, zs[0], Math.PI * 0.5, { tier: 'stone' });
-  b.add('window_wall_wide', cx - CELL - HALF, wy, zs[1], Math.PI * 0.5);
-  b.add('window_large', cx - CELL - HALF, wy + 0.85, zs[1], Math.PI * 0.5);
+  // Central Spine Front Wall facing Veranda (z = 59.0)
+  b.add('window_wall', -6.0, wy1, spineNorthZ, 0);
+  b.add('window_shuttered', -6.0, wy1 + 0.9, spineNorthZ, 0);
+  b.add('doorframe_double', -3.0, wy1, spineNorthZ, 0, { tier: 'stone' });
+  b.add('door_double', -3.0, wy1, spineNorthZ, 0);
+  b.add('window_wall', 0.0, wy1, spineNorthZ, 0);
+  b.add('window_shuttered', 0.0, wy1 + 0.9, spineNorthZ, 0);
 
-  // East Wall (x = -1.5, yaw = -Math.PI/2)
-  b.add('wall_plaster', cx + CELL + HALF, wy, zs[0], -Math.PI * 0.5);
-  b.facadeOrnamentOnWall(cx + CELL + HALF, wy, zs[0], -Math.PI * 0.5, { accent: '#c78a32' });
-  b.add('wall_stone', cx + CELL + HALF, wy, zs[1], -Math.PI * 0.5, { tier: 'stone' });
+  // Central Spine Rear Wall (z = 65.0)
+  b.add('wall_plaster', -6.0, wy1, rearEdgeZ, Math.PI);
+  b.add('window_wall_wide', -3.0, wy1, rearEdgeZ, Math.PI);
+  b.add('window_large', -3.0, wy1 + 0.85, rearEdgeZ, Math.PI);
+  b.add('wall_stone', 0.0, wy1, rearEdgeZ, Math.PI, { tier: 'stone' });
+  b.add('hearth_fireplace', -3.0, wy1, zs[1] + 1.0, Math.PI, { tier: 'stone' });
 
-  // Veranda Front & Side Colonnette Framing (z = 36.0 & x = -10.5/-1.5)
-  const frontZ = porchZ - HALF; // 36.0
-  b.add('pillar', cx - CELL - HALF, wy, frontZ, 0);
-  b.add('pillar', cx - HALF, wy, frontZ, 0);
-  b.add('pillar', cx + HALF, wy, frontZ, 0);
-  b.add('pillar', cx + CELL + HALF, wy, frontZ, 0);
+  // Interior Partition splitting Kitchen (-6.0) from Living Reception (-3.0 & 0.0)
+  b.add('arch', -4.5, wy1, zs[0], Math.PI * 0.5, { tier: 'stone' });
+  b.add('wall', -4.5, wy1, zs[1], Math.PI * 0.5);
 
-  // Open Front Terrace Railings & Half-Wall Gardens + Center Stone Porch Arch
-  b.add('railing', xs[0], wy, frontZ, 0);
-  b.add('railing', xs[2], wy, frontZ, 0);
-  b.add('half_wall', cx - CELL - HALF, wy, porchZ, Math.PI * 0.5);
-  b.add('half_wall', cx + CELL + HALF, wy, porchZ, -Math.PI * 0.5);
-  b.add('arch', cx, wy, frontZ, 0, { tier: 'stone' });
-  b.add('beam_horizontal', xs[0], wy + H - 0.24, frontZ, 0);
-  b.add('beam_horizontal', xs[2], wy + H - 0.24, frontZ, 0);
-  b.add('beam_horizontal', cx - CELL - HALF, wy + H - 0.24, porchZ, Math.PI * 0.5);
-  b.add('beam_horizontal', cx + CELL + HALF, wy + H - 0.24, porchZ, -Math.PI * 0.5);
+  // East 2-Story Tudor Wing (x = 3.0, z = 57.5, 60.5, 63.5)
+  // Front North wall at z = 56.0
+  b.add('window_wall_wide', 3.0, wy1, frontEdgeZ, 0);
+  b.add('window_large', 3.0, wy1 + 0.85, frontEdgeZ, 0);
+  // East exterior wall at x = 4.5
+  b.add('window_wall', 4.5, wy1, porchZ, -Math.PI * 0.5);
+  b.add('window_arched', 4.5, wy1 + 0.9, porchZ, -Math.PI * 0.5, { tier: 'stone' });
+  b.add('wall_timber_tudor', 4.5, wy1, zs[0], -Math.PI * 0.5);
+  b.facadeOrnamentOnWall(4.5, wy1, zs[0], -Math.PI * 0.5, { accent: '#c78a32' });
+  b.add('window_wall', 4.5, wy1, zs[1], -Math.PI * 0.5);
+  b.add('window_shuttered', 4.5, wy1 + 0.9, zs[1], -Math.PI * 0.5);
+  // Rear South wall at z = 65.0
+  b.add('wall_stone', 3.0, wy1, rearEdgeZ, Math.PI, { tier: 'stone' });
+  // Passage between Central Spine and East Wing along x = 1.5
+  b.add('arch', 1.5, wy1, porchZ, -Math.PI * 0.5, { tier: 'stone' }); // Side door from Veranda into East Parlor!
+  b.add('arch', 1.5, wy1, zs[0], -Math.PI * 0.5, { tier: 'stone' });
+  b.add('wall', 1.5, wy1, zs[1], -Math.PI * 0.5);
 
-  // Ceiling Slab (y = 3.25 -> 3.47) across Main 3×2 + Center Porch Bay
-  const fy = wy + H;
-  for (const x of xs) {
-    for (const z of zs) {
-      b.add('floor_stone', x, fy, z, 0, { tier: 'stone' });
+  // Interior Staircase in East Wing Rear (3.0, 63.5) ascending North toward (3.0, 60.5)
+  b.add('stair', 3.0, wy1, zs[1], 0);
+
+  // Front Arcaded Veranda Framing (x = -6, -3, 0; z = 56.0..59.0)
+  b.add('pillar_stone', -7.5, wy1, frontEdgeZ, 0, { tier: 'stone' });
+  b.add('pillar_stone', -4.5, wy1, frontEdgeZ, 0, { tier: 'stone' });
+  b.add('pillar_stone', -1.5, wy1, frontEdgeZ, 0, { tier: 'stone' });
+  b.add('railing', -6.0, wy1, frontEdgeZ, 0);
+  b.add('half_wall', -7.5, wy1, porchZ, Math.PI * 0.5, { tier: 'stone' });
+  b.add('arch', -3.0, wy1, frontEdgeZ, 0, { tier: 'stone' });
+  b.add('railing', 0.0, wy1, frontEdgeZ, 0);
+  b.add('beam_horizontal', -6.0, wy1 + H - 0.24, frontEdgeZ, 0);
+  b.add('beam_horizontal', 0.0, wy1 + H - 0.24, frontEdgeZ, 0);
+  b.add('beam_horizontal', -7.5, wy1 + H - 0.24, porchZ, Math.PI * 0.5);
+
+  // 3. Ceiling / 2nd-Story Floor Slabs (y = 3.25m -> 3.47m)
+  const fy2 = wy1 + H;
+  for (const z of zs) {
+    b.add('floor_stone', -9.0, fy2, z, 0, { tier: 'stone' });
+    for (const x of mainXs) {
+      b.add('floor_stone', x, fy2, z, 0, { tier: 'stone' });
     }
   }
-  b.add('floor', cx, fy, porchZ, 0);
+  b.add('floor', -3.0, fy2, porchZ, 0); // Center veranda ceiling deck
+  b.add('floor', 3.0, fy2, porchZ, 0);
+  b.add('floor', 3.0, fy2, zs[0], 0); // Landing at top of stair (3.0, 63.5 left open!)
+  b.add('cornice', 3.0, fy2, frontEdgeZ, 0, { tier: 'stone' });
 
-  // Main 3×2 Elaborated Hipped Roof + Ridge + Eave Trim (y = 3.47 -> 4.92)
-  const ry = fy + FL_H;
-  b.add('roof_corner', xs[0], ry, zs[0], Math.PI); // NW
-  b.add('roof', xs[1], ry, zs[0], Math.PI); // North center
-  b.add('roof_corner', xs[2], ry, zs[0], Math.PI * 0.5); // NE
-  b.add('roof_corner', xs[2], ry, zs[1], 0); // SE
-  b.add('roof', xs[1], ry, zs[1], 0); // South center
-  b.add('roof_corner', xs[0], ry, zs[1], -Math.PI * 0.5); // SW
-  b.add('roof_ridge', cx, ry + R_H, cz, 0, { tier: 'stone' });
-  b.add('roof_eave', xs[0], ry, cz - CELL, Math.PI);
-  b.add('roof_eave', xs[2], ry, cz - CELL, Math.PI);
+  // Roofs over 1-Story Volumes (y = 3.47m)
+  const ry1 = fy2 + FL_H; // 3.47m
+  // West Stone Service Annex Gable Roof (running N-S at x = -9.0, z = 60.5..63.5)
+  b.add('wall_gable', -9.0, ry1, spineNorthZ, 0, { tier: 'stone' });
+  b.add('wall_gable', -9.0, ry1, rearEdgeZ, Math.PI, { tier: 'stone' });
+  b.add('roof_gable', -9.0, ry1, zs[0], 0, { tier: 'stone', accent: '#64748b' });
+  b.add('roof_gable', -9.0, ry1, zs[1], 0, { tier: 'stone', accent: '#64748b' });
+  b.add('roof_ridge', -9.0, ry1 + R_H, zs[0], Math.PI * 0.5, { tier: 'stone' });
+  b.add('roof_ridge', -9.0, ry1 + R_H, zs[1], Math.PI * 0.5, { tier: 'stone' });
+  b.add('chimney', -9.0, ry1, zs[1], 0, { tier: 'stone' });
 
-  // Projecting Front Entry Gable Porch (x = -6.0, z = 37.5) enclosed front & rear
-  b.add('wall_gable', cx, ry, frontZ, 0);
-  b.add('wall_gable', cx, ry, cz - CELL, Math.PI);
-  b.add('roof_gable', cx, ry, porchZ, 0);
-  b.add('roof_ridge', cx, ry + R_H, porchZ, Math.PI * 0.5, { tier: 'stone' });
+  // Central Spine 3×2 Main Hipped Roof + Front Portico Gable + Dormer
+  b.add('roof_corner', -6.0, ry1, zs[0], Math.PI); // NW
+  b.add('roof', -3.0, ry1, zs[0], Math.PI);
+  b.add('roof_corner', 0.0, ry1, zs[0], Math.PI * 0.5); // NE
+  b.add('roof_corner', 0.0, ry1, zs[1], 0); // SE
+  b.add('roof', -3.0, ry1, zs[1], 0);
+  b.add('roof_corner', -6.0, ry1, zs[1], -Math.PI * 0.5); // SW
+  b.add('roof_ridge', -3.0, ry1 + R_H, midZ, 0, { tier: 'stone' });
+  b.add('roof_eave', -6.0, ry1, spineNorthZ, Math.PI);
+  b.add('roof_eave', 0.0, ry1, spineNorthZ, Math.PI);
+  b.add('roof_dormer', -6.0, ry1, zs[0], Math.PI); // North attic dormer window
 
-  // Stone Chimney rising cleanly from upper floor through rear-east hip slope
-  b.add('chimney', xs[2], ry, zs[1], 0, { tier: 'stone' });
+  // Central Projecting Front Portico Gable (-3.0, 57.5)
+  b.add('wall_gable', -3.0, ry1, frontEdgeZ, 0);
+  b.add('wall_gable', -3.0, ry1, spineNorthZ, Math.PI);
+  b.add('roof_gable', -3.0, ry1, porchZ, 0);
+  b.add('roof_ridge', -3.0, ry1 + R_H, porchZ, Math.PI * 0.5, { tier: 'stone' });
+  b.add('chimney', -3.0, ry1, zs[1], 0, { tier: 'stone' });
+
+  // 4. Second-Story East Wing Suite (x = 3.0, z = 57.5..63.5, y = 3.47m -> 6.07m)
+  const wy2 = fy2 + FL_H; // 3.47m
+  b.add('doorframe', 3.0, wy2, frontEdgeZ, 0); // Opens onto Front Cantilevered Balcony
+  b.add('door_ornate', 3.0, wy2, frontEdgeZ, 0);
+  b.add('balcony', 3.0, fy2, frontEdgeZ - 0.75, 0);
+  b.add('railing', 3.0, wy2, frontEdgeZ - 1.5, 0);
+
+  b.add('window_wall', 4.5, wy2, porchZ, -Math.PI * 0.5);
+  b.add('window_shuttered', 4.5, wy2 + 0.9, porchZ, -Math.PI * 0.5);
+  b.add('wall_timber_tudor', 4.5, wy2, zs[0], -Math.PI * 0.5);
+  b.facadeOrnamentOnWall(4.5, wy2, zs[0], -Math.PI * 0.5, { accent: '#c78a32' });
+  b.add('window_wall', 4.5, wy2, zs[1], -Math.PI * 0.5);
+  b.add('window_small', 4.5, wy2 + 0.9, zs[1], -Math.PI * 0.5);
+
+  b.add('window_wall', 3.0, wy2, rearEdgeZ, Math.PI);
+  b.add('window_small', 3.0, wy2 + 0.9, rearEdgeZ, Math.PI);
+
+  b.add('window_wall', 1.5, wy2, porchZ, Math.PI * 0.5);
+  b.add('window_small', 1.5, wy2 + 0.9, porchZ, Math.PI * 0.5);
+  b.add('wall_plaster', 1.5, wy2, zs[0], Math.PI * 0.5);
+  b.add('wall_plaster', 1.5, wy2, zs[1], Math.PI * 0.5);
+  // Stairwell interior railing at (3.0, 62.0)
+  b.add('railing', 3.0, wy2, midZ, 0);
+
+  // Upper East Wing Roof (y = 6.07 -> 6.29 -> 7.74m)
+  const fy3 = wy2 + H;
+  for (const z of [57.5, 60.5, 63.5]) {
+    b.add('floor', 3.0, fy3, z, 0);
+  }
+  const ry2 = fy3 + FL_H;
+  b.add('wall_gable', 3.0, ry2, frontEdgeZ, 0);
+  b.add('wall_gable', 3.0, ry2, rearEdgeZ, Math.PI);
+  for (const z of [57.5, 60.5, 63.5]) {
+    b.add('roof_gable', 3.0, ry2, z, 0);
+    b.add('roof_ridge', 3.0, ry2 + R_H, z, Math.PI * 0.5, { tier: 'stone' });
+  }
 
   return {
     instances: b.items,
     summary: summarizeHouse(
       'casa_2_intermediaria',
       'Casa 2 · Intermediária',
-      'Residência com Varanda (3×2 + Pórtico)',
-      'Combina alvenaria e reboco enxaimel, varanda frontal com arco de pedra e balaustrada, empena em duas águas, cumeeira ornada e chaminé.',
-      cx,
-      cz - 1.5,
-      cx,
-      33.5,
+      'Residência em L com Anexo e Sobrado',
+      'Composição arquitetônica em três volumes: anexo de cozinha em pedra, corpo central com varanda em arco e mansarda, e ala leste de dois pavimentos em enxaimel com sacada em balanço.',
+      -3.0,
+      61.0,
+      -5.5,
+      48.2,
       b.items,
     ),
   };
 }
 
 /**
- * Casa 3 — Sofisticada (Solar Nobre de 2 Pavimentos · 3×3 + Ala Lateral Íngreme)
- * Two-story architectural showcase utilizing elevated foundations, ornate colonnade arches,
- * double entry doors, interior staircase to a walkable upper balcony terrace, steep slate side wing,
- * cantilevered balcony, cornices, twin chimneys, and full decorative trims.
+ * Casa 3 — Sofisticada (Solar Nobre de 2 Pavimentos com Duas Alas · 21m × 15m)
+ * Centered around x = +31.0, z = 62.0 in Área F East.
+ * Preserves pure residential villa character at grand estate scale:
+ * - Elevated 1.30m plinth + garden fountain courtyard + ceremonial double stairs
+ * - Grand Colonnaded Marble Loggia (z = 56.0) + Central 2-Story Reception & Suites (3×2)
+ * - West 2-Story Guest & Study Wing (2×2) with cross-gable roof & upper balcony
+ * - East 1.5-Story Dining Pavilion & Tea Salon (2×2) with steep slate lean-to & gable roofs
  */
 function buildCasa3Sofisticada(): { instances: BuildingInstance[]; summary: ShowcaseHouseSummary } {
-  const cx = 14.0;
-  const cz = 42.5;
   const b = createHouseBuilder('casa_3_sofisticada', 'stone', '#3f6a8c');
 
-  const xs = [cx - CELL, cx, cx + CELL]; // 11.0, 14.0, 17.0
-  const zs = [cz - HALF, cz + HALF]; // 41.0, 44.0
-  const loggiaZ = cz - CELL - HALF; // 38.0
-  const frontEdgeZ = loggiaZ - HALF; // 36.5
-  const midEdgeZ = cz - CELL; // 39.5
-  const rearEdgeZ = cz + CELL; // 45.5
-  const westEdgeX = cx - CELL - HALF; // 9.5
-  const eastEdgeX = cx + CELL + HALF; // 18.5
-  const wingX = cx + CELL * 2; // 20.0 (East 1×1 Steep Slate Pavilion)
+  const centerXs = [28.0, 31.0, 34.0]; // Main 3×2 Villa Spine
+  const westXs = [22.0, 25.0]; // West 2-Story Guest Wing
+  const eastXs = [37.0, 40.0]; // East 1.5-Story Dining Wing
+  const zs = [59.0, 62.0]; // Main depth (6m)
+  const loggiaZ = 56.0;
+  const frontEdgeZ = 54.5;
+  const northHallZ = 57.5;
+  const midHallZ = 60.5;
+  const southRearZ = 63.5;
+  const westOuterX = 20.5;
+  const westInnerX = 26.5;
+  const eastInnerX = 35.5;
+  const eastOuterX = 41.5;
 
-  // 1. Elevated Terrace Base (y = 0 -> 1.30m) + Two-Flight Ceremonial Entrance Steps
-  for (const x of xs) {
-    for (const z of [...zs, loggiaZ]) {
+  // 1. Garden Plaza Forecourt & Elevated Villa Plinth (y = 0 -> 1.30m)
+  for (const x of [28.0, 31.0, 34.0]) {
+    b.add('foundation_plaza', x, 0, 50.0, 0, { tier: 'stone' });
+    b.add('foundation_plaza', x, 0, 53.0, 0, { tier: 'stone' });
+  }
+  b.add('fountain_basin', 31.0, PL_H, 50.0, 0, { tier: 'stone' });
+  b.add('lantern_post', 28.4, PL_H, 50.2, 0, { tier: 'metal' });
+  b.add('lantern_post', 33.6, PL_H, 50.2, 0, { tier: 'metal' });
+
+  for (const x of [...westXs, ...centerXs, ...eastXs]) {
+    for (const z of zs) {
       b.add('foundation_elevated', x, 0, z, 0, { tier: 'stone' });
     }
   }
-  // East Wing Stone Base (y = 0 -> 1.30m, matching main floor deck)
-  b.add('foundation_elevated', wingX, 0, zs[1], 0, { tier: 'stone' });
-
-  // Ceremonial Approach: lower stair (0 -> 0.65) -> stone landing -> upper stair (0.65 -> 1.30)
-  const landingZ = frontEdgeZ - HALF; // 35.0
-  b.add('foundation_stone', cx, 0, landingZ, 0, { tier: 'stone' });
-  b.add('stair_stone', cx, 0, landingZ - HALF - 0.75, Math.PI, { tier: 'stone' });
-  b.add('stair_stone', cx, F_H, frontEdgeZ - 0.75, Math.PI, { tier: 'stone' });
-
-  // 2. Ground Floor Manor (y = 1.30 -> 3.90m)
-  const y1 = EF_H;
-  // Exterior Structural Corner Quoins on the 4 corners of the 3×2 main manor
-  b.add('structural_corner', westEdgeX, y1, midEdgeZ, 0, { tier: 'stone' });
-  b.add('structural_corner', eastEdgeX, y1, midEdgeZ, 0, { tier: 'stone' });
-  b.add('structural_corner', eastEdgeX, y1, rearEdgeZ, 0, { tier: 'stone' });
-  b.add('structural_corner', westEdgeX, y1, rearEdgeZ, 0, { tier: 'stone' });
-
-  // Grand Front Loggia Colonnade (z = 36.5) with Arches + Ornate Columns + Parapet Railings
-  b.add('column_ornate', westEdgeX, y1, frontEdgeZ, 0, { tier: 'stone' });
-  b.add('column_ornate', cx - HALF, y1, frontEdgeZ, 0, { tier: 'stone' });
-  b.add('column_ornate', cx + HALF, y1, frontEdgeZ, 0, { tier: 'stone' });
-  b.add('column_ornate', eastEdgeX, y1, frontEdgeZ, 0, { tier: 'stone' });
-  b.add('arch', xs[0], y1, frontEdgeZ, 0, { tier: 'stone' });
-  b.add('arch', xs[1], y1, frontEdgeZ, 0, { tier: 'stone' });
-  b.add('arch', xs[2], y1, frontEdgeZ, 0, { tier: 'stone' });
-  b.add('railing', xs[0], y1, frontEdgeZ, 0, { tier: 'wood' });
-  b.add('railing', xs[2], y1, frontEdgeZ, 0, { tier: 'wood' });
-  b.add('arch', westEdgeX, y1, loggiaZ, Math.PI * 0.5, { tier: 'stone' });
-  b.add('arch', eastEdgeX, y1, loggiaZ, -Math.PI * 0.5, { tier: 'stone' });
-
-  // Main Hall Ground Facade (z = 39.5, yaw = 0)
-  b.add('window_wall', xs[0], y1, midEdgeZ, 0, { tier: 'stone' });
-  b.add('window_arched', xs[0], y1 + 0.9, midEdgeZ, 0, { tier: 'stone' });
-  b.add('doorframe_double', xs[1], y1, midEdgeZ, 0, { tier: 'stone' });
-  b.add('door_double', xs[1], y1, midEdgeZ, 0, { tier: 'wood' });
-  b.add('window_wall', xs[2], y1, midEdgeZ, 0, { tier: 'stone' });
-  b.add('window_arched', xs[2], y1 + 0.9, midEdgeZ, 0, { tier: 'stone' });
-
-  // Main Hall Rear Wall (z = 45.5, yaw = Math.PI)
-  b.add('wall_stone', xs[0], y1, rearEdgeZ, Math.PI, { tier: 'stone' });
-  b.add('window_wall_wide', xs[1], y1, rearEdgeZ, Math.PI, { tier: 'wood' });
-  b.add('window_large', xs[1], y1 + 0.85, rearEdgeZ, Math.PI, { tier: 'wood' });
-  b.add('wall_stone', xs[2], y1, rearEdgeZ, Math.PI, { tier: 'stone' });
-
-  // Main Hall Side Walls (West x = 9.5, East x = 18.5)
-  b.add('window_wall', westEdgeX, y1, zs[0], Math.PI * 0.5, { tier: 'stone' });
-  b.add('window_arched', westEdgeX, y1 + 0.9, zs[0], Math.PI * 0.5, { tier: 'stone' });
-  b.add('wall_stone', westEdgeX, y1, zs[1], Math.PI * 0.5, { tier: 'stone' });
-
-  b.add('wall_stone', eastEdgeX, y1, zs[0], -Math.PI * 0.5, { tier: 'stone' });
-  b.add('arch', eastEdgeX, y1, zs[1], -Math.PI * 0.5, { tier: 'stone' }); // Walkable arch into East Pavilion!
-
-  // East 1×1 Open Stone Pavilion with Steep Slate Roof (x = 20.0, z = 44.0)
-  const wingOuterX = eastEdgeX + CELL; // 21.5
-  b.add('pillar_stone', wingOuterX, y1, zs[1] - HALF, 0, { tier: 'stone' });
-  b.add('pillar_stone', wingOuterX, y1, zs[1] + HALF, 0, { tier: 'stone' });
-  b.add('half_wall', wingX, y1, zs[1] - HALF, 0, { tier: 'stone' });
-  b.add('railing', wingOuterX, y1, zs[1], -Math.PI * 0.5, { tier: 'wood' });
-  b.add('half_wall', wingX, y1, zs[1] + HALF, Math.PI, { tier: 'stone' });
-  b.add('beam_horizontal', wingOuterX, y1 + H - 0.24, zs[1], -Math.PI * 0.5, { tier: 'wood' });
-
-  // Interior Staircase (East-Rear cell (17.0, 44.0) ascending North toward (17.0, 41.0))
-  b.add('stair', xs[2], y1, zs[1], 0, { tier: 'wood' });
-
-  // 3. Second Floor Slab & Belt Cornice Molding (y = 3.90 -> 4.12m)
-  const f2y = y1 + H; // 3.90m
-  // Main 3×2 upper floor (leaving xs[2], zs[1] open as stairwell landing!)
-  for (const x of xs) {
-    for (const z of zs) {
-      if (x === xs[2] && z === zs[1]) continue; // Stairwell opening!
-      b.add('floor', x, f2y, z, 0, { tier: 'wood' });
-    }
-    // Front 2nd-story open balcony terrace over colonnade!
-    b.add('floor_stone', x, f2y, loggiaZ, 0, { tier: 'stone' });
+  for (const x of centerXs) {
+    b.add('foundation_elevated', x, 0, loggiaZ, 0, { tier: 'stone' });
+    b.add('foundation_elevated', x, 0, 65.0, 0, { tier: 'stone' }); // Rear Garden Terrace
   }
-  // East Wing Roof Ceiling + Steep Slate Roof (leaning against 2nd-floor East wall!)
-  b.add('floor_stone', wingX, f2y, zs[1], 0, { tier: 'stone' });
-  b.add('roof_steep', wingX, f2y + FL_H, zs[1], Math.PI * 0.5, { tier: 'stone' });
+  b.add('foundation_elevated', 37.0, 0, loggiaZ, 0, { tier: 'stone' }); // East Front Terrace Side Bay
 
-  // Stone Belt Cornice wrapping the 2nd floor line around front & sides
-  for (const x of xs) {
+  // Ceremonial Two-Flight Approach Steps (0 -> 0.65 -> 1.30m)
+  b.add('foundation_stone', 31.0, 0, 53.0, 0, { tier: 'stone' });
+  b.add('stair_stone', 31.0, 0, 50.75, Math.PI, { tier: 'stone' });
+  b.add('stair_stone', 31.0, F_H, 53.75, Math.PI, { tier: 'stone' });
+  b.add('brazier_standing', 28.4, PL_H, 53.2, 0, { tier: 'metal' });
+  b.add('brazier_standing', 33.6, PL_H, 53.2, 0, { tier: 'metal' });
+
+  // 2. Ground Floor Manor (y1 = 1.30m -> 3.90m)
+  const y1 = EF_H;
+  b.add('structural_corner', westOuterX, y1, northHallZ, 0, { tier: 'stone' });
+  b.add('structural_corner', westOuterX, y1, southRearZ, 0, { tier: 'stone' });
+  b.add('structural_corner', eastOuterX, y1, northHallZ, 0, { tier: 'stone' });
+  b.add('structural_corner', eastOuterX, y1, southRearZ, 0, { tier: 'stone' });
+
+  // Grand Front Loggia Colonnade (z = 54.5..57.5)
+  b.add('column_marble', 26.5, y1, frontEdgeZ, 0, { tier: 'stone' });
+  b.add('column_marble', 29.5, y1, frontEdgeZ, 0, { tier: 'stone' });
+  b.add('column_marble', 32.5, y1, frontEdgeZ, 0, { tier: 'stone' });
+  b.add('column_marble', 35.5, y1, frontEdgeZ, 0, { tier: 'stone' });
+  for (const x of centerXs) {
+    b.add('arch', x, y1, frontEdgeZ, 0, { tier: 'stone' });
+  }
+  b.add('railing', 28.0, y1, frontEdgeZ, 0);
+  b.add('railing', 34.0, y1, frontEdgeZ, 0);
+  b.add('arch', 26.5, y1, loggiaZ, Math.PI * 0.5, { tier: 'stone' });
+  b.add('arch', 35.5, y1, loggiaZ, -Math.PI * 0.5, { tier: 'stone' });
+  // East Side Entry Terrace Balustrade (x = 37.0, z = 56.0)
+  b.add('railing', 37.0, y1, frontEdgeZ, 0);
+  b.add('railing', 38.5, y1, loggiaZ, -Math.PI * 0.5);
+
+  // Central Villa Reception & Marble Floors
+  for (const x of centerXs) {
+    for (const z of zs) {
+      b.add('floor_marble', x, y1, z, 0, { tier: 'stone' });
+    }
+  }
+  b.add('window_wall', 28.0, y1, northHallZ, 0, { tier: 'stone' });
+  b.add('window_arched', 28.0, y1 + 0.9, northHallZ, 0, { tier: 'stone' });
+  b.add('doorframe_double', 31.0, y1, northHallZ, 0, { tier: 'stone' });
+  b.add('door_double', 31.0, y1, northHallZ, 0);
+  b.add('window_wall', 34.0, y1, northHallZ, 0, { tier: 'stone' });
+  b.add('window_arched', 34.0, y1 + 0.9, northHallZ, 0, { tier: 'stone' });
+
+  // Central Rear Facade opening to South Garden Terrace (z = 63.5..66.5)
+  b.add('window_wall_wide', 28.0, y1, southRearZ, Math.PI, { tier: 'stone' });
+  b.add('window_large', 28.0, y1 + 0.85, southRearZ, Math.PI);
+  b.add('doorframe', 31.0, y1, southRearZ, Math.PI, { tier: 'stone' });
+  b.add('door_ornate', 31.0, y1, southRearZ, Math.PI);
+  b.add('wall_stone', 34.0, y1, southRearZ, Math.PI, { tier: 'stone' });
+  // Rear Terrace Railings (z = 66.5)
+  for (const x of centerXs) {
+    b.add('railing', x, y1, 66.5, Math.PI);
+  }
+  b.add('railing', 26.5, y1, 65.0, Math.PI * 0.5);
+  b.add('railing', 35.5, y1, 65.0, -Math.PI * 0.5);
+
+  // Interior Wing Connectors (open walkable arches at x = 26.5 & x = 35.5!)
+  b.add('arch', westInnerX, y1, zs[0], Math.PI * 0.5, { tier: 'stone' });
+  b.add('wall_stone', westInnerX, y1, zs[1], Math.PI * 0.5, { tier: 'stone' });
+  b.add('arch', eastInnerX, y1, zs[0], -Math.PI * 0.5, { tier: 'stone' });
+  b.add('wall_stone', eastInnerX, y1, zs[1], -Math.PI * 0.5, { tier: 'stone' });
+
+  // Grand Staircase in Central Rear-East (34.0, 62.0) + Secondary Stair in West Wing (22.0, 62.0)
+  b.add('stair_grand', 34.0, y1, zs[1], 0, { tier: 'stone' });
+  b.add('stair', 22.0, y1, zs[1], 0);
+
+  // West 2-Story Wing Ground Study & Library (x = 22, 25; z = 59, 62)
+  b.add('wall_arch_window', 22.0, y1, northHallZ, 0, { tier: 'stone' });
+  b.add('window_shuttered', 22.0, y1 + 0.9, northHallZ, 0);
+  b.add('wall_arch_window', 25.0, y1, northHallZ, 0, { tier: 'stone' });
+  b.add('window_arched', 25.0, y1 + 0.9, northHallZ, 0, { tier: 'stone' });
+  b.add('wall_stone', 22.0, y1, southRearZ, Math.PI, { tier: 'stone' });
+  b.add('window_wall_wide', 25.0, y1, southRearZ, Math.PI, { tier: 'stone' });
+  b.add('window_large', 25.0, y1 + 0.85, southRearZ, Math.PI);
+  b.add('window_wall', westOuterX, y1, zs[0], Math.PI * 0.5, { tier: 'stone' });
+  b.add('window_arched', westOuterX, y1 + 0.9, zs[0], Math.PI * 0.5, { tier: 'stone' });
+  b.add('wall_stone', westOuterX, y1, zs[1], Math.PI * 0.5, { tier: 'stone' });
+  b.add('hearth_fireplace', westOuterX + 0.55, y1, zs[1], -Math.PI * 0.5, { tier: 'stone' });
+
+  // East 1.5-Story Dining Salon & Tea Pavilion (x = 37, 40; z = 59, 62)
+  b.add('doorframe', 37.0, y1, northHallZ, 0, { tier: 'stone' }); // Opens to East Side Terrace
+  b.add('door_ornate', 37.0, y1, northHallZ, 0);
+  b.add('window_wall_wide', 40.0, y1, northHallZ, 0, { tier: 'stone' });
+  b.add('window_large', 40.0, y1 + 0.85, northHallZ, 0);
+  b.add('window_wall', 37.0, y1, southRearZ, Math.PI, { tier: 'stone' });
+  b.add('window_arched', 37.0, y1 + 0.9, southRearZ, Math.PI, { tier: 'stone' });
+  b.add('wall_stone', 40.0, y1, southRearZ, Math.PI, { tier: 'stone' });
+  b.add('window_wall', eastOuterX, y1, zs[0], -Math.PI * 0.5, { tier: 'stone' });
+  b.add('window_shuttered', eastOuterX, y1 + 0.9, zs[0], -Math.PI * 0.5);
+  b.add('wall_stone', eastOuterX, y1, zs[1], -Math.PI * 0.5, { tier: 'stone' });
+  b.add('hearth_fireplace', eastOuterX - 0.55, y1, zs[1], Math.PI * 0.5, { tier: 'stone' });
+
+  // 3. Second Floor Deck & Stone Cornice Belt (y = 3.90m -> 4.12m)
+  const f2y = y1 + H; // 3.90m
+  for (const x of centerXs) {
+    for (const z of zs) {
+      if (x === 34.0 && z === zs[1]) continue; // Grand Stairwell opening
+      b.add('floor_marble', x, f2y, z, 0, { tier: 'stone' });
+    }
+    b.add('floor_stone', x, f2y, loggiaZ, 0, { tier: 'stone' }); // Front Upper Balcony Terrace
     b.add('cornice', x, f2y, frontEdgeZ, 0, { tier: 'stone' });
   }
-  b.add('cornice', westEdgeX, f2y, loggiaZ, Math.PI * 0.5, { tier: 'stone' });
-  b.add('cornice', westEdgeX, f2y, zs[0], Math.PI * 0.5, { tier: 'stone' });
-  b.add('cornice', westEdgeX, f2y, zs[1], Math.PI * 0.5, { tier: 'stone' });
-  b.add('cornice', eastEdgeX, f2y, loggiaZ, -Math.PI * 0.5, { tier: 'stone' });
-  b.add('cornice', eastEdgeX, f2y, zs[0], -Math.PI * 0.5, { tier: 'stone' });
-
-  // 4. Second Story Manor Walls & Open Terrace Gallery (y = 4.12 -> 6.72m)
-  const y2 = f2y + FL_H; // 4.12m
-  // Stairwell interior safety railings at (17.0, 42.5) and (15.5, 44.0)
-  b.add('railing', xs[2], y2, cz, Math.PI, { tier: 'wood' });
-  b.add('railing', xs[2] - HALF, y2, zs[1], Math.PI * 0.5, { tier: 'wood' });
-
-  // Upper Terrace Balustrade & Central Portico Columns
-  b.add('railing', xs[0], y2, frontEdgeZ, 0, { tier: 'wood' });
-  b.add('railing', xs[1], y2, frontEdgeZ, 0, { tier: 'wood' });
-  b.add('railing', xs[2], y2, frontEdgeZ, 0, { tier: 'wood' });
-  b.add('railing', westEdgeX, y2, loggiaZ, Math.PI * 0.5, { tier: 'wood' });
-  b.add('railing', eastEdgeX, y2, loggiaZ, -Math.PI * 0.5, { tier: 'wood' });
-  b.add('column_ornate', cx - HALF, y2, frontEdgeZ, 0, { tier: 'stone' });
-  b.add('column_ornate', cx + HALF, y2, frontEdgeZ, 0, { tier: 'stone' });
-
-  // Cantilevered Side Balcony on West 2nd-Story Facade (x = 8.75, z = 41.0)
-  b.add('balcony', westEdgeX - 0.75, f2y, zs[0], Math.PI * 0.5, { tier: 'wood' });
-  b.add('railing', westEdgeX - 1.5, y2, zs[0], Math.PI * 0.5, { tier: 'wood' });
-
-  // Upper Story Exterior Walls (Timber & Lime Plaster Tudor contrast)
-  b.add('window_wall_wide', xs[0], y2, midEdgeZ, 0, { tier: 'wood' });
-  b.add('window_large', xs[0], y2 + 0.85, midEdgeZ, 0, { tier: 'wood' });
-  b.add('doorframe', xs[1], y2, midEdgeZ, 0, { tier: 'wood' });
-  b.add('door_ornate', xs[1], y2, midEdgeZ, 0, { tier: 'wood' });
-  b.add('window_wall_wide', xs[2], y2, midEdgeZ, 0, { tier: 'wood' });
-  b.add('window_large', xs[2], y2 + 0.85, midEdgeZ, 0, { tier: 'wood' });
-
-  // Upper Rear Wall (z = 45.5, yaw = Math.PI)
-  b.add('window_wall', xs[0], y2, rearEdgeZ, Math.PI, { tier: 'wood' });
-  b.add('window_arched', xs[0], y2 + 0.9, rearEdgeZ, Math.PI, { tier: 'stone' });
-  b.add('wall_plaster', xs[1], y2, rearEdgeZ, Math.PI, { tier: 'wood' });
-  b.facadeOrnamentOnWall(xs[1], y2, rearEdgeZ, Math.PI, { accent: '#2f658a' });
-  b.add('wall_plaster', xs[2], y2, rearEdgeZ, Math.PI, { tier: 'wood' });
-
-  // Upper Side Walls
-  b.add('doorframe', westEdgeX, y2, zs[0], Math.PI * 0.5, { tier: 'wood' }); // Opens onto West Balcony!
-  b.add('door_ornate', westEdgeX, y2, zs[0], Math.PI * 0.5, { tier: 'wood' });
-  b.add('window_wall', westEdgeX, y2, zs[1], Math.PI * 0.5, { tier: 'wood' });
-  b.add('window_arched', westEdgeX, y2 + 0.9, zs[1], Math.PI * 0.5, { tier: 'stone' });
-
-  b.add('wall_plaster', eastEdgeX, y2, zs[0], -Math.PI * 0.5, { tier: 'wood' });
-  b.facadeOrnamentOnWall(eastEdgeX, y2, zs[0], -Math.PI * 0.5, { accent: '#2f658a' });
-  b.add('wall_plaster', eastEdgeX, y2, zs[1], -Math.PI * 0.5, { tier: 'wood' });
-
-  // 5. Attic Ceiling & Grand Crown Roof (y = 6.72 -> 6.94 -> 8.39m)
-  const f3y = y2 + H; // 6.72m
-  for (const x of xs) {
+  for (const x of westXs) {
     for (const z of zs) {
-      b.add('floor', x, f3y, z, 0, { tier: 'wood' });
+      if (x === 22.0 && z === zs[1]) continue; // West Stairwell opening
+      b.add('floor', x, f2y, z, 0);
+    }
+    b.add('cornice', x, f2y, northHallZ, 0, { tier: 'stone' });
+  }
+  for (const x of eastXs) {
+    for (const z of zs) {
+      b.add('floor_stone', x, f2y, z, 0, { tier: 'stone' }); // East Pavilion ceiling under hipped slate roof
+    }
+    b.add('cornice', x, f2y, northHallZ, 0, { tier: 'stone' });
+  }
+
+  // East 1.5-Story Pavilion Steep Slate Roof (y = 4.12m -> 5.57m / 6.27m)
+  const y2 = f2y + FL_H; // 4.12m
+  b.add('roof_corner', 37.0, y2, zs[0], Math.PI); // NW? No, East Wing connects to 2nd-story wall on West (x=35.5)!
+  // So 2×2 hipped or East-sloping gable? A 2×2 hip where West (x=37) meets x=35.5 wall:
+  // roof_steep sloping East (yaw = +Math.PI/2) on x=37 & 40? Better: North & South roofs at (40,59/62) + ridge at x=37..40:
+  // Easiest zero-gap 2×2 East Pavilion roof: East-West ridge with roof_corner on NE(40,59) & SE(40,62) and roof on NW(37,59) & SW(37,62)!
+  // Let's check: at (37, 59), roof(yaw=Math.PI) slopes North; at (37, 62), roof(yaw=0) slopes South; both meet East corners!
+  // Wait: the 4-piece already-added roof_corner(37,59) above — remove that duplicate line cleanly and place clean ridge!
+  b.items.pop();
+  b.add('roof', 37.0, y2, zs[0], Math.PI); // North slope
+  b.add('roof_corner', 40.0, y2, zs[0], Math.PI * 0.5); // NE hip corner
+  b.add('roof_corner', 40.0, y2, zs[1], 0); // SE hip corner
+  b.add('roof', 37.0, y2, zs[1], 0); // South slope
+  b.add('roof_ridge', 37.0, y2 + R_H, midHallZ, 0, { tier: 'stone' });
+  b.add('chimney', 40.0, y2, zs[1], 0, { tier: 'stone' });
+
+  // 4. Second Story Suites, Terrace Galleries & Balconies (y2 = 4.12m -> 6.72m)
+  // Stairwell guard railings
+  b.add('railing', 34.0, y2, midHallZ, Math.PI);
+  b.add('railing', 32.5, y2, zs[1], Math.PI * 0.5);
+  b.add('railing', 22.0, y2, midHallZ, Math.PI);
+  b.add('railing', 23.5, y2, zs[1], -Math.PI * 0.5);
+
+  // Front Upper Terrace Balustrade + Portico Columns
+  for (const x of centerXs) {
+    b.add('railing', x, y2, frontEdgeZ, 0);
+  }
+  b.add('railing', 26.5, y2, loggiaZ, Math.PI * 0.5);
+  b.add('railing', 35.5, y2, loggiaZ, -Math.PI * 0.5);
+  b.add('column_marble', 29.5, y2, frontEdgeZ, 0, { tier: 'stone' });
+  b.add('column_marble', 32.5, y2, frontEdgeZ, 0, { tier: 'stone' });
+  b.add('beam_horizontal', 31.0, y2 + H - 0.24, frontEdgeZ, 0);
+
+  // Central Upper Hall Facade (x = 28, 31, 34)
+  b.add('window_wall_wide', 28.0, y2, northHallZ, 0);
+  b.add('window_large', 28.0, y2 + 0.85, northHallZ, 0);
+  b.add('doorframe_double', 31.0, y2, northHallZ, 0, { tier: 'stone' });
+  b.add('door_double', 31.0, y2, northHallZ, 0);
+  b.add('window_wall_wide', 34.0, y2, northHallZ, 0);
+  b.add('window_large', 34.0, y2 + 0.85, northHallZ, 0);
+
+  // Central Upper Rear Facade + Master Suite Stone Balcony (31.0, 64.25)
+  b.add('window_wall', 28.0, y2, southRearZ, Math.PI);
+  b.add('window_arched', 28.0, y2 + 0.9, southRearZ, Math.PI, { tier: 'stone' });
+  b.add('doorframe', 31.0, y2, southRearZ, Math.PI);
+  b.add('door_ornate', 31.0, y2, southRearZ, Math.PI);
+  b.add('balcony_stone', 31.0, f2y, southRearZ + 0.75, Math.PI, { tier: 'stone' });
+  b.add('wall_timber_tudor', 34.0, y2, southRearZ, Math.PI);
+  b.facadeOrnamentOnWall(34.0, y2, southRearZ, Math.PI, { accent: '#2f658a' });
+
+  // Central Upper East Wall (rising clear above East Wing roof) & Interior Passage West (x = 26.5)
+  b.add('wall_timber_tudor', eastInnerX, y2, zs[0], -Math.PI * 0.5);
+  b.facadeOrnamentOnWall(eastInnerX, y2, zs[0], -Math.PI * 0.5, { accent: '#2f658a' });
+  b.add('wall_plaster', eastInnerX, y2, zs[1], -Math.PI * 0.5);
+  b.add('arch', westInnerX, y2, zs[0], Math.PI * 0.5, { tier: 'stone' });
+  b.add('wall_plaster', westInnerX, y2, zs[1], Math.PI * 0.5);
+
+  // West Upper Suite (x = 22, 25; z = 59, 62) + Cantilevered West Balcony
+  b.add('window_wall', 22.0, y2, northHallZ, 0);
+  b.add('window_shuttered', 22.0, y2 + 0.9, northHallZ, 0);
+  b.add('window_wall', 25.0, y2, northHallZ, 0);
+  b.add('window_arched', 25.0, y2 + 0.9, northHallZ, 0, { tier: 'stone' });
+  b.add('wall_plaster', 22.0, y2, southRearZ, Math.PI);
+  b.add('window_wall', 25.0, y2, southRearZ, Math.PI);
+  b.add('window_shuttered', 25.0, y2 + 0.9, southRearZ, Math.PI);
+  b.add('doorframe', westOuterX, y2, zs[0], Math.PI * 0.5);
+  b.add('door_ornate', westOuterX, y2, zs[0], Math.PI * 0.5);
+  b.add('balcony', westOuterX - 0.75, f2y, zs[0], Math.PI * 0.5);
+  b.add('railing', westOuterX - 1.5, y2, zs[0], Math.PI * 0.5);
+  b.add('wall_timber_tudor', westOuterX, y2, zs[1], Math.PI * 0.5);
+  b.facadeOrnamentOnWall(westOuterX, y2, zs[1], Math.PI * 0.5, { accent: '#2f658a' });
+
+  // 5. Attic Ceiling & Grand Crown Roofs (y = 6.72m -> 6.94m -> 8.39m)
+  const f3y = y2 + H; // 6.72m
+  for (const x of [...westXs, ...centerXs]) {
+    for (const z of zs) {
+      b.add('floor', x, f3y, z, 0);
     }
   }
-  b.add('floor', cx, f3y, loggiaZ, 0, { tier: 'wood' });
+  b.add('floor', 31.0, f3y, loggiaZ, 0);
 
   const r2y = f3y + FL_H; // 6.94m
-  b.add('roof_corner', xs[0], r2y, zs[0], Math.PI, { tier: 'wood' }); // NW
-  b.add('roof', xs[1], r2y, zs[0], Math.PI, { tier: 'wood' }); // N center
-  b.add('roof_corner', xs[2], r2y, zs[0], Math.PI * 0.5, { tier: 'wood' }); // NE
-  b.add('roof_corner', xs[2], r2y, zs[1], 0, { tier: 'wood' }); // SE
-  b.add('roof', xs[1], r2y, zs[1], 0, { tier: 'wood' }); // S center
-  b.add('roof_corner', xs[0], r2y, zs[1], -Math.PI * 0.5, { tier: 'wood' }); // SW
-  b.add('roof_ridge', cx, r2y + R_H, cz, 0, { tier: 'stone' });
-  b.add('roof_eave', xs[0], r2y, midEdgeZ, Math.PI, { tier: 'wood' });
-  b.add('roof_eave', xs[2], r2y, midEdgeZ, Math.PI, { tier: 'wood' });
+  // 5×2 Continuous Estate Hipped Roof spanning West Wing + Central Manor (x = 22..34)
+  b.add('roof_corner', 22.0, r2y, zs[0], Math.PI); // NW corner
+  b.add('roof', 25.0, r2y, zs[0], Math.PI);
+  b.add('roof', 28.0, r2y, zs[0], Math.PI);
+  b.add('roof', 31.0, r2y, zs[0], Math.PI);
+  b.add('roof_corner', 34.0, r2y, zs[0], Math.PI * 0.5); // NE corner
+  b.add('roof_corner', 34.0, r2y, zs[1], 0); // SE corner
+  b.add('roof', 31.0, r2y, zs[1], 0);
+  b.add('roof', 28.0, r2y, zs[1], 0);
+  b.add('roof', 25.0, r2y, zs[1], 0);
+  b.add('roof_corner', 22.0, r2y, zs[1], -Math.PI * 0.5); // SW corner
 
-  // Upper Central Portico Gable over Front Terrace (lintel beam ties ornate columns cleanly)
-  b.add('beam_horizontal', cx, f3y - 0.24, frontEdgeZ, 0, { tier: 'wood' });
-  b.add('wall_gable', cx, r2y, frontEdgeZ, 0, { tier: 'wood' });
-  b.add('wall_gable', cx, r2y, midEdgeZ, Math.PI, { tier: 'wood' });
-  b.add('roof_gable', cx, r2y, loggiaZ, 0, { tier: 'wood' });
-  b.add('roof_ridge', cx, r2y + R_H, loggiaZ, Math.PI * 0.5, { tier: 'stone' });
+  for (const x of [25.0, 28.0, 31.0]) {
+    b.add('roof_ridge', x, r2y + R_H, midHallZ, 0, { tier: 'stone' });
+  }
+  b.add('roof_eave', 28.0, r2y, northHallZ, Math.PI);
+  b.add('roof_eave', 34.0, r2y, northHallZ, Math.PI);
+  b.add('roof_dormer', 25.0, r2y, zs[0], Math.PI);
+  b.add('roof_dormer', 34.0, r2y, zs[0], Math.PI);
 
-  // Twin Masonry Chimneys emerging cleanly through the rear corner slopes
-  b.add('chimney', xs[0], r2y, zs[1], 0, { tier: 'stone' });
-  b.add('chimney', xs[2], r2y, zs[1], 0, { tier: 'stone' });
+  // Upper Central Portico Gable over Front Terrace (31.0, 56.0)
+  b.add('wall_gable', 31.0, r2y, frontEdgeZ, 0);
+  b.add('wall_gable', 31.0, r2y, northHallZ, Math.PI);
+  b.add('roof_gable', 31.0, r2y, loggiaZ, 0);
+  b.add('roof_ridge', 31.0, r2y + R_H, loggiaZ, Math.PI * 0.5, { tier: 'stone' });
+
+  // Twin Masonry Chimneys emerging along West & Central-East roof bays
+  b.add('chimney', 22.0, r2y, zs[1], 0, { tier: 'stone' });
+  b.add('chimney', 31.0, r2y, zs[1], 0, { tier: 'stone' });
 
   return {
     instances: b.items,
     summary: summarizeHouse(
       'casa_3_sofisticada',
       'Casa 3 · Sofisticada',
-      'Solar Nobre (2 Pavimentos + Ala Íngreme)',
-      'Residência senhorial com base elevada, escadaria dupla, colunata em arcos, porta dupla, escada interna para terraço superior, sacada em balanço, telhado íngreme de ardósia e chaminés gêmeas.',
-      cx,
-      cz,
-      cx,
-      31.5,
+      'Solar Nobre (2 Pavimentos + Duas Alas)',
+      'Residência senhorial ampla com praça de entrada e chafariz, colunata em mármore e arcos, salões no térreo integrados a ala de estudos oeste e pavilhão de jantar leste, escadaria nobre, terraços e sacadas no segundo pavimento e múltiplas águas de telhado.',
+      31.0,
+      60.5,
+      27.5,
+      46.2,
       b.items,
     ),
   };
@@ -557,7 +788,7 @@ export interface ShowcaseBuildResult {
 
 /**
  * Generates and structurally validates the 3 demonstrative houses in Área F plus
- * the Royal Castle & integrated Commercial Center in Área G of the permanent test arena,
+ * the Royal Castle & integrated Commercial District in Área G of the permanent test arena,
  * using exclusively the modular building library.
  */
 export function buildArenaShowcaseHouses(

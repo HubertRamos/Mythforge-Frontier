@@ -164,20 +164,33 @@ test('E2. V1 modular openings (gate_portcullis, window_rose), stairs, and founda
   assert.ok(Math.abs(walkY - 1.3) < 0.05, `expected bastion foundation height 1.3m, got ${walkY}`);
 });
 
-test('E3. Showcase Houses (Área F) + Royal Castle & Commercial Center (Área G) are 100% modular, supported, unobstructed, and walkable', () => {
+test('E3. Showcase Houses (Área F) + Royal Castle & Commercial Center (Área G) are 100% modular, supported, unobstructed, and walkable at standard piece scale', () => {
   const result = buildArenaShowcaseHouses(TERRAIN_ZONES);
   assert.equal(result.summaries.length, 3);
-  assert.ok(result.castleSummary.pieceCount >= 70);
-  assert.ok(result.commercialSummary.pieceCount >= 55);
+  assert.ok(result.summaries[0].pieceCount >= 55, `Casa 1 pieceCount=${result.summaries[0].pieceCount}`);
+  assert.ok(result.summaries[1].pieceCount >= 110, `Casa 2 pieceCount=${result.summaries[1].pieceCount}`);
+  assert.ok(result.summaries[2].pieceCount >= 180, `Casa 3 pieceCount=${result.summaries[2].pieceCount}`);
+  assert.ok(result.commercialSummary.pieceCount >= 220, `Commercial pieceCount=${result.commercialSummary.pieceCount}`);
+  assert.ok(result.castleSummary.pieceCount >= 380, `Castle pieceCount=${result.castleSummary.pieceCount}`);
   assert.equal(
     result.unsupportedIds.length,
     0,
     `All showcase pieces must be structurally supported, unsupported: ${result.unsupportedIds.join(', ')}`,
   );
 
-  // Verify Castle & Commercial Center live cleanly in AREA_G and use only V1 catalog pieces
+  // Verify existing modular piece baseline dimensions were strictly preserved (no global scaling)
+  assert.equal(BUILDING_WALL_HEIGHT, 2.6);
+  assert.equal(BUILDING_PIECES.wall.dimensions.width, 3.0);
+  assert.equal(BUILDING_PIECES.wall.dimensions.height, 2.6);
+  assert.equal(BUILDING_PIECES.doorframe.dimensions.width, 3.0);
+  assert.equal(BUILDING_PIECES.foundation.dimensions.height, 0.65);
+
+  // Verify Castle & Commercial Center live cleanly in AREA_G and Houses in AREA_F
   const castle = buildArenaCastle();
   const commercial = buildArenaCommercialCenter();
+  for (const s of result.summaries) {
+    assert.equal(resolveArenaZoneAt(s.centerX, s.centerZ).code, 'AREA_F');
+  }
   assert.equal(resolveArenaZoneAt(castle.summary.centerX, castle.summary.centerZ).code, 'AREA_G');
   assert.equal(resolveArenaZoneAt(commercial.summary.centerX, commercial.summary.centerZ).code, 'AREA_G');
 
@@ -220,18 +233,22 @@ test('E3. Showcase Houses (Área F) + Royal Castle & Commercial Center (Área G)
     `expected showcase complexes to demonstrate >= 60 distinct piece types, used ${placedIds.size}`,
   );
 
-  // Verify House 3 (Casa 3 · Sofisticada) walkable multi-level path
-  const hLanding = getWalkableGroundHeightAt(14.0, 35.0, 0.7, TERRAIN_ZONES, result.structures);
+  // Verify Casa 3 (Casa 3 · Sofisticada) walkable multi-level path (landing 0.65m, plinth 1.30m, 2nd floor 4.12m)
+  const hLanding = getWalkableGroundHeightAt(31.0, 53.0, 0.7, TERRAIN_ZONES, result.structures);
   assert.ok(Math.abs(hLanding - 0.65) < 0.08, `Casa 3 mid-landing expected ~0.65m, got ${hLanding}`);
-  const hFloor2 = getWalkableGroundHeightAt(14.0, 41.0, 4.15, TERRAIN_ZONES, result.structures);
+  const hPlinth = getWalkableGroundHeightAt(31.0, 56.0, 1.35, TERRAIN_ZONES, result.structures);
+  assert.ok(Math.abs(hPlinth - 1.3) < 0.08, `Casa 3 elevated loggia expected ~1.30m, got ${hPlinth}`);
+  const hFloor2 = getWalkableGroundHeightAt(31.0, 59.0, 4.15, TERRAIN_ZONES, result.structures);
   assert.ok(Math.abs(hFloor2 - 4.12) < 0.08, `Casa 3 2nd floor expected ~4.12m, got ${hFloor2}`);
 
-  // Verify Commercial Center -> Castle Gatehouse -> Courtyard -> Keep walkable progression
-  const hPlaza = getWalkableGroundHeightAt(29.0, -21.0, 0.35, TERRAIN_ZONES, result.structures);
+  // Verify Commercial Center -> Tavern 2nd Floor -> Castle Courtyard -> Keep 2nd Floor walkable progression
+  const hPlaza = getWalkableGroundHeightAt(44.0, -35.0, 0.35, TERRAIN_ZONES, result.structures);
   assert.ok(Math.abs(hPlaza - 0.28) < 0.08, `Commercial plaza expected ~0.28m, got ${hPlaza}`);
-  const hYard = getWalkableGroundHeightAt(29.0, -37.5, 0.7, TERRAIN_ZONES, result.structures);
+  const hTavern2 = getWalkableGroundHeightAt(32.0, -41.0, 3.5, TERRAIN_ZONES, result.structures);
+  assert.ok(Math.abs(hTavern2 - 3.47) < 0.08, `Tavern 2nd floor expected ~3.47m, got ${hTavern2}`);
+  const hYard = getWalkableGroundHeightAt(44.0, -74.0, 0.7, TERRAIN_ZONES, result.structures);
   assert.ok(Math.abs(hYard - 0.65) < 0.08, `Castle courtyard expected ~0.65m, got ${hYard}`);
-  const hKeepFloor2 = getWalkableGroundHeightAt(29.0, -42.0, 4.2, TERRAIN_ZONES, result.structures);
+  const hKeepFloor2 = getWalkableGroundHeightAt(44.0, -95.0, 4.2, TERRAIN_ZONES, result.structures);
   assert.ok(Math.abs(hKeepFloor2 - 4.12) < 0.08, `Castle Keep 2nd floor expected ~4.12m, got ${hKeepFloor2}`);
 });
 
@@ -242,9 +259,9 @@ test('E4. Contextual interaction selects at most one valid door/gate/shrine and 
 
   // Standing in front of gatehouse facing North (-Z): yaw = Math.PI -> (sin(PI)=0, cos(PI)=-1)
   const gateSel = selectContextualInteractable({
-    playerPos: { x: 29.0, y: 0.65, z: -29.8 },
+    playerPos: { x: 44.0, y: 0.65, z: -65.2 },
     playerYaw: Math.PI,
-    aimRayOrigin: { x: 29.0, y: 4.5, z: -24.5 },
+    aimRayOrigin: { x: 44.0, y: 4.5, z: -60.0 },
     aimRayDir: { x: 0, y: -0.42, z: -0.907 },
     structures: result.structures,
     waystone: ARENA_INTERACTABLES[0],
@@ -257,9 +274,9 @@ test('E4. Contextual interaction selects at most one valid door/gate/shrine and 
 
   // Standing in front of static decorative fountain/stalls in Commercial Plaza -> MUST return null
   const staticSel = selectContextualInteractable({
-    playerPos: { x: 29.0, y: 0.28, z: -22.2 },
+    playerPos: { x: 44.0, y: 0.28, z: -36.2 },
     playerYaw: Math.PI,
-    aimRayOrigin: { x: 29.0, y: 4.5, z: -18.0 },
+    aimRayOrigin: { x: 44.0, y: 4.5, z: -32.0 },
     aimRayDir: { x: 0, y: -0.45, z: -0.893 },
     structures: result.structures,
     waystone: ARENA_INTERACTABLES[0],
@@ -270,7 +287,7 @@ test('E4. Contextual interaction selects at most one valid door/gate/shrine and 
 
   // Blocked when in Building Mode or Inventory
   const blockedSel = selectContextualInteractable({
-    playerPos: { x: 29.0, y: 0.65, z: -29.8 },
+    playerPos: { x: 44.0, y: 0.65, z: -65.2 },
     playerYaw: Math.PI,
     structures: result.structures,
     waystone: ARENA_INTERACTABLES[0],
@@ -280,7 +297,7 @@ test('E4. Contextual interaction selects at most one valid door/gate/shrine and 
   assert.equal(blockedSel, null);
 });
 
-test('E5. LMB interacts contextually without attacking, RMB strictly defends, E opens inventory, and Build Mode orbits horizontally only on MMB/Alt while keeping cursor free', () => {
+test('E5. LMB interacts contextually without attacking, RMB strictly defends outside build mode, E opens inventory, and Build Mode orbits horizontally on RMB drag (or MMB/Alt) while keeping cursor free', () => {
   const events: string[] = [];
   let defendHeld = false;
   let contextualConsumed = false;
@@ -426,7 +443,7 @@ test('E5. LMB interacts contextually without attacking, RMB strictly defends, E 
     assert.deepEqual(events, ['inventory']);
 
     // 5. Entering Build Mode exits pointer lock without pausing, keeps cursor visible,
-    //    moves cursor freely without rotating camera unless MMB drag or Alt+Mouse is used
+    //    moves cursor freely without rotating camera unless RMB drag, MMB drag, or Alt+Mouse is used
     events.length = 0;
     mgr.setBuildingState(true, false, false);
     assert.ok(lockExitCount >= 1);
@@ -443,6 +460,37 @@ test('E5. LMB interacts contextually without attacking, RMB strictly defends, E 
       !events.some((ev) => ev.startsWith('cam:')),
       'Plain mouse movement in Build Mode must NOT rotate camera',
     );
+
+    // 5a. Right Mouse Button hold + horizontal drag rotates camera horizontally only,
+    //     keeps cursor unlocked & visible, ignores vertical delta, stops on release,
+    //     and NEVER fires build_confirm or build_cancel on drag
+    events.length = 0;
+    for (const fn of domListeners.get('pointerdown') ?? []) {
+      fn({ button: 2, buttons: 2, clientX: 500, clientY: 250, pointerId: 1, preventDefault() {} });
+    }
+    assert.equal(mgr.isPointerLocked(), false);
+    for (const fn of winListeners.get('pointermove') ?? []) {
+      fn({ clientX: 545, clientY: 310, movementX: 45, movementY: 60, buttons: 2, altKey: false });
+    }
+    assert.equal(domStub.style.cursor, 'grabbing');
+    assert.ok(events.includes('cam:45'), 'RMB drag in Build Mode must rotate camera horizontally');
+    assert.ok(!events.includes('defend:true'), 'RMB drag in Build Mode must not trigger combat defend');
+    for (const fn of winListeners.get('pointerup') ?? []) {
+      fn({ button: 2, buttons: 0, clientX: 545, clientY: 310, pointerId: 1 });
+    }
+    assert.equal(domStub.style.cursor, 'default');
+    assert.equal(mgr.isPointerLocked(), false);
+    assert.ok(
+      !events.includes('build_cancel') && !events.includes('build_confirm'),
+      'RMB drag rotation must NOT trigger build cancel or build confirm',
+    );
+
+    // Moving after RMB release must NOT continue rotating camera
+    events.length = 0;
+    for (const fn of winListeners.get('pointermove') ?? []) {
+      fn({ clientX: 580, clientY: 310, movementX: 35, movementY: 0, buttons: 0, altKey: false });
+    }
+    assert.ok(!events.some((ev) => ev.startsWith('cam:')), 'Rotation must stop immediately after RMB release');
 
     // 5b. Middle Mouse Button drag rotates camera horizontally while cursor stays unlocked
     events.length = 0;
@@ -467,11 +515,14 @@ test('E5. LMB interacts contextually without attacking, RMB strictly defends, E 
     }
     assert.ok(events.includes('cam:28'), 'Alt + Mouse Move in Build Mode must rotate camera horizontally');
 
-    // 5d. LMB confirms and RMB cancels in Build Mode
+    // 5d. LMB confirms on pointerdown and clean RMB click without drag cancels on pointerup
     events.length = 0;
     for (const fn of domListeners.get('pointerdown') ?? []) {
       fn({ button: 0, buttons: 1, clientX: 500, clientY: 250, preventDefault() {} });
-      fn({ button: 2, buttons: 2, clientX: 500, clientY: 250, preventDefault() {} });
+      fn({ button: 2, buttons: 2, clientX: 500, clientY: 250, pointerId: 2, preventDefault() {} });
+    }
+    for (const fn of winListeners.get('pointerup') ?? []) {
+      fn({ button: 2, buttons: 0, clientX: 500, clientY: 250, pointerId: 2 });
     }
     assert.deepEqual(events, ['build_confirm', 'build_cancel']);
 

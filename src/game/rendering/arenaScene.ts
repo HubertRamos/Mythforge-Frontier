@@ -65,20 +65,20 @@ export function buildArenaScene(
   // Sky & horizon fog continuity
   const skyColor = new THREE.Color(0x1f2b38);
   scene.background = skyColor;
-  scene.fog = new THREE.FogExp2(0x1f2b38, 0.0175);
+  scene.fog = new THREE.FogExp2(0x1f2b38, 0.0058);
 
   // Warm / cool lighting contrast (1 shadow-casting directional sun + cool hemisphere + subtle rim)
   const hemiLight = new THREE.HemisphereLight(0x8db4d8, 0x2c3626, 0.88);
   scene.add(hemiLight);
 
   const sunLight = new THREE.DirectionalLight(0xffe7c2, 2.25);
-  sunLight.position.set(16, 26, 14);
+  sunLight.position.set(18, 30, 16);
   if (!isSoftwareGl) {
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.set(1024, 1024);
     sunLight.shadow.camera.near = 2;
-    sunLight.shadow.camera.far = 68;
-    const d = 24;
+    sunLight.shadow.camera.far = 96;
+    const d = 32;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
@@ -93,8 +93,8 @@ export function buildArenaScene(
   rimLight.position.set(-18, 12, -16);
   scene.add(rimLight);
 
-  // 1. Sculpted Continuous Terrain Mesh (playable 62m-radius arena + outer natural hills; 96x96 = 18.4k smooth tris)
-  const terrainGeo = trackGeo(new THREE.PlaneGeometry(168, 168, 96, 96));
+  // 1. Sculpted Continuous Terrain Mesh (playable 145m-radius arena + outer natural hills)
+  const terrainGeo = trackGeo(new THREE.PlaneGeometry(360, 360, 128, 128));
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(posAttr.count * 3);
@@ -139,17 +139,19 @@ export function buildArenaScene(
       isOnPathSegment(x, z, -11, 2, -32, 6, 2.3) || // West -> Area C
       isOnPathSegment(x, z, 10, 10, 24, 22, 2.1) || // SE -> Area D
       isOnPathSegment(x, z, -12, -12, -26, -26, 2.1) || // NW -> Area E
-      isOnPathSegment(x, z, -2, 12, -6, 35, 2.4) || // South -> Area F arrival
-      isOnPathSegment(x, z, -26, 36.5, 16, 33.5, 1.9) || // Area F Vila Demonstrativa promenade
-      isOnPathSegment(x, z, 10, -10, 24, -18, 2.2) || // NE -> Commercial Center plaza
-      isOnPathSegment(x, z, 24, -18, 29, -22, 2.4); // Plaza approach
+      isOnPathSegment(x, z, 0, 12, -3, 49, 2.6) || // South -> Area F Vila Demonstrativa avenue
+      isOnPathSegment(x, z, -36, 49, 34, 49, 2.4) || // Area F Vila Demonstrativa promenade
+      isOnPathSegment(x, z, 10, -10, 28, -19, 2.6) || // NE -> Commercial District approach
+      isOnPathSegment(x, z, 28, -19, 44, -22, 3.0) || // Commercial Center South entrance road
+      isOnPathSegment(x, z, 44, -56, 44, -64, 3.2); // Commercial Plaza -> Castle Gatehouse avenue
 
     const inBuildPad = x >= -48.5 && x <= -23.5 && z >= -6.5 && z <= 18.5;
-    const inCitadelPlaza = x >= 18.5 && x <= 39.5 && z >= -45.5 && z <= -18.0;
+    const inVillagePlaza = x >= -42.0 && x <= 44.0 && z >= 49.0 && z <= 73.0;
+    const inCitadelPlaza = x >= 23.0 && x <= 66.0 && z >= -111.0 && z <= -21.0;
 
     if (radial > ARENA_BOUNDS.radius) {
       tmpColor.copy(cRidge);
-    } else if (inBuildPad || inCitadelPlaza) {
+    } else if (inBuildPad || inCitadelPlaza || inVillagePlaza) {
       tmpColor.copy(cBuildPad);
     } else if (y > 0.2) {
       tmpColor.copy(cTerrace);
@@ -200,7 +202,7 @@ export function buildArenaScene(
     }),
   );
   const curbGeo = trackGeo(new THREE.BoxGeometry(2.3, 0.42, 0.78));
-  const curbCount = 64;
+  const curbCount = 128;
   const curbInst = new THREE.InstancedMesh(curbGeo, curbMat, curbCount);
   curbInst.receiveShadow = true;
   curbInst.castShadow = false;
@@ -272,11 +274,11 @@ export function buildArenaScene(
     new THREE.MeshStandardMaterial({ color: 0x5c3a20, roughness: 0.85, metalness: 0.04 }),
   );
   const showcaseSigns: { title: string; sub: string; accent: string; x: number; z: number; yaw?: number }[] = [
-    { title: 'CASA 1 · SIMPLES', sub: 'Cabana 2×2 · Madeira', accent: '#d99b4e', x: -21.4, z: 37.2 },
-    { title: 'CASA 2 · INTERMEDIÁRIA', sub: 'Varanda · Pórtico · Chaminé', accent: '#ea7b46', x: -2.2, z: 34.4 },
-    { title: 'CASA 3 · SOFISTICADA', sub: 'Solar 2 Pav. · Ala Ardósia', accent: '#60b6f7', x: 17.8, z: 33.2 },
-    { title: 'CENTRO COMERCIAL', sub: 'Praça · Lojas · Taverna Real', accent: '#fbbf24', x: 24.5, z: -18.5, yaw: -0.45 },
-    { title: 'CIDADELA REAL', sub: 'Castelo Modular · 72 Peças V1', accent: '#38bdf8', x: 25.0, z: -30.2, yaw: 0 },
+    { title: 'CASA 1 · SIMPLES', sub: 'Residência 4×3 · Cômodos e Varanda', accent: '#d99b4e', x: -34.5, z: 47.6 },
+    { title: 'CASA 2 · INTERMEDIÁRIA', sub: 'Volumes em L · Anexo · Pórtico', accent: '#ea7b46', x: -5.5, z: 48.2 },
+    { title: 'CASA 3 · SOFISTICADA', sub: 'Solar 2 Pav. · Alas e Sacadas', accent: '#60b6f7', x: 27.5, z: 46.2 },
+    { title: 'CENTRO COMERCIAL', sub: 'Ruas · 5 Lojas · Taverna e Guilda', accent: '#fbbf24', x: 39.2, z: -19.2, yaw: -0.35 },
+    { title: 'CIDADELA REAL', sub: 'Fortaleza Monumental · Múltiplas Alas', accent: '#38bdf8', x: 39.5, z: -60.2, yaw: 0 },
   ];
   for (const s of showcaseSigns) {
     const sy = getTerrainHeightAt(s.x, s.z, TERRAIN_ZONES);
@@ -551,8 +553,8 @@ export function buildArenaScene(
   scene.add(wsGroup);
   obstacleMeshes.push(wsDais, wsPedestal, waystoneCrystal);
 
-  // 4. Outer Pine Grove Perimeter (InstancedMesh trunks + layered foliage cones outside 62m radius)
-  const treeCount = 68;
+  // 4. Outer Pine Grove Perimeter (InstancedMesh trunks + layered foliage cones outside playable radius)
+  const treeCount = 128;
   const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.38, 2.4, 7));
   const trunkMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x543c2b, roughness: 0.9, metalness: 0.02 }),
@@ -564,7 +566,7 @@ export function buildArenaScene(
 
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
   const foliage = new THREE.InstancedMesh(foliageGeo, foliageMat, treeCount);
-  // Outer forest ring sits outside playable bounds (>65m): exclude from shadow map & camera occlusion rays
+  // Outer forest ring sits outside playable bounds: exclude from shadow map & camera occlusion rays
   trunks.castShadow = false;
   foliage.castShadow = false;
   foliage.receiveShadow = false;
@@ -576,7 +578,7 @@ export function buildArenaScene(
   const treeColor = new THREE.Color();
   for (let i = 0; i < treeCount; i++) {
     const angle = (i / treeCount) * Math.PI * 2 + 0.14;
-    const dist = ARENA_BOUNDS.radius + 3.8 + (i % 4) * 2.6;
+    const dist = ARENA_BOUNDS.radius + 4.4 + (i % 4) * 3.0;
     const tx = Math.sin(angle) * dist;
     const tz = Math.cos(angle) * dist;
     const ty = getTerrainHeightAt(tx, tz, TERRAIN_ZONES) + 0.9;
@@ -647,12 +649,12 @@ export function buildArenaScene(
       shadowFocusZ = 0,
     ) => {
       if (!isSoftwareGl) {
-        // Texel-snap directional shadow frustum to keep shadows crisp across Areas A-F without swimming
-        const texel = 48 / 1024;
+        // Texel-snap directional shadow frustum to keep shadows crisp across Areas A-G without swimming
+        const texel = 64 / 1024;
         const sx = Math.round(shadowFocusX / texel) * texel;
         const sz = Math.round(shadowFocusZ / texel) * texel;
         sunLight.target.position.set(sx, 0, sz);
-        sunLight.position.set(sx + 16, 26, sz + 14);
+        sunLight.position.set(sx + 18, 30, sz + 16);
         sunLight.target.updateMatrixWorld();
       }
 

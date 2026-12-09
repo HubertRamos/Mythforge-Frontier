@@ -423,7 +423,7 @@ export class GameEngine {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    this.cameraController = new IsometricCameraController(width / height);
+    this.cameraController = new IsometricCameraController(width / height, undefined, 360);
     this.cameraEnv = new SceneCameraEnvironment(this.cameraController.getTargetDistance());
     const maxAniso = this.isSoftwareGl ? 1 : this.renderer.capabilities.getMaxAnisotropy();
     this.textures = createProceduralTextures(maxAniso);

@@ -161,9 +161,7 @@ export const BuildingBar: React.FC<BuildingBarProps> = React.memo(({
       <div className="hidden sm:flex items-center gap-2 px-2 py-0.5 bg-[#0a0e14]/90 border border-[#334155]/75 border-b-0 text-[9px] text-[#94a3b8] tracking-wide">
         <span><strong className="text-[#e2e8f0]">LMB</strong> Construir</span>
         <span>·</span>
-        <span><strong className="text-[#e2e8f0]">RMB</strong> Cancelar</span>
-        <span>·</span>
-        <span><strong className="text-[#e2e8f0]">MMB / Alt+Mouse</strong> Girar Câmera</span>
+        <span><strong className="text-[#e2e8f0]">RMB</strong> Cancelar · <strong className="text-[#e2e8f0]">RMB+Arrastar</strong> Girar Câmera</span>
         <span>·</span>
         <span><strong className="text-[#e2e8f0]">R</strong> Girar Peça</span>
         <span>·</span>

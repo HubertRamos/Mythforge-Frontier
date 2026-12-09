@@ -394,8 +394,8 @@ test('2.2 Charge scaling amplifies damage/range proportionally and cancellation 
 // PART 3: EXPANDED TEST ARENA (ZONES A-F, TERRAIN, COLLISIONS, PRACTICE TARGETS)
 // ---------------------------------------------------------------------------
 
-test('3.1 Expanded test arena preserves central courtyard and maps Areas A-F cleanly', () => {
-  assert.equal(ARENA_BOUNDS.radius, 62);
+test('3.1 Expanded test arena preserves central courtyard and maps Areas A-G cleanly', () => {
+  assert.equal(ARENA_BOUNDS.radius, 145);
   assert.equal(resolveArenaZoneAt(PLAYER_SPAWN.x, PLAYER_SPAWN.z).code, 'CENTER');
   assert.equal(resolveArenaZoneAt(36, -4).code, 'AREA_A');
   assert.equal(resolveArenaZoneAt(0, -39).code, 'AREA_B');
@@ -403,6 +403,7 @@ test('3.1 Expanded test arena preserves central courtyard and maps Areas A-F cle
   assert.equal(resolveArenaZoneAt(30, 27).code, 'AREA_D');
   assert.equal(resolveArenaZoneAt(-31, -31).code, 'AREA_E');
   assert.equal(resolveArenaZoneAt(-8, 39).code, 'AREA_F');
+  assert.equal(resolveArenaZoneAt(44, -84).code, 'AREA_G');
 
   // Area C construction pad is uniformly flat across its 25x25m interior
   const areaCBase = getTerrainHeightAt(-36, 6, TERRAIN_ZONES);

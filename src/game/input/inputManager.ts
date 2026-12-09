@@ -58,6 +58,9 @@ export class InputManager {
   private isLeftMouseHeld = false;
   private isRightMouseHeld = false;
   private isMiddleMouseHeld = false;
+  private buildRmbDownX = 0;
+  private buildRmbDownY = 0;
+  private buildRmbDragged = false;
   private holdAttackTimer = 0;
   private gameActive = false;
   private titleActive = true;
@@ -262,17 +265,32 @@ export class InputManager {
       this.setRangedAimActive(false);
       this.isLeftMouseHeld = false;
       this.holdAttackTimer = 0;
-      if (this.isRightMouseHeld) {
-        this.isRightMouseHeld = false;
-        this.callbacks.onDefendChanged(false);
-      }
       if (!wasBuildingActive) {
+        if (this.isRightMouseHeld) {
+          this.isRightMouseHeld = false;
+          this.callbacks.onDefendChanged(false);
+        }
         this.cursorNdcX = 0;
         this.cursorNdcY = 0;
         this.isMiddleMouseHeld = false;
+        this.buildRmbDragged = false;
+        this.lastClientX = null;
+        this.lastClientY = null;
+        this.skipDeltaEvents = 2;
+      } else if (catalogOpen) {
+        this.isRightMouseHeld = false;
+        this.isMiddleMouseHeld = false;
+        this.buildRmbDragged = false;
       }
     } else {
       this.isMiddleMouseHeld = false;
+      this.isRightMouseHeld = false;
+      this.buildRmbDragged = false;
+      if (wasBuildingActive) {
+        this.lastClientX = null;
+        this.lastClientY = null;
+        this.skipDeltaEvents = 2;
+      }
     }
 
     if (this.gameActive) {
@@ -341,13 +359,16 @@ export class InputManager {
     }
     if (this.isRightMouseHeld) {
       this.isRightMouseHeld = false;
-      this.callbacks.onDefendChanged(false);
+      if (!this.buildingActive) {
+        this.callbacks.onDefendChanged(false);
+      }
     }
     if (this.chargingSpecialActive) {
       this.callbacks.onSpecialCancelPressed?.();
     }
     this.isLeftMouseHeld = false;
     this.isMiddleMouseHeld = false;
+    this.buildRmbDragged = false;
     this.holdAttackTimer = 0;
     if (this.buildingActive && this.gameActive && !this.isUiModalOpen()) {
       this.domElement.style.cursor = 'default';
@@ -404,16 +425,25 @@ export class InputManager {
     if (!this.gameActive || this.isUiModalOpen()) return;
 
     if (this.buildingActive) {
-      // Free visible cursor inside Build Mode: update raycast NDC; allow horizontal camera orbit via MMB drag or Alt+Mouse
+      // Free visible cursor inside Build Mode: update raycast NDC; allow horizontal camera orbit via RMB drag (primary) or MMB/Alt
       this.updateCursorNdcFromEvent(e);
       const isAltHeld = Boolean(e.altKey) || this.keysHeld.has('AltLeft') || this.keysHeld.has('AltRight');
-      const isOrbitGesture = this.isMiddleMouseHeld || (e.buttons & 4) !== 0 || isAltHeld;
+      const isRmbHeld = this.isRightMouseHeld || (e.buttons & 2) !== 0;
+      const isMmbHeld = this.isMiddleMouseHeld || (e.buttons & 4) !== 0;
+      const isOrbitGesture = isRmbHeld || isMmbHeld || isAltHeld;
       if (isOrbitGesture) {
         let dx = 0;
         if (typeof e.movementX === 'number' && e.movementX !== 0) {
           dx = e.movementX;
         } else if (this.lastClientX !== null) {
           dx = e.clientX - this.lastClientX;
+        }
+        if (
+          isRmbHeld &&
+          (Math.abs(dx) >= 2 ||
+            Math.hypot(e.clientX - this.buildRmbDownX, e.clientY - this.buildRmbDownY) >= 3)
+        ) {
+          this.buildRmbDragged = true;
         }
         this.domElement.style.cursor = 'grabbing';
         if (Math.abs(dx) <= 240 && dx !== 0) {
@@ -496,7 +526,17 @@ export class InputManager {
         this.callbacks.onBuildConfirmPressed?.();
       } else if (e.button === 2) {
         e.preventDefault();
-        this.callbacks.onBuildCancelPressed?.();
+        this.isRightMouseHeld = true;
+        this.buildRmbDownX = e.clientX;
+        this.buildRmbDownY = e.clientY;
+        this.buildRmbDragged = false;
+        this.lastClientX = e.clientX;
+        this.lastClientY = e.clientY;
+        try {
+          this.domElement.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore synthetic events without active pointer
+        }
       }
       return;
     }
@@ -532,6 +572,11 @@ export class InputManager {
   private handlePointerUp(e: PointerEvent): void {
     if (e.button === 1) {
       this.isMiddleMouseHeld = false;
+      try {
+        this.domElement.releasePointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore synthetic events
+      }
       if (this.buildingActive && this.gameActive && !this.isUiModalOpen()) {
         this.domElement.style.cursor = 'default';
       }
@@ -541,7 +586,26 @@ export class InputManager {
         this.callbacks.onAttackReleased?.();
       }
     } else if (e.button === 2) {
-      if (this.isRightMouseHeld) {
+      if (this.buildingActive) {
+        const wasHeld = this.isRightMouseHeld;
+        const wasDragged = this.buildRmbDragged;
+        const dx = typeof e.clientX === 'number' ? e.clientX - this.buildRmbDownX : 0;
+        const dy = typeof e.clientY === 'number' ? e.clientY - this.buildRmbDownY : 0;
+        const movedDist = Math.hypot(dx, dy);
+        this.isRightMouseHeld = false;
+        this.buildRmbDragged = false;
+        try {
+          this.domElement.releasePointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore synthetic events
+        }
+        if (this.gameActive && !this.isUiModalOpen()) {
+          this.domElement.style.cursor = 'default';
+        }
+        if (wasHeld && !wasDragged && movedDist < 4 && this.gameActive && !this.isUiModalOpen()) {
+          this.callbacks.onBuildCancelPressed?.();
+        }
+      } else if (this.isRightMouseHeld) {
         this.isRightMouseHeld = false;
         this.callbacks.onDefendChanged(false);
       }

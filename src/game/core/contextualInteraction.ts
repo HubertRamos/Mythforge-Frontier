@@ -122,7 +122,11 @@ export function selectContextualInteractable(
   for (let i = 0; i < structures.length; i++) {
     const s = structures[i];
     if (!isDoorPiece(s.pieceId)) continue;
-    const isGate = s.pieceId === 'gate_portcullis' || s.pieceId === 'door_double';
+    const isGate =
+      s.pieceId === 'gate_portcullis' ||
+      s.pieceId === 'door_double' ||
+      s.pieceId === 'gate_portcullis_grand' ||
+      s.pieceId === 'gate_double_grand';
     const actionLabel = s.isOpen
       ? isGate
         ? 'Fechar Portão'
