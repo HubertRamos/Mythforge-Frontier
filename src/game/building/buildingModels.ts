@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BUILDING_PIECES } from './buildingCatalog';
 import {
   BUILDING_CELL_SIZE,
@@ -277,6 +278,115 @@ export function createBuildingModelLibrary(
 
   const paletteCache = new Map<string, BuildingMaterialPalette>();
   const highlightPaletteCache = new Map<string, BuildingMaterialPalette>();
+  interface MergedPartSpec {
+    slot: keyof BuildingMaterialPalette;
+    geo: THREE.BufferGeometry;
+  }
+  const mergedPartsCache = new Map<string, MergedPartSpec[]>();
+
+  function resolvePaletteSlot(
+    mat: THREE.Material,
+    p: BuildingMaterialPalette,
+  ): keyof BuildingMaterialPalette {
+    if (mat === p.plankMat) return 'plankMat';
+    if (mat === p.plankAltMat) return 'plankAltMat';
+    if (mat === p.timberMat) return 'timberMat';
+    if (mat === p.shingleMat) return 'shingleMat';
+    if (mat === p.stoneMat) return 'stoneMat';
+    if (mat === p.ironMat) return 'ironMat';
+    if (mat === p.clothMat) return 'clothMat';
+    if (mat === p.emberMat) return 'emberMat';
+    if (mat === p.crystalMat) return 'crystalMat';
+    return 'stoneMat';
+  }
+
+  function appendMergedParts(
+    target: THREE.Object3D,
+    specs: readonly MergedPartSpec[],
+    palette: BuildingMaterialPalette,
+    isPreview: boolean,
+  ): void {
+    for (let i = 0; i < specs.length; i++) {
+      const sp = specs[i];
+      const m = new THREE.Mesh(sp.geo, isPreview ? previewFreeMat : palette[sp.slot]);
+      m.userData.paletteSlot = sp.slot;
+      m.castShadow = !isPreview;
+      m.receiveShadow = !isPreview;
+      target.add(m);
+    }
+  }
+
+  function bakeDirectMeshChildren(
+    container: THREE.Object3D,
+    cacheKey: string,
+    palette: BuildingMaterialPalette,
+    isPreview: boolean,
+  ): void {
+    let specs = mergedPartsCache.get(cacheKey);
+    if (!specs) {
+      const buckets = new Map<keyof BuildingMaterialPalette, THREE.BufferGeometry[]>();
+      const directMeshes: THREE.Mesh[] = [];
+      for (let i = 0; i < container.children.length; i++) {
+        const ch = container.children[i] as THREE.Mesh;
+        if (ch.isMesh) {
+          directMeshes.push(ch);
+        }
+      }
+      for (let i = 0; i < directMeshes.length; i++) {
+        const ch = directMeshes[i];
+        const slot =
+          (ch.userData.paletteSlot as keyof BuildingMaterialPalette | undefined) ??
+          resolvePaletteSlot(ch.material as THREE.Material, palette);
+        ch.updateMatrix();
+        const transformed = ch.geometry.clone();
+        transformed.applyMatrix4(ch.matrix);
+        let arr = buckets.get(slot);
+        if (!arr) {
+          arr = [];
+          buckets.set(slot, arr);
+        }
+        arr.push(transformed);
+      }
+
+      specs = [];
+      for (const [slot, list] of buckets.entries()) {
+        if (list.length === 0) continue;
+        if (list.length === 1) {
+          const single = trackGeo(list[0]);
+          specs.push({ slot, geo: single });
+        } else {
+          const allIndexed = list.every((g) => g.index !== null);
+          const normalized = allIndexed
+            ? list
+            : list.map((g) => {
+                if (!g.index) return g;
+                const ni = g.toNonIndexed();
+                g.dispose();
+                return ni;
+              });
+          const merged = mergeGeometries(normalized, false);
+          for (let j = 0; j < normalized.length; j++) {
+            normalized[j].dispose();
+          }
+          if (merged) {
+            merged.computeBoundingBox();
+            merged.computeBoundingSphere();
+            trackGeo(merged);
+            specs.push({ slot, geo: merged });
+          }
+        }
+      }
+      mergedPartsCache.set(cacheKey, specs);
+    }
+
+    for (let i = container.children.length - 1; i >= 0; i--) {
+      const ch = container.children[i] as THREE.Mesh;
+      if (ch.isMesh) {
+        container.remove(ch);
+      }
+    }
+    appendMergedParts(container, specs, palette, isPreview);
+  }
 
   function getOrCreatePalette(
     tier: BuildingMaterialTier,
@@ -470,6 +580,33 @@ export function createBuildingModelLibrary(
     const palette = getOrCreatePalette(tier, culturalAccentHex, false);
     const matOf = (m: THREE.MeshStandardMaterial): THREE.Material =>
       isPreview ? previewFreeMat : m;
+
+    const cachedPieceKey = `piece:${pieceId}`;
+    const cachedMain = mergedPartsCache.get(cachedPieceKey);
+    if (cachedMain && !isPreview && pieceId !== 'door') {
+      appendMergedParts(root, cachedMain, palette, false);
+      root.userData.buildingPalette = palette;
+      root.userData.buildingTier = tier;
+      root.userData.buildingAccentHex = culturalAccentHex;
+      root.userData.isPreview = false;
+      return root;
+    }
+    if (cachedMain && !isPreview && pieceId === 'door') {
+      const cachedHinge = mergedPartsCache.get('piece:door:hinge');
+      if (cachedHinge) {
+        appendMergedParts(root, cachedMain, palette, false);
+        const hinge = new THREE.Group();
+        hinge.name = 'DoorHinge';
+        hinge.position.set(-0.61, 0, 0);
+        appendMergedParts(hinge, cachedHinge, palette, false);
+        root.add(hinge);
+        root.userData.buildingPalette = palette;
+        root.userData.buildingTier = tier;
+        root.userData.buildingAccentHex = culturalAccentHex;
+        root.userData.isPreview = false;
+        return root;
+      }
+    }
 
     const CELL = BUILDING_CELL_SIZE;
     const HALF = CELL * 0.5;
@@ -772,18 +909,11 @@ export function createBuildingModelLibrary(
     root.userData.buildingAccentHex = culturalAccentHex;
     root.userData.isPreview = isPreview;
     if (!isPreview) {
-      root.traverse((child) => {
-        const mesh = child as THREE.Mesh;
-        if (mesh.isMesh && !mesh.userData.paletteSlot) {
-          const mat = mesh.material;
-          if (mat === palette.plankMat) mesh.userData.paletteSlot = 'plankMat';
-          else if (mat === palette.plankAltMat) mesh.userData.paletteSlot = 'plankAltMat';
-          else if (mat === palette.timberMat) mesh.userData.paletteSlot = 'timberMat';
-          else if (mat === palette.shingleMat) mesh.userData.paletteSlot = 'shingleMat';
-          else if (mat === palette.stoneMat) mesh.userData.paletteSlot = 'stoneMat';
-          else if (mat === palette.ironMat) mesh.userData.paletteSlot = 'ironMat';
-        }
-      });
+      bakeDirectMeshChildren(root, cachedPieceKey, palette, false);
+      const hinge = root.getObjectByName('DoorHinge');
+      if (hinge) {
+        bakeDirectMeshChildren(hinge, 'piece:door:hinge', palette, false);
+      }
     }
     return root;
   }
@@ -796,6 +926,14 @@ export function createBuildingModelLibrary(
     const root = new THREE.Group();
     root.name = `SettlementModule_${kind}`;
     const p = getOrCreatePalette(tier, culturalAccentHex, false);
+    const propCacheKey = `prop:${kind}`;
+    const cachedProp = mergedPartsCache.get(propCacheKey);
+    if (cachedProp) {
+      appendMergedParts(root, cachedProp, p, false);
+      root.userData.buildingPalette = p;
+      root.userData.settlementPropKind = kind;
+      return root;
+    }
 
     if (kind === 'plaza_paving') {
       // Octagonal carved stone dais + curb + compass center medallion (deep skirt for slopes)
@@ -1006,6 +1144,7 @@ export function createBuildingModelLibrary(
       addMesh(root, getCyl(0.06, 0.14, 0.35, 6), p.ironMat, 0, 3.92, 0, false);
     }
 
+    bakeDirectMeshChildren(root, propCacheKey, p, false);
     root.userData.buildingPalette = p;
     root.userData.settlementPropKind = kind;
     return root;
@@ -1052,6 +1191,7 @@ export function createBuildingModelLibrary(
   function dispose(): void {
     paletteCache.clear();
     highlightPaletteCache.clear();
+    mergedPartsCache.clear();
     trackedGeometries.forEach((g) => g.dispose());
     trackedMaterials.forEach((m) => m.dispose());
     woodAlbedo.dispose();

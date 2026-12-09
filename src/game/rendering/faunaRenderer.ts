@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { FaunaManager } from '../fauna/faunaAI';
-import { FaunaSpeciesId } from '../fauna/faunaCatalog';
+import { FAUNA_CATALOG, FaunaSpeciesId } from '../fauna/faunaCatalog';
 import { FaunaActor } from '../fauna/faunaPopulation';
+import { ConservativeVisibilitySystem } from '../world/visibilityOcclusion';
 import {
   buildFaunaRig,
   createFaunaResourceCache,
@@ -14,6 +15,7 @@ const _sphere = new THREE.Sphere(new THREE.Vector3(), 2.5);
 export interface FaunaRenderStats {
   renderedRigs: number;
   frustumCulledRigs: number;
+  occlusionCulledRigs?: number;
   pooledRigs?: number;
 }
 
@@ -45,6 +47,7 @@ export class FaunaRenderer {
   public stats: FaunaRenderStats = {
     renderedRigs: 0,
     frustumCulledRigs: 0,
+    occlusionCulledRigs: 0,
     pooledRigs: 0,
   };
 
@@ -104,23 +107,56 @@ export class FaunaRenderer {
     elapsed: number,
     isSoftwareGl: boolean,
     shadowMaxRadius = isSoftwareGl ? 0 : 62,
+    visibility?: ConservativeVisibilitySystem,
   ): void {
     const maxVisibleRigs = isSoftwareGl ? 34 : 72;
     const maxRenderDistSq = 158 * 158;
     const shadowDistSq = shadowMaxRadius > 0 ? shadowMaxRadius * shadowMaxRadius : 0;
 
     let candCount = 0;
+    let frustumCulled = 0;
+    let occlusionCulled = 0;
     for (const actor of manager.getAllActors()) {
       if (actor.tier === 'far') continue;
       const dx = actor.x - camPos.x;
       const dy = actor.y - camPos.y;
       const dz = actor.z - camPos.z;
       const distSq = dx * dx + dy * dy + dz * dz;
-      if (distSq > maxRenderDistSq) continue;
+      if (distSq > maxRenderDistSq) {
+        frustumCulled++;
+        continue;
+      }
 
-      _sphere.center.set(actor.x, actor.y + 0.7, actor.z);
-      _sphere.radius = 2.4 * actor.scale;
-      if (!frustum.intersectsSphere(_sphere)) continue;
+      if (visibility) {
+        const sp = FAUNA_CATALOG[actor.speciesId];
+        const r = Math.max(0.65, sp.radius * actor.scale);
+        const h = Math.max(1.1, sp.height * actor.scale);
+        const vis = visibility.testDynamicEntityVisibility(
+          actor.id,
+          actor.x - r,
+          actor.y - 0.35,
+          actor.z - r,
+          actor.x + r,
+          actor.y + h,
+          actor.z + r,
+          frustum,
+          2.2,
+          18,
+          2,
+        );
+        if (vis !== 'visible') {
+          if (vis === 'occluded') occlusionCulled++;
+          else frustumCulled++;
+          continue;
+        }
+      } else {
+        _sphere.center.set(actor.x, actor.y + 0.7, actor.z);
+        _sphere.radius = 2.4 * actor.scale;
+        if (!frustum.intersectsSphere(_sphere)) {
+          frustumCulled++;
+          continue;
+        }
+      }
 
       let slot = this.candidatePool[candCount];
       if (!slot) {
@@ -182,10 +218,15 @@ export class FaunaRenderer {
       pooledCount += pool.length;
     }
 
-    const totalEligible = manager.stats.nearCount + manager.stats.midCount;
     this.stats.renderedRigs = rendered;
-    this.stats.frustumCulledRigs = Math.max(0, totalEligible - rendered);
+    this.stats.frustumCulledRigs = frustumCulled;
+    this.stats.occlusionCulledRigs = occlusionCulled;
     this.stats.pooledRigs = pooledCount;
+    if (visibility) {
+      visibility.metrics.faunaFrustumCulled = frustumCulled;
+      visibility.metrics.faunaOcclusionCulled = occlusionCulled;
+      visibility.pruneDynamicGraceCache();
+    }
   }
 
   public clear(): void {

@@ -11,6 +11,7 @@ import {
   WORLD_SIZE,
 } from '../world/worldConfig';
 import { WorldGeographicModel } from '../world/worldData';
+import { ConservativeVisibilitySystem } from '../world/visibilityOcclusion';
 import {
   evaluateSurfaceMaterialBlend,
   WORLD_MATERIAL_PROFILES,
@@ -44,6 +45,7 @@ export interface QuadtreeTerrainStats {
   renderedTerrainMeshes: number;
   renderedOceanMeshes: number;
   frustumCulledNodes: number;
+  occlusionCulledNodes?: number;
   pendingTileBuilds: number;
   lastBuildMs?: number;
 }
@@ -367,6 +369,7 @@ export class WorldQuadtreeTerrain {
     renderedTerrainMeshes: 0,
     renderedOceanMeshes: 0,
     frustumCulledNodes: 0,
+    occlusionCulledNodes: 0,
     pendingTileBuilds: 0,
     lastBuildMs: 0,
   };
@@ -675,6 +678,7 @@ export class WorldQuadtreeTerrain {
     splitAnchor: { x: number; y: number; z: number } | null = null,
     motionHint: TerrainMotionHint | null = null,
     lodDistanceScale = 1,
+    visibility?: ConservativeVisibilitySystem,
   ): void {
     this._tmpCamVec.copy(camera.position);
     if (splitAnchor) {
@@ -752,6 +756,7 @@ export class WorldQuadtreeTerrain {
     let renderedTerrain = 0;
     let renderedOcean = 0;
     let frustumCulled = 0;
+    let occlusionCulled = 0;
 
     const visit = (node: TerrainQuadNode) => {
       // Levels 0..2 are purely structural branch nodes pointing to the synchronously prebuilt depth-3 macro grid
@@ -836,7 +841,21 @@ export class WorldQuadtreeTerrain {
       }
 
       activeLeafNodes++;
-      const inFrustum = frustum.intersectsBox(node.boundingBox);
+      const nodeVis = visibility
+        ? visibility.testBoxVisibility(
+            node.boundingBox.min.x,
+            node.boundingBox.min.y,
+            node.boundingBox.min.z,
+            node.boundingBox.max.x,
+            node.boundingBox.max.y,
+            node.boundingBox.max.z,
+            frustum,
+            2.0,
+            24,
+          )
+        : frustum.intersectsBox(node.boundingBox)
+          ? 'visible'
+          : 'frustum';
 
       // Atomic 1:1 handoff at finest tile (16m): swap smooth tile for its matching 16x16x16 voxel chunk cleanly
       const coveredByVoxels =
@@ -846,21 +865,42 @@ export class WorldQuadtreeTerrain {
       const cx = coveredByVoxels ? Math.floor(node.x0 / 16) : 0;
       const cz = coveredByVoxels ? Math.floor(node.z0 / 16) : 0;
       const loadedChunk = coveredByVoxels ? this.chunkStreamer.getLoadedChunk(cx, cz) : undefined;
-      const chunkInFrustum = loadedChunk ? frustum.intersectsBox(loadedChunk.columnBox) : false;
+      const chunkVis = loadedChunk
+        ? visibility
+          ? visibility.testBoxVisibility(
+              loadedChunk.columnBox.min.x,
+              loadedChunk.columnBox.min.y,
+              loadedChunk.columnBox.min.z,
+              loadedChunk.columnBox.max.x,
+              loadedChunk.columnBox.max.y,
+              loadedChunk.columnBox.max.z,
+              frustum,
+              1.5,
+              18,
+            )
+          : frustum.intersectsBox(loadedChunk.columnBox)
+            ? 'visible'
+            : 'frustum'
+        : 'frustum';
 
-      if (!inFrustum && !chunkInFrustum) {
-        frustumCulled++;
+      if (nodeVis !== 'visible' && chunkVis !== 'visible') {
+        if (nodeVis === 'occluded' || chunkVis === 'occluded') {
+          occlusionCulled++;
+        } else {
+          frustumCulled++;
+        }
         if (node.terrainMesh) node.terrainMesh.visible = false;
         if (node.oceanMesh) node.oceanMesh.visible = false;
         return;
       }
 
-      if (coveredByVoxels && chunkInFrustum) {
+      if (coveredByVoxels && chunkVis === 'visible') {
         this.chunkStreamer.setChunkGroupVisible(cx, cz, true);
       }
 
-      if (!inFrustum) {
-        frustumCulled++;
+      if (nodeVis !== 'visible') {
+        if (nodeVis === 'occluded') occlusionCulled++;
+        else frustumCulled++;
         if (node.terrainMesh) node.terrainMesh.visible = false;
         if (node.oceanMesh) node.oceanMesh.visible = false;
         return;
@@ -881,14 +921,19 @@ export class WorldQuadtreeTerrain {
     };
 
     visit(this.rootNode);
-    this.chunkStreamer.revealUndergroundChunksInFrustum(frustum, this._tmpCamVec.y);
+    this.chunkStreamer.revealUndergroundChunksInFrustum(frustum, this._tmpCamVec.y, visibility);
 
     this.stats.activeLeafNodes = activeLeafNodes;
     this.stats.renderedTerrainMeshes = renderedTerrain;
     this.stats.renderedOceanMeshes = renderedOcean;
     this.stats.frustumCulledNodes = frustumCulled;
+    this.stats.occlusionCulledNodes = occlusionCulled;
     this.stats.pendingTileBuilds = this.pendingBuildQueue.length;
     this.stats.lastBuildMs = Number(tileBuildMs.toFixed(2));
+    if (visibility) {
+      visibility.metrics.quadNodesFrustumCulled = frustumCulled;
+      visibility.metrics.quadNodesOcclusionCulled = occlusionCulled;
+    }
   }
 
   public updateMaterialTime(elapsed: number): void {

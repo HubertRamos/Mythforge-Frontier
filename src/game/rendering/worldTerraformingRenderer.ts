@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { WorldResourceDrop } from '../terrain/worldDropSystem';
+import { ConservativeVisibilitySystem } from '../world/visibilityOcclusion';
+
+const _dropSphere = new THREE.Sphere(new THREE.Vector3(), 0.45);
 
 export interface ActiveExplosiveCharge {
   id: number;
@@ -60,6 +63,11 @@ export class WorldTerraformingRenderer {
     sparkMat: THREE.MeshStandardMaterial;
   }> = [];
 
+  public stats = {
+    renderedDrops: 0,
+    culledDrops: 0,
+  };
+
   constructor(scene: THREE.Scene) {
     this.root.name = 'TerraformingVisualRoot';
 
@@ -117,6 +125,8 @@ export class WorldTerraformingRenderer {
     target: TerraformingVisualTarget | null,
     drops: readonly WorldResourceDrop[],
     charges: readonly ActiveExplosiveCharge[],
+    frustum?: THREE.Frustum,
+    visibility?: ConservativeVisibilitySystem,
   ): void {
     if (target && target.active) {
       const cx = target.ix + 0.5;
@@ -149,7 +159,7 @@ export class WorldTerraformingRenderer {
       this.levelRing.visible = false;
     }
 
-    // Sync world drops
+    // Sync world drops with Frustum + HZB occlusion culling
     while (this.dropPool.length < drops.length) {
       const mat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
@@ -163,6 +173,8 @@ export class WorldTerraformingRenderer {
       this.root.add(mesh);
       this.dropPool.push({ mesh, mat });
     }
+    let renderedDrops = 0;
+    let culledDrops = 0;
     for (let i = 0; i < this.dropPool.length; i++) {
       const slot = this.dropPool[i];
       if (i >= drops.length) {
@@ -170,6 +182,31 @@ export class WorldTerraformingRenderer {
         continue;
       }
       const d = drops[i];
+      let visible = true;
+      if (visibility && frustum) {
+        visible =
+          visibility.testDynamicEntityVisibility(
+            `drop_${d.id}`,
+            d.x - 0.35,
+            d.y - 0.35,
+            d.z - 0.35,
+            d.x + 0.35,
+            d.y + 0.35,
+            d.z + 0.35,
+            frustum,
+            0.9,
+            14,
+            1,
+          ) === 'visible';
+      } else if (frustum) {
+        _dropSphere.center.set(d.x, d.y, d.z);
+        visible = frustum.intersectsSphere(_dropSphere);
+      }
+      if (!visible) {
+        slot.mesh.visible = false;
+        culledDrops++;
+        continue;
+      }
       const bob = Math.sin(elapsedSeconds * 3.6 + d.bobPhase) * 0.07;
       slot.mesh.position.set(d.x, d.y + bob, d.z);
       slot.mesh.rotation.y = elapsedSeconds * 2.1 + d.bobPhase;
@@ -178,6 +215,12 @@ export class WorldTerraformingRenderer {
       slot.mat.emissive.setHex(colorHex);
       slot.mat.emissiveIntensity = d.itemId === 'runic_crystal' || d.itemId === 'arcane_shard' ? 0.65 : 0.2;
       slot.mesh.visible = true;
+      renderedDrops++;
+    }
+    this.stats.renderedDrops = renderedDrops;
+    this.stats.culledDrops = culledDrops;
+    if (visibility) {
+      visibility.metrics.dropsCulled = culledDrops;
     }
 
     // Sync thrown explosive charges

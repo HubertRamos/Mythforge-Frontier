@@ -29,6 +29,38 @@ import {
 } from '../core/environmentConfig';
 import { clamp, normalizeAngle } from '../core/math';
 import { ArenaBounds, ObstacleShape, TerrainZone, Vec3 } from '../core/types';
+import { ConservativeVisibilitySystem } from '../world/visibilityOcclusion';
+
+const _bMinVec = new THREE.Vector3();
+const _bMaxVec = new THREE.Vector3();
+const _buildingTestBox = new THREE.Box3();
+
+export interface BuildingRenderStats {
+  totalPieces: number;
+  renderedPieces: number;
+  frustumCulledPieces: number;
+  occlusionCulledPieces: number;
+}
+
+interface PlacedBoundRecord {
+  minX: number;
+  minY: number;
+  minZ: number;
+  maxX: number;
+  maxY: number;
+  maxZ: number;
+  centerX: number;
+  centerY: number;
+  centerZ: number;
+  pieceId: BuildingPieceId;
+  posX: number;
+  baseY: number;
+  posZ: number;
+  yaw: number;
+  width: number;
+  height: number;
+  isOpen: boolean;
+}
 
 export interface PlaceResult {
   placed: boolean;
@@ -151,6 +183,15 @@ export class BuildingManager {
   private barSlotsDirty = true;
   private cachedBarSlotsView = buildBarHudView(DEFAULT_BUILD_BAR_SLOTS);
   private readonly animatingDoors = new Map<string, number>();
+  private readonly placedBounds = new Map<string, PlacedBoundRecord>();
+  private lastVisStructureVersion = -1;
+
+  public renderStats: BuildingRenderStats = {
+    totalPieces: 0,
+    renderedPieces: 0,
+    frustumCulledPieces: 0,
+    occlusionCulledPieces: 0,
+  };
 
   constructor(environment: GameEnvironmentConfig = DEFAULT_TEST_ARENA_CONFIG) {
     this.environment = { ...environment };
@@ -190,6 +231,125 @@ export class BuildingManager {
       this.placedMeshesArrayCache = Array.from(this.placedMeshes.values());
     }
     return this.placedMeshesArrayCache;
+  }
+
+  public getStructureVersion(): number {
+    return this.structureVersion;
+  }
+
+  /**
+   * Registers opaque solid structural walls and closed doors into ConservativeVisibilitySystem.
+   */
+  public registerStructureOccluders(
+    visibility: ConservativeVisibilitySystem,
+    camX: number,
+    camY: number,
+    camZ: number,
+    maxDist = 110,
+  ): void {
+    const maxDistSq = maxDist * maxDist;
+    for (const b of this.placedBounds.values()) {
+      if (b.pieceId !== 'wall' && !(b.pieceId === 'door' && !b.isOpen)) continue;
+      const dx = b.centerX - camX;
+      const dz = b.centerZ - camZ;
+      if (dx * dx + dz * dz > maxDistSq || Math.abs(b.centerY - camY) > maxDist) continue;
+      visibility.rasterizeVerticalWallOccluder(
+        b.posX,
+        b.baseY,
+        b.posZ,
+        b.yaw,
+        b.width,
+        b.height,
+        0.78,
+        0.82,
+      );
+    }
+  }
+
+  /**
+   * Culls individual placed structural pieces against camera frustum and HZB occlusion pyramid.
+   * Preserves simulation/collision structures unchanged.
+   */
+  public updateVisibility(
+    frustum: THREE.Frustum,
+    visibility?: ConservativeVisibilitySystem,
+    focusX?: number,
+    focusZ?: number,
+    maxRenderDist = 380,
+  ): void {
+    if (
+      visibility?.isStaticVisibilityCacheValid() &&
+      this.lastVisStructureVersion === this.structureVersion
+    ) {
+      visibility.metrics.buildingsFrustumCulled = this.renderStats.frustumCulledPieces;
+      visibility.metrics.buildingsOcclusionCulled = this.renderStats.occlusionCulledPieces;
+      return;
+    }
+
+    let rendered = 0;
+    let frustumCulled = 0;
+    let occlusionCulled = 0;
+    const maxDistSq = maxRenderDist * maxRenderDist;
+    const checkDist = focusX !== undefined && focusZ !== undefined;
+
+    for (const [id, group] of this.placedMeshes) {
+      const b = this.placedBounds.get(id);
+      if (!b) {
+        group.visible = true;
+        rendered++;
+        continue;
+      }
+
+      if (checkDist) {
+        const dx = b.centerX - focusX!;
+        const dz = b.centerZ - focusZ!;
+        if (dx * dx + dz * dz > maxDistSq) {
+          group.visible = false;
+          frustumCulled++;
+          continue;
+        }
+      }
+
+      const vis = visibility
+        ? visibility.testBoxVisibility(
+            b.minX,
+            b.minY,
+            b.minZ,
+            b.maxX,
+            b.maxY,
+            b.maxZ,
+            frustum,
+            0.85,
+            14,
+          )
+        : frustum.intersectsBox(
+              _buildingTestBox.set(
+                _bMinVec.set(b.minX, b.minY, b.minZ),
+                _bMaxVec.set(b.maxX, b.maxY, b.maxZ),
+              ),
+            )
+          ? 'visible'
+          : 'frustum';
+
+      if (vis === 'visible') {
+        group.visible = true;
+        rendered++;
+      } else {
+        group.visible = false;
+        if (vis === 'occluded') occlusionCulled++;
+        else frustumCulled++;
+      }
+    }
+
+    this.lastVisStructureVersion = this.structureVersion;
+    this.renderStats.totalPieces = this.placedMeshes.size;
+    this.renderStats.renderedPieces = rendered;
+    this.renderStats.frustumCulledPieces = frustumCulled;
+    this.renderStats.occlusionCulledPieces = occlusionCulled;
+    if (visibility) {
+      visibility.metrics.buildingsFrustumCulled = frustumCulled;
+      visibility.metrics.buildingsOcclusionCulled = occlusionCulled;
+    }
   }
 
   public setStatusBanner(message: string, duration = 2.6): void {
@@ -608,6 +768,10 @@ export class BuildingManager {
     if (!targetDoor) return null;
 
     targetDoor.isOpen = !targetDoor.isOpen;
+    const doorBound = this.placedBounds.get(targetDoor.id);
+    if (doorBound) {
+      doorBound.isOpen = Boolean(targetDoor.isOpen);
+    }
     this.structureVersion++;
     this.animatingDoors.set(targetDoor.id, 0.55);
     if (this.targetBuilding?.id === targetDoor.id) {
@@ -794,6 +958,35 @@ export class BuildingManager {
     this.scene.add(group);
     this.placedMeshes.set(inst.id, group);
     this.placedMeshesArrayCache = null;
+
+    const dims = BUILDING_PIECES[inst.pieceId].dimensions;
+    const hw = dims.width * 0.5 + 0.35;
+    const hd = dims.depth * 0.5 + 0.35;
+    const ac = Math.abs(Math.cos(inst.yaw));
+    const as = Math.abs(Math.sin(inst.yaw));
+    const rx = ac * hw + as * hd;
+    const rz = as * hw + ac * hd;
+    const minY = inst.position.y - Math.max(0.55, dims.height * 0.25);
+    const maxY = inst.position.y + dims.height + 0.65;
+    this.placedBounds.set(inst.id, {
+      minX: inst.position.x - rx,
+      minY,
+      minZ: inst.position.z - rz,
+      maxX: inst.position.x + rx,
+      maxY,
+      maxZ: inst.position.z + rz,
+      centerX: inst.position.x,
+      centerY: (minY + maxY) * 0.5,
+      centerZ: inst.position.z,
+      pieceId: inst.pieceId,
+      posX: inst.position.x,
+      baseY: inst.position.y,
+      posZ: inst.position.z,
+      yaw: inst.yaw,
+      width: dims.width,
+      height: dims.height,
+      isOpen: Boolean(inst.isOpen),
+    });
   }
 
   private despawnPlacedMesh(id: string): void {
@@ -802,6 +995,7 @@ export class BuildingManager {
       this.scene.remove(group);
     }
     this.placedMeshes.delete(id);
+    this.placedBounds.delete(id);
     this.placedMeshesArrayCache = null;
     this.animatingDoors.delete(id);
     if (this.highlightedBuildingId === id) {

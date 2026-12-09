@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WorldGeographicModel } from '../world/worldData';
 import { HydrologyLake, HydrologyRiver, HydrologyWaterfall } from '../world/hydrologyGenerator';
+import { ConservativeVisibilitySystem } from '../world/visibilityOcclusion';
 
 import { WorldWaterAtmosphereState } from './worldOceanMaterial';
 
@@ -59,6 +60,14 @@ export class WorldInlandWaterRenderer {
   private mistTimer = 0;
   private bubbleTimer = 0;
   private wakeTimer = 0;
+  private sectorVisibilityDirty = true;
+
+  public stats = {
+    totalSectors: 0,
+    renderedSectors: 0,
+    frustumCulledSectors: 0,
+    occlusionCulledSectors: 0,
+  };
 
   constructor(world: WorldGeographicModel, scene: THREE.Scene) {
     this.scene = scene;
@@ -189,6 +198,12 @@ export class WorldInlandWaterRenderer {
         this.sectorMeshes.push(mesh);
       }
     }
+
+    for (let i = 0; i < this.sectorMeshes.length; i++) {
+      this.sectorMeshes[i].geometry.computeBoundingBox();
+    }
+    this.stats.totalSectors = this.sectorMeshes.length;
+    this.sectorVisibilityDirty = true;
   }
 
   public spawnSplash(x: number, surfaceY: number, z: number, intensity = 1): void {
@@ -222,6 +237,8 @@ export class WorldInlandWaterRenderer {
     playerUnderwater: boolean,
     playerSpeed: number,
     playerSurfaceY: number,
+    frustum?: THREE.Frustum,
+    visibility?: ConservativeVisibilitySystem,
   ): void {
     this.uniforms.uTime.value = elapsed;
     this.uniforms.uUnderwater.value = isCamUnderwater ? 1 : 0;
@@ -308,6 +325,7 @@ export class WorldInlandWaterRenderer {
 
     // 3. Step active pooled particles in-place
     let dirty = false;
+    let activeParticleCount = 0;
     for (let i = 0; i < MAX_AQUATIC_PARTICLES; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
@@ -337,11 +355,65 @@ export class WorldInlandWaterRenderer {
       this.particlePositions[i * 3] = p.x;
       this.particlePositions[i * 3 + 1] = p.y;
       this.particlePositions[i * 3 + 2] = p.z;
+      activeParticleCount++;
     }
 
+    this.particlePoints.visible = activeParticleCount > 0;
     if (dirty) {
       (this.particleGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
       (this.particleGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+    }
+
+    // 4. Sector-level Frustum & HZB Occlusion Culling
+    if (frustum) {
+      if (visibility?.isStaticVisibilityCacheValid() && !this.sectorVisibilityDirty) {
+        visibility.metrics.waterSectorsFrustumCulled = this.stats.frustumCulledSectors;
+        visibility.metrics.waterSectorsOcclusionCulled = this.stats.occlusionCulledSectors;
+        return;
+      }
+
+      let rendered = 0;
+      let frustumCulled = 0;
+      let occlusionCulled = 0;
+      for (let i = 0; i < this.sectorMeshes.length; i++) {
+        const mesh = this.sectorMeshes[i];
+        const bbox = mesh.geometry.boundingBox;
+        if (!bbox) {
+          mesh.visible = true;
+          rendered++;
+          continue;
+        }
+        const vis = visibility
+          ? visibility.testBoxVisibility(
+              bbox.min.x,
+              bbox.min.y,
+              bbox.min.z,
+              bbox.max.x,
+              bbox.max.y,
+              bbox.max.z,
+              frustum,
+              1.6,
+              24,
+            )
+          : frustum.intersectsBox(bbox)
+            ? 'visible'
+            : 'frustum';
+
+        mesh.visible = vis === 'visible';
+        if (vis === 'visible') rendered++;
+        else if (vis === 'occluded') occlusionCulled++;
+        else frustumCulled++;
+      }
+
+      this.sectorVisibilityDirty = false;
+      this.stats.totalSectors = this.sectorMeshes.length;
+      this.stats.renderedSectors = rendered;
+      this.stats.frustumCulledSectors = frustumCulled;
+      this.stats.occlusionCulledSectors = occlusionCulled;
+      if (visibility) {
+        visibility.metrics.waterSectorsFrustumCulled = frustumCulled;
+        visibility.metrics.waterSectorsOcclusionCulled = occlusionCulled;
+      }
     }
   }
 

@@ -6,11 +6,30 @@ import { CivilizationWorldManager } from '../civilization/civilizationSimulation
 import { SettlementRecord } from '../civilization/civilizationTypes';
 import { ObstacleShape } from '../core/types';
 import { WorldGeographicModel } from './worldData';
+import { ConservativeVisibilitySystem } from './visibilityOcclusion';
 
 export interface SettlementStreamingStats {
   loadedSettlements: number;
   activeStructuralPieces: number;
   activeArchitecturalProps: number;
+  frustumCulledSlots?: number;
+  occlusionCulledSlots?: number;
+  culledProps?: number;
+}
+
+interface PropSubCluster {
+  group: THREE.Group;
+  boundingBox: THREE.Box3;
+  propCount: number;
+}
+
+interface WallOccluderSpec {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  width: number;
+  height: number;
 }
 
 interface MountedSettlementSlot {
@@ -21,6 +40,8 @@ interface MountedSettlementSlot {
   maxRadius: number;
   boundingBox: THREE.Box3;
   group: THREE.Group;
+  subClusters: PropSubCluster[];
+  wallOccluders: WallOccluderSpec[];
   structuralPieceIds: string[];
   propObstacles: ObstacleShape[];
   propCount: number;
@@ -41,11 +62,16 @@ export class SettlementStreamingManager {
   private readonly rootGroup = new THREE.Group();
   private readonly mounted = new Map<string, MountedSettlementSlot>();
   private streamRadiusScale = 1;
+  private settlementVersion = 1;
+  private visibilityDirty = true;
 
   public stats: SettlementStreamingStats = {
     loadedSettlements: 0,
     activeStructuralPieces: 0,
     activeArchitecturalProps: 0,
+    frustumCulledSlots: 0,
+    occlusionCulledSlots: 0,
+    culledProps: 0,
   };
 
   constructor(
@@ -81,6 +107,44 @@ export class SettlementStreamingManager {
     return this.mounted.get(settlementId);
   }
 
+  public getSettlementVersion(): number {
+    return this.settlementVersion;
+  }
+
+  public registerOccluderProps(
+    visibility: ConservativeVisibilitySystem,
+    camX: number,
+    camY: number,
+    camZ: number,
+    maxDist = 130,
+  ): void {
+    const maxDistSq = maxDist * maxDist;
+    for (const slot of this.mounted.values()) {
+      if (slot.wallOccluders.length === 0) continue;
+      const dxC = slot.centerX - camX;
+      const dzC = slot.centerZ - camZ;
+      const range = slot.maxRadius + maxDist;
+      if (dxC * dxC + dzC * dzC > range * range) continue;
+
+      for (let i = 0; i < slot.wallOccluders.length; i++) {
+        const w = slot.wallOccluders[i];
+        const dx = w.x - camX;
+        const dz = w.z - camZ;
+        if (dx * dx + dz * dz > maxDistSq || Math.abs(w.y - camY) > maxDist) continue;
+        visibility.rasterizeVerticalWallOccluder(
+          w.x,
+          w.y,
+          w.z,
+          w.yaw,
+          w.width,
+          w.height,
+          0.78,
+          0.82,
+        );
+      }
+    }
+  }
+
   /**
    * Synchronously builds and mounts a specific settlement so teleport arrival or character spawn
    * immediately displays every modular building, road, wall, and cultural monument on the terrain.
@@ -97,6 +161,10 @@ export class SettlementStreamingManager {
     if (existing) {
       if (existing.revision === settlement.physicalLayout.revision) {
         existing.group.visible = true;
+        for (let i = 0; i < existing.subClusters.length; i++) {
+          existing.subClusters[i].group.visible = true;
+        }
+        this.visibilityDirty = true;
         this.syncStats();
         return true;
       }
@@ -142,6 +210,7 @@ export class SettlementStreamingManager {
     frustum: THREE.Frustum,
     isSoftwareGl: boolean,
     isCharacterActive: boolean,
+    visibility?: ConservativeVisibilitySystem,
   ): void {
     const active = isCharacterActive || cameraAltitudeAboveTerrain <= 760;
     this.rootGroup.visible = active;
@@ -150,6 +219,9 @@ export class SettlementStreamingManager {
       if (this.mounted.size > 0) {
         this.unloadAll();
       }
+      this.stats.frustumCulledSlots = 0;
+      this.stats.occlusionCulledSlots = 0;
+      this.stats.culledProps = 0;
       this.syncStats();
       return;
     }
@@ -157,6 +229,7 @@ export class SettlementStreamingManager {
     const streamRadius = this.getEffectiveStreamRadius(isSoftwareGl, isCharacterActive);
     const unloadDist = streamRadius + 110;
     const unloadDistSq = unloadDist * unloadDist;
+    let topologyChanged = false;
 
     // 1. Unmount distant or abandoned settlements
     for (const [id, slot] of this.mounted) {
@@ -164,6 +237,7 @@ export class SettlementStreamingManager {
       const dz = slot.centerZ - focusZ;
       if (dx * dx + dz * dz > unloadDistSq) {
         this.unmountSettlement(id);
+        topologyChanged = true;
       }
     }
 
@@ -196,6 +270,7 @@ export class SettlementStreamingManager {
           this.unmountSettlement(st.id);
           this.mountSettlement(st);
           builtThisFrame++;
+          topologyChanged = true;
         }
         continue;
       }
@@ -203,15 +278,94 @@ export class SettlementStreamingManager {
       if (builtThisFrame < maxBuildsPerFrame) {
         this.mountSettlement(st);
         builtThisFrame++;
+        topologyChanged = true;
       }
     }
 
-    // 3. Frustum culling for mounted prop groups
+    if (
+      !topologyChanged &&
+      !this.visibilityDirty &&
+      visibility?.isStaticVisibilityCacheValid()
+    ) {
+      visibility.metrics.settlementsFrustumCulled = this.stats.frustumCulledSlots ?? 0;
+      visibility.metrics.settlementsOcclusionCulled = this.stats.occlusionCulledSlots ?? 0;
+      this.syncStats();
+      return;
+    }
+
+    // 3. Settlement & spatial sub-cluster frustum + HZB occlusion culling
+    let frustumCulledSlots = 0;
+    let occlusionCulledSlots = 0;
+    let culledProps = 0;
+
     for (const slot of this.mounted.values()) {
       const dx = slot.centerX - focusX;
       const dz = slot.centerZ - focusZ;
       const inRange = dx * dx + dz * dz <= (streamRadius + slot.maxRadius + 32) ** 2;
-      slot.group.visible = inRange && frustum.intersectsBox(slot.boundingBox);
+      if (!inRange) {
+        slot.group.visible = false;
+        frustumCulledSlots++;
+        culledProps += slot.propCount;
+        continue;
+      }
+
+      const slotVis = visibility
+        ? visibility.testBoxVisibility(
+            slot.boundingBox.min.x,
+            slot.boundingBox.min.y,
+            slot.boundingBox.min.z,
+            slot.boundingBox.max.x,
+            slot.boundingBox.max.y,
+            slot.boundingBox.max.z,
+            frustum,
+            2.0,
+            24,
+          )
+        : frustum.intersectsBox(slot.boundingBox)
+          ? 'visible'
+          : 'frustum';
+
+      if (slotVis !== 'visible') {
+        slot.group.visible = false;
+        if (slotVis === 'occluded') occlusionCulledSlots++;
+        else frustumCulledSlots++;
+        culledProps += slot.propCount;
+        continue;
+      }
+
+      slot.group.visible = true;
+      for (let i = 0; i < slot.subClusters.length; i++) {
+        const sub = slot.subClusters[i];
+        const subVis = visibility
+          ? visibility.testBoxVisibility(
+              sub.boundingBox.min.x,
+              sub.boundingBox.min.y,
+              sub.boundingBox.min.z,
+              sub.boundingBox.max.x,
+              sub.boundingBox.max.y,
+              sub.boundingBox.max.z,
+              frustum,
+              1.4,
+              18,
+            )
+          : frustum.intersectsBox(sub.boundingBox)
+            ? 'visible'
+            : 'frustum';
+
+        sub.group.visible = subVis === 'visible';
+        if (subVis !== 'visible') {
+          culledProps += sub.propCount;
+        }
+      }
+    }
+
+    this.visibilityDirty = false;
+    this.stats.frustumCulledSlots = frustumCulledSlots;
+    this.stats.occlusionCulledSlots = occlusionCulledSlots;
+    this.stats.culledProps = culledProps;
+    if (visibility) {
+      visibility.metrics.settlementsFrustumCulled = frustumCulledSlots;
+      visibility.metrics.settlementsOcclusionCulled = occlusionCulledSlots;
     }
 
     this.syncStats();
@@ -276,6 +430,8 @@ export class SettlementStreamingManager {
 
     const structuralPieces: BuildingInstance[] = [];
     const propObstacles: ObstacleShape[] = [];
+    const subClusterMap = new Map<string, PropSubCluster>();
+    const wallOccluders: WallOccluderSpec[] = [];
     let propCount = 0;
 
     let minX = layout.plazaX - 10;
@@ -292,6 +448,31 @@ export class SettlementStreamingManager {
       if (y + padTop > maxY) maxY = y + padTop;
       if (z - padH < minZ) minZ = z - padH;
       if (z + padH > maxZ) maxZ = z + padH;
+    };
+
+    const getSubCluster = (x: number, y: number, z: number): PropSubCluster => {
+      const cx = Math.floor(x / 16);
+      const cz = Math.floor(z / 16);
+      const key = `${cx},${cz}`;
+      let sub = subClusterMap.get(key);
+      if (!sub) {
+        const subGroup = new THREE.Group();
+        subGroup.name = `SettlementSub_${cx}_${cz}`;
+        group.add(subGroup);
+        sub = {
+          group: subGroup,
+          boundingBox: new THREE.Box3(),
+          propCount: 0,
+        };
+        subClusterMap.set(key, sub);
+      }
+      if (x - 4.5 < sub.boundingBox.min.x) sub.boundingBox.min.x = x - 4.5;
+      if (x + 4.5 > sub.boundingBox.max.x) sub.boundingBox.max.x = x + 4.5;
+      if (y - 3.0 < sub.boundingBox.min.y) sub.boundingBox.min.y = y - 3.0;
+      if (y + 6.5 > sub.boundingBox.max.y) sub.boundingBox.max.y = y + 6.5;
+      if (z - 4.5 < sub.boundingBox.min.z) sub.boundingBox.min.z = z - 4.5;
+      if (z + 4.5 > sub.boundingBox.max.z) sub.boundingBox.max.z = z + 4.5;
+      return sub;
     };
 
     const spawnProp = (
@@ -317,9 +498,15 @@ export class SettlementStreamingManager {
       if (isGroundRoad) {
         mesh.userData.cameraIgnore = true;
       }
-      group.add(mesh);
+      const sub = getSubCluster(x, y, z);
+      sub.group.add(mesh);
+      sub.propCount++;
       propCount++;
       expandBounds(x, y, z, 4, 8);
+
+      if (kind === 'stone_curtain_wall') {
+        wallOccluders.push({ x, y, z, yaw, width: 3.18, height: 3.25 });
+      }
 
       if (solidRadius && solidRadius > 0) {
         propObstacles.push({
@@ -429,10 +616,14 @@ export class SettlementStreamingManager {
         new THREE.Vector3(maxX, maxY, maxZ),
       ),
       group,
+      subClusters: Array.from(subClusterMap.values()),
+      wallOccluders,
       structuralPieceIds: structuralPieces.map((s) => s.id),
       propObstacles,
       propCount,
     });
+    this.settlementVersion++;
+    this.visibilityDirty = true;
   }
 
   private unmountSettlement(settlementId: string): void {
@@ -441,6 +632,8 @@ export class SettlementStreamingManager {
     this.buildingManager.unmountStructuresBySettlementId(settlementId);
     this.rootGroup.remove(slot.group);
     this.mounted.delete(settlementId);
+    this.settlementVersion++;
+    this.visibilityDirty = true;
   }
 
   private syncStats(): void {

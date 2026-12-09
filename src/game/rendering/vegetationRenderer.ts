@@ -16,6 +16,7 @@ import {
 } from '../world/vegetationPlacement';
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z } from '../world/worldConfig';
 import { WorldGeographicModel } from '../world/worldData';
+import { ConservativeVisibilitySystem } from '../world/visibilityOcclusion';
 import { createVegetationModelLibrary, VegetationModelLibrary } from './vegetationModels';
 
 /** Super-chunk span in 16m chunks: 2x2 = 32m x 32m blocks for efficient InstancedMesh batching */
@@ -58,6 +59,10 @@ export interface VegetationStreamingStats {
   activeProps: number;
   activeInstancedMeshes: number;
   activeNearOccluders?: number;
+  frustumCulledSlots?: number;
+  occlusionCulledSlots?: number;
+  understoryCulledSlots?: number;
+  aquaticCulledSlots?: number;
   lastBuildMs: number;
 }
 
@@ -105,6 +110,22 @@ interface SuperChunkSlot {
   anchoredToVoxels: boolean;
   revealProgress: number;
   group: THREE.Group;
+  treeGroup: THREE.Group;
+  propGroup: THREE.Group;
+  understoryGroup: THREE.Group;
+  aquaticGroup: THREE.Group;
+  treeBox: THREE.Box3;
+  propBox: THREE.Box3;
+  understoryBox: THREE.Box3;
+  aquaticBox: THREE.Box3;
+  treeCount: number;
+  propCount: number;
+  understoryCount: number;
+  aquaticCount: number;
+  treeMeshCount: number;
+  propMeshCount: number;
+  understoryMeshCount: number;
+  aquaticMeshCount: number;
   meshes: THREE.InstancedMesh[];
   batchBindings: Map<string, BatchBinding>;
 }
@@ -333,6 +354,8 @@ export class VegetationStreamingManager {
   private streamRadiusScale = 1;
   private lodDistanceScale = 1;
   private lastElapsedSeconds = 0;
+  private visibilityDirty = true;
+  private hasRevealingSlots = false;
 
   public stats: VegetationStreamingStats = {
     loadedSuperChunks: 0,
@@ -342,6 +365,10 @@ export class VegetationStreamingManager {
     activeProps: 0,
     activeInstancedMeshes: 0,
     activeNearOccluders: 0,
+    frustumCulledSlots: 0,
+    occlusionCulledSlots: 0,
+    understoryCulledSlots: 0,
+    aquaticCulledSlots: 0,
     lastBuildMs: 0,
   };
 
@@ -606,6 +633,7 @@ export class VegetationStreamingManager {
     isSoftwareGl: boolean,
     isCharacterActive: boolean,
     motionHint: VegetationMotionHint | null = null,
+    visibility?: ConservativeVisibilitySystem,
   ): void {
     const dtMs =
       this.lastElapsedSeconds > 0
@@ -626,6 +654,8 @@ export class VegetationStreamingManager {
       }
       this.pendingQueue.length = 0;
       this.pendingSet.clear();
+      this.visibilityDirty = true;
+      this.hasRevealingSlots = false;
       this.stats.loadedSuperChunks = 0;
       this.stats.pendingSuperChunks = 0;
       this.stats.activeTrees = 0;
@@ -633,6 +663,10 @@ export class VegetationStreamingManager {
       this.stats.activeProps = 0;
       this.stats.activeInstancedMeshes = 0;
       this.stats.activeNearOccluders = 0;
+      this.stats.frustumCulledSlots = 0;
+      this.stats.occlusionCulledSlots = 0;
+      this.stats.understoryCulledSlots = 0;
+      this.stats.aquaticCulledSlots = 0;
       this.stats.lastBuildMs = 0;
       return;
     }
@@ -829,11 +863,34 @@ export class VegetationStreamingManager {
     const buildMs = performance.now() - startMs;
     const revealStep = this.concealmentDurationMs > 1 ? dtMs / this.concealmentDurationMs : 1;
 
-    // 5. Frustum Culling, localized Bayer reveal completion & Stats
+    // 5. Layered Frustum + HZB Occlusion Culling, Bayer reveal completion & Stationary Cache Skip
+    if (
+      actions === 0 &&
+      !this.visibilityDirty &&
+      !this.hasRevealingSlots &&
+      visibility?.isStaticVisibilityCacheValid()
+    ) {
+      visibility.metrics.vegSlotsFrustumCulled = this.stats.frustumCulledSlots ?? 0;
+      visibility.metrics.vegSlotsOcclusionCulled = this.stats.occlusionCulledSlots ?? 0;
+      visibility.metrics.vegUnderstoryCulled = this.stats.understoryCulledSlots ?? 0;
+      visibility.metrics.vegAquaticCulled = this.stats.aquaticCulledSlots ?? 0;
+      this.stats.loadedSuperChunks = this.superChunks.size;
+      this.stats.pendingSuperChunks = this.pendingQueue.length;
+      this.stats.activeNearOccluders = this.nearOccluders.size;
+      this.stats.lastBuildMs = Number(buildMs.toFixed(2));
+      return;
+    }
+
     let activeTrees = 0;
     let activeUnderstory = 0;
     let activeProps = 0;
     let activeInstancedMeshes = 0;
+    let frustumCulledSlots = 0;
+    let occlusionCulledSlots = 0;
+    let understoryCulledSlots = 0;
+    let aquaticCulledSlots = 0;
+    let anyRevealing = false;
+    const understoryMaxDist = lod0Radius + 18;
 
     for (const slot of this.superChunks.values()) {
       if (slot.meshes.length === 0) {
@@ -844,6 +901,7 @@ export class VegetationStreamingManager {
       const wasRevealing = slot.revealProgress < 1;
       if (wasRevealing) {
         slot.revealProgress = Math.min(1, slot.revealProgress + revealStep);
+        if (slot.revealProgress < 1) anyRevealing = true;
       }
       const justFinished = wasRevealing && slot.revealProgress >= 1;
       if (wasRevealing) {
@@ -863,25 +921,140 @@ export class VegetationStreamingManager {
       );
       const dist = Math.hypot(center.x - focusX, center.z - focusZ);
       const inRange = dist <= streamRadiusMeters + 32;
-      const inFrustum = inRange && frustum.intersectsBox(slot.boundingBox);
+      if (!inRange) {
+        slot.group.visible = false;
+        frustumCulledSlots++;
+        continue;
+      }
 
-      slot.group.visible = inFrustum;
-      if (!inFrustum) continue;
+      const slotVis = visibility
+        ? visibility.testBoxVisibility(
+            slot.boundingBox.min.x,
+            slot.boundingBox.min.y,
+            slot.boundingBox.min.z,
+            slot.boundingBox.max.x,
+            slot.boundingBox.max.y,
+            slot.boundingBox.max.z,
+            frustum,
+            1.6,
+            22,
+          )
+        : frustum.intersectsBox(slot.boundingBox)
+          ? 'visible'
+          : 'frustum';
 
-      activeInstancedMeshes += slot.meshes.length;
-      for (let i = 0; i < slot.records.length; i++) {
-        const rec = slot.records[i];
-        if (rec.category === 'tree') {
-          activeTrees++;
-        } else if (slot.builtTier === 'lod0') {
-          if (rec.category === 'prop') activeProps++;
-          else activeUnderstory++;
-        } else if (slot.builtTier === 'lod1' && rec.category === 'prop') {
-          activeProps++;
+      if (slotVis !== 'visible') {
+        slot.group.visible = false;
+        if (slotVis === 'occluded') occlusionCulledSlots++;
+        else frustumCulledSlots++;
+        continue;
+      }
+
+      slot.group.visible = true;
+
+      // Independent per-layer culling (trees/props/understory/aquatic)
+      if (slot.treeMeshCount > 0) {
+        const vis = visibility
+          ? visibility.testBoxVisibility(
+              slot.treeBox.min.x,
+              slot.treeBox.min.y,
+              slot.treeBox.min.z,
+              slot.treeBox.max.x,
+              slot.treeBox.max.y,
+              slot.treeBox.max.z,
+              frustum,
+              1.6,
+              22,
+            ) === 'visible'
+          : frustum.intersectsBox(slot.treeBox);
+        slot.treeGroup.visible = vis;
+        if (vis) {
+          activeTrees += slot.treeCount;
+          activeInstancedMeshes += slot.treeMeshCount;
         }
+      } else {
+        slot.treeGroup.visible = false;
+      }
+
+      if (slot.propMeshCount > 0) {
+        const vis = visibility
+          ? visibility.testBoxVisibility(
+              slot.propBox.min.x,
+              slot.propBox.min.y,
+              slot.propBox.min.z,
+              slot.propBox.max.x,
+              slot.propBox.max.y,
+              slot.propBox.max.z,
+              frustum,
+              1.1,
+              16,
+            ) === 'visible'
+          : frustum.intersectsBox(slot.propBox);
+        slot.propGroup.visible = vis;
+        if (vis) {
+          activeProps += slot.propCount;
+          activeInstancedMeshes += slot.propMeshCount;
+        }
+      } else {
+        slot.propGroup.visible = false;
+      }
+
+      if (slot.understoryMeshCount > 0) {
+        let vis = dist <= understoryMaxDist;
+        if (vis) {
+          vis = visibility
+            ? visibility.testBoxVisibility(
+                slot.understoryBox.min.x,
+                slot.understoryBox.min.y,
+                slot.understoryBox.min.z,
+                slot.understoryBox.max.x,
+                slot.understoryBox.max.y,
+                slot.understoryBox.max.z,
+                frustum,
+                0.9,
+                14,
+              ) === 'visible'
+            : frustum.intersectsBox(slot.understoryBox);
+        }
+        slot.understoryGroup.visible = vis;
+        if (vis) {
+          activeUnderstory += slot.understoryCount;
+          activeInstancedMeshes += slot.understoryMeshCount;
+        } else {
+          understoryCulledSlots++;
+        }
+      } else {
+        slot.understoryGroup.visible = false;
+      }
+
+      if (slot.aquaticMeshCount > 0) {
+        const vis = visibility
+          ? visibility.testBoxVisibility(
+              slot.aquaticBox.min.x,
+              slot.aquaticBox.min.y,
+              slot.aquaticBox.min.z,
+              slot.aquaticBox.max.x,
+              slot.aquaticBox.max.y,
+              slot.aquaticBox.max.z,
+              frustum,
+              1.2,
+              18,
+            ) === 'visible'
+          : frustum.intersectsBox(slot.aquaticBox);
+        slot.aquaticGroup.visible = vis;
+        if (vis) {
+          activeUnderstory += slot.aquaticCount;
+          activeInstancedMeshes += slot.aquaticMeshCount;
+        } else {
+          aquaticCulledSlots++;
+        }
+      } else {
+        slot.aquaticGroup.visible = false;
       }
     }
 
+    this.hasRevealingSlots = anyRevealing;
+    this.visibilityDirty = false;
     this.stats.loadedSuperChunks = this.superChunks.size;
     this.stats.pendingSuperChunks = this.pendingQueue.length;
     this.stats.activeTrees = activeTrees;
@@ -889,7 +1062,17 @@ export class VegetationStreamingManager {
     this.stats.activeProps = activeProps;
     this.stats.activeInstancedMeshes = activeInstancedMeshes;
     this.stats.activeNearOccluders = this.nearOccluders.size;
+    this.stats.frustumCulledSlots = frustumCulledSlots;
+    this.stats.occlusionCulledSlots = occlusionCulledSlots;
+    this.stats.understoryCulledSlots = understoryCulledSlots;
+    this.stats.aquaticCulledSlots = aquaticCulledSlots;
     this.stats.lastBuildMs = Number(buildMs.toFixed(2));
+    if (visibility) {
+      visibility.metrics.vegSlotsFrustumCulled = frustumCulledSlots;
+      visibility.metrics.vegSlotsOcclusionCulled = occlusionCulledSlots;
+      visibility.metrics.vegUnderstoryCulled = understoryCulledSlots;
+      visibility.metrics.vegAquaticCulled = aquaticCulledSlots;
+    }
   }
 
   private syncNearOccluders(focusX: number, focusZ: number, isCharacterActive: boolean): void {
@@ -1166,6 +1349,16 @@ export class VegetationStreamingManager {
     const group = new THREE.Group();
     group.name = `VegSuperChunk_${scx}_${scz}`;
     group.visible = false;
+
+    const treeGroup = new THREE.Group();
+    treeGroup.name = `VegTrees_${scx}_${scz}`;
+    const propGroup = new THREE.Group();
+    propGroup.name = `VegProps_${scx}_${scz}`;
+    const understoryGroup = new THREE.Group();
+    understoryGroup.name = `VegUnderstory_${scx}_${scz}`;
+    const aquaticGroup = new THREE.Group();
+    aquaticGroup.name = `VegAquatic_${scx}_${scz}`;
+    group.add(treeGroup, propGroup, understoryGroup, aquaticGroup);
     this.rootGroup.add(group);
 
     slot = {
@@ -1187,6 +1380,22 @@ export class VegetationStreamingManager {
       anchoredToVoxels: false,
       revealProgress: 1,
       group,
+      treeGroup,
+      propGroup,
+      understoryGroup,
+      aquaticGroup,
+      treeBox: new THREE.Box3(),
+      propBox: new THREE.Box3(),
+      understoryBox: new THREE.Box3(),
+      aquaticBox: new THREE.Box3(),
+      treeCount: 0,
+      propCount: 0,
+      understoryCount: 0,
+      aquaticCount: 0,
+      treeMeshCount: 0,
+      propMeshCount: 0,
+      understoryMeshCount: 0,
+      aquaticMeshCount: 0,
       meshes: [],
       batchBindings: new Map(),
     };
@@ -1199,10 +1408,23 @@ export class VegetationStreamingManager {
     slot.batchBindings.clear();
     for (let i = 0; i < slot.meshes.length; i++) {
       const m = slot.meshes[i];
-      slot.group.remove(m);
+      m.parent?.remove(m);
       m.dispose();
     }
     slot.meshes.length = 0;
+    slot.treeBox.makeEmpty();
+    slot.propBox.makeEmpty();
+    slot.understoryBox.makeEmpty();
+    slot.aquaticBox.makeEmpty();
+    slot.treeCount = 0;
+    slot.propCount = 0;
+    slot.understoryCount = 0;
+    slot.aquaticCount = 0;
+    slot.treeMeshCount = 0;
+    slot.propMeshCount = 0;
+    slot.understoryMeshCount = 0;
+    slot.aquaticMeshCount = 0;
+    this.visibilityDirty = true;
   }
 
   private buildSlotMeshes(
@@ -1215,6 +1437,10 @@ export class VegetationStreamingManager {
     slot.builtTier = tier;
     slot.anchoredToVoxels = useVoxelAnchor;
     slot.revealProgress = instantReveal || this.concealmentDurationMs <= 1 ? 1 : 0.06;
+    this.visibilityDirty = true;
+    if (slot.revealProgress < 1) {
+      this.hasRevealingSlots = true;
+    }
 
     if (tier === 'none' || slot.records.length === 0) return;
 
@@ -1296,10 +1522,52 @@ export class VegetationStreamingManager {
       const barkMatActive = useTransMat ? this.lib.getTransitionMaterial(barkMat) : barkMat;
       const folMatActive = useTransMat ? this.lib.getTransitionMaterial(folMat) : folMat;
 
+      const layerGroup =
+        spDef.category === 'tree'
+          ? slot.treeGroup
+          : spDef.category === 'prop'
+            ? slot.propGroup
+            : spDef.category === 'aquatic'
+              ? slot.aquaticGroup
+              : slot.understoryGroup;
+      const layerBox =
+        spDef.category === 'tree'
+          ? slot.treeBox
+          : spDef.category === 'prop'
+            ? slot.propBox
+            : spDef.category === 'aquatic'
+              ? slot.aquaticBox
+              : slot.understoryBox;
+      const hPad = spDef.category === 'tree' ? 4.2 : spDef.category === 'prop' ? 2.4 : 1.4;
+      const yPadTop =
+        spDef.category === 'tree'
+          ? 14
+          : speciesId === 'mangrove_root' || speciesId === 'kelp_giant'
+            ? 8.5
+            : spDef.category === 'prop'
+              ? 3.6
+              : 2.3;
+
+      for (let i = 0; i < count; i++) {
+        const rec = list[i];
+        const ay = useVoxelAnchor ? rec.y : rec.smoothY;
+        if (rec.x - hPad < layerBox.min.x) layerBox.min.x = rec.x - hPad;
+        if (rec.x + hPad > layerBox.max.x) layerBox.max.x = rec.x + hPad;
+        if (ay - 1.5 < layerBox.min.y) layerBox.min.y = ay - 1.5;
+        if (ay + yPadTop > layerBox.max.y) layerBox.max.y = ay + yPadTop;
+        if (rec.z - hPad < layerBox.min.z) layerBox.min.z = rec.z - hPad;
+        if (rec.z + hPad > layerBox.max.z) layerBox.max.z = rec.z + hPad;
+      }
+
+      if (spDef.category === 'tree') slot.treeCount += count;
+      else if (spDef.category === 'prop') slot.propCount += count;
+      else if (spDef.category === 'aquatic') slot.aquaticCount += count;
+      else slot.understoryCount += count;
+
       let barkIm: THREE.InstancedMesh | null = null;
       if (barkGeo) {
         barkIm = new THREE.InstancedMesh(barkGeo, barkMatActive, count);
-        barkIm.frustumCulled = false; // SuperChunk bounding box drives culling cleanly
+        barkIm.frustumCulled = false; // SuperChunk & per-layer bounding boxes drive culling cleanly
         barkIm.castShadow = castsShadow;
         barkIm.receiveShadow = true;
         barkIm.userData.steadyMaterial = barkMat;
@@ -1316,8 +1584,12 @@ export class VegetationStreamingManager {
         barkIm.instanceMatrix.needsUpdate = true;
         if (barkIm.instanceColor) barkIm.instanceColor.needsUpdate = true;
         barkIm.computeBoundingSphere();
-        slot.group.add(barkIm);
+        layerGroup.add(barkIm);
         slot.meshes.push(barkIm);
+        if (spDef.category === 'tree') slot.treeMeshCount++;
+        else if (spDef.category === 'prop') slot.propMeshCount++;
+        else if (spDef.category === 'aquatic') slot.aquaticMeshCount++;
+        else slot.understoryMeshCount++;
       }
 
       let folIm: THREE.InstancedMesh | null = null;
@@ -1340,8 +1612,12 @@ export class VegetationStreamingManager {
         folIm.instanceMatrix.needsUpdate = true;
         if (folIm.instanceColor) folIm.instanceColor.needsUpdate = true;
         folIm.computeBoundingSphere();
-        slot.group.add(folIm);
+        layerGroup.add(folIm);
         slot.meshes.push(folIm);
+        if (spDef.category === 'tree') slot.treeMeshCount++;
+        else if (spDef.category === 'prop') slot.propMeshCount++;
+        else if (spDef.category === 'aquatic') slot.aquaticMeshCount++;
+        else slot.understoryMeshCount++;
       }
 
       if (tier === 'lod0' && spDef.collision.cameraOccludes) {
@@ -1362,6 +1638,7 @@ export class VegetationStreamingManager {
     this.clearSlotMeshes(slot);
     this.rootGroup.remove(slot.group);
     this.superChunks.delete(key);
+    this.visibilityDirty = true;
   }
 
   private unloadAll(): void {

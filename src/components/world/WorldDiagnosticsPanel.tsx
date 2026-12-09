@@ -28,7 +28,7 @@ export const WorldDiagnosticsPanel: React.FC<WorldDiagnosticsPanelProps> = ({
     <aside
       data-testid="world-diagnostics-panel"
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed top-14 right-3 z-20 w-[330px] max-w-[92vw] p-3 bg-[#090f17]/94 border border-[#3a4a5e] shadow-[0_14px_34px_rgba(0,0,0,0.72)] text-[11px] text-[#e2e8f0] pointer-events-auto select-none"
+      className="fixed top-14 right-3 z-20 w-[354px] max-w-[92vw] p-3 bg-[#090f17]/94 border border-[#3a4a5e] shadow-[0_14px_34px_rgba(0,0,0,0.72)] text-[11px] text-[#e2e8f0] pointer-events-auto select-none"
     >
       <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#223042]">
         <div className="font-bold tracking-wide text-[#f4d799]">
@@ -77,7 +77,7 @@ export const WorldDiagnosticsPanel: React.FC<WorldDiagnosticsPanelProps> = ({
                 type="button"
                 data-testid={`quality-preset-${opt.id}`}
                 onClick={() => onSelectQuality(opt.id)}
-                className={`px-1 py-1 border text-[10px] font-semibold text-center cursor-pointer ${
+                className={`px-0.5 py-1 border text-[10px] font-semibold text-center whitespace-nowrap cursor-pointer ${
                   active
                     ? 'bg-[#2a2112] border-[#d4a054] text-[#fde68a]'
                     : 'bg-[#121a24] hover:bg-[#1a2636] border-[#334155] text-[#cbd5e1]'
@@ -154,9 +154,49 @@ export const WorldDiagnosticsPanel: React.FC<WorldDiagnosticsPanelProps> = ({
         </div>
       </div>
 
+      {/* Culling & Greedy Meshing Telemetry */}
+      {perf.occlusion && (
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 tabular-nums mb-2.5 pb-2 border-b border-[#1c2838] text-[10.5px]">
+          <div className="flex justify-between">
+            <span className="text-[#94a3b8]">Frustum Cull:</span>
+            <strong className="text-[#38bdf8]">
+              {perf.occlusion.terrainSectionsFrustumCulled +
+                perf.occlusion.quadNodesFrustumCulled +
+                perf.occlusion.vegSlotsFrustumCulled +
+                perf.occlusion.buildingsFrustumCulled +
+                perf.occlusion.settlementsFrustumCulled +
+                perf.occlusion.faunaFrustumCulled +
+                perf.occlusion.waterSectorsFrustumCulled}
+            </strong>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-[#94a3b8]">Oclusão HZB:</span>
+            <strong className="text-[#a78bfa]">
+              {perf.occlusion.terrainSectionsOcclusionCulled +
+                perf.occlusion.quadNodesOcclusionCulled +
+                perf.occlusion.vegSlotsOcclusionCulled +
+                perf.occlusion.buildingsOcclusionCulled +
+                perf.occlusion.settlementsOcclusionCulled +
+                perf.occlusion.faunaOcclusionCulled +
+                perf.occlusion.waterSectorsOcclusionCulled}
+            </strong>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-[#94a3b8]">Greedy Tri. Poup.:</span>
+            <strong className="text-[#34d399]">
+              {perf.occlusion.greedyTrianglesSaved.toLocaleString('en-US')}
+            </strong>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-[#94a3b8]">Peças Render.:</span>
+            <strong className="text-[#e2e8f0]">{perf.renderedBuildings ?? 0}</strong>
+          </div>
+        </div>
+      )}
+
       {/* Per-Subsystem Timings */}
       <div className="text-[10px] font-bold uppercase tracking-wider text-[#94a3b8] mb-1">
-        Tempos por Sistema (CPU ms)
+        Tempos por Sistema (CPU ms / GPU)
       </div>
       <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 tabular-nums text-[10.5px]">
         <div className="flex justify-between">
@@ -180,6 +220,10 @@ export const WorldDiagnosticsPanel: React.FC<WorldDiagnosticsPanelProps> = ({
           <span>{t.faunaMs.toFixed(2)}ms</span>
         </div>
         <div className="flex justify-between">
+          <span className="text-[#94a3b8]">Culling / HZB:</span>
+          <span>{(t.cullingCpuMs ?? 0).toFixed(2)}ms</span>
+        </div>
+        <div className="flex justify-between">
           <span className="text-[#94a3b8]">Água / Atmos.:</span>
           <span>{(t.waterMs + t.atmosphereMs).toFixed(2)}ms</span>
         </div>
@@ -190,6 +234,12 @@ export const WorldDiagnosticsPanel: React.FC<WorldDiagnosticsPanelProps> = ({
         <div className="flex justify-between">
           <span className="text-[#94a3b8]">Render GL:</span>
           <strong className="text-[#e2e8f0]">{t.renderMs.toFixed(2)}ms</strong>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-[#94a3b8]">GPU Frame:</span>
+          <strong className="text-[#e2e8f0]">
+            {t.gpuMs !== null && t.gpuMs !== undefined ? `${t.gpuMs.toFixed(2)}ms` : 'N/A'}
+          </strong>
         </div>
       </div>
     </aside>

@@ -173,6 +173,7 @@ const INITIAL_WORLD_SNAPSHOT: WorldExplorerHudSnapshot = {
     jsHeapMb: null,
     renderedVoxelChunks: 0,
     renderedVoxelSections: 0,
+    renderedBuildings: 0,
     timings: {
       frameMs: 16.6,
       cpuUpdateMs: 0,
@@ -184,6 +185,7 @@ const INITIAL_WORLD_SNAPSHOT: WorldExplorerHudSnapshot = {
       waterMs: 0,
       atmosphereMs: 0,
       renderMs: 0,
+      gpuMs: null,
     },
   },
 };

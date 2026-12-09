@@ -30,6 +30,7 @@ import {
   WorldTerrainAtmosphereState,
   WorldTerrainMaterialHandle,
 } from '../rendering/worldTerrainMaterial';
+import { ConservativeVisibilitySystem } from './visibilityOcclusion';
 
 const SECTION_VOXEL_COUNT = CHUNK_SIZE_X * SECTION_SIZE * CHUNK_SIZE_Z; // 4096
 
@@ -43,6 +44,8 @@ export interface VoxelSection {
   dirty: boolean;
   mesh: THREE.Mesh | null;
   boundingBox: THREE.Box3;
+  greedyRawFaces?: number;
+  greedyMergedQuads?: number;
 }
 
 export interface VoxelChunk {
@@ -73,6 +76,10 @@ export interface ChunkStreamingStats {
   loadedSections: number;
   occludedSectionsSkipped: number;
   frustumCulledSections: number;
+  occlusionCulledSections?: number;
+  greedyRawFaces?: number;
+  greedyMergedQuads?: number;
+  greedyTrianglesSaved?: number;
   pendingBuildCount: number;
   lastBuildFrameMs: number;
   lastChunkGenMs?: number;
@@ -707,10 +714,32 @@ const _edgeSurfNegX = new Int16Array(16);
 const _edgeSurfPosZ = new Int16Array(16);
 const _edgeSurfNegZ = new Int16Array(16);
 
+const GREEDY_DIR_STRIDE = 16 * 16 * 16; // 4096 slice cells per face direction
+const _gActive = new Uint8Array(6 * GREEDY_DIR_STRIDE);
+const _gPrimary = new Uint8Array(6 * GREEDY_DIR_STRIDE);
+const _gSecondary = new Uint8Array(6 * GREEDY_DIR_STRIDE);
+const _gBlend = new Float32Array(6 * GREEDY_DIR_STRIDE);
+const _gExtra = new Float32Array(6 * GREEDY_DIR_STRIDE);
+const _gR = new Float32Array(6 * GREEDY_DIR_STRIDE);
+const _gG = new Float32Array(6 * GREEDY_DIR_STRIDE);
+const _gB = new Float32Array(6 * GREEDY_DIR_STRIDE);
+
+let _lastGreedyRawFaces = 0;
+let _lastGreedyMergedQuads = 0;
+
+export function getLastGreedySectionStats(): { rawFaces: number; mergedQuads: number; trianglesSaved: number } {
+  return {
+    rawFaces: _lastGreedyRawFaces,
+    mergedQuads: _lastGreedyMergedQuads,
+    trianglesSaved: Math.max(0, (_lastGreedyRawFaces - _lastGreedyMergedQuads) * 2),
+  };
+}
+
 /**
- * Builds face-culled BufferGeometry for a single 16x16x16 VoxelSection with per-face
+ * Builds face-culled, 2D Greedy-Meshed BufferGeometry for a single 16x16x16 VoxelSection with per-face
  * multi-material texture data (`aTerrainData`), subterranean strata tinting, and seamless chunk borders.
- * Uses pre-resolved neighbor lookups, interior solid fast-culling, and zero-GC typed scratch buffers.
+ * Coplanar adjacent faces sharing compatible atlas indices, wetness/emissive mode, and smooth RGB tint
+ * are merged per slice while preserving world-space triplanar mapping via continuous world `position`.
  */
 export function buildSectionMeshGeometry(
   chunk: VoxelChunk,
@@ -831,8 +860,8 @@ export function buildSectionMeshGeometry(
     return evaluateUnloadedVoxelPoint(gx, gy, gz, world, feat).solid;
   };
 
-  let vertCount = 0;
-  let indexCount = 0;
+  _gActive.fill(0);
+  let rawFaces = 0;
 
   for (let ly = 0; ly < SECTION_SIZE; ly++) {
     const wy = wy0 + ly;
@@ -852,7 +881,6 @@ export function buildSectionMeshGeometry(
         const mat = voxels[idx];
         if (mat <= 1) continue; // Skip air & logical water
 
-        // Determine exposed face bitmask (bit f = 1 means face f is visible):
         // 0: +Y, 1: -Y, 2: +X, 3: -X, 4: +Z, 5: -Z
         let solidTop: boolean;
         if (!isTopSlice) {
@@ -1009,25 +1037,12 @@ export function buildSectionMeshGeometry(
         const subProf = WORLD_MATERIAL_PROFILES[subMatId] ?? WORLD_MATERIAL_PROFILES[4];
         const subSide = isNativeSurface && (mat === 2 || mat === 7);
 
-        ensureMeshScratchVerts(vertCount + 24);
-        const posArr = _posScratch;
-        const normArr = _normScratch;
-        const colArr = _colScratch;
-        const tdArr = _tdScratch;
-        const idxArr = _idxScratch;
-
-        const baseX = wx0 + lx;
-        const baseZ = wz0 + lz;
-
         for (let f = 0; f < 6; f++) {
           if ((faceMask & (1 << f)) === 0) continue;
 
           const fn = FACE_NORMALS[f];
-          const nx = fn[0];
           const ny = fn[1];
-          const nz = fn[2];
           const shade = fn[3];
-          const quad = FACE_VERTS[f];
 
           const useSideSubTint = ny <= 0 && subSide;
           const faceRBase = useSideSubTint ? subProf.baseRgb[0] : rBase;
@@ -1056,27 +1071,226 @@ export function buildSectionMeshGeometry(
             faceBlend = 0.25;
           }
 
+          let slice: number;
+          let u: number;
+          let v: number;
+          if (f <= 1) {
+            slice = ly;
+            u = lx;
+            v = lz;
+          } else if (f <= 3) {
+            slice = lx;
+            u = lz;
+            v = ly;
+          } else {
+            slice = lz;
+            u = lx;
+            v = ly;
+          }
+
+          const gIdx = f * GREEDY_DIR_STRIDE + slice * 256 + v * 16 + u;
+          _gActive[gIdx] = 1;
+          _gPrimary[gIdx] = Math.round(facePrimary) & 0xff;
+          _gSecondary[gIdx] = Math.round(faceSecondary) & 0xff;
+          _gBlend[gIdx] = faceBlend;
+          _gExtra[gIdx] = tdExtra;
+          _gR[gIdx] = r;
+          _gG[gIdx] = g;
+          _gB[gIdx] = b;
+          rawFaces++;
+        }
+      }
+    }
+  }
+
+  if (rawFaces === 0) {
+    _lastGreedyRawFaces = 0;
+    _lastGreedyMergedQuads = 0;
+    section.greedyRawFaces = 0;
+    section.greedyMergedQuads = 0;
+    section.occluded = true;
+    return null;
+  }
+
+  let vertCount = 0;
+  let indexCount = 0;
+  let mergedQuads = 0;
+  const colorTol = 0.068;
+  const blendTol = 0.085;
+
+  // 2D Coplanar Greedy Meshing pass per face direction & slice
+  for (let f = 0; f < 6; f++) {
+    const dirBase = f * GREEDY_DIR_STRIDE;
+    const fn = FACE_NORMALS[f];
+    const nx = fn[0];
+    const ny = fn[1];
+    const nz = fn[2];
+
+    for (let slice = 0; slice < 16; slice++) {
+      const sliceBase = dirBase + slice * 256;
+
+      for (let v = 0; v < 16; v++) {
+        const vBase = sliceBase + v * 16;
+        for (let u = 0; u < 16; ) {
+          const cellIdx = vBase + u;
+          if (_gActive[cellIdx] === 0) {
+            u++;
+            continue;
+          }
+
+          const p0 = _gPrimary[cellIdx];
+          const s0 = _gSecondary[cellIdx];
+          const b0 = _gBlend[cellIdx];
+          const e0 = _gExtra[cellIdx];
+          const isEm0 = e0 > 1.0;
+          const r0 = _gR[cellIdx];
+          const g0 = _gG[cellIdx];
+          const bl0 = _gB[cellIdx];
+
+          let w = 1;
+          while (u + w < 16) {
+            const k = cellIdx + w;
+            if (
+              _gActive[k] === 0 ||
+              _gPrimary[k] !== p0 ||
+              _gSecondary[k] !== s0 ||
+              (_gExtra[k] > 1.0) !== isEm0 ||
+              Math.abs(_gExtra[k] - e0) > 0.05 ||
+              Math.abs(_gBlend[k] - b0) > blendTol ||
+              Math.abs(_gR[k] - r0) > colorTol ||
+              Math.abs(_gG[k] - g0) > colorTol ||
+              Math.abs(_gB[k] - bl0) > colorTol
+            ) {
+              break;
+            }
+            w++;
+          }
+
+          let h = 1;
+          outerH: while (v + h < 16) {
+            const rowBase = sliceBase + (v + h) * 16 + u;
+            for (let dx = 0; dx < w; dx++) {
+              const k = rowBase + dx;
+              if (
+                _gActive[k] === 0 ||
+                _gPrimary[k] !== p0 ||
+                _gSecondary[k] !== s0 ||
+                (_gExtra[k] > 1.0) !== isEm0 ||
+                Math.abs(_gExtra[k] - e0) > 0.05 ||
+                Math.abs(_gBlend[k] - b0) > blendTol ||
+                Math.abs(_gR[k] - r0) > colorTol ||
+                Math.abs(_gG[k] - g0) > colorTol ||
+                Math.abs(_gB[k] - bl0) > colorTol
+              ) {
+                break outerH;
+              }
+            }
+            h++;
+          }
+
+          // Clear merged cells & average color/blend smoothly across quad
+          let sumR = 0;
+          let sumG = 0;
+          let sumB = 0;
+          let sumBlend = 0;
+          let sumExtra = 0;
+          const area = w * h;
+          for (let dy = 0; dy < h; dy++) {
+            const rowBase = sliceBase + (v + dy) * 16 + u;
+            for (let dx = 0; dx < w; dx++) {
+              const k = rowBase + dx;
+              _gActive[k] = 0;
+              sumR += _gR[k];
+              sumG += _gG[k];
+              sumB += _gB[k];
+              sumBlend += _gBlend[k];
+              sumExtra += _gExtra[k];
+            }
+          }
+          const invArea = 1 / area;
+          const rMean = sumR * invArea;
+          const gMean = sumG * invArea;
+          const bMean = sumB * invArea;
+          const blendMean = sumBlend * invArea;
+          const extraMean = sumExtra * invArea;
+
+          ensureMeshScratchVerts(vertCount + 4);
+          const posArr = _posScratch;
+          const normArr = _normScratch;
+          const colArr = _colScratch;
+          const tdArr = _tdScratch;
+          const idxArr = _idxScratch;
+
           let pPtr = vertCount * 3;
           let tdPtr = vertCount * 4;
-          for (let v = 0; v < 4; v++) {
-            const qv = quad[v];
-            posArr[pPtr] = baseX + qv[0];
-            posArr[pPtr + 1] = wy + qv[1];
-            posArr[pPtr + 2] = baseZ + qv[2];
 
+          if (f === 0) {
+            // +Y
+            const py = wy0 + slice + 1;
+            const xA = wx0 + u;
+            const zA = wz0 + v;
+            posArr[pPtr] = xA;     posArr[pPtr + 1] = py; posArr[pPtr + 2] = zA + h;
+            posArr[pPtr + 3] = xA + w; posArr[pPtr + 4] = py; posArr[pPtr + 5] = zA + h;
+            posArr[pPtr + 6] = xA + w; posArr[pPtr + 7] = py; posArr[pPtr + 8] = zA;
+            posArr[pPtr + 9] = xA;     posArr[pPtr + 10] = py; posArr[pPtr + 11] = zA;
+          } else if (f === 1) {
+            // -Y
+            const py = wy0 + slice;
+            const xA = wx0 + u;
+            const zA = wz0 + v;
+            posArr[pPtr] = xA;     posArr[pPtr + 1] = py; posArr[pPtr + 2] = zA;
+            posArr[pPtr + 3] = xA + w; posArr[pPtr + 4] = py; posArr[pPtr + 5] = zA;
+            posArr[pPtr + 6] = xA + w; posArr[pPtr + 7] = py; posArr[pPtr + 8] = zA + h;
+            posArr[pPtr + 9] = xA;     posArr[pPtr + 10] = py; posArr[pPtr + 11] = zA + h;
+          } else if (f === 2) {
+            // +X
+            const px = wx0 + slice + 1;
+            const zA = wz0 + u;
+            const yA = wy0 + v;
+            posArr[pPtr] = px; posArr[pPtr + 1] = yA;     posArr[pPtr + 2] = zA + w;
+            posArr[pPtr + 3] = px; posArr[pPtr + 4] = yA;     posArr[pPtr + 5] = zA;
+            posArr[pPtr + 6] = px; posArr[pPtr + 7] = yA + h; posArr[pPtr + 8] = zA;
+            posArr[pPtr + 9] = px; posArr[pPtr + 10] = yA + h; posArr[pPtr + 11] = zA + w;
+          } else if (f === 3) {
+            // -X
+            const px = wx0 + slice;
+            const zA = wz0 + u;
+            const yA = wy0 + v;
+            posArr[pPtr] = px; posArr[pPtr + 1] = yA;     posArr[pPtr + 2] = zA;
+            posArr[pPtr + 3] = px; posArr[pPtr + 4] = yA;     posArr[pPtr + 5] = zA + w;
+            posArr[pPtr + 6] = px; posArr[pPtr + 7] = yA + h; posArr[pPtr + 8] = zA + w;
+            posArr[pPtr + 9] = px; posArr[pPtr + 10] = yA + h; posArr[pPtr + 11] = zA;
+          } else if (f === 4) {
+            // +Z
+            const pz = wz0 + slice + 1;
+            const xA = wx0 + u;
+            const yA = wy0 + v;
+            posArr[pPtr] = xA;     posArr[pPtr + 1] = yA;     posArr[pPtr + 2] = pz;
+            posArr[pPtr + 3] = xA + w; posArr[pPtr + 4] = yA;     posArr[pPtr + 5] = pz;
+            posArr[pPtr + 6] = xA + w; posArr[pPtr + 7] = yA + h; posArr[pPtr + 8] = pz;
+            posArr[pPtr + 9] = xA;     posArr[pPtr + 10] = yA + h; posArr[pPtr + 11] = pz;
+          } else {
+            // -Z
+            const pz = wz0 + slice;
+            const xA = wx0 + u;
+            const yA = wy0 + v;
+            posArr[pPtr] = xA + w; posArr[pPtr + 1] = yA;     posArr[pPtr + 2] = pz;
+            posArr[pPtr + 3] = xA;     posArr[pPtr + 4] = yA;     posArr[pPtr + 5] = pz;
+            posArr[pPtr + 6] = xA;     posArr[pPtr + 7] = yA + h; posArr[pPtr + 8] = pz;
+            posArr[pPtr + 9] = xA + w; posArr[pPtr + 10] = yA + h; posArr[pPtr + 11] = pz;
+          }
+
+          for (let qv = 0; qv < 4; qv++) {
             normArr[pPtr] = nx;
             normArr[pPtr + 1] = ny;
             normArr[pPtr + 2] = nz;
-
-            colArr[pPtr] = r;
-            colArr[pPtr + 1] = g;
-            colArr[pPtr + 2] = b;
-
-            tdArr[tdPtr] = facePrimary;
-            tdArr[tdPtr + 1] = faceSecondary;
-            tdArr[tdPtr + 2] = faceBlend;
-            tdArr[tdPtr + 3] = tdExtra;
-
+            colArr[pPtr] = rMean;
+            colArr[pPtr + 1] = gMean;
+            colArr[pPtr + 2] = bMean;
+            tdArr[tdPtr] = p0;
+            tdArr[tdPtr + 1] = s0;
+            tdArr[tdPtr + 2] = blendMean;
+            tdArr[tdPtr + 3] = extraMean;
             pPtr += 3;
             tdPtr += 4;
           }
@@ -1089,10 +1303,18 @@ export function buildSectionMeshGeometry(
           idxArr[indexCount + 5] = vertCount + 3;
           vertCount += 4;
           indexCount += 6;
+          mergedQuads++;
+
+          u += w;
         }
       }
     }
   }
+
+  _lastGreedyRawFaces = rawFaces;
+  _lastGreedyMergedQuads = mergedQuads;
+  section.greedyRawFaces = rawFaces;
+  section.greedyMergedQuads = mergedQuads;
 
   if (vertCount === 0) {
     section.occluded = true;
@@ -1142,6 +1364,10 @@ export class ChunkStreamingManager {
     loadedSections: 0,
     occludedSectionsSkipped: 0,
     frustumCulledSections: 0,
+    occlusionCulledSections: 0,
+    greedyRawFaces: 0,
+    greedyMergedQuads: 0,
+    greedyTrianglesSaved: 0,
     pendingBuildCount: 0,
     lastBuildFrameMs: 0,
     lastChunkGenMs: 0,
@@ -1237,11 +1463,107 @@ export class ChunkStreamingManager {
     }
   }
 
-  public revealUndergroundChunksInFrustum(frustum: THREE.Frustum, cameraY: number): void {
+  /**
+   * Checks whether `(wx, wz)` lies inside or adjacent to a loaded chunk with a cave surface opening
+   * or persisted terrain modification (so HZB terrain ridge occluders never block cave entrances).
+   */
+  public hasCaveOpeningOrEditNear(wx: number, wz: number): boolean {
+    const cx = Math.floor(wx / CHUNK_SIZE_X);
+    const cz = Math.floor(wz / CHUNK_SIZE_Z);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const chunk = this.chunks.get(chunkKey(cx + dx, cz + dz));
+        if (chunk?.subFeatures.hasSurfaceOpening) return true;
+        if (this.world.modifications.getEditedSectionsForChunk(cx + dx, cz + dz).length > 0) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Registers 100% solid 16x16x16 rock sections (`solidCount === 4096`) into ConservativeVisibilitySystem,
+   * shrinking ONLY borders touching non-4096 sections so adjacent solid rock blocks form seamless walls.
+   */
+  public registerSolidSectionOccluders(
+    visibility: ConservativeVisibilitySystem,
+    camX: number,
+    camY: number,
+    camZ: number,
+    maxDist = 110,
+  ): void {
+    const maxDistSq = maxDist * maxDist;
+    const margin = 1.45;
+    for (const chunk of this.chunks.values()) {
+      const chCenterX = chunk.cx * CHUNK_SIZE_X + 8;
+      const chCenterZ = chunk.cz * CHUNK_SIZE_Z + 8;
+      const dx = chCenterX - camX;
+      const dz = chCenterZ - camZ;
+      if (dx * dx + dz * dz > maxDistSq) continue;
+
+      const cPosX = this.chunks.get(chunkKey(chunk.cx + 1, chunk.cz));
+      const cNegX = this.chunks.get(chunkKey(chunk.cx - 1, chunk.cz));
+      const cPosZ = this.chunks.get(chunkKey(chunk.cx, chunk.cz + 1));
+      const cNegZ = this.chunks.get(chunkKey(chunk.cx, chunk.cz - 1));
+
+      for (const sec of chunk.sections.values()) {
+        if (sec.solidCount !== SECTION_VOXEL_COUNT) continue;
+        const secCenterY = sec.cy * SECTION_SIZE + 8;
+        if (Math.abs(secCenterY - camY) > maxDist) continue;
+
+        const x0 = sec.boundingBox.min.x;
+        const y0 = sec.boundingBox.min.y;
+        const z0 = sec.boundingBox.min.z;
+        const x1 = sec.boundingBox.max.x;
+        const y1 = sec.boundingBox.max.y;
+        const z1 = sec.boundingBox.max.z;
+
+        const solidNegX = cNegX?.sections.get(sec.cy)?.solidCount === SECTION_VOXEL_COUNT;
+        const solidPosX = cPosX?.sections.get(sec.cy)?.solidCount === SECTION_VOXEL_COUNT;
+        const solidNegY = chunk.sections.get(sec.cy - 1)?.solidCount === SECTION_VOXEL_COUNT;
+        const solidPosY = chunk.sections.get(sec.cy + 1)?.solidCount === SECTION_VOXEL_COUNT;
+        const solidNegZ = cNegZ?.sections.get(sec.cy)?.solidCount === SECTION_VOXEL_COUNT;
+        const solidPosZ = cPosZ?.sections.get(sec.cy)?.solidCount === SECTION_VOXEL_COUNT;
+
+        visibility.rasterizeOccluderBoxFaces(
+          solidNegX ? x0 : x0 + margin,
+          solidNegY ? y0 : y0 + margin,
+          solidNegZ ? z0 : z0 + margin,
+          solidPosX ? x1 : x1 - margin,
+          solidPosY ? y1 : y1 - margin,
+          solidPosZ ? z1 : z1 - margin,
+        );
+      }
+    }
+  }
+
+  public revealUndergroundChunksInFrustum(
+    frustum: THREE.Frustum,
+    cameraY: number,
+    visibility?: ConservativeVisibilitySystem,
+  ): void {
     for (const chunk of this.chunks.values()) {
       if (!chunk.ready) continue;
       if (cameraY < chunk.minSurfaceY - 2 && frustum.intersectsBox(chunk.columnBox)) {
-        chunk.group.visible = true;
+        if (visibility) {
+          const vis = visibility.testBoxVisibility(
+            chunk.columnBox.min.x,
+            chunk.columnBox.min.y,
+            chunk.columnBox.min.z,
+            chunk.columnBox.max.x,
+            chunk.columnBox.max.y,
+            chunk.columnBox.max.z,
+            frustum,
+            1.5,
+            18,
+          );
+          if (vis === 'visible') {
+            chunk.group.visible = true;
+          }
+        } else {
+          chunk.group.visible = true;
+        }
       }
     }
   }
@@ -1603,6 +1925,7 @@ export class ChunkStreamingManager {
     pin: ChunkPinTarget | null = null,
     motionHint: ChunkMotionHint | null = null,
     focusY?: number,
+    visibility?: ConservativeVisibilitySystem,
   ): void {
     const active = Boolean(pin) || cameraAltitudeAboveTerrain <= VOXEL_STREAM_ALTITUDE_THRESHOLD;
     this.lastActive = active;
@@ -1621,6 +1944,10 @@ export class ChunkStreamingManager {
       this.stats.loadedSections = 0;
       this.stats.occludedSectionsSkipped = 0;
       this.stats.frustumCulledSections = 0;
+      this.stats.occlusionCulledSections = 0;
+      this.stats.greedyRawFaces = 0;
+      this.stats.greedyMergedQuads = 0;
+      this.stats.greedyTrianglesSaved = 0;
       this.stats.pendingBuildCount = 0;
       this.stats.lastBuildFrameMs = 0;
       this.stats.lastChunkGenMs = 0;
@@ -1673,6 +2000,7 @@ export class ChunkStreamingManager {
     const pinCz = pin ? Math.floor(pin.z / CHUNK_SIZE_Z) : baseCz;
     const pinProtRad = pin ? (pin.protectedRadiusChunks ?? 3) : 0;
     const pinProtRadSq = pinProtRad * pinProtRad;
+    let topologyChanged = false;
 
     if (focusCx !== this.lastFocusCx || focusCz !== this.lastFocusCz) {
       this.lastFocusCx = focusCx;
@@ -1692,6 +2020,7 @@ export class ChunkStreamingManager {
           if (pdx * pdx + pdz * pdz <= pinProtRadSq) continue;
         }
         this.unloadChunk(key, chunk);
+        topologyChanged = true;
       }
 
       // Enqueue missing chunks inside streaming radius, prioritized along movement/view direction
@@ -1741,8 +2070,11 @@ export class ChunkStreamingManager {
           if (!existing) {
             this.pendingSet.delete(key);
             this.buildAndAttachChunk(cx, cz, true, streamY);
+            topologyChanged = true;
           } else if (Number.isFinite(focusSecY) && focusSecY <= existing.surfaceBandMinSecY + 2) {
-            this.ensureChunkVerticalWindow(existing, focusSecY - 2, focusSecY + 2, true);
+            if (this.ensureChunkVerticalWindow(existing, focusSecY - 2, focusSecY + 2, true) > 0) {
+              topologyChanged = true;
+            }
           }
         }
       }
@@ -1761,6 +2093,7 @@ export class ChunkStreamingManager {
         const dz = chunk.cz - baseCz;
         if (dx * dx + dz * dz <= 9 && focusSecY <= chunk.surfaceBandMinSecY + 2 && outerVertBudget > 0) {
           const builtVert = this.ensureChunkVerticalWindow(chunk, focusSecY - 2, focusSecY + 2, false);
+          if (builtVert > 0) topologyChanged = true;
           outerVertBudget -= builtVert;
         }
       }
@@ -1781,15 +2114,43 @@ export class ChunkStreamingManager {
 
       this.buildAndAttachChunk(item.cx, item.cz, this.concealmentDurationMs <= 1, streamY);
       builtCount++;
+      topologyChanged = true;
     }
 
     const buildElapsedMs = performance.now() - startMs;
     const revealStep = this.concealmentDurationMs > 1 ? dtMs / this.concealmentDurationMs : 1;
 
-    // Frustum & Occlusion Culling pass + localized Bayer chunk reveal completion
+    // Stationary camera + unchanged world visibility skip
+    let anyRevealing = false;
+    if (visibility?.isStaticVisibilityCacheValid() && !topologyChanged) {
+      for (const chunk of this.chunks.values()) {
+        if (chunk.revealProgress < 1) {
+          anyRevealing = true;
+          break;
+        }
+      }
+      if (!anyRevealing) {
+        visibility.metrics.terrainSectionsFrustumCulled = this.stats.frustumCulledSections;
+        visibility.metrics.terrainSectionsOcclusionCulled = this.stats.occlusionCulledSections ?? 0;
+        visibility.metrics.greedyRawFaces = this.stats.greedyRawFaces ?? 0;
+        visibility.metrics.greedyMergedQuads = this.stats.greedyMergedQuads ?? 0;
+        visibility.metrics.greedyTrianglesSaved = this.stats.greedyTrianglesSaved ?? 0;
+        this.stats.pendingBuildCount = this.pendingQueue.length;
+        this.stats.lastBuildFrameMs = Number(buildElapsedMs.toFixed(2));
+        this.stats.lastChunkGenMs = Number(this.lastChunkGenMs.toFixed(2));
+        this.stats.lastMeshBuildMs = Number(this.lastMeshBuildMs.toFixed(2));
+        return;
+      }
+    }
+
+    // Frustum & Conservative Occlusion Culling pass + localized Bayer chunk reveal completion
     let totalSections = 0;
     let occludedSkipped = 0;
     let frustumCulled = 0;
+    let occlusionCulled = 0;
+    let greedyRawTotal = 0;
+    let greedyMergedTotal = 0;
+    const camYForUg = visibility ? visibility.getCameraPosition().y : focusY;
 
     for (const chunk of this.chunks.values()) {
       const wasRevealing = chunk.revealProgress < 1;
@@ -1797,10 +2158,33 @@ export class ChunkStreamingManager {
         chunk.revealProgress = Math.min(1, chunk.revealProgress + revealStep);
       }
       const justFinished = wasRevealing && chunk.revealProgress >= 1;
-      const chunkInFrustum = frustum.intersectsBox(chunk.columnBox);
+      const chunkVis = visibility
+        ? visibility.testBoxVisibility(
+            chunk.columnBox.min.x,
+            chunk.columnBox.min.y,
+            chunk.columnBox.min.z,
+            chunk.columnBox.max.x,
+            chunk.columnBox.max.y,
+            chunk.columnBox.max.z,
+            frustum,
+            1.4,
+            18,
+          )
+        : frustum.intersectsBox(chunk.columnBox)
+          ? 'visible'
+          : 'frustum';
+
+      const chunkSafelyAboveSurface =
+        camYForUg !== undefined &&
+        camYForUg > chunk.maxSurfaceY + 2 &&
+        !chunk.subFeatures.hasSurfaceOpening &&
+        this.world.modifications.getEditedSectionsForChunk(chunk.cx, chunk.cz).length === 0;
 
       for (const sec of chunk.sections.values()) {
         totalSections++;
+        greedyRawTotal += sec.greedyRawFaces ?? 0;
+        greedyMergedTotal += sec.greedyMergedQuads ?? 0;
+
         if (sec.occluded || !sec.mesh) {
           occludedSkipped++;
           continue;
@@ -1811,23 +2195,64 @@ export class ChunkStreamingManager {
           sec.mesh.userData.revealProgress = 1;
           sec.mesh.material = this.terrainMatHandle.material;
         }
-        if (!chunkInFrustum) {
+        if (chunkVis === 'frustum') {
           sec.mesh.visible = false;
           frustumCulled++;
           continue;
         }
-        const inFrustum = frustum.intersectsBox(sec.boundingBox);
-        sec.mesh.visible = inFrustum;
-        if (!inFrustum) {
-          frustumCulled++;
+        if (chunkVis === 'occluded') {
+          sec.mesh.visible = false;
+          occlusionCulled++;
+          continue;
+        }
+        // Deep sub-surface rock strata sections far beneath closed ground can be skipped cleanly above ground
+        if (chunkSafelyAboveSurface && sec.cy < chunk.surfaceBandMinSecY - 1) {
+          sec.mesh.visible = false;
+          occlusionCulled++;
+          continue;
+        }
+        if (visibility) {
+          const secVis = visibility.testBoxVisibility(
+            sec.boundingBox.min.x,
+            sec.boundingBox.min.y,
+            sec.boundingBox.min.z,
+            sec.boundingBox.max.x,
+            sec.boundingBox.max.y,
+            sec.boundingBox.max.z,
+            frustum,
+            1.35,
+            16,
+          );
+          sec.mesh.visible = secVis === 'visible';
+          if (secVis === 'frustum') frustumCulled++;
+          else if (secVis === 'occluded') occlusionCulled++;
+        } else {
+          const inFrustum = frustum.intersectsBox(sec.boundingBox);
+          sec.mesh.visible = inFrustum;
+          if (!inFrustum) {
+            frustumCulled++;
+          }
         }
       }
+    }
+
+    const greedySaved = Math.max(0, (greedyRawTotal - greedyMergedTotal) * 2);
+    if (visibility) {
+      visibility.metrics.terrainSectionsFrustumCulled = frustumCulled;
+      visibility.metrics.terrainSectionsOcclusionCulled = occlusionCulled;
+      visibility.metrics.greedyRawFaces = greedyRawTotal;
+      visibility.metrics.greedyMergedQuads = greedyMergedTotal;
+      visibility.metrics.greedyTrianglesSaved = greedySaved;
     }
 
     this.stats.loadedChunks = this.chunks.size;
     this.stats.loadedSections = totalSections;
     this.stats.occludedSectionsSkipped = occludedSkipped;
     this.stats.frustumCulledSections = frustumCulled;
+    this.stats.occlusionCulledSections = occlusionCulled;
+    this.stats.greedyRawFaces = greedyRawTotal;
+    this.stats.greedyMergedQuads = greedyMergedTotal;
+    this.stats.greedyTrianglesSaved = greedySaved;
     this.stats.pendingBuildCount = this.pendingQueue.length;
     this.stats.lastBuildFrameMs = Number(buildElapsedMs.toFixed(2));
     this.stats.lastChunkGenMs = Number(this.lastChunkGenMs.toFixed(2));
