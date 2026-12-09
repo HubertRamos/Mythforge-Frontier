@@ -402,13 +402,13 @@ export function createBuildingModelLibrary(
     const accentColor = new THREE.Color(cleanHex);
     const roofColor = new THREE.Color(
       tier === 'stone'
-        ? 0x5c6878
+        ? 0x626c7a
         : tier === 'metal'
           ? 0x4b5563
           : tier === 'arcane'
             ? 0x3b4d7a
             : 0x9b5a34,
-    ).lerp(accentColor, 0.22);
+    ).lerp(accentColor, 0.64);
 
     const makeStd = (
       params: THREE.MeshStandardMaterialParameters,
@@ -425,28 +425,28 @@ export function createBuildingModelLibrary(
     const plankMat = makeStd({
       color:
         tier === 'stone'
-          ? 0xb8b2a6
+          ? 0xe4ddd0
           : tier === 'metal'
-            ? 0x8e959e
+            ? 0x9aa2ac
             : tier === 'arcane'
-              ? 0xd2dbe6
-              : 0xc8925e,
+              ? 0xd8e0eb
+              : 0xc99664,
       map: isStoneDom ? stoneAlbedo : woodAlbedo,
       bumpMap: isStoneDom ? stoneBump : woodBump,
-      bumpScale: isStoneDom ? 0.045 : 0.035,
-      roughness: isStoneDom ? 0.85 : 0.78,
-      metalness: tier === 'metal' ? 0.28 : 0.05,
+      bumpScale: isStoneDom ? 0.042 : 0.035,
+      roughness: isStoneDom ? 0.86 : 0.78,
+      metalness: tier === 'metal' ? 0.28 : 0.04,
     });
 
     const plankAltMat = makeStd({
       color:
         tier === 'stone'
-          ? 0x9e988c
+          ? 0xd2c9ba
           : tier === 'metal'
-            ? 0x737a84
+            ? 0x7b838e
             : tier === 'arcane'
               ? 0xb6c4d6
-              : 0xad7848,
+              : 0xb17d4c,
       map: isStoneDom ? stoneAlbedo : woodAlbedo,
       bumpMap: isStoneDom ? stoneBump : woodBump,
       bumpScale: 0.04,
@@ -457,12 +457,12 @@ export function createBuildingModelLibrary(
     const timberMat = makeStd({
       color:
         tier === 'stone'
-          ? 0x625042
+          ? 0x6b513e
           : tier === 'metal'
             ? 0x4f5662
             : tier === 'arcane'
               ? 0x4d5a6e
-              : 0x6e472a,
+              : 0x6b4326,
       map: woodAlbedo,
       bumpMap: woodBump,
       bumpScale: 0.04,
@@ -475,7 +475,7 @@ export function createBuildingModelLibrary(
       map: shingleAlbedo,
       bumpMap: woodBump,
       bumpScale: 0.048,
-      roughness: 0.82,
+      roughness: 0.79,
       metalness: tier === 'metal' ? 0.22 : 0.06,
     });
 
@@ -484,8 +484,8 @@ export function createBuildingModelLibrary(
         tier === 'arcane'
           ? 0xcbd5e1
           : tier === 'stone'
-            ? 0x8a8f96
-            : 0x7b8086,
+            ? 0xb5b7b9
+            : 0x7e848a,
       map: stoneAlbedo,
       bumpMap: stoneBump,
       bumpScale: 0.055,
@@ -1142,6 +1142,344 @@ export function createBuildingModelLibrary(
       addMesh(root, getBox(1.1, 0.1, 0.1), p.ironMat, 0.48, 3.55, 0, false);
       addMesh(root, getBox(0.88, 1.75, 0.06), p.clothMat, 0.52, 2.62, 0, false);
       addMesh(root, getCyl(0.06, 0.14, 0.35, 6), p.ironMat, 0, 3.92, 0, false);
+    } else if (kind === 'city_stair_stone') {
+      // Wide stone staircase ascending from +Z (y=0) to -Z (y=1.15m), deep skirt under slope
+      addMesh(root, getBox(3.15, 2.8, 3.3), p.stoneMat, 0, -1.35, 0, false);
+      const steps = 6;
+      for (let i = 0; i < steps; i++) {
+        const t = (i + 0.5) / steps;
+        const stepH = 0.2 + i * 0.19;
+        const sz = 1.62 - t * 3.24;
+        addMesh(
+          root,
+          getBox(2.92, stepH + 0.3, 0.62),
+          i % 2 === 0 ? p.plankAltMat : p.plankMat,
+          0,
+          stepH * 0.5 - 0.1,
+          sz,
+          false,
+        );
+      }
+      // Side stepped parapets + brass corner bollards
+      addMesh(root, getBox(0.28, 0.68, 3.3), p.stoneMat, -1.56, 0.56, 0, false, 0.34, 0, 0);
+      addMesh(root, getBox(0.28, 0.68, 3.3), p.stoneMat, 1.56, 0.56, 0, false, 0.34, 0, 0);
+      addMesh(root, getCyl(0.14, 0.16, 0.55, 8), p.ironMat, -1.56, 0.55, 1.5, false);
+      addMesh(root, getCyl(0.14, 0.16, 0.55, 8), p.ironMat, 1.56, 0.55, 1.5, false);
+    } else if (kind === 'city_ramp_stone') {
+      // Gentle cobbled hillside ramp ascending from +Z (y=0) to -Z (y=0.95m)
+      addMesh(root, getBox(3.1, 2.0, 3.35), p.stoneMat, 0, -0.98, 0, false);
+      addMesh(root, getBox(2.85, 0.28, 3.45), p.plankAltMat, 0, 0.42, 0, false, 0.285, 0, 0);
+      addMesh(root, getBox(0.26, 0.54, 3.42), p.stoneMat, -1.52, 0.56, 0, false, 0.285, 0, 0);
+      addMesh(root, getBox(0.26, 0.54, 3.42), p.stoneMat, 1.52, 0.56, 0, false, 0.285, 0, 0);
+      for (let i = -2; i <= 2; i++) {
+        addMesh(root, getBox(2.7, 0.07, 0.18), p.timberMat, 0, 0.56 - i * 0.16, i * 0.62, false);
+      }
+    } else if (kind === 'stone_bridge_arch') {
+      // Stone single-span arch viaduct bridge over water/ravine (length 6.4m along Z, deck at y=+0.55)
+      addMesh(root, getBox(1.35, 11.2, 1.25), p.stoneMat, -1.35, -5.4, -2.55, false);
+      addMesh(root, getBox(1.35, 11.2, 1.25), p.stoneMat, 1.35, -5.4, -2.55, false);
+      addMesh(root, getBox(1.35, 11.2, 1.25), p.stoneMat, -1.35, -5.4, 2.55, false);
+      addMesh(root, getBox(1.35, 11.2, 1.25), p.stoneMat, 1.35, -5.4, 2.55, false);
+      addMesh(root, getBox(3.5, 1.4, 1.35), p.stoneMat, 0, -0.5, -2.55, false);
+      addMesh(root, getBox(3.5, 1.4, 1.35), p.stoneMat, 0, -0.5, 2.55, false);
+      addMesh(root, getBox(3.6, 0.34, 6.4), p.plankAltMat, 0, 0.44, 0, false);
+      addMesh(root, getBox(3.4, 0.44, 2.2), p.stoneMat, 0, 0.1, -2.1, false);
+      addMesh(root, getBox(3.4, 0.44, 2.2), p.stoneMat, 0, 0.1, 2.1, false);
+      // Curved parapets + lantern stanchions
+      addMesh(root, getBox(0.32, 0.85, 6.3), p.stoneMat, -1.7, 0.96, 0, false);
+      addMesh(root, getBox(0.32, 0.85, 6.3), p.stoneMat, 1.7, 0.96, 0, false);
+      for (const sx of [-1.7, 1.7]) {
+        for (const sz of [-2.4, 0, 2.4]) {
+          addMesh(root, getBox(0.42, 1.05, 0.42), p.plankMat, sx, 1.02, sz, false);
+        }
+      }
+      addMesh(root, getCyl(0.12, 0.12, 0.25, 6), p.emberMat, -1.7, 1.68, 0, false);
+      addMesh(root, getCyl(0.12, 0.12, 0.25, 6), p.emberMat, 1.7, 1.68, 0, false);
+    } else if (kind === 'hydronic_conduit') {
+      // Discreet stone aqueduct channel + bronze nozzle pipes + gentle glowing aqua flow
+      addMesh(root, getBox(0.85, 1.3, 3.2), p.stoneMat, 0, -0.5, 0, false);
+      addMesh(root, getBox(0.18, 0.48, 3.2), p.plankAltMat, -0.34, 0.36, 0, false);
+      addMesh(root, getBox(0.18, 0.48, 3.2), p.plankAltMat, 0.34, 0.36, 0, false);
+      addMesh(root, getBox(0.48, 0.18, 3.2), p.crystalMat, 0, 0.28, 0, false);
+      addMesh(root, getCyl(0.09, 0.09, 0.82, 8), p.ironMat, 0, 0.56, 0, false, 0, 0, Math.PI * 0.5);
+    } else if (kind === 'terrace_plinth') {
+      // Deep stepped stone terrace platform (6.4m x 6.4m, top at y=+0.16)
+      addMesh(root, getBox(6.4, 3.8, 6.4), p.stoneMat, 0, -1.78, 0, false);
+      addMesh(root, getBox(6.6, 0.24, 6.6), p.plankAltMat, 0, 0.06, 0, false);
+      addMesh(root, getBox(6.1, 0.08, 6.1), p.plankMat, 0, 0.16, 0, false);
+    } else if (kind === 'fountain_plaza') {
+      // Grand octagonal hydronic limestone plaza fountain with glowing basin + bronze spire
+      addMesh(root, getCyl(2.45, 2.75, 1.6, 8), p.stoneMat, 0, -0.65, 0, false);
+      addMesh(root, getCyl(2.3, 2.38, 0.55, 8), p.plankMat, 0, 0.35, 0, false);
+      addMesh(root, getCyl(1.92, 1.92, 0.18, 8), p.crystalMat, 0, 0.54, 0, false);
+      addMesh(root, getCyl(0.48, 0.72, 1.25, 8), p.stoneMat, 0, 1.05, 0, false);
+      addMesh(root, getCyl(1.05, 0.78, 0.22, 8), p.plankAltMat, 0, 1.62, 0, false);
+      addMesh(root, getCyl(0.24, 0.34, 0.88, 8), p.ironMat, 0, 2.08, 0, false);
+      addMesh(root, getCyl(0.18, 0.18, 0.34, 8), p.crystalMat, 0, 2.62, 0, false);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        addMesh(root, getBox(0.32, 0.65, 0.36), p.stoneMat, Math.cos(a) * 2.25, 0.48, Math.sin(a) * 2.25, false, 0, -a, 0);
+        addMesh(root, getCyl(0.08, 0.08, 0.22, 6), p.emberMat, Math.cos(a) * 2.25, 0.9, Math.sin(a) * 2.25, false);
+      }
+    } else if (kind === 'house_l_wing') {
+      // Asymmetric L-shaped medieval townhouse: deep plinth + plaster upper floor + timber bracing + stone chimney
+      addMesh(root, getBox(6.8, 3.0, 6.6), p.stoneMat, -0.2, -1.35, -0.2, false);
+      // Main wing (left/back)
+      addMesh(root, getBox(4.0, 2.8, 5.8), p.plankAltMat, -1.2, 1.4, -0.3, false);
+      addMesh(root, getBox(4.3, 3.0, 6.1), p.plankMat, -1.2, 4.3, -0.3, false);
+      // Side L-wing (right/front)
+      addMesh(root, getBox(3.4, 2.8, 3.6), p.stoneMat, 1.4, 1.4, 1.0, false);
+      addMesh(root, getBox(3.6, 2.5, 3.8), p.plankMat, 1.4, 4.05, 1.0, false);
+      // Pitched roofs (distinct ridges + accent shingles)
+      addMesh(root, getBox(4.75, 1.45, 3.6), p.shingleMat, -1.2, 6.25, -1.65, false, 0.55, 0, 0);
+      addMesh(root, getBox(4.75, 1.45, 3.6), p.shingleMat, -1.2, 6.25, 1.05, false, -0.55, 0, 0);
+      addMesh(root, getBox(2.2, 1.25, 4.2), p.shingleMat, 0.65, 5.7, 1.0, false, 0, 0, 0.56);
+      addMesh(root, getBox(2.2, 1.25, 4.2), p.shingleMat, 2.15, 5.7, 1.0, false, 0, 0, -0.56);
+      // Timber framing, porch overhang, door, warm windows & chimney
+      addMesh(root, getBox(4.45, 0.22, 6.25), p.timberMat, -1.2, 2.85, -0.3, false);
+      addMesh(root, getBox(1.5, 2.1, 0.22), p.timberMat, 1.4, 1.05, 2.85, false);
+      addMesh(root, getBox(1.9, 0.2, 1.15), p.shingleMat, 1.4, 2.38, 3.15, false, 0.28, 0, 0);
+      addMesh(root, getBox(0.75, 0.9, 0.14), p.emberMat, -1.2, 4.2, 2.78, false);
+      addMesh(root, getBox(0.75, 0.9, 0.14), p.emberMat, 1.4, 4.1, 2.94, false);
+      addMesh(root, getBox(0.82, 3.8, 0.82), p.stoneMat, -2.9, 5.3, -2.4, false);
+    } else if (kind === 'townhouse_cantilever') {
+      // Narrow tall 3-level urban townhouse with overhanging upper timber bays & side dormer
+      addMesh(root, getBox(5.1, 2.8, 5.7), p.stoneMat, 0, -1.25, 0, false);
+      addMesh(root, getBox(4.4, 2.75, 5.0), p.stoneMat, 0, 1.38, 0, false);
+      addMesh(root, getBox(4.95, 2.85, 5.6), p.plankMat, 0, 4.15, 0.22, false);
+      addMesh(root, getBox(5.15, 0.24, 5.75), p.timberMat, 0, 2.8, 0.2, false);
+      for (const sx of [-2.15, 0, 2.15]) {
+        addMesh(root, getBox(0.2, 2.85, 0.2), p.timberMat, sx, 4.15, 2.98, false);
+      }
+      // Steep gable roof + side dormer window
+      addMesh(root, getBox(3.15, 1.75, 6.0), p.shingleMat, -1.28, 6.25, 0.2, false, 0, 0, 0.65);
+      addMesh(root, getBox(3.15, 1.75, 6.0), p.shingleMat, 1.28, 6.25, 0.2, false, 0, 0, -0.65);
+      addMesh(root, getBox(1.5, 1.35, 1.8), p.plankMat, 1.55, 5.95, 1.4, false);
+      addMesh(root, getBox(1.75, 0.42, 2.0), p.shingleMat, 1.55, 6.72, 1.4, false);
+      // Warm arched door + upper glowing bay window
+      addMesh(root, getBox(1.25, 2.05, 0.2), p.timberMat, 0, 1.02, 2.55, false);
+      addMesh(root, getBox(1.15, 1.05, 0.16), p.emberMat, 0, 4.25, 3.04, false);
+      addMesh(root, getBox(0.7, 2.8, 0.7), p.stoneMat, -1.8, 6.1, -1.6, false);
+    } else if (kind === 'house_courtyard_villa') {
+      // Wide courtyard house with two projecting side wings + covered colonnade veranda
+      addMesh(root, getBox(7.2, 2.9, 5.6), p.stoneMat, 0, -1.3, -0.3, false);
+      // Central hall + twin side pavilions
+      addMesh(root, getBox(6.6, 2.8, 3.2), p.plankAltMat, 0, 1.4, -1.1, false);
+      addMesh(root, getBox(6.8, 2.4, 3.4), p.plankMat, 0, 4.0, -1.1, false);
+      addMesh(root, getBox(2.2, 2.6, 2.4), p.stoneMat, -2.2, 1.3, 1.2, false);
+      addMesh(root, getBox(2.2, 2.6, 2.4), p.stoneMat, 2.2, 1.3, 1.2, false);
+      // Pitched roofs
+      addMesh(root, getBox(7.3, 1.4, 2.35), p.shingleMat, 0, 5.75, -1.95, false, 0.56, 0, 0);
+      addMesh(root, getBox(7.3, 1.4, 2.35), p.shingleMat, 0, 5.75, -0.25, false, -0.56, 0, 0);
+      addMesh(root, getBox(2.55, 0.9, 2.8), p.shingleMat, -2.2, 3.05, 1.2, false, 0.25, 0, 0);
+      addMesh(root, getBox(2.55, 0.9, 2.8), p.shingleMat, 2.2, 3.05, 1.2, false, 0.25, 0, 0);
+      // Veranda beam + pillars + warm arched windows
+      addMesh(root, getBox(2.4, 0.22, 1.6), p.timberMat, 0, 2.35, 1.15, false);
+      addMesh(root, getBox(1.25, 1.95, 0.18), p.timberMat, 0, 1.0, 0.52, false);
+      addMesh(root, getBox(0.85, 0.9, 0.14), p.emberMat, -1.4, 4.0, 0.62, false);
+      addMesh(root, getBox(0.85, 0.9, 0.14), p.emberMat, 1.4, 4.0, 0.62, false);
+    } else if (kind === 'house_timber_cottage') {
+      // Cozy gabled stone-and-oak cottage with dormer porch and flower planter box
+      addMesh(root, getBox(5.6, 2.8, 4.5), p.stoneMat, 0, -1.25, 0, false);
+      addMesh(root, getBox(5.1, 2.6, 3.9), p.plankMat, 0, 1.3, 0, false);
+      addMesh(root, getBox(5.35, 0.22, 4.15), p.timberMat, 0, 2.58, 0, false);
+      addMesh(root, getBox(5.55, 1.35, 2.55), p.shingleMat, 0, 3.32, -1.05, false, 0.56, 0, 0);
+      addMesh(root, getBox(5.55, 1.35, 2.55), p.shingleMat, 0, 3.32, 1.05, false, -0.56, 0, 0);
+      addMesh(root, getBox(1.2, 1.95, 0.2), p.timberMat, -0.4, 0.98, 2.0, false);
+      addMesh(root, getBox(0.85, 0.78, 0.14), p.emberMat, 1.25, 1.38, 2.0, false);
+      addMesh(root, getBox(1.05, 0.34, 0.38), p.clothMat, 1.25, 0.75, 2.15, false);
+      addMesh(root, getBox(0.75, 2.75, 0.75), p.stoneMat, -2.15, 3.2, -1.2, false);
+    } else if (kind === 'artisan_loft_house') {
+      // Stone workshop ground level + overhanging loft + external pulley jib & crane beam
+      addMesh(root, getBox(5.4, 2.9, 5.2), p.stoneMat, 0, -1.3, 0, false);
+      addMesh(root, getBox(4.9, 2.8, 4.6), p.stoneMat, 0, 1.4, 0, false);
+      addMesh(root, getBox(5.2, 2.4, 4.9), p.plankAltMat, 0, 4.0, 0.12, false);
+      addMesh(root, getBox(5.6, 1.35, 2.95), p.shingleMat, 0, 5.72, -1.08, false, 0.52, 0, 0);
+      addMesh(root, getBox(5.6, 1.35, 2.95), p.shingleMat, 0, 5.72, 1.32, false, -0.52, 0, 0);
+      // Hoist beam + hanging crate + side forge vent
+      addMesh(root, getBox(0.24, 0.24, 1.65), p.timberMat, 1.35, 4.95, 2.85, false);
+      addMesh(root, getBox(0.78, 0.72, 0.78), p.plankMat, 1.35, 3.65, 3.45, false);
+      addMesh(root, getBox(1.6, 2.15, 0.22), p.timberMat, -0.5, 1.08, 2.35, false);
+      addMesh(root, getBox(0.95, 0.85, 0.14), p.emberMat, 1.25, 1.45, 2.35, false);
+    } else if (kind === 'market_stall_awning') {
+      // Colorful striped merchant pavilion with counter, crates & hanging lantern
+      addMesh(root, getBox(3.6, 1.2, 2.3), p.stoneMat, 0, -0.5, 0, false);
+      addMesh(root, getBox(3.2, 0.85, 0.88), p.plankMat, 0, 0.45, 0.35, false);
+      for (const sx of [-1.52, 1.52]) {
+        for (const sz of [-0.95, 0.95]) {
+          addMesh(root, getCyl(0.09, 0.11, 2.55, 6), p.timberMat, sx, 1.28, sz, false);
+        }
+      }
+      // Sloped awning roof in accent cultural cloth
+      addMesh(root, getBox(3.65, 0.14, 2.5), p.clothMat, 0, 2.65, 0.08, false, 0.26, 0, 0);
+      addMesh(root, getBox(3.65, 0.32, 0.12), p.plankAltMat, 0, 2.32, 1.28, false);
+      // Goods & lantern
+      addMesh(root, getBox(0.65, 0.42, 0.55), p.plankAltMat, -0.82, 1.05, 0.35, false);
+      addMesh(root, getCyl(0.24, 0.22, 0.52, 8), p.clothMat, 0.78, 1.08, 0.35, false);
+      addMesh(root, getCyl(0.11, 0.09, 0.24, 6), p.emberMat, 1.38, 2.12, 1.02, false);
+    } else if (kind === 'guildhall_tavern') {
+      // Grand asymmetric Guildhall & Tavern with stone tower stair turret, porch balcony & steep slate roof
+      addMesh(root, getBox(8.8, 3.2, 6.2), p.stoneMat, 0, -1.45, -0.2, false);
+      // Main hall (2 levels)
+      addMesh(root, getBox(8.0, 3.1, 5.2), p.stoneMat, -0.2, 1.55, -0.3, false);
+      addMesh(root, getBox(8.4, 2.75, 5.6), p.plankMat, -0.2, 4.45, -0.3, false);
+      addMesh(root, getBox(8.9, 1.75, 3.4), p.shingleMat, -0.2, 6.55, -1.55, false, 0.58, 0, 0);
+      addMesh(root, getBox(8.9, 1.75, 3.4), p.shingleMat, -0.2, 6.55, 0.95, false, -0.58, 0, 0);
+      // Corner cylindrical stair turret
+      addMesh(root, getCyl(1.45, 1.6, 6.4, 10), p.stoneMat, 3.7, 3.2, 1.6, false);
+      addMesh(root, getCyl(0.15, 1.78, 2.1, 10), p.shingleMat, 3.7, 7.35, 1.6, false);
+      // Front arcade porch + hanging guild sign + warm glowing tavern windows
+      addMesh(root, getBox(4.2, 0.24, 1.8), p.timberMat, -0.6, 2.65, 2.85, false);
+      addMesh(root, getBox(4.4, 0.9, 1.9), p.shingleMat, -0.6, 3.1, 2.85, false, 0.32, 0, 0);
+      for (const px of [-2.4, -0.6, 1.2]) {
+        addMesh(root, getCyl(0.14, 0.16, 2.65, 8), p.timberMat, px, 1.32, 3.55, false);
+      }
+      addMesh(root, getBox(1.5, 2.2, 0.2), p.timberMat, -0.6, 1.1, 2.35, false);
+      addMesh(root, getBox(1.0, 0.72, 0.14), p.clothMat, -3.2, 2.4, 2.75, false);
+      addMesh(root, getBox(1.1, 1.0, 0.16), p.emberMat, -2.5, 4.45, 2.52, false);
+      addMesh(root, getBox(1.1, 1.0, 0.16), p.emberMat, 1.1, 4.45, 2.52, false);
+    } else if (kind === 'artisan_windmill_forge') {
+      // Artisan Workshop + Hydronic Wheel / Windmill Tower & Bronze Conduit
+      addMesh(root, getBox(7.4, 3.0, 5.4), p.stoneMat, -0.2, -1.35, 0, false);
+      // Workshop block
+      addMesh(root, getBox(5.2, 3.1, 4.6), p.stoneMat, -1.1, 1.55, 0, false);
+      addMesh(root, getBox(5.6, 1.35, 2.75), p.shingleMat, -1.1, 3.65, -1.1, false, 0.5, 0, 0);
+      addMesh(root, getBox(5.6, 1.35, 2.75), p.shingleMat, -1.1, 3.65, 1.1, false, -0.5, 0, 0);
+      // Adjacent Mill Tower
+      addMesh(root, getCyl(1.75, 2.05, 6.8, 10), p.stoneMat, 2.1, 3.4, -0.2, false);
+      addMesh(root, getCyl(0.2, 2.1, 2.15, 10), p.shingleMat, 2.1, 7.8, -0.2, false);
+      // Bronze rotor wheel + timber sails on +Z face
+      addMesh(root, getCyl(0.22, 0.22, 0.9, 8), p.ironMat, 2.1, 5.7, 1.85, false, Math.PI * 0.5, 0, 0);
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * Math.PI * 2 + 0.35;
+        addMesh(root, getBox(0.26, 3.8, 0.12), p.timberMat, 2.1, 5.7, 2.15, false, 0, 0, ang);
+        addMesh(root, getBox(0.68, 1.45, 0.06), p.clothMat, 2.1 + Math.cos(ang + Math.PI * 0.5) * 1.1, 5.7 + Math.sin(ang + Math.PI * 0.5) * 1.1, 2.22, false, 0, 0, ang);
+      }
+      // Glowing hearth chimney + hydronic copper tank
+      addMesh(root, getBox(0.95, 4.4, 0.95), p.stoneMat, -3.1, 3.4, -1.6, false);
+      addMesh(root, getBox(0.85, 0.45, 0.65), p.emberMat, -2.5, 0.9, 2.2, false);
+      addMesh(root, getCyl(0.65, 0.72, 1.9, 10), p.ironMat, 0.6, 1.15, 2.2, false);
+    } else if (kind === 'archive_observatory') {
+      // Civic Archive & Astronomic Rotunda: octagonal limestone drum + bronze dome + armillary crown
+      addMesh(root, getCyl(3.85, 4.2, 3.0, 8), p.stoneMat, 0, -1.35, 0, false);
+      addMesh(root, getCyl(3.35, 3.65, 4.2, 8), p.plankAltMat, 0, 2.1, 0, false);
+      addMesh(root, getCyl(3.5, 3.5, 0.34, 8), p.stoneMat, 0, 4.28, 0, false);
+      // Stepped conical dome in copper/slate + bronze armillary rings
+      addMesh(root, getCyl(2.25, 3.35, 1.65, 12), p.shingleMat, 0, 5.2, 0, false);
+      addMesh(root, getCyl(0.65, 2.25, 1.35, 12), p.shingleMat, 0, 6.65, 0, false);
+      addMesh(root, getCyl(1.15, 1.15, 0.14, 16), p.ironMat, 0, 7.65, 0, false, 0.45, 0.25, 0.35);
+      addMesh(root, getCyl(0.28, 0.28, 0.52, 8), p.crystalMat, 0, 7.65, 0, false);
+      // Entrance portico facing +Z
+      addMesh(root, getBox(2.5, 2.6, 1.5), p.stoneMat, 0, 1.3, 3.45, false);
+      addMesh(root, getBox(2.8, 0.65, 1.7), p.shingleMat, 0, 2.85, 3.45, false, 0.22, 0, 0);
+      addMesh(root, getBox(1.3, 2.1, 0.2), p.timberMat, 0, 1.05, 4.22, false);
+    } else if (kind === 'garden_pergola') {
+      // Shaded civic timber pergola + carved stone planter benches + flowering hedges
+      addMesh(root, getBox(4.8, 1.2, 3.4), p.stoneMat, 0, -0.5, 0, false);
+      for (const sx of [-1.85, 1.85]) {
+        for (const sz of [-1.25, 1.25]) {
+          addMesh(root, getCyl(0.14, 0.16, 2.75, 8), p.stoneMat, sx, 1.38, sz, false);
+        }
+      }
+      addMesh(root, getBox(4.3, 0.18, 0.22), p.timberMat, 0, 2.8, -1.25, false);
+      addMesh(root, getBox(4.3, 0.18, 0.22), p.timberMat, 0, 2.8, 1.25, false);
+      for (let i = -2; i <= 2; i++) {
+        addMesh(root, getBox(0.16, 0.18, 3.0), p.plankAltMat, i * 0.85, 2.95, 0, false);
+      }
+      // Stone garden benches & lush greenery troughs
+      addMesh(root, getBox(0.95, 0.52, 2.3), p.stoneMat, -1.75, 0.36, 0, false);
+      addMesh(root, getBox(0.95, 0.52, 2.3), p.stoneMat, 1.75, 0.36, 0, false);
+      addMesh(root, getBox(0.75, 0.42, 2.1), p.clothMat, -1.75, 0.78, 0, false);
+      addMesh(root, getBox(0.75, 0.42, 2.1), p.clothMat, 1.75, 0.78, 0, false);
+    } else if (kind === 'castle_keep_hall') {
+      // Grand Castelo do Conselho Keep: battered limestone base + main council hall + twin corner towers + slate spire
+      addMesh(root, getBox(11.6, 4.4, 9.2), p.stoneMat, 0, -2.05, -0.2, false);
+      addMesh(root, getBox(10.6, 7.2, 8.2), p.stoneMat, 0, 3.6, -0.2, false);
+      // Upper stepped limestone hall + steeped roof
+      addMesh(root, getBox(8.6, 3.4, 6.2), p.plankAltMat, 0, 8.7, -0.2, false);
+      addMesh(root, getBox(9.2, 2.2, 3.8), p.shingleMat, 0, 11.2, -1.65, false, 0.55, 0, 0);
+      addMesh(root, getBox(9.2, 2.2, 3.8), p.shingleMat, 0, 11.2, 1.25, false, -0.55, 0, 0);
+      // Four corner towers (rear tall spire tower + front flanking turrets)
+      for (const [tx, tz, th] of [
+        [-4.9, -3.6, 11.8],
+        [4.9, -3.6, 10.6],
+        [-4.9, 3.4, 9.2],
+        [4.9, 3.4, 9.2],
+      ] as const) {
+        addMesh(root, getCyl(1.45, 1.65, th, 10), p.stoneMat, tx, th * 0.5, tz, false);
+        addMesh(root, getCyl(0.16, 1.82, 2.6, 10), p.shingleMat, tx, th + 1.25, tz, false);
+      }
+      // Ceremonial portal + council banners + glowing tall arched hall windows
+      addMesh(root, getBox(3.4, 4.2, 1.4), p.plankMat, 0, 2.1, 4.15, false);
+      addMesh(root, getBox(2.2, 3.2, 0.25), p.timberMat, 0, 1.6, 4.82, false);
+      addMesh(root, getBox(0.9, 2.4, 0.12), p.clothMat, -2.6, 4.5, 4.02, false);
+      addMesh(root, getBox(0.9, 2.4, 0.12), p.clothMat, 2.6, 4.5, 4.02, false);
+      addMesh(root, getBox(0.95, 2.1, 0.16), p.emberMat, -2.6, 8.6, 2.98, false);
+      addMesh(root, getBox(0.95, 2.1, 0.16), p.emberMat, 0, 8.6, 2.98, false);
+      addMesh(root, getBox(0.95, 2.1, 0.16), p.emberMat, 2.6, 8.6, 2.98, false);
+      // Roof bronze armillary beacon
+      addMesh(root, getCyl(0.65, 0.65, 0.12, 12), p.ironMat, 0, 12.6, -0.2, false, 0.4, 0.2, 0.3);
+      addMesh(root, getCyl(0.24, 0.24, 0.42, 8), p.crystalMat, 0, 12.6, -0.2, false);
+    } else if (kind === 'castle_gallery_wing') {
+      // Flanking council gallery wing with vaulted ground colonnade & upper slate gallery
+      addMesh(root, getBox(9.2, 3.6, 5.2), p.stoneMat, 0, -1.65, 0, false);
+      addMesh(root, getBox(8.6, 3.2, 4.4), p.stoneMat, 0, 1.6, -0.3, false);
+      addMesh(root, getBox(8.8, 2.8, 4.8), p.plankAltMat, 0, 4.5, 0, false);
+      addMesh(root, getBox(9.4, 1.6, 2.95), p.shingleMat, 0, 6.45, -1.1, false, 0.52, 0, 0);
+      addMesh(root, getBox(9.4, 1.6, 2.95), p.shingleMat, 0, 6.45, 1.1, false, -0.52, 0, 0);
+      // Front colonnade pillars
+      for (let i = -3; i <= 3; i += 2) {
+        addMesh(root, getCyl(0.22, 0.26, 3.1, 8), p.plankMat, i * 1.2, 1.55, 2.1, false);
+      }
+      addMesh(root, getBox(1.1, 1.2, 0.16), p.emberMat, -2.2, 4.5, 2.42, false);
+      addMesh(root, getBox(1.1, 1.2, 0.16), p.emberMat, 0, 4.5, 2.42, false);
+      addMesh(root, getBox(1.1, 1.2, 0.16), p.emberMat, 2.2, 4.5, 2.42, false);
+    } else if (kind === 'castle_gate_portico') {
+      // Ceremonial open entrance arch framing the arrival into Castelo do Conselho (4.0m open central passage!)
+      addMesh(root, getBox(8.4, 2.6, 3.2), p.stoneMat, 0, -1.25, 0, false);
+      for (const side of [-1, 1]) {
+        // Heavy flanking gate piers leaving x in [-2.0, +2.0] completely open!
+        addMesh(root, getBox(1.95, 5.8, 2.9), p.stoneMat, side * 3.05, 2.9, 0, false);
+        addMesh(root, getBox(2.15, 0.42, 3.1), p.plankAltMat, side * 3.05, 5.95, 0, false);
+        addMesh(root, getCyl(0.18, 1.25, 1.85, 8), p.shingleMat, side * 3.05, 7.05, 0, false);
+        addMesh(root, getBox(0.75, 2.0, 0.12), p.clothMat, side * 3.05, 3.5, 1.52, false);
+        addMesh(root, getCyl(0.14, 0.12, 0.34, 6), p.emberMat, side * 2.1, 2.8, 1.38, false);
+      }
+      // High stone lintel bridge over the open 4m archway (clearance > 4.2m!)
+      addMesh(root, getBox(8.4, 1.25, 2.6), p.stoneMat, 0, 5.05, 0, false);
+      addMesh(root, getBox(1.8, 0.72, 0.24), p.ironMat, 0, 5.1, 1.38, false);
+      addMesh(root, getCyl(0.28, 0.28, 0.42, 8), p.crystalMat, 0, 5.95, 0, false);
+    } else if (kind === 'castle_overlook_terrace') {
+      // Scenic Mirante balcony platform with carved balustrade on -Z & flanks, open entry on +Z
+      addMesh(root, getBox(8.4, 4.8, 6.6), p.stoneMat, 0, -2.28, 0, false);
+      addMesh(root, getBox(8.6, 0.26, 6.8), p.plankAltMat, 0, 0.08, 0, false);
+      // Carved stone rail & spaced balusters on outer vista edge (-Z) & sides (+/-X)
+      addMesh(root, getBox(8.4, 0.22, 0.34), p.plankMat, 0, 1.05, -3.15, false);
+      addMesh(root, getBox(0.34, 0.22, 6.4), p.plankMat, -4.05, 1.05, 0, false);
+      addMesh(root, getBox(0.34, 0.22, 6.4), p.plankMat, 4.05, 1.05, 0, false);
+      for (let i = -4; i <= 4; i++) {
+        addMesh(root, getCyl(0.11, 0.13, 0.92, 6), p.stoneMat, i * 0.96, 0.54, -3.15, false);
+      }
+      for (let i = -2; i <= 2; i++) {
+        addMesh(root, getCyl(0.11, 0.13, 0.92, 6), p.stoneMat, -4.05, 0.54, i * 1.15, false);
+        addMesh(root, getCyl(0.11, 0.13, 0.92, 6), p.stoneMat, 4.05, 0.54, i * 1.15, false);
+      }
+      // Corner lantern pillars
+      addMesh(root, getBox(0.55, 1.45, 0.55), p.stoneMat, -4.05, 0.8, -3.15, false);
+      addMesh(root, getBox(0.55, 1.45, 0.55), p.stoneMat, 4.05, 0.8, -3.15, false);
+      addMesh(root, getCyl(0.15, 0.12, 0.32, 6), p.emberMat, -4.05, 1.68, -3.15, false);
+      addMesh(root, getCyl(0.15, 0.12, 0.32, 6), p.emberMat, 4.05, 1.68, -3.15, false);
+      // Brass viewing armillary pedestal at overlook center-edge
+      addMesh(root, getCyl(0.24, 0.32, 1.05, 8), p.stoneMat, 0, 0.62, -2.35, false);
+      addMesh(root, getCyl(0.38, 0.38, 0.08, 12), p.ironMat, 0, 1.32, -2.35, false, 0.55, 0, 0);
+    } else if (kind === 'castle_courtyard_fountain') {
+      // Monumental Council Courtyard Fountain + astrolabe spire
+      addMesh(root, getCyl(2.2, 2.5, 1.8, 8), p.stoneMat, 0, -0.75, 0, false);
+      addMesh(root, getCyl(2.05, 2.15, 0.52, 8), p.plankAltMat, 0, 0.34, 0, false);
+      addMesh(root, getCyl(1.7, 1.7, 0.18, 8), p.crystalMat, 0, 0.54, 0, false);
+      addMesh(root, getCyl(0.42, 0.62, 1.6, 8), p.stoneMat, 0, 1.25, 0, false);
+      addMesh(root, getCyl(0.95, 0.95, 0.12, 16), p.ironMat, 0, 2.45, 0, false, 0.45, 0.3, 0.35);
+      addMesh(root, getCyl(0.24, 0.24, 0.45, 8), p.crystalMat, 0, 2.45, 0, false);
     }
 
     bakeDirectMeshChildren(root, propCacheKey, p, false);

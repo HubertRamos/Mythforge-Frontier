@@ -95,7 +95,13 @@ export type SettlementArchitecturalModuleId =
   | 'plaza_paving'
   | 'road_cobble'
   | 'road_timber'
+  | 'city_stair_stone'
+  | 'city_ramp_stone'
+  | 'stone_bridge_arch'
+  | 'hydronic_conduit'
+  | 'terrace_plinth'
   | 'hearth_fire'
+  | 'fountain_plaza'
   | 'lantern_post'
   | 'palisade_wall'
   | 'stone_curtain_wall'
@@ -108,7 +114,22 @@ export type SettlementArchitecturalModuleId =
   | 'shrine_sanctuary'
   | 'celestial_observatory'
   | 'cultural_totem'
-  | 'banner_standard';
+  | 'banner_standard'
+  | 'house_l_wing'
+  | 'townhouse_cantilever'
+  | 'house_courtyard_villa'
+  | 'house_timber_cottage'
+  | 'artisan_loft_house'
+  | 'market_stall_awning'
+  | 'guildhall_tavern'
+  | 'artisan_windmill_forge'
+  | 'archive_observatory'
+  | 'garden_pergola'
+  | 'castle_keep_hall'
+  | 'castle_gallery_wing'
+  | 'castle_gate_portico'
+  | 'castle_overlook_terrace'
+  | 'castle_courtyard_fountain';
 
 export interface BuildingInstance {
   id: string;

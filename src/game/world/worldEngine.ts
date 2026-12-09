@@ -174,7 +174,7 @@ import {
   QUALITY_LADDER,
   QualityLadderTier,
 } from './worldQualityController';
-import { WorldLocalLightManager } from './worldLocalLights';
+import { LocalLightAnchor, WorldLocalLightManager } from './worldLocalLights';
 import {
   findVoxelGroundHeight,
   WorldCharacterAnimState,
@@ -683,6 +683,10 @@ export class WorldEngine {
   private readonly qualityController: AdaptiveQualityController;
   private activeLodDistanceScale = 1;
   private initialInspectCave: string | null = null;
+  private initialInspectCity: string | null = null;
+  private syncedSettlementLightVersion = -1;
+  private syncedSettlementLightIds = new Set<string>();
+  private readonly _settlementLightsReuse: LocalLightAnchor[] = [];
   private diagnosticsVisible = false;
   private mapSystem: WorldMapSystem;
   private mapOpen = false;
@@ -717,8 +721,17 @@ export class WorldEngine {
   private readonly terrainHeightAt = (x: number, z: number, refY: number): number =>
     findVoxelGroundHeight(x, z, refY, 0.36, this.chunkStreamer, 0.65);
 
-  private readonly walkableHeightAt = (x: number, z: number, actorY: number): number =>
-    this.buildingManager.getWalkableHeightAt(x, z, actorY, EMPTY_TERRAIN_ZONES, this.terrainHeightAt);
+  private readonly walkableHeightAt = (x: number, z: number, actorY: number): number => {
+    const builtY = this.buildingManager.getWalkableHeightAt(
+      x,
+      z,
+      actorY,
+      EMPTY_TERRAIN_ZONES,
+      this.terrainHeightAt,
+    );
+    const cityY = this.settlementStreamer.getWalkableHeightAt(x, z, actorY);
+    return cityY !== null && cityY > builtY ? cityY : builtY;
+  };
 
   private readonly aerialSpatialQuery: FreeFlightSpatialQuery = {
     isSolidAt: (x: number, y: number, z: number): boolean => {
@@ -757,6 +770,10 @@ export class WorldEngine {
     const inspectCaveParam = urlParams?.get('inspectCave');
     if (inspectCaveParam) {
       this.initialInspectCave = inspectCaveParam;
+    }
+    const inspectCityParam = urlParams?.get('inspectCity');
+    if (inspectCityParam) {
+      this.initialInspectCity = inspectCityParam;
     }
     const parsedStage = debugStageParam ? Number(debugStageParam) : Number.NaN;
     if (Number.isInteger(parsedStage) && parsedStage >= 1 && parsedStage <= 10) {
@@ -1169,7 +1186,7 @@ export class WorldEngine {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
 
-    if (this.initialInspectCave && !this.titleOrbitMode) {
+    if ((this.initialInspectCave || this.initialInspectCity) && !this.titleOrbitMode) {
       this.setExploreMode('character');
       this.modeBlend = 1;
     }
@@ -1370,6 +1387,68 @@ export class WorldEngine {
         spawnX = surfSpawn.x;
         spawnZ = surfSpawn.z;
       }
+    } else if (this.initialInspectCity) {
+      const refCity =
+        this.world.getCivilizations().getSettlementById('set_reference_city') ??
+        this.world.getCivilizations().getSettlements()[0];
+      const layout = refCity?.physicalLayout;
+      if (refCity && layout) {
+        const target = this.initialInspectCity;
+        const gateBp = layout.buildings.find((b) => b.role === 'gatehouse');
+        const mirBp = layout.buildings.find((b) => b.role === 'castle_overlook');
+        const keepBp = layout.buildings.find((b) => b.role === 'castle_keep');
+        if (target === 'castle' && gateBp) {
+          // Spawn at the clean foot of the aligned ceremonial gate stairs looking straight through open arch into courtyard
+          const cos = Math.cos(gateBp.yaw);
+          const sin = Math.sin(gateBp.yaw);
+          const lx = 0;
+          const lz = 9.2;
+          spawnX = gateBp.centerX + (lx * cos + lz * sin);
+          spawnZ = gateBp.centerZ + (-lx * sin + lz * cos);
+          const dx = gateBp.centerX - spawnX;
+          const dz = gateBp.centerZ - spawnZ;
+          initialYaw = Math.atan2(dx, dz);
+          cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(-dx, -dz));
+        } else if (target === 'mirante' && mirBp) {
+          const sin = Math.sin(mirBp.yaw);
+          const cos = Math.cos(mirBp.yaw);
+          spawnX = mirBp.centerX + 0.8 * sin;
+          spawnZ = mirBp.centerZ + 0.8 * cos;
+          spawnY = mirBp.centerY + 0.24;
+          // Look outward across -Z balustrade over the panoramic valley vista
+          const outX = -sin;
+          const outZ = -cos;
+          initialYaw = Math.atan2(outX, outZ);
+          cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(-outX, -outZ));
+        } else if (target === 'artisans' || target === 'archive') {
+          const distId = target === 'artisans' ? 'dist_artisans' : 'dist_archive';
+          const dist = layout.districts?.find((d) => d.id === distId);
+          const anchorX = dist?.x ?? layout.plazaX;
+          const anchorZ = dist?.z ?? layout.plazaZ;
+          const dx = layout.plazaX - anchorX;
+          const dz = layout.plazaZ - anchorZ;
+          const len = Math.max(1, Math.hypot(dx, dz));
+          spawnX = anchorX + (dx / len) * 6.0;
+          spawnZ = anchorZ + (dz / len) * 6.0;
+          initialYaw = Math.atan2(-dx, -dz);
+          cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(dx, dz));
+        } else {
+          // Default market / plaza view: stand on cobblestone edge facing fountain & Castelo beyond
+          const focusX = keepBp?.centerX ?? layout.plazaX;
+          const focusZ = keepBp?.centerZ ?? layout.plazaZ - 40;
+          const dx = focusX - layout.plazaX;
+          const dz = focusZ - layout.plazaZ;
+          const len = Math.max(1, Math.hypot(dx, dz));
+          spawnX = layout.plazaX - (dx / len) * 4.8;
+          spawnZ = layout.plazaZ - (dz / len) * 4.8;
+          initialYaw = Math.atan2(dx, dz);
+          cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(-dx, -dz));
+        }
+      } else {
+        const surfSpawn = this.world.findCharacterSpawnPoint();
+        spawnX = surfSpawn.x;
+        spawnZ = surfSpawn.z;
+      }
     } else {
       const surfSpawn = this.world.findCharacterSpawnPoint();
       spawnX = surfSpawn.x;
@@ -1379,7 +1458,17 @@ export class WorldEngine {
     this.vegetationStreamer.setSpawnExclusion({ x: spawnX, z: spawnZ, radius: 4.2 });
     this.chunkStreamer.preloadPatchSync(spawnX, spawnZ, 2, spawnY);
     this.vegetationStreamer.preloadPatchSync(spawnX, spawnZ, 2, true);
-    this.settlementStreamer.preloadAroundSync(spawnX, spawnZ, 180);
+    this.settlementStreamer.preloadAroundSync(spawnX, spawnZ, 260);
+    if (spawnY === undefined) {
+      const cityY = this.settlementStreamer.getWalkableHeightAt(
+        spawnX,
+        spawnZ,
+        this.world.getElevationAt(spawnX, spawnZ) + 2,
+      );
+      if (cityY !== null) {
+        spawnY = cityY;
+      }
+    }
     this.faunaManager.preloadAround(spawnX, spawnZ, 2);
     this.player = createPlayerCharacter(
       { x: spawnX, z: spawnZ },
@@ -1428,7 +1517,7 @@ export class WorldEngine {
       y: this.player.movement.y,
       z: this.player.movement.z,
     });
-    if (this.initialInspectCave) {
+    if (this.initialInspectCave || this.initialInspectCity) {
       const isoPos = this.isoCamera.camera.position;
       this.preservedAerialPose = {
         x: isoPos.x,
@@ -1501,6 +1590,8 @@ export class WorldEngine {
 
     this.world = new WorldGeographicModel(clean);
     this.cachedCivTeleportVersion = -1;
+    this.syncedSettlementLightVersion = -1;
+    this.syncedSettlementLightIds.clear();
     this.hydrateWorldPersistence();
     this.mapSystem = new WorldMapSystem(this.world);
     this.inlandWater.rebuild(this.world);
@@ -1701,7 +1792,7 @@ export class WorldEngine {
     this.quadTerrain.refineAroundSync(dest.x, dest.z, 130);
     this.vegetationStreamer.preloadPatchSync(dest.x, dest.z, 3, true);
     this.settlementStreamer.preloadSettlementSync(dest.settlementId);
-    this.settlementStreamer.preloadAroundSync(dest.x, dest.z, 220);
+    this.settlementStreamer.preloadAroundSync(dest.x, dest.z, 260);
 
     this.cameraController.snapToPose(safePose);
     this.preservedAerialPose = { ...safePose };
@@ -4487,6 +4578,20 @@ export class WorldEngine {
       lerp(baseHeroIntensity, 2.25, undergroundFactor),
       lerp(11, 22, undergroundFactor),
     );
+    const curSetVer = this.settlementStreamer.getSettlementVersion();
+    if (curSetVer !== this.syncedSettlementLightVersion) {
+      this.syncedSettlementLightVersion = curSetVer;
+      for (const id of this.syncedSettlementLightIds) {
+        this.localLights.removeAnchorLight(id);
+      }
+      this.syncedSettlementLightIds.clear();
+      this.settlementStreamer.collectWarmLightAnchors(this._settlementLightsReuse);
+      for (let i = 0; i < this._settlementLightsReuse.length; i++) {
+        const a = this._settlementLightsReuse[i];
+        this.localLights.registerAnchorLight(a);
+        this.syncedSettlementLightIds.add(a.id);
+      }
+    }
     this.localLights.update(
       syncDt,
       elapsed,

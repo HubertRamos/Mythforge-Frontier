@@ -281,7 +281,38 @@ export type SettlementBuildingRole =
   | 'wall_segment'
   | 'gatehouse'
   | 'identity_monument'
-  | 'plaza_hearth';
+  | 'plaza_hearth'
+  | 'market_stall'
+  | 'tavern_guild'
+  | 'garden_park'
+  | 'castle_keep'
+  | 'castle_wing'
+  | 'castle_courtyard'
+  | 'castle_overlook'
+  | 'bridge_crossing';
+
+export interface SettlementObstacleBox {
+  idSuffix?: string;
+  localOffsetX: number;
+  localOffsetZ: number;
+  halfWidth: number;
+  halfDepth: number;
+  height: number;
+  baseOffsetY?: number;
+}
+
+export interface SettlementWalkableSurface {
+  id: string;
+  x: number;
+  z: number;
+  yaw: number;
+  halfWidth: number;
+  halfDepth: number;
+  /** World Y at local z = +halfDepth (entry/front) and local z = -halfDepth (exit/uphill) */
+  yStart: number;
+  yEnd: number;
+  surfaceKind: 'plaza' | 'stair' | 'ramp' | 'bridge' | 'terrace';
+}
 
 export interface SettlementArchitecturalProp {
   id: string;
@@ -292,16 +323,26 @@ export interface SettlementArchitecturalProp {
   z: number;
   yaw: number;
   accentHex: string;
-  /** Optional collision radius for solid props (yurts, walls, shrines, forges, crates) */
+  /** Optional collision radius for circular props */
   solidRadius?: number;
   solidHeight?: number;
-  /** True for plaza hearths and street lanterns to register warm local light */
+  /** Optional tight rotated box colliders leaving doorways/archways/streets clear */
+  boxObstacles?: SettlementObstacleBox[];
+  /** When true, generates physics colliders without spawning a duplicate 3D mesh */
+  collisionOnly?: boolean;
+  /** True for plaza hearths, fountains, and street lanterns to register warm local light */
   hasWarmLight?: boolean;
 }
 
 export interface SettlementRoadSegment {
   id: string;
-  kind: 'road_cobble' | 'road_timber';
+  kind:
+    | 'road_cobble'
+    | 'road_timber'
+    | 'city_stair_stone'
+    | 'city_ramp_stone'
+    | 'stone_bridge_arch'
+    | 'hydronic_conduit';
   materialTier: BuildingMaterialTier;
   x: number;
   y: number;
@@ -314,6 +355,7 @@ export interface SettlementBuildingBlueprint {
   id: string;
   role: SettlementBuildingRole;
   label: string;
+  districtId?: string;
   origin: 'initial' | 'evolved' | 'player';
   state: 'active' | 'upgraded' | 'demolished';
   centerX: number;
@@ -332,6 +374,15 @@ export interface SettlementVegetationExclusion {
   excludeGroundcover?: boolean;
 }
 
+export interface SettlementDistrictAnchor {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  description: string;
+}
+
 export interface SettlementPhysicalLayout {
   version: number;
   revision: number;
@@ -342,10 +393,12 @@ export interface SettlementPhysicalLayout {
   plazaZ: number;
   plazaRadius: number;
   footprintRadius?: number;
+  districts?: SettlementDistrictAnchor[];
   buildings: SettlementBuildingBlueprint[];
   extraPlayerPieces?: BuildingInstance[];
   roads: SettlementRoadSegment[];
   lanterns: SettlementArchitecturalProp[];
+  walkableSurfaces?: SettlementWalkableSurface[];
   vegetationExclusions: SettlementVegetationExclusion[];
 }
 

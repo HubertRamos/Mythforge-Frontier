@@ -31,14 +31,19 @@ import {
   TerritoryZone,
   WorldHistoricalEvent,
 } from './civilizationTypes';
-import { addStructureToSettlementLayout } from './settlementLayoutGenerator';
+import {
+  addStructureToSettlementLayout,
+  SETTLEMENT_LAYOUT_VERSION,
+} from './settlementLayoutGenerator';
 
 export interface CivilizationStorageAdapter {
   getItem: (key: string) => string | null;
   setItem: (key: string, value: string) => void;
+  removeItem?: (key: string) => void;
 }
 
-const CIV_STORAGE_PREFIX = 'mythforge_world_civs_v1:';
+const LEGACY_CIV_STORAGE_PREFIX = 'mythforge_world_civs_v1:';
+const CIV_STORAGE_PREFIX = 'mythforge_world_civs_v2:';
 const SPATIAL_CELL_SIZE = 256;
 
 function getDefaultCivStorage(): CivilizationStorageAdapter | null {
@@ -98,6 +103,7 @@ export class CivilizationWorldManager {
     this.world = world;
     this.storage = storage;
 
+    this.purgeLegacyStorageKey();
     const loaded = this.tryReadStorageState();
     if (loaded) {
       this.state = {
@@ -119,6 +125,22 @@ export class CivilizationWorldManager {
     }
 
     this.rebuildIndices();
+  }
+
+  private purgeLegacyStorageKey(): void {
+    if (!this.storage) return;
+    try {
+      const legacyKey = `${LEGACY_CIV_STORAGE_PREFIX}${this.world.getSeed()}`;
+      if (this.storage.getItem(legacyKey) !== null) {
+        if (this.storage.removeItem) {
+          this.storage.removeItem(legacyKey);
+        } else {
+          this.storage.setItem(legacyKey, '');
+        }
+      }
+    } catch {
+      // Ignore storage access restrictions
+    }
   }
 
   public getStorageKey(): string {
@@ -743,7 +765,7 @@ export class CivilizationWorldManager {
    * building plaza, building footprint, or traced road clearing so trees/rocks/shrubs do not spawn inside structures.
    */
   public isPointExcludedForVegetation(wx: number, wz: number, isGroundcover = false): boolean {
-    const res = this.queryAtPoint(wx, wz, 130);
+    const res = this.queryAtPoint(wx, wz, 280);
     if (res.nearbySettlements.length === 0) return false;
     for (let i = 0; i < res.nearbySettlements.length; i++) {
       const st = res.nearbySettlements[i];
@@ -981,7 +1003,12 @@ export class CivilizationWorldManager {
         parsed.seed !== this.world.getSeed() ||
         !Array.isArray(parsed.societies) ||
         !Array.isArray(parsed.settlements) ||
-        parsed.settlements.some((s) => !s.physicalLayout || !Array.isArray(s.physicalLayout.buildings))
+        parsed.settlements.some(
+          (s) =>
+            !s.physicalLayout ||
+            s.physicalLayout.version !== SETTLEMENT_LAYOUT_VERSION ||
+            !Array.isArray(s.physicalLayout.buildings),
+        )
       ) {
         return null;
       }

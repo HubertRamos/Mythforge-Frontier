@@ -280,7 +280,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
                 htmlFor="civ-tp-select"
                 className="text-[10px] font-bold uppercase tracking-wider text-[#d4a054] shrink-0"
               >
-                TP Civilizações (Voo):
+                Cidade de Referência (Voo):
               </label>
               <select
                 id="civ-tp-select"

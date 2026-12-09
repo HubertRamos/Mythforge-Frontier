@@ -33,6 +33,9 @@ function createMemoryStorage(): CivilizationStorageAdapter & { data: Map<string,
     setItem: (k: string, v: string) => {
       data.set(k, v);
     },
+    removeItem: (k: string) => {
+      data.delete(k);
+    },
   };
 }
 
@@ -43,9 +46,10 @@ test('Civilizations are geographically motivated: settlements sit on dry habitab
   const societies = civs.getSocieties();
   const territories = civs.getTerritories();
 
-  assert.ok(societies.length >= 3, 'World should establish multiple independent societies');
-  assert.ok(settlements.length >= societies.length, 'Every society must have at least one settlement');
-  assert.ok(territories.length >= societies.length, 'Every society must hold at least one territory zone');
+  assert.equal(societies.length, 1, 'Reference City V1 starts with one established society');
+  assert.equal(settlements.length, 1, 'Reference City V1 starts with one developed capital city');
+  assert.equal(territories.length, 1);
+  assert.equal(settlements[0].id, 'set_reference_city');
 
   for (const st of settlements) {
     const geo = world.sampleAt(st.x, st.z);
@@ -82,8 +86,8 @@ test('Civilization distribution across continents is naturally uneven and allows
   const maxC = Math.max(...counts);
   const minC = Math.min(...counts);
   assert.ok(
-    maxC > minC,
-    `Continental civilization density should vary organically (got ${counts.join(', ')})`,
+    maxC === 1 && minC === 0,
+    `Single Reference City V1 should occupy one continent and leave others sparse (got ${counts.join(', ')})`,
   );
 
   // Open ocean far from any continent must report zero controlling civilizations
@@ -255,8 +259,8 @@ test('WorldMapSystem integrates progressive civilization discovery without spoil
   const civs = world.getCivilizations(storage);
   const map = new WorldMapSystem(world, storage);
 
-  // Initially 0 discovered societies & 0 discovered settlements even though civilizations exist in world
-  assert.ok(civs.getSocieties().length >= 3);
+  // Initially 0 discovered societies & 0 discovered settlements even though Reference City exists in world
+  assert.equal(civs.getSocieties().length, 1);
   assert.equal(map.getStats().discoveredSocietyCount, 0);
   assert.equal(map.getStats().discoveredSettlementCount, 0);
   assert.equal(map.getDiscoveredCivilizationSnapshot().societies.length, 0);
@@ -320,7 +324,12 @@ test('Flight civilization TPs list only generated societies/settlements, update 
   const societies = civs.getSocieties();
   const settlements = civs.getSettlements();
 
-  assert.equal(initialTps.length, settlements.length);
+  const expectedTpCount = settlements.reduce(
+    (sum, s) => sum + 1 + (s.physicalLayout.districts?.length ?? 0),
+    0,
+  );
+  assert.equal(initialTps.length, expectedTpCount);
+  assert.ok(initialTps.some((tp) => tp.isDistrictFocus), 'Reference City must expose district aerial TPs');
   for (const soc of societies) {
     assert.ok(
       initialTps.some((tp) => tp.societyId === soc.id && tp.societyName === soc.name),
@@ -375,41 +384,25 @@ test('Initial settlements generate physical non-voxel modular 3D layouts grounde
   const settlements = civs.getSettlements();
   const validBuildingPieces = new Set(BUILDING_PIECE_LIST.map((p) => p.id));
 
-  assert.ok(settlements.length >= 3);
+  assert.equal(settlements.length, 1);
 
-  let foundUrbanOrFortified = false;
+  let foundCastleAndCity = false;
   for (const st of settlements) {
     assert.ok(st.physicalLayout, `Settlement ${st.name} must carry a physicalLayout from creation`);
-    assert.ok(st.physicalLayout.buildings.length >= 3, `Settlement ${st.name} must have multiple physical buildings`);
-    assert.ok(st.physicalLayout.roads.length >= 1, `Settlement ${st.name} must generate circulation roads`);
-    assert.ok(st.physicalLayout.vegetationExclusions.length >= 3);
+    assert.ok(st.physicalLayout.buildings.length >= 12, `Settlement ${st.name} must have rich physical buildings`);
+    assert.ok(st.physicalLayout.roads.length >= 8, `Settlement ${st.name} must generate circulation avenues`);
+    assert.ok(st.physicalLayout.vegetationExclusions.length >= 5);
 
     const roles = new Set(st.physicalLayout.buildings.map((b) => b.role));
-    assert.ok(roles.has('plaza_hearth'), `${st.name} must have central plaza/hearth`);
+    assert.ok(roles.has('plaza_hearth'), `${st.name} must have central plaza fountain`);
     assert.ok(roles.has('dwelling'), `${st.name} must have physical dwellings`);
-    assert.ok(
-      roles.has('workshop') || roles.has('granary') || roles.has('identity_monument'),
-      `${st.name} must include functional or cultural structures`,
-    );
+    assert.equal(roles.has('wall_segment'), false, 'Legacy perimeter walls must not spawn in Reference City V1');
 
-    if (
-      st.scale === 'city' ||
-      st.scale === 'administrative_center' ||
-      st.scale === 'fortress' ||
-      st.scale === 'town'
-    ) {
-      foundUrbanOrFortified = true;
-      assert.ok(
-        roles.has('civic_hall') || roles.has('watchtower') || roles.has('wall_segment'),
-        `${st.scale} settlement ${st.name} must build civic or defensive structures`,
-      );
-      assert.ok(
-        st.physicalLayout.buildings.filter((b) => b.role === 'dwelling').length >= 3,
-        `${st.scale} settlement ${st.name} must scale up dwelling count`,
-      );
+    if (st.physicalLayout.buildings.some((b) => b.role === 'castle_keep')) {
+      foundCastleAndCity = true;
     }
 
-    // Verify zero voxel-block pieces and exact terrain-top grounding
+    // Verify zero voxel-block pieces and coherent terrain/terrace grounding
     for (const bp of st.physicalLayout.buildings) {
       for (const piece of bp.structuralPieces) {
         assert.ok(
@@ -423,16 +416,62 @@ test('Initial settlements generate physical non-voxel modular 3D layouts grounde
         );
       }
       if (bp.role !== 'harbor_dock') {
-        const expectedGroundY = Math.round(world.getElevationAt(bp.centerX, bp.centerZ)) + 1;
-        assert.ok(
-          Math.abs(bp.centerY - expectedGroundY) <= 1.2,
-          `Building ${bp.label} in ${st.name} (${bp.centerY}) must ground cleanly near terrain top (${expectedGroundY})`,
-        );
+        const rawElev = world.getElevationAt(bp.centerX, bp.centerZ);
+        const water = world.sampleWaterAt(bp.centerX, bp.centerZ, 0, rawElev);
+        if (bp.role === 'bridge_crossing') {
+          const refBase = water.hasWater ? water.baseSurfaceY : rawElev;
+          assert.ok(
+            bp.centerY >= refBase - 0.5 && bp.centerY <= refBase + 10.5,
+            `Bridge ${bp.label} in ${st.name} (${bp.centerY}) must stay within viaduct pier depth above river/terrain (${refBase})`,
+          );
+        } else {
+          const expectedGroundY = Math.round(rawElev) + 1;
+          const isEngineeredTerrace =
+            bp.role === 'castle_keep' ||
+            bp.role === 'castle_wing' ||
+            bp.role === 'castle_courtyard' ||
+            bp.role === 'castle_overlook' ||
+            bp.role === 'gatehouse';
+          const tol = isEngineeredTerrace ? 5.2 : 1.6;
+          assert.ok(
+            Math.abs(bp.centerY - expectedGroundY) <= tol,
+            `Building ${bp.label} (${bp.role}) in ${st.name} (${bp.centerY}) must ground cleanly near surface (${expectedGroundY})`,
+          );
+        }
       }
     }
   }
 
-  assert.ok(foundUrbanOrFortified, 'World should contain larger town/city/fortress settlements to test scaling');
+  assert.ok(foundCastleAndCity, 'Reference City V1 must build the Castelo do Conselho complex');
+});
+
+test('Legacy v1 storage key and stale layout versions are purged/invalidated cleanly on boot', () => {
+  const storage = createMemoryStorage();
+  const legacyKey = `mythforge_world_civs_v1:${DEFAULT_WORLD_SEED}`;
+  storage.setItem(legacyKey, JSON.stringify({ legacy: true }));
+
+  // Also seed v2 key with stale v1 layout version
+  storage.setItem(
+    `mythforge_world_civs_v2:${DEFAULT_WORLD_SEED}`,
+    JSON.stringify({
+      version: 1,
+      generatorVersion: CIVILIZATION_GENERATOR_VERSION,
+      seed: DEFAULT_WORLD_SEED,
+      worldYear: 1,
+      simulationTick: 0,
+      nextIdSeq: 10,
+      societies: [],
+      territories: [],
+      settlements: [{ id: 'old', physicalLayout: { version: 1, buildings: [] } }],
+      historicalEvents: [],
+    }),
+  );
+
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const mgr = world.getCivilizations(storage);
+  assert.equal(storage.getItem(legacyKey), null, 'Legacy v1 storage key must be purged');
+  assert.equal(mgr.getSettlements().length, 1);
+  assert.equal(mgr.getSettlements()[0].id, 'set_reference_city');
 });
 
 test('Settlement vegetation exclusions prevent trees and rocks from spawning inside plazas and buildings', () => {

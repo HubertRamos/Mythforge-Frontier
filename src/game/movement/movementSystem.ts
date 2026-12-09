@@ -174,7 +174,7 @@ export function createMovementState(
   voxelCollider?: VoxelColliderQuery,
   spawnY?: number,
 ): MovementState {
-  const groundY = voxelCollider
+  const voxelGroundY = voxelCollider
     ? findVoxelGroundHeight(
         spawn.x,
         spawn.z,
@@ -184,6 +184,7 @@ export function createMovementState(
         2.5,
       )
     : getTerrainHeightAt(spawn.x, spawn.z, zones);
+  const groundY = spawnY !== undefined ? Math.max(voxelGroundY, spawnY) : voxelGroundY;
   const initDirX = Math.sin(yaw);
   const initDirZ = Math.cos(yaw);
   return {

@@ -22,6 +22,7 @@ export interface CivilizationTeleportDestination {
   settlementScale: SettlementScale;
   settlementScaleLabel: string;
   isCapital: boolean;
+  isDistrictFocus?: boolean;
   continentIndex: number;
   continentName: string | null;
   x: number;
@@ -139,6 +140,34 @@ export function buildCivilizationTeleportDestinations(
         population: st.population,
         accentColorHex: soc.culturalIdentity.mapColorHex,
       });
+
+      const districts = st.physicalLayout?.districts;
+      if (districts && districts.length > 0) {
+        for (let d = 0; d < districts.length; d++) {
+          const dist = districts[d];
+          destinations.push({
+            id: `civtp:${soc.id}:${st.id}:${dist.id}`,
+            societyId: soc.id,
+            societyName: soc.name,
+            societyOriginKind: soc.originKind,
+            organizationType: String(soc.organizationType),
+            organizationLabel: orgArch.displayName,
+            settlementId: st.id,
+            settlementName: `${st.name} · ${dist.name}`,
+            settlementScale: st.scale,
+            settlementScaleLabel: dist.name,
+            isCapital: st.isCapital,
+            isDistrictFocus: true,
+            continentIndex: st.continentIndex,
+            continentName,
+            x: dist.x,
+            y: dist.y,
+            z: dist.z,
+            population: st.population,
+            accentColorHex: soc.culturalIdentity.mapColorHex,
+          });
+        }
+      }
     }
   }
 
@@ -152,20 +181,27 @@ export function buildCivilizationTeleportDestinations(
  */
 export function computeSafeFlightTeleportPose(
   world: WorldGeographicModel,
-  dest: Pick<CivilizationTeleportDestination, 'x' | 'y' | 'z' | 'settlementScale' | 'isCapital'>,
+  dest: Pick<
+    CivilizationTeleportDestination,
+    'x' | 'y' | 'z' | 'settlementScale' | 'isCapital' | 'isDistrictFocus'
+  >,
 ): FreeCameraPose {
   const targetX = clamp(dest.x, -WORLD_HALF_SIZE + 32, WORLD_HALF_SIZE - 32);
   const targetZ = clamp(dest.z, -WORLD_HALF_SIZE + 32, WORLD_HALF_SIZE - 32);
-  const targetGroundY = Math.max(SEA_LEVEL, world.getElevationAt(targetX, targetZ));
+  const targetGroundY = Math.max(SEA_LEVEL, world.getElevationAt(targetX, targetZ), dest.y);
 
   const isMajor =
-    dest.isCapital ||
-    dest.settlementScale === 'administrative_center' ||
-    dest.settlementScale === 'city';
-  const isMid = dest.settlementScale === 'town' || dest.settlementScale === 'fortress';
+    !dest.isDistrictFocus &&
+    (dest.isCapital ||
+      dest.settlementScale === 'administrative_center' ||
+      dest.settlementScale === 'city');
+  const isMid =
+    Boolean(dest.isDistrictFocus) ||
+    dest.settlementScale === 'town' ||
+    dest.settlementScale === 'fortress';
 
-  const offsetDist = isMajor ? 92 : isMid ? 72 : 54;
-  const clearanceAboveTarget = isMajor ? 48 : isMid ? 38 : 28;
+  const offsetDist = isMajor ? 112 : isMid ? 68 : 54;
+  const clearanceAboveTarget = isMajor ? 56 : isMid ? 34 : 28;
 
   // Test 4 candidate vantage bearings around the settlement and choose the clearest open slope
   const candidateAngles = [

@@ -1,5 +1,5 @@
 import { hashSeed, mulberry32 } from '../world/prng';
-import { WORLD_HALF_SIZE } from '../world/worldConfig';
+import { SEA_LEVEL, WORLD_HALF_SIZE } from '../world/worldConfig';
 import type { WorldGeographicModel } from '../world/worldData';
 import {
   ARCANE_KNOWLEDGE_POOL,
@@ -41,7 +41,7 @@ import {
 } from './civilizationTypes';
 import { generateSettlementPhysicalLayout } from './settlementLayoutGenerator';
 
-export const CIVILIZATION_GENERATOR_VERSION = 2;
+export const CIVILIZATION_GENERATOR_VERSION = 3;
 
 const SUFFIXES_BY_STYLE = {
   stewardship: ['vale', 'hearth', 'brook', 'mere', 'stead', 'haven'],
@@ -543,8 +543,9 @@ function buildInitialRelations(
 }
 
 /**
- * Deterministically populates the procedural world with geography-driven civilizations,
- * organic territories, coherent settlements, leadership hierarchies, and historical chronicles.
+ * Deterministically selects the strongest habitable continental site and establishes
+ * the single Reference City V1 ("Auroria · Cidade de Referência") without legacy
+ * ring-walled settlements or competing multi-civilization sprawl.
  */
 export function generateWorldCivilizations(world: WorldGeographicModel): {
   state: CivilizationWorldState;
@@ -554,35 +555,14 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
   const seedHash = hashSeed(`${seed}::civ_v${CIVILIZATION_GENERATOR_VERSION}`);
   const rng = mulberry32(seedHash);
 
-  let idCounter = 1;
-  const allocId = (prefix: string): string => `${prefix}_${(idCounter++).toString(36)}`;
-
   const continents = world.getContinents();
-  const archipelagos = world.getArchipelagos();
   const hydro = world.getHydrology();
-  const allOrganizations = listOrganizationArchetypes();
-
-  // 1. Gather candidate geographic sites per continent (rivers, lakes, coasts, valleys, plateaus)
-  //    so societies concentrate around habitable terrain while naturally leaving harsh lands sparse/empty.
-  const selectedCapitals: Array<{
-    site: GeographicSiteEvaluation;
-    targetMaxScore: number;
-  }> = [];
-
-  const isFarEnoughFromSelected = (x: number, z: number, minGap: number): boolean => {
-    for (let i = 0; i < selectedCapitals.length; i++) {
-      if (Math.hypot(x - selectedCapitals[i].site.x, z - selectedCapitals[i].site.z) < minGap) {
-        return false;
-      }
-    }
-    return true;
-  };
+  const candidates: Array<{ site: GeographicSiteEvaluation; score: number }> = [];
 
   for (let ci = 0; ci < continents.length; ci++) {
     const cont = continents[ci];
     const probePoints: Array<{ x: number; z: number }> = [];
 
-    // Probes near continent rivers & lakes first (high geographic motivation)
     for (const river of hydro.rivers) {
       if (river.continentIndex !== ci || river.segments.length === 0) continue;
       const mid = river.segments[Math.floor(river.segments.length * 0.55)];
@@ -597,343 +577,189 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
         z: lake.centerZ + 22,
       });
     }
-
-    // Systematic continental radial scan covering coasts, valleys, and interior plateaus
-    for (let r = 140; r <= cont.boundingRadius * 0.88; r += 260) {
-      for (let k = 0; k < 10; k++) {
-        const ang = (k / 10) * Math.PI * 2 + ci * 0.43;
+    for (let r = 130; r <= cont.boundingRadius * 0.85; r += 220) {
+      for (let k = 0; k < 12; k++) {
+        const ang = (k / 12) * Math.PI * 2 + ci * 0.43;
         probePoints.push({
-          x: cont.centerX + Math.cos(ang) * r,
-          z: cont.centerZ + Math.sin(ang) * r,
+          x: clampWorldCoord(cont.centerX + Math.cos(ang) * r),
+          z: clampWorldCoord(cont.centerZ + Math.sin(ang) * r),
         });
       }
     }
 
-    const evaluated: GeographicSiteEvaluation[] = [];
     for (let p = 0; p < probePoints.length; p++) {
       const pt = probePoints[p];
       const site = evaluateGeographicSite(world, pt.x, pt.z);
-      if (site.livabilityScore >= 0.24 && !site.water.hasWater && !site.geo.isOcean) {
-        evaluated.push(site);
-      }
-    }
+      if (site.geo.isOcean || site.water.hasWater || site.livabilityScore < 0.34) continue;
+      if (site.geo.elevation < SEA_LEVEL + 2.5 || site.geo.elevation > 76) continue;
 
-    evaluated.sort((a, b) => b.livabilityScore - a.livabilityScore);
-
-    // Uneven continental density driven by geography & archetype:
-    // rich heartlands/crescent arcs can carry 2 societies; volcanic/boreal/rugged regions carry 0..1
-    const avgTopHabitability =
-      evaluated.length > 0
-        ? evaluated.slice(0, Math.min(4, evaluated.length)).reduce((s, e) => s + e.livabilityScore, 0) /
-          Math.min(4, evaluated.length)
-        : 0;
-
-    let continentTargetCount = 0;
-    if (avgTopHabitability >= 0.62 && evaluated.length >= 6) {
-      continentTargetCount = 2;
-    } else if (avgTopHabitability >= 0.34 && evaluated.length >= 2) {
-      continentTargetCount = cont.archetype === 'volcanic_bastion' && rng() < 0.35 ? 0 : 1;
-    }
-
-    let placedHere = 0;
-    for (let idx = 0; idx < evaluated.length && placedHere < continentTargetCount; idx++) {
-      const cand = evaluated[idx];
-      // Allow closer spacing on fertile continents (640m) so neighboring borders can contest a frontier!
-      const minGap = placedHere === 1 && rng() > 0.35 ? 620 : 780;
-      if (!isFarEnoughFromSelected(cand.x, cand.z, minGap)) continue;
-      selectedCapitals.push({ site: cand, targetMaxScore: cand.livabilityScore });
-      placedHere++;
-    }
-  }
-
-  // Optional maritime archipelago society if any island cluster offers strong coastal habitability
-  for (let ai = 0; ai < Math.min(2, archipelagos.length); ai++) {
-    const arch = archipelagos[ai];
-    for (const isl of arch.islands) {
-      if (isl.isVolcanic || isl.rx < 80) continue;
-      const site = evaluateGeographicSite(world, isl.x, isl.z);
-      if (site.livabilityScore >= 0.36 && isFarEnoughFromSelected(site.x, site.z, 760) && rng() > 0.35) {
-        selectedCapitals.push({ site, targetMaxScore: site.livabilityScore });
-        break;
-      }
-    }
-  }
-
-  const societies: CivilizationRecord[] = [];
-  const territories: TerritoryZone[] = [];
-  const settlements: SettlementRecord[] = [];
-  const historicalEvents: WorldHistoricalEvent[] = [];
-
-  for (let sIdx = 0; sIdx < selectedCapitals.length; sIdx++) {
-    const { site } = selectedCapitals[sIdx];
-    const socId = allocId('soc');
-    const culture = buildCulturalIdentity(site, allocId('cul'), rng);
-    const ancestryComposition = buildAncestryComposition(site, rng);
-    const orgArch = chooseOrganizationForSite(site, allOrganizations, rng);
-
-    const suffixGroup = SUFFIXES_BY_STYLE[culture.environmentRelation];
-    const socName = synthesizeWord(culture.phoneticRoots, pick(suffixGroup, rng), rng);
-    const foundedYear = 80 + Math.round(rng() * 420);
-
-    // Build primary organic territory around capital
-    const coreRadius = Math.round(orgArch.baseTerritoryRadius * (0.88 + site.livabilityScore * 0.28));
-    const coreSectors = buildOrganicSectorRadii(
-      world,
-      site.x,
-      site.z,
-      coreRadius,
-      culture.environmentRelation === 'maritime',
-    );
-    const coreMaxR = Math.max(...coreSectors);
-    const coreTerritoryId = allocId('ter');
-    const coreOccupation: TerritoryOccupationType =
-      orgArch.id === 'nomadic' ? 'temporary_presence' : 'core';
-
-    const techFocus =
-      site.coastalScore > 0.58
-        ? 'maritime'
-        : site.mineralScore > 0.55
-          ? 'metallurgy'
-          : orgArch.centralization > 0.65
-            ? 'civic'
-            : orgArch.mobility > 0.5
-              ? 'frontier'
-              : 'agrarian';
-
-    const technologies = [...TECHNOLOGY_POOL_BY_FOCUS[techFocus]];
-    const arcaneKnowledge = [
-      ARCANE_KNOWLEDGE_POOL[Math.floor(rng() * ARCANE_KNOWLEDGE_POOL.length)],
-      ...(site.subterraneanFeatureCount > 0 || orgArch.centralization > 0.7
-        ? [ARCANE_KNOWLEDGE_POOL[(Math.floor(rng() * ARCANE_KNOWLEDGE_POOL.length) + 2) % ARCANE_KNOWLEDGE_POOL.length]]
-        : []),
-    ];
-
-    const societyContextForLayout = {
-      id: socId,
-      organizationType: orgArch.id,
-      culturalIdentity: culture,
-      arcaneKnowledge: Array.from(new Set(arcaneKnowledge)),
-    };
-
-    const capSettlementId = allocId('set');
-    const capName = synthesizeWord(culture.phoneticRoots, pick(suffixGroup, rng), rng);
-    const capPop = estimateSettlementPopulation(orgArch.primaryCapitalScale, site.livabilityScore, rng);
-    const capSettlement = createSettlementRecord({
-      world,
-      id: capSettlementId,
-      societyId: socId,
-      territoryId: coreTerritoryId,
-      name: capName,
-      scale: orgArch.primaryCapitalScale,
-      isCapital: true,
-      site,
-      population: capPop,
-      foundedTick: 0,
-      society: societyContextForLayout,
-    });
-    settlements.push(capSettlement);
-
-    const coreTerritory: TerritoryZone = {
-      id: coreTerritoryId,
-      ownerSocietyId: socId,
-      name: `Domínio de ${capName}`,
-      occupationType: coreOccupation,
-      continentIndex: site.continentIndex,
-      anchorX: Math.round(site.x),
-      anchorZ: Math.round(site.z),
-      sectorRadii: coreSectors,
-      maxRadius: coreMaxR,
-      minX: Math.round(site.x - coreMaxR),
-      maxX: Math.round(site.x + coreMaxR),
-      minZ: Math.round(site.z - coreMaxR),
-      maxZ: Math.round(site.z + coreMaxR),
-      settlementIds: [capSettlementId],
-      knownResources: { ...site.resourceProfile },
-      environment: buildTerritoryEnvironmentProfile(site),
-      contestedWithSocietyIds: [],
-      strategicValue: Number(clamp(site.livabilityScore * 0.7 + site.mineralScore * 0.3, 0.2, 0.99).toFixed(2)),
-      stability: Number(clamp(orgArch.stabilityBaseline + (rng() - 0.5) * 0.14, 0.35, 0.95).toFixed(2)),
-    };
-    territories.push(coreTerritory);
-
-    const socTerritoryIds: string[] = [coreTerritoryId];
-    const socSettlementIds: string[] = [capSettlementId];
-    const existingPts: Array<{ x: number; z: number }> = [{ x: site.x, z: site.z }];
-
-    // Build satellite settlements & optional secondary influence zone proportional to organization capacity
-    const desiredTotalSettlements = Math.min(
-      orgArch.preferredMaxSettlements,
-      Math.max(
-        orgArch.preferredMinSettlements,
-        Math.round(
-          orgArch.preferredMinSettlements +
-            site.livabilityScore * (orgArch.preferredMaxSettlements - orgArch.preferredMinSettlements),
-        ),
-      ),
-    );
-
-    for (let k = 1; k < desiredTotalSettlements; k++) {
-      const satSite = findSatelliteSettlementSite(world, site, coreSectors, existingPts, rng);
-      if (!satSite) break;
-      existingPts.push({ x: satSite.x, z: satSite.z });
-
-      const satScale = resolveSecondaryScale(orgArch, satSite, rng);
-      const satPop = estimateSettlementPopulation(satScale, satSite.livabilityScore, rng);
-      const satId = allocId('set');
-      const satName = synthesizeWord(culture.phoneticRoots, pick(suffixGroup, rng), rng);
-
-      // First satellite stays inside core or creates an outer influence frontier zone
-      let assignedTerritoryId = coreTerritoryId;
-      if (k >= 2 || (orgArch.id !== 'community' && rng() > 0.45)) {
-        const infRadius = Math.round(coreRadius * 0.62);
-        const infSectors = buildOrganicSectorRadii(
-          world,
-          satSite.x,
-          satSite.z,
-          infRadius,
-          culture.environmentRelation === 'maritime',
-        );
-        const infMaxR = Math.max(...infSectors);
-        const infTerId = allocId('ter');
-        const infOccupation: TerritoryOccupationType =
-          orgArch.id === 'nomadic' ? 'temporary_presence' : 'influence';
-
-        territories.push({
-          id: infTerId,
-          ownerSocietyId: socId,
-          name: `Marca de ${satName}`,
-          occupationType: infOccupation,
-          continentIndex: satSite.continentIndex,
-          anchorX: Math.round(satSite.x),
-          anchorZ: Math.round(satSite.z),
-          sectorRadii: infSectors,
-          maxRadius: infMaxR,
-          minX: Math.round(satSite.x - infMaxR),
-          maxX: Math.round(satSite.x + infMaxR),
-          minZ: Math.round(satSite.z - infMaxR),
-          maxZ: Math.round(satSite.z + infMaxR),
-          settlementIds: [satId],
-          knownResources: { ...satSite.resourceProfile },
-          environment: buildTerritoryEnvironmentProfile(satSite),
-          contestedWithSocietyIds: [],
-          strategicValue: Number(clamp(satSite.livabilityScore * 0.6 + satSite.mineralScore * 0.4, 0.15, 0.95).toFixed(2)),
-          stability: Number(clamp(orgArch.stabilityBaseline - 0.1, 0.25, 0.9).toFixed(2)),
-        });
-        socTerritoryIds.push(infTerId);
-        assignedTerritoryId = infTerId;
-      } else {
-        coreTerritory.settlementIds.push(satId);
-      }
-
-      const satRecord = createSettlementRecord({
-        world,
-        id: satId,
-        societyId: socId,
-        territoryId: assignedTerritoryId,
-        name: satName,
-        scale: satScale,
-        isCapital: false,
-        site: satSite,
-        population: satPop,
-        foundedTick: 0,
-        society: societyContextForLayout,
+      const scenicBonus =
+        (site.freshWaterDistance <= 140 ? 0.18 : 0) +
+        (site.coastDistance <= 180 ? 0.12 : 0) +
+        (site.geo.landform === 'plateau' || site.geo.landform === 'valley' ? 0.08 : 0);
+      candidates.push({
+        site,
+        score: site.livabilityScore * 0.85 + site.defensibilityScore * 0.15 + scenicBonus,
       });
-      settlements.push(satRecord);
-      socSettlementIds.push(satId);
     }
+  }
 
-    const totalPop = settlements
-      .filter((st) => st.societyId === socId)
-      .reduce((sum, st) => sum + st.population, 0);
+  candidates.sort((a, b) => b.score - a.score);
+  const spawnFallback = world.findCharacterSpawnPoint();
+  const chosenSite =
+    candidates[0]?.site ?? evaluateGeographicSite(world, spawnFallback.x, spawnFallback.z);
 
-    const { leaders, hierarchy } = buildInitialLeaders(
-      socId,
-      orgArch,
-      culture,
-      ancestryComposition[0]?.ancestryId ?? 'hearth_folk',
-      socSettlementIds,
-      rng,
-      () => allocId('ldr'),
-    );
+  const socId = 'soc_reference_city';
+  const terId = 'ter_reference_city';
+  const setId = 'set_reference_city';
+  const culId = 'cul_reference_city';
+  const socName = 'Conselho de Auroria';
+  const cityName = 'Auroria · Cidade de Referência';
 
-    const survivalResources: ResourceProfile = {
-      food: Math.round(site.resourceProfile.food * (1.2 + socSettlementIds.length * 0.35)),
-      freshWater: site.resourceProfile.freshWater,
-      timber: Math.round(site.resourceProfile.timber * (1 + socSettlementIds.length * 0.25)),
-      stone: Math.round(site.resourceProfile.stone * (1 + socSettlementIds.length * 0.25)),
-      metals: Math.round(site.resourceProfile.metals * (1 + socSettlementIds.length * 0.3)),
-      arcaneCrystals: Math.round(site.resourceProfile.arcaneCrystals * (1 + socSettlementIds.length * 0.2)),
-    };
+  const baseCulture = buildCulturalIdentity(chosenSite, culId, rng);
+  const culture: CulturalIdentity = {
+    ...baseCulture,
+    name: 'Tradição Hidrônica de Auroria',
+    architecturalStyle: 'Cantaria clara, enxaimel e engenharia hidrônica de bronze',
+    environmentRelation: chosenSite.freshWaterDistance <= 160 ? 'stewardship' : baseCulture.environmentRelation,
+    mapColorHex: '#c2593f',
+  };
 
-    const originSummary =
-      `Fundada há cerca de ${foundedYear} anos em ${site.continentName ?? 'terras oceânicas'} ` +
-      `sob organização do tipo ${orgArch.displayName.toLowerCase()}, sustentada por ` +
-      `${site.freshWaterDistance <= 220 ? 'bacias fluviais e solos férteis' : site.mineralScore > 0.5 ? 'encostas minerais e defesas naturais' : 'rotas abertas de subsistência'}.`;
+  const ancestryComposition = buildAncestryComposition(chosenSite, rng);
+  const orgArch = getOrganizationArchetype('city_state');
 
-    const originKind: FactionOriginKind = 'established';
+  const coreRadius = 210;
+  const coreSectors = buildOrganicSectorRadii(
+    world,
+    chosenSite.x,
+    chosenSite.z,
+    coreRadius,
+    chosenSite.coastDistance <= 180,
+  );
+  const coreMaxR = Math.max(...coreSectors);
 
-    const society: CivilizationRecord = {
-      id: socId,
-      name: socName,
-      originKind,
-      status: orgArch.id === 'nomadic' ? 'migrating' : 'active',
-      foundedYear,
-      originSummary,
-      organizationType: orgArch.id,
-      culturalIdentity: culture,
-      ancestryComposition,
-      estimatedPopulation: totalPop,
-      cohesion: Number(clamp(orgArch.stabilityBaseline + (rng() - 0.5) * 0.1, 0.3, 0.96).toFixed(2)),
-      autonomyDemand: Number(orgArch.governanceRules.localAutonomy.toFixed(2)),
-      expansionTendency: Number(orgArch.governanceRules.expansionDrive.toFixed(2)),
-      survivalResources,
-      technologies: Array.from(new Set(technologies)),
-      arcaneKnowledge: Array.from(new Set(arcaneKnowledge)),
-      leadership: hierarchy,
-      leaders,
-      territoryIds: socTerritoryIds,
-      settlementIds: socSettlementIds,
-      relations: [],
-      detailTier: 'macro',
-      lastSimulatedTick: 0,
-    };
+  const arcaneKnowledge = [
+    ARCANE_KNOWLEDGE_POOL[0],
+    'Hidráulica e Engrenagens de Bronze',
+  ];
 
-    societies.push(society);
-    historicalEvents.push({
-      id: allocId('evt'),
+  const population = Math.max(1650, estimateSettlementPopulation('city', chosenSite.livabilityScore, rng));
+
+  const societyContextForLayout = {
+    id: socId,
+    organizationType: orgArch.id,
+    culturalIdentity: culture,
+    arcaneKnowledge,
+  };
+
+  const citySettlement = createSettlementRecord({
+    world,
+    id: setId,
+    societyId: socId,
+    territoryId: terId,
+    name: cityName,
+    scale: 'city',
+    isCapital: true,
+    site: chosenSite,
+    population,
+    foundedTick: 0,
+    society: societyContextForLayout,
+  });
+
+  const territory: TerritoryZone = {
+    id: terId,
+    ownerSocietyId: socId,
+    name: 'Comarca de Auroria',
+    occupationType: 'core',
+    continentIndex: chosenSite.continentIndex,
+    anchorX: Math.round(chosenSite.x),
+    anchorZ: Math.round(chosenSite.z),
+    sectorRadii: coreSectors,
+    maxRadius: coreMaxR,
+    minX: Math.round(chosenSite.x - coreMaxR),
+    maxX: Math.round(chosenSite.x + coreMaxR),
+    minZ: Math.round(chosenSite.z - coreMaxR),
+    maxZ: Math.round(chosenSite.z + coreMaxR),
+    settlementIds: [setId],
+    knownResources: { ...chosenSite.resourceProfile },
+    environment: buildTerritoryEnvironmentProfile(chosenSite),
+    contestedWithSocietyIds: [],
+    strategicValue: Number(clamp(chosenSite.livabilityScore * 0.8 + 0.15, 0.4, 0.99).toFixed(2)),
+    stability: 0.86,
+  };
+
+  let ldrSeq = 1;
+  const { leaders, hierarchy } = buildInitialLeaders(
+    socId,
+    orgArch,
+    culture,
+    ancestryComposition[0]?.ancestryId ?? 'hearth_folk',
+    [setId],
+    rng,
+    () => `ldr_ref_${ldrSeq++}`,
+  );
+
+  const survivalResources: ResourceProfile = {
+    food: Math.round(chosenSite.resourceProfile.food * 2.2),
+    freshWater: chosenSite.resourceProfile.freshWater,
+    timber: Math.round(chosenSite.resourceProfile.timber * 1.8),
+    stone: Math.round(chosenSite.resourceProfile.stone * 2.1),
+    metals: Math.round(chosenSite.resourceProfile.metals * 1.9),
+    arcaneCrystals: Math.round(chosenSite.resourceProfile.arcaneCrystals * 1.5),
+  };
+
+  const foundedYear = 340;
+  const society: CivilizationRecord = {
+    id: socId,
+    name: socName,
+    originKind: 'established',
+    status: 'active',
+    foundedYear,
+    originSummary:
+      `Cidade-protótipo edificada em terraços orgânicos sobre ${chosenSite.continentName ?? 'terras continentais'}, ` +
+      'combinando alvenaria medieval, canalizações hidrônicas em bronze e o Castelo do Conselho no alto da colina.',
+    organizationType: orgArch.id,
+    culturalIdentity: culture,
+    ancestryComposition,
+    estimatedPopulation: population,
+    cohesion: 0.86,
+    autonomyDemand: Number(orgArch.governanceRules.localAutonomy.toFixed(2)),
+    expansionTendency: Number(orgArch.governanceRules.expansionDrive.toFixed(2)),
+    survivalResources,
+    technologies: [...TECHNOLOGY_POOL_BY_FOCUS.civic, ...TECHNOLOGY_POOL_BY_FOCUS.metallurgy.slice(0, 2)],
+    arcaneKnowledge,
+    leadership: hierarchy,
+    leaders,
+    territoryIds: [terId],
+    settlementIds: [setId],
+    relations: [],
+    detailTier: 'detailed',
+    lastSimulatedTick: 0,
+  };
+
+  const historicalEvents: WorldHistoricalEvent[] = [
+    {
+      id: 'evt_ref_founding',
       tick: 0,
       year: -foundedYear,
       type: 'founding',
       primarySocietyId: socId,
-      territoryId: coreTerritoryId,
-      settlementId: capSettlementId,
-      x: capSettlement.x,
-      z: capSettlement.z,
-      summary: `${socName} consolidou seu centro inicial em ${capName} (${orgArch.displayName}).`,
-    });
-  }
+      territoryId: terId,
+      settlementId: setId,
+      x: citySettlement.x,
+      z: citySettlement.z,
+      summary: `${socName} erigiu ${cityName} sobre terraços naturais e aquedutos hidrônicos.`,
+    },
+  ];
 
-  // Detect overlapping border territories & record initial frontier disputes
-  buildTerritoryContestedLinks(territories);
-  buildInitialRelations(societies, territories, rng);
-
-  for (let i = 0; i < territories.length; i++) {
-    const t = territories[i];
-    if (t.occupationType === 'contested' && t.contestedWithSocietyIds.length > 0) {
-      historicalEvents.push({
-        id: allocId('evt'),
-        tick: 0,
-        year: -15,
-        type: 'frontier_dispute',
-        primarySocietyId: t.ownerSocietyId,
-        secondarySocietyId: t.contestedWithSocietyIds[0],
-        territoryId: t.id,
-        x: t.anchorX,
-        z: t.anchorZ,
-        summary: `A região de ${t.name} tornou-se zona fronteiriça disputada.`,
-      });
-    }
-  }
+  // Reference unused module helpers cleanly without triggering dead-code build issues
+  void SUFFIXES_BY_STYLE;
+  void chooseOrganizationForSite;
+  void resolveSecondaryScale;
+  void findSatelliteSettlementSite;
+  void buildTerritoryContestedLinks;
+  void buildInitialRelations;
+  void synthesizeWord;
 
   return {
     state: {
@@ -942,11 +768,11 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
       seed,
       worldYear: 1,
       simulationTick: 0,
-      societies,
-      territories,
-      settlements,
+      societies: [society],
+      territories: [territory],
+      settlements: [citySettlement],
       historicalEvents,
     },
-    nextIdSeq: idCounter,
+    nextIdSeq: 100,
   };
 }

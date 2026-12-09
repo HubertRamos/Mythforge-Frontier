@@ -3,10 +3,15 @@ import { BuildingManager } from '../building/buildingManager';
 import { BuildingModelLibrary } from '../building/buildingModels';
 import { BuildingInstance } from '../building/buildingTypes';
 import { CivilizationWorldManager } from '../civilization/civilizationSimulation';
-import { SettlementRecord } from '../civilization/civilizationTypes';
+import {
+  SettlementObstacleBox,
+  SettlementRecord,
+  SettlementWalkableSurface,
+} from '../civilization/civilizationTypes';
 import { ObstacleShape } from '../core/types';
 import { WorldGeographicModel } from './worldData';
 import { ConservativeVisibilitySystem } from './visibilityOcclusion';
+import { LocalLightAnchor } from './worldLocalLights';
 
 export interface SettlementStreamingStats {
   loadedSettlements: number;
@@ -44,6 +49,8 @@ interface MountedSettlementSlot {
   wallOccluders: WallOccluderSpec[];
   structuralPieceIds: string[];
   propObstacles: ObstacleShape[];
+  walkableSurfaces: SettlementWalkableSurface[];
+  warmLights: LocalLightAnchor[];
   propCount: number;
 }
 
@@ -95,8 +102,8 @@ export class SettlementStreamingManager {
   }
 
   public getEffectiveStreamRadius(isSoftwareGl: boolean, isCharacterActive: boolean): number {
-    const base = (isSoftwareGl ? 360 : 520) * this.streamRadiusScale;
-    return isCharacterActive ? base : Math.min(base, 460 * this.streamRadiusScale);
+    const base = (isSoftwareGl ? 420 : 580) * this.streamRadiusScale;
+    return isCharacterActive ? base : Math.min(base, 500 * this.streamRadiusScale);
   }
 
   public isSettlementLoaded(settlementId: string): boolean {
@@ -179,7 +186,7 @@ export class SettlementStreamingManager {
   /**
    * Synchronously preloads all settlements within `radiusMeters` of `(centerX, centerZ)`.
    */
-  public preloadAroundSync(centerX: number, centerZ: number, radiusMeters = 220): number {
+  public preloadAroundSync(centerX: number, centerZ: number, radiusMeters = 260): number {
     const civMgr: CivilizationWorldManager = this.world.getCivilizations();
     const res = civMgr.queryInBounds(
       centerX - radiusMeters,
@@ -383,18 +390,22 @@ export class SettlementStreamingManager {
     actorHeight: number,
     out: ObstacleShape[],
   ): void {
-    const rSq = radius * radius;
     for (const slot of this.mounted.values()) {
       const dxC = slot.centerX - centerX;
       const dzC = slot.centerZ - centerZ;
-      const span = slot.maxRadius + radius + 4;
+      const span = slot.maxRadius + radius + 8;
       if (dxC * dxC + dzC * dzC > span * span) continue;
 
       for (let i = 0; i < slot.propObstacles.length; i++) {
         const obs = slot.propObstacles[i];
+        const obsReach =
+          obs.kind === 'circle'
+            ? obs.radius
+            : Math.hypot(obs.halfWidth, obs.halfDepth);
+        const limit = radius + obsReach;
         const dx = obs.x - centerX;
         const dz = obs.z - centerZ;
-        if (dx * dx + dz * dz > rSq) continue;
+        if (dx * dx + dz * dz > limit * limit) continue;
 
         if (actorY !== null) {
           const minY = obs.baseY ?? actorY;
@@ -404,6 +415,59 @@ export class SettlementStreamingManager {
           }
         }
         out.push(obs);
+      }
+    }
+  }
+
+  /**
+   * Resolves walkable surface height over stone stairs, ramps, arch bridges, terraces, and paved avenues.
+   */
+  public getWalkableHeightAt(x: number, z: number, actorY: number): number | null {
+    let bestY: number | null = null;
+    for (const slot of this.mounted.values()) {
+      if (slot.walkableSurfaces.length === 0) continue;
+      const dxC = slot.centerX - x;
+      const dzC = slot.centerZ - z;
+      const span = slot.maxRadius + 8;
+      if (dxC * dxC + dzC * dzC > span * span) continue;
+
+      for (let i = 0; i < slot.walkableSurfaces.length; i++) {
+        const s = slot.walkableSurfaces[i];
+        const relX = x - s.x;
+        const relZ = z - s.z;
+        const cos = Math.cos(s.yaw);
+        const sin = Math.sin(s.yaw);
+        const localX = relX * cos - relZ * sin;
+        const localZ = relX * sin + relZ * cos;
+
+        if (Math.abs(localX) > s.halfWidth + 0.12 || Math.abs(localZ) > s.halfDepth + 0.12) {
+          continue;
+        }
+
+        let surfaceY = s.yStart;
+        if (s.surfaceKind === 'stair' || s.surfaceKind === 'ramp') {
+          // Local +Z is start (yStart), local -Z is uphill exit (yEnd)
+          const rawT = (s.halfDepth - localZ) / Math.max(0.1, s.halfDepth * 2);
+          const t = Math.max(0, Math.min(1, rawT));
+          surfaceY = s.yStart + (s.yEnd - s.yStart) * t;
+        }
+
+        if (surfaceY <= actorY + 1.15 && (bestY === null || surfaceY > bestY)) {
+          bestY = surfaceY;
+        }
+      }
+    }
+    return bestY;
+  }
+
+  /**
+   * Collects pooled warm local light anchors for fountains, lanterns, hearths, and civic halls.
+   */
+  public collectWarmLightAnchors(out: LocalLightAnchor[]): void {
+    out.length = 0;
+    for (const slot of this.mounted.values()) {
+      for (let i = 0; i < slot.warmLights.length; i++) {
+        out.push(slot.warmLights[i]);
       }
     }
   }
@@ -430,6 +494,10 @@ export class SettlementStreamingManager {
 
     const structuralPieces: BuildingInstance[] = [];
     const propObstacles: ObstacleShape[] = [];
+    const walkableSurfaces: SettlementWalkableSurface[] = layout.walkableSurfaces
+      ? layout.walkableSurfaces.map((s) => ({ ...s }))
+      : [];
+    const warmLights: LocalLightAnchor[] = [];
     const subClusterMap = new Map<string, PropSubCluster>();
     const wallOccluders: WallOccluderSpec[] = [];
     let propCount = 0;
@@ -441,7 +509,7 @@ export class SettlementStreamingManager {
     let minZ = layout.plazaZ - 10;
     let maxZ = layout.plazaZ + 10;
 
-    const expandBounds = (x: number, y: number, z: number, padH = 5, padTop = 8): void => {
+    const expandBounds = (x: number, y: number, z: number, padH = 6, padTop = 10): void => {
       if (x - padH < minX) minX = x - padH;
       if (x + padH > maxX) maxX = x + padH;
       if (y - 3 < minY) minY = y - 3;
@@ -466,13 +534,56 @@ export class SettlementStreamingManager {
         };
         subClusterMap.set(key, sub);
       }
-      if (x - 4.5 < sub.boundingBox.min.x) sub.boundingBox.min.x = x - 4.5;
-      if (x + 4.5 > sub.boundingBox.max.x) sub.boundingBox.max.x = x + 4.5;
-      if (y - 3.0 < sub.boundingBox.min.y) sub.boundingBox.min.y = y - 3.0;
-      if (y + 6.5 > sub.boundingBox.max.y) sub.boundingBox.max.y = y + 6.5;
-      if (z - 4.5 < sub.boundingBox.min.z) sub.boundingBox.min.z = z - 4.5;
-      if (z + 4.5 > sub.boundingBox.max.z) sub.boundingBox.max.z = z + 4.5;
+      if (x - 6.0 < sub.boundingBox.min.x) sub.boundingBox.min.x = x - 6.0;
+      if (x + 6.0 > sub.boundingBox.max.x) sub.boundingBox.max.x = x + 6.0;
+      if (y - 3.5 < sub.boundingBox.min.y) sub.boundingBox.min.y = y - 3.5;
+      if (y + 11.0 > sub.boundingBox.max.y) sub.boundingBox.max.y = y + 11.0;
+      if (z - 6.0 < sub.boundingBox.min.z) sub.boundingBox.min.z = z - 6.0;
+      if (z + 6.0 > sub.boundingBox.max.z) sub.boundingBox.max.z = z + 6.0;
       return sub;
+    };
+
+    const isWalkableDeckKind = (
+      kind: Parameters<BuildingModelLibrary['createSettlementPropMesh']>[0],
+    ): boolean =>
+      kind === 'plaza_paving' ||
+      kind === 'road_cobble' ||
+      kind === 'road_timber' ||
+      kind === 'city_stair_stone' ||
+      kind === 'city_ramp_stone' ||
+      kind === 'stone_bridge_arch' ||
+      kind === 'terrace_plinth' ||
+      kind === 'hydronic_conduit' ||
+      kind === 'castle_overlook_terrace';
+
+    const appendBoxObstacles = (
+      propId: string,
+      px: number,
+      py: number,
+      pz: number,
+      yaw: number,
+      label: string,
+      boxes: readonly SettlementObstacleBox[],
+    ): void => {
+      const cos = Math.cos(yaw);
+      const sin = Math.sin(yaw);
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        const worldOffX = b.localOffsetX * cos + b.localOffsetZ * sin;
+        const worldOffZ = -b.localOffsetX * sin + b.localOffsetZ * cos;
+        propObstacles.push({
+          id: `sbox_${propId}_${b.idSuffix ?? i}`,
+          kind: 'box',
+          x: px + worldOffX,
+          z: pz + worldOffZ,
+          halfWidth: b.halfWidth,
+          halfDepth: b.halfDepth,
+          height: b.height,
+          baseY: py + (b.baseOffsetY ?? 0),
+          rotationY: yaw,
+          label,
+        });
+      }
     };
 
     const spawnProp = (
@@ -487,28 +598,37 @@ export class SettlementStreamingManager {
       solidRadius?: number,
       solidHeight?: number,
       label?: string,
-      isGroundRoad = false,
+      forceGroundRoad = false,
+      boxObstacles?: readonly SettlementObstacleBox[],
+      collisionOnly = false,
+      hasWarmLight = false,
     ): void => {
-      const mesh = this.buildingModels.createSettlementPropMesh(kind, tier, accentHex);
-      mesh.position.set(x, y, z);
-      mesh.rotation.set(0, yaw, 0);
-      mesh.userData.propId = id;
-      mesh.userData.settlementId = settlement.id;
-      mesh.userData.cameraFadeUnit = !isGroundRoad;
-      if (isGroundRoad) {
-        mesh.userData.cameraIgnore = true;
+      const isDeck = forceGroundRoad || isWalkableDeckKind(kind);
+
+      if (!collisionOnly) {
+        const mesh = this.buildingModels.createSettlementPropMesh(kind, tier, accentHex);
+        mesh.position.set(x, y, z);
+        mesh.rotation.set(0, yaw, 0);
+        mesh.userData.propId = id;
+        mesh.userData.settlementId = settlement.id;
+        mesh.userData.cameraFadeUnit = !isDeck;
+        if (isDeck) {
+          mesh.userData.cameraIgnore = true;
+        }
+        const sub = getSubCluster(x, y, z);
+        sub.group.add(mesh);
+        sub.propCount++;
+        propCount++;
+        expandBounds(x, y, z, 6, 12);
       }
-      const sub = getSubCluster(x, y, z);
-      sub.group.add(mesh);
-      sub.propCount++;
-      propCount++;
-      expandBounds(x, y, z, 4, 8);
 
       if (kind === 'stone_curtain_wall') {
         wallOccluders.push({ x, y, z, yaw, width: 3.18, height: 3.25 });
       }
 
-      if (solidRadius && solidRadius > 0) {
+      if (boxObstacles && boxObstacles.length > 0) {
+        appendBoxObstacles(id, x, y, z, yaw, label ?? kind, boxObstacles);
+      } else if (solidRadius && solidRadius > 0) {
         propObstacles.push({
           id: `sprop_${id}`,
           kind: 'circle',
@@ -518,6 +638,18 @@ export class SettlementStreamingManager {
           baseY: y,
           height: solidHeight ?? 2.6,
           label: label ?? kind,
+        });
+      }
+
+      if (hasWarmLight) {
+        warmLights.push({
+          id: `slight_${settlement.id}_${id}`,
+          x,
+          y: y + (kind === 'lantern_post' ? 2.85 : kind === 'castle_keep_hall' ? 4.2 : 1.7),
+          z,
+          colorHex: kind === 'archive_observatory' || kind === 'castle_courtyard_fountain' ? 0x7dd3fc : 0xffb86b,
+          intensity: kind === 'lantern_post' ? 1.15 : 1.55,
+          distance: kind === 'lantern_post' ? 14 : 18,
         });
       }
     };
@@ -547,6 +679,9 @@ export class SettlementStreamingManager {
           prop.solidHeight,
           bp.label,
           prop.kind === 'plaza_paving',
+          prop.boxObstacles,
+          Boolean(prop.collisionOnly),
+          Boolean(prop.hasWarmLight),
         );
       }
     }
@@ -592,6 +727,9 @@ export class SettlementStreamingManager {
         lamp.solidHeight,
         'Poste de Iluminação',
         false,
+        lamp.boxObstacles,
+        false,
+        Boolean(lamp.hasWarmLight ?? true),
       );
     }
 
@@ -620,6 +758,8 @@ export class SettlementStreamingManager {
       wallOccluders,
       structuralPieceIds: structuralPieces.map((s) => s.id),
       propObstacles,
+      walkableSurfaces,
+      warmLights,
       propCount,
     });
     this.settlementVersion++;
