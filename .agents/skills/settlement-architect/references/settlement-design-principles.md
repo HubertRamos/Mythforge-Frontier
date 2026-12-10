@@ -12,6 +12,7 @@ A settlement's shape should emerge from its site, purpose, history, and growth. 
 - **Valley/woodland:** clustered clearings, connected paths, preserved tree belts, and buildings placed around usable ground.
 - **Dispersed rural village:** independent homes and farms separated by gardens, fields, workshops, and footpaths.
 - **Civic town/city:** differentiated public core, commercial streets, residential neighborhoods, craft/service areas, and outer transitions.
+- **Medieval burgh:** layered old core, market street or linked market spaces, irregular plots, differentiated wards, defensible approaches, gates and fortifications fitted to terrain, and later growth along roads or usable edges.
 
 Mix patterns when the terrain and story justify it. Never impose one pattern on every location.
 
@@ -22,7 +23,7 @@ A small settlement can feel complete through a clear arrival, a few distinct bui
 Plan in layers:
 1. **Landscape structure:** water, slopes, ridges, clearings, natural barriers, views.
 2. **Movement structure:** arrival routes, main street, secondary lanes, footpaths, crossings.
-3. **Public structure:** market square, well, landing, green, shrine, civic building, or other meaningful node.
+3. **Public structure:** market street, modest square, landing, green, shrine, civic building, or other meaningful node.
 4. **Building plots:** independent footprints with appropriate spacing and orientation.
 5. **Private/service edges:** yards, gardens, workshops, storage, fields, animal enclosures.
 6. **Silhouette:** landmark height, roof variety, clustered and dispersed masses, skyline against terrain.
@@ -36,6 +37,7 @@ Place functions where they make sense:
 - Homes need privacy, daylight, usable entrances, and small outdoor transitions.
 - Agriculture and storage need accessible edges and land suited to their use.
 - Waterfront work needs a usable connection to the water, not just decorative proximity.
+- In a burgh, gates, markets, workshops, storage, civic buildings, and housing should relate to the historic street network and the way people enter and move through town.
 
 These are spatial heuristics, not mandatory rules. Adapt to the settlement's culture and economy without implementing those systems unless requested.
 
@@ -59,6 +61,7 @@ Avoid random rotations, arbitrary gaps, identical houses in different colors, an
 - Use small squares, greens, wells, courtyards, and widened junctions as purposeful pauses in the route network.
 - Keep enough open space for movement and future visual growth.
 - Do not make every route a straight road or every public space a plaza.
+- Do not use a fountain/well/plaza as a mandatory center or arrange all buildings in a circular ring around one landmark.
 
 ## Terrain and environmental fit
 
