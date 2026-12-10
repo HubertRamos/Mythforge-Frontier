@@ -11,12 +11,14 @@
 ## Architecture and construction tasks
 When a task involves designing, generating, assembling, enlarging, refining, or debugging buildings, roofs, market stalls, castles, settlements, or urban layouts:
 1. Read `.agents/skills/architecture/SKILL.md` before planning or editing.
-2. Read only the supporting reference documents relevant to the task, as directed by that skill.
-3. Inspect the current building catalog, dimensions, socket definitions, model geometry, and showcase blueprints before proposing implementation changes.
-4. Treat approved independent showcase houses as quality references. Do not degrade or overwrite them while improving a separate complex.
-5. Plan architectural composition before assembly. Never enlarge a building by merely appending generic wall segments or repeating the same module.
-6. Preserve standard piece dimensions and snap conventions unless the user explicitly requests a piece redesign.
-7. Validate roof orientation, pivots, sockets, ridge/eave relationships, and visible surfaces before considering a roof assembly complete.
-8. For visual changes, report what was actually inspected and what still requires manual visual review in the running game.
+2. For villages, towns, cities, neighborhoods, or settlement layouts, also read `.agents/skills/settlement-architect/SKILL.md` and its relevant references.
+3. Read only the supporting reference documents relevant to the task, as directed by the applicable skill.
+4. Inspect the current building catalog, dimensions, socket definitions, model geometry, showcase blueprints, and—when relevant—the current settlement/world-generation implementation before proposing implementation changes.
+5. Treat approved independent showcase houses as quality references. Do not degrade or overwrite them while improving a separate complex.
+6. Plan architectural composition before assembly. Never enlarge a building by merely appending generic wall segments or repeating the same module.
+7. Preserve standard piece dimensions and snap conventions unless the user explicitly requests a piece redesign.
+8. Validate roof orientation, pivots, sockets, ridge/eave relationships, and visible surfaces before considering a roof assembly complete.
+9. For settlements, make layout respond to actual terrain, routes, and site identity. Do not default to a walled rectangle, rigid grid, or one central plaza.
+10. For visual changes, report what was actually inspected and what still requires manual visual review in the running game.
 
-The architecture skill is project guidance, not permission to modify the game. Apply it only when relevant to the user's request.
+The architecture and settlement skills are project guidance, not permission to modify the game by themselves. Apply them only when relevant to the user's request.
