@@ -19,6 +19,10 @@ import {
   buildArenaCommercialCenter,
   CommercialShowcaseSummary,
 } from './showcaseCommercial';
+import {
+  BronzeLanternShowcaseSummary,
+  buildArenaBronzeLanternHouse,
+} from './showcaseBronzeLantern';
 
 function rotateXZ(x: number, z: number, yaw: number): { x: number; z: number } {
   const c = Math.cos(yaw);
@@ -781,15 +785,16 @@ function summarizeHouse(
 export interface ShowcaseBuildResult {
   structures: BuildingInstance[];
   summaries: ShowcaseHouseSummary[];
+  bronzeLanternSummary: BronzeLanternShowcaseSummary;
   castleSummary: CastleShowcaseSummary;
   commercialSummary: CommercialShowcaseSummary;
   unsupportedIds: string[];
 }
 
 /**
- * Generates and structurally validates the 3 demonstrative houses in Área F plus
- * the Royal Castle & integrated Commercial District in Área G of the permanent test arena,
- * using exclusively the modular building library.
+ * Generates and structurally validates the 3 demonstrative houses + Casa da Lanterna de Bronze
+ * in Área F plus the Royal Castle & integrated Commercial District in Área G of the permanent
+ * test arena, using exclusively the modular building library.
  */
 export function buildArenaShowcaseHouses(
   zones: readonly TerrainZone[],
@@ -798,6 +803,7 @@ export function buildArenaShowcaseHouses(
   const c1 = buildCasa1Simples();
   const c2 = buildCasa2Intermediaria();
   const c3 = buildCasa3Sofisticada();
+  const bronzeLantern = buildArenaBronzeLanternHouse();
   const castle = buildArenaCastle();
   const commercial = buildArenaCommercialCenter();
 
@@ -805,6 +811,7 @@ export function buildArenaShowcaseHouses(
     ...c1.instances,
     ...c2.instances,
     ...c3.instances,
+    ...bronzeLantern.instances,
     ...castle.instances,
     ...commercial.instances,
   ];
@@ -813,6 +820,7 @@ export function buildArenaShowcaseHouses(
   return {
     structures,
     summaries: [c1.summary, c2.summary, c3.summary],
+    bronzeLanternSummary: bronzeLantern.summary,
     castleSummary: castle.summary,
     commercialSummary: commercial.summary,
     unsupportedIds: integrity.unsupportedIds,

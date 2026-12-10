@@ -277,6 +277,7 @@ export function buildArenaScene(
     { title: 'CASA 1 · SIMPLES', sub: 'Residência 4×3 · Cômodos e Varanda', accent: '#d99b4e', x: -34.5, z: 47.6 },
     { title: 'CASA 2 · INTERMEDIÁRIA', sub: 'Volumes em L · Anexo · Pórtico', accent: '#ea7b46', x: -5.5, z: 48.2 },
     { title: 'CASA 3 · SOFISTICADA', sub: 'Solar 2 Pav. · Alas e Sacadas', accent: '#60b6f7', x: 27.5, z: 46.2 },
+    { title: 'LANTERNA DE BRONZE', sub: 'Salão Nobre · Oficina · Torreta', accent: '#f59e0b', x: -3.2, z: 77.2 },
     { title: 'CENTRO COMERCIAL', sub: 'Ruas · 5 Lojas · Taverna e Guilda', accent: '#fbbf24', x: 39.2, z: -19.2, yaw: -0.35 },
     { title: 'CIDADELA REAL', sub: 'Fortaleza Monumental · Múltiplas Alas', accent: '#38bdf8', x: 39.5, z: -60.2, yaw: 0 },
   ];
