@@ -46,10 +46,10 @@ test('Civilizations are geographically motivated: settlements sit on dry habitab
   const societies = civs.getSocieties();
   const territories = civs.getTerritories();
 
-  assert.equal(societies.length, 1, 'Reference City V1 starts with one established society');
-  assert.equal(settlements.length, 1, 'Reference City V1 starts with one developed capital city');
+  assert.equal(societies.length, 1, 'Burgo de Pedralva starts with one established society');
+  assert.equal(settlements.length, 1, 'Burgo de Pedralva starts with one fortified capital burgh');
   assert.equal(territories.length, 1);
-  assert.equal(settlements[0].id, 'set_reference_city');
+  assert.equal(settlements[0].id, 'set_pedralva_burgh');
 
   for (const st of settlements) {
     const geo = world.sampleAt(st.x, st.z);
@@ -386,23 +386,25 @@ test('Initial settlements generate physical non-voxel modular 3D layouts grounde
 
   assert.equal(settlements.length, 1);
 
-  let foundCastleAndCity = false;
+  let foundBurghCivicAndDefense = false;
   for (const st of settlements) {
     assert.ok(st.physicalLayout, `Settlement ${st.name} must carry a physicalLayout from creation`);
-    assert.ok(st.physicalLayout.buildings.length >= 12, `Settlement ${st.name} must have rich physical buildings`);
-    assert.ok(st.physicalLayout.roads.length >= 8, `Settlement ${st.name} must generate circulation avenues`);
+    assert.ok(st.physicalLayout.buildings.length >= 16, `Settlement ${st.name} must have rich physical buildings`);
+    assert.ok(st.physicalLayout.roads.length >= 12, `Settlement ${st.name} must generate circulation streets`);
     assert.ok(st.physicalLayout.vegetationExclusions.length >= 5);
 
     const roles = new Set(st.physicalLayout.buildings.map((b) => b.role));
-    assert.ok(roles.has('plaza_hearth'), `${st.name} must have central plaza fountain`);
+    assert.equal(roles.has('plaza_hearth'), false, 'Burgo de Pedralva must NOT have a central circular plaza_hearth');
     assert.ok(roles.has('dwelling'), `${st.name} must have physical dwellings`);
-    assert.equal(roles.has('wall_segment'), false, 'Legacy perimeter walls must not spawn in Reference City V1');
+    assert.ok(roles.has('gatehouse'), `${st.name} must have fortified gatehouse`);
+    assert.ok(roles.has('wall_segment'), `${st.name} must have terrain-following curtain walls`);
+    assert.ok(roles.has('civic_hall'), `${st.name} must have Paço do Burgo civic hall`);
 
-    if (st.physicalLayout.buildings.some((b) => b.role === 'castle_keep')) {
-      foundCastleAndCity = true;
+    if (roles.has('civic_hall') && roles.has('gatehouse')) {
+      foundBurghCivicAndDefense = true;
     }
 
-    // Verify zero voxel-block pieces and coherent terrain/terrace grounding
+    // Verify zero voxel-block pieces and coherent terrain grounding
     for (const bp of st.physicalLayout.buildings) {
       for (const piece of bp.structuralPieces) {
         assert.ok(
@@ -426,13 +428,7 @@ test('Initial settlements generate physical non-voxel modular 3D layouts grounde
           );
         } else {
           const expectedGroundY = Math.round(rawElev) + 1;
-          const isEngineeredTerrace =
-            bp.role === 'castle_keep' ||
-            bp.role === 'castle_wing' ||
-            bp.role === 'castle_courtyard' ||
-            bp.role === 'castle_overlook' ||
-            bp.role === 'gatehouse';
-          const tol = isEngineeredTerrace ? 5.2 : 1.6;
+          const tol = bp.role === 'wall_segment' ? 2.5 : 1.6;
           assert.ok(
             Math.abs(bp.centerY - expectedGroundY) <= tol,
             `Building ${bp.label} (${bp.role}) in ${st.name} (${bp.centerY}) must ground cleanly near surface (${expectedGroundY})`,
@@ -442,7 +438,7 @@ test('Initial settlements generate physical non-voxel modular 3D layouts grounde
     }
   }
 
-  assert.ok(foundCastleAndCity, 'Reference City V1 must build the Castelo do Conselho complex');
+  assert.ok(foundBurghCivicAndDefense, 'Burgo de Pedralva must build both civic crest hall and fortified gatehouse');
 });
 
 test('Legacy v1 storage key and stale layout versions are purged/invalidated cleanly on boot', () => {
@@ -471,7 +467,7 @@ test('Legacy v1 storage key and stale layout versions are purged/invalidated cle
   const mgr = world.getCivilizations(storage);
   assert.equal(storage.getItem(legacyKey), null, 'Legacy v1 storage key must be purged');
   assert.equal(mgr.getSettlements().length, 1);
-  assert.equal(mgr.getSettlements()[0].id, 'set_reference_city');
+  assert.equal(mgr.getSettlements()[0].id, 'set_pedralva_burgh');
 });
 
 test('Settlement vegetation exclusions prevent trees and rocks from spawning inside plazas and buildings', () => {
@@ -515,15 +511,17 @@ test('Settlement door toggles, piece removals, player additions, and dynamic evo
   const mgr1 = world1.getCivilizations(storage);
 
   const st = mgr1.getSettlements().find((s) =>
-    s.physicalLayout.buildings.some((b) => b.structuralPieces.some((p) => p.pieceId === 'door')),
+    s.physicalLayout.buildings.some(
+      (b) => b.role === 'dwelling' && b.structuralPieces.some((p) => p.pieceId === 'door'),
+    ),
   )!;
-  assert.ok(st, 'Should locate a settlement containing at least one modular door');
+  assert.ok(st, 'Should locate a settlement containing at least one modular dwelling door');
 
-  const doorBp = st.physicalLayout.buildings.find((b) =>
-    b.structuralPieces.some((p) => p.pieceId === 'door'),
+  const doorBp = st.physicalLayout.buildings.find(
+    (b) => b.role === 'dwelling' && b.structuralPieces.some((p) => p.pieceId === 'door'),
   )!;
   const doorPiece = doorBp.structuralPieces.find((p) => p.pieceId === 'door')!;
-  const removablePiece = doorBp.structuralPieces.find((p) => p.pieceId === 'roof')!;
+  const removablePiece = doorBp.structuralPieces.find((p) => p.pieceId === 'roof_gable' || p.pieceId === 'roof')!;
 
   // 1. Toggle door open & remove one roof piece & attach custom player wall
   assert.equal(mgr1.setSettlementDoorState(st.id, doorPiece.id, true), true);

@@ -2811,14 +2811,23 @@ export function createBuildingModelLibrary(
         addMesh(root, getBox(0.55, 0.34, 0.45), p.stoneMat, Math.cos(a) * 4.15, 0.18, Math.sin(a) * 4.15, false, 0, -a, 0);
       }
     } else if (kind === 'road_cobble') {
-      // Modular cobbled street slab anchored down -1.1m with side curbs
-      addMesh(root, getBox(2.55, 1.18, 3.25), p.stoneMat, 0, -0.52, 0, false);
-      addMesh(root, getBox(0.28, 0.16, 3.22), p.plankAltMat, -1.26, 0.08, 0, false);
-      addMesh(root, getBox(0.28, 0.16, 3.22), p.plankAltMat, 1.26, 0.08, 0, false);
+      // Modular cobbled street slab anchored down -1.1m with subtle flush masonry borders
+      addMesh(root, getBox(2.58, 1.18, 3.16), p.stoneMat, 0, -0.52, 0, false);
+      addMesh(root, getBox(0.2, 0.1, 3.14), p.stoneMat, -1.24, 0.05, 0, false);
+      addMesh(root, getBox(0.2, 0.1, 3.14), p.stoneMat, 1.24, 0.05, 0, false);
       // Alternating stone pavers on surface
       for (let row = -1; row <= 1; row++) {
-        addMesh(root, getBox(0.95, 0.08, 0.84), p.plankMat, -0.52, 0.09, row * 1.02, false);
-        addMesh(root, getBox(0.95, 0.08, 0.84), p.stoneMat, 0.52, 0.09, row * 1.02 + 0.12, false);
+        addMesh(root, getBox(0.95, 0.06, 0.84), p.plankMat, -0.5, 0.08, row * 1.0, false);
+        addMesh(root, getBox(0.95, 0.06, 0.84), p.stoneMat, 0.5, 0.08, row * 1.0 + 0.1, false);
+      }
+    } else if (kind === 'cobble_tile') {
+      // Curb-free 3.12m x 3.12m seamless cobblestone plaza/pocket paver with deep skirt
+      addMesh(root, getBox(3.12, 1.18, 3.12), p.stoneMat, 0, -0.52, 0, false);
+      for (let rx = -1; rx <= 1; rx++) {
+        for (let rz = -1; rz <= 1; rz++) {
+          const mat = (rx + rz) % 2 === 0 ? p.plankMat : p.stoneMat;
+          addMesh(root, getBox(0.94, 0.06, 0.94), mat, rx * 1.01, 0.08, rz * 1.01, false);
+        }
       }
     } else if (kind === 'road_timber') {
       // Timber boardwalk over cross-sleepers

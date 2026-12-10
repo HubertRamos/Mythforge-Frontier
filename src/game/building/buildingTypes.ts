@@ -220,6 +220,7 @@ export interface BuildingPieceDef {
 export type SettlementArchitecturalModuleId =
   | 'plaza_paving'
   | 'road_cobble'
+  | 'cobble_tile'
   | 'road_timber'
   | 'city_stair_stone'
   | 'city_ramp_stone'

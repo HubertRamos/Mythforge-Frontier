@@ -1,3 +1,4 @@
+import { isDoorPiece } from '../building/buildingCatalog';
 import {
   BUILDING_CELL_SIZE,
   BUILDING_FLOOR_THICKNESS,
@@ -11,6 +12,7 @@ import {
 import { hashSeed, mulberry32 } from '../world/prng';
 import { SEA_LEVEL, WORLD_HALF_SIZE } from '../world/worldConfig';
 import type { WorldGeographicModel } from '../world/worldData';
+import { generateBurghPhysicalLayout } from './burghLayoutGenerator';
 import {
   CivilizationRecord,
   SettlementArchitecturalProp,
@@ -25,7 +27,7 @@ import {
   SettlementWalkableSurface,
 } from './civilizationTypes';
 
-export const SETTLEMENT_LAYOUT_VERSION = 2;
+export const SETTLEMENT_LAYOUT_VERSION = 4;
 
 const CELL = BUILDING_CELL_SIZE; // 3.0m
 const HALF = CELL * 0.5; // 1.5m
@@ -316,7 +318,7 @@ function makeStructuralPiece(
     supportDepth:
       pieceId === 'foundation' ? 0 : pieceId === 'wall' || pieceId === 'pillar' || pieceId === 'doorframe' ? 1 : 2,
     stability: pieceId === 'foundation' ? 1 : 0.85,
-    isOpen: pieceId === 'door' ? Boolean(isOpen) : undefined,
+    isOpen: isDoorPiece(pieceId) ? Boolean(isOpen) : undefined,
     culturalAccentHex: accentHex,
     settlementId,
     settlementBuildingId: buildingId,
@@ -2529,7 +2531,7 @@ function generateOpenOutpostLayout(
 
 /**
  * Generates the physical 3D layout for a settlement:
- * - Reference City (`set_reference_city` or capital `city`) receives the polycentric Reference City V1 layout
+ * - Primary fortified burgh (`set_pedralva_burgh` or capital `city`) receives the terrain-anchored modular Burgh layout
  * - Any dynamic/emergent outpost receives an open wall-free outpost layout
  */
 export function generateSettlementPhysicalLayout(
@@ -2542,10 +2544,11 @@ export function generateSettlementPhysicalLayout(
   revision = 1,
 ): SettlementPhysicalLayout {
   if (
+    settlement.id === 'set_pedralva_burgh' ||
     settlement.id === 'set_reference_city' ||
     (settlement.scale === 'city' && settlement.isCapital)
   ) {
-    return generateReferenceCityLayout(world, settlement, society, revision);
+    return generateBurghPhysicalLayout(world, settlement, society, revision);
   }
   return generateOpenOutpostLayout(world, settlement, society, revision);
 }

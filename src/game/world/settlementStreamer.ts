@@ -548,6 +548,7 @@ export class SettlementStreamingManager {
     ): boolean =>
       kind === 'plaza_paving' ||
       kind === 'road_cobble' ||
+      kind === 'cobble_tile' ||
       kind === 'road_timber' ||
       kind === 'city_stair_stone' ||
       kind === 'city_ramp_stone' ||

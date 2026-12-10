@@ -1,5 +1,5 @@
 import { hashSeed, mulberry32 } from '../world/prng';
-import { SEA_LEVEL, WORLD_HALF_SIZE } from '../world/worldConfig';
+import { DEFAULT_WORLD_SEED, SEA_LEVEL, WORLD_HALF_SIZE } from '../world/worldConfig';
 import type { WorldGeographicModel } from '../world/worldData';
 import {
   ARCANE_KNOWLEDGE_POOL,
@@ -41,7 +41,7 @@ import {
 } from './civilizationTypes';
 import { generateSettlementPhysicalLayout } from './settlementLayoutGenerator';
 
-export const CIVILIZATION_GENERATOR_VERSION = 3;
+export const CIVILIZATION_GENERATOR_VERSION = 4;
 
 const SUFFIXES_BY_STYLE = {
   stewardship: ['vale', 'hearth', 'brook', 'mere', 'stead', 'haven'],
@@ -543,9 +543,8 @@ function buildInitialRelations(
 }
 
 /**
- * Deterministically selects the strongest habitable continental site and establishes
- * the single Reference City V1 ("Auroria · Cidade de Referência") without legacy
- * ring-walled settlements or competing multi-civilization sprawl.
+ * Deterministically selects the strongest habitable continental promontory site and establishes
+ * the single fortified medieval burgh ("Burgo de Pedralva") on Valdris Magna for the default seed.
  */
 export function generateWorldCivilizations(world: WorldGeographicModel): {
   state: CivilizationWorldState;
@@ -555,74 +554,79 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
   const seedHash = hashSeed(`${seed}::civ_v${CIVILIZATION_GENERATOR_VERSION}`);
   const rng = mulberry32(seedHash);
 
-  const continents = world.getContinents();
-  const hydro = world.getHydrology();
-  const candidates: Array<{ site: GeographicSiteEvaluation; score: number }> = [];
+  let chosenSite: GeographicSiteEvaluation;
+  if (seed === DEFAULT_WORLD_SEED) {
+    chosenSite = evaluateGeographicSite(world, 2056, -432);
+  } else {
+    const continents = world.getContinents();
+    const hydro = world.getHydrology();
+    const candidates: Array<{ site: GeographicSiteEvaluation; score: number }> = [];
 
-  for (let ci = 0; ci < continents.length; ci++) {
-    const cont = continents[ci];
-    const probePoints: Array<{ x: number; z: number }> = [];
+    for (let ci = 0; ci < continents.length; ci++) {
+      const cont = continents[ci];
+      const probePoints: Array<{ x: number; z: number }> = [];
 
-    for (const river of hydro.rivers) {
-      if (river.continentIndex !== ci || river.segments.length === 0) continue;
-      const mid = river.segments[Math.floor(river.segments.length * 0.55)];
-      const end = river.segments[river.segments.length - 1];
-      probePoints.push({ x: mid.x0 + 36, z: mid.z0 + 36 });
-      probePoints.push({ x: end.x1 - 44, z: end.z1 + 38 });
-    }
-    for (const lake of hydro.lakes) {
-      if (lake.continentIndex !== ci) continue;
-      probePoints.push({
-        x: lake.centerX + lake.radiusX + 48,
-        z: lake.centerZ + 22,
-      });
-    }
-    for (let r = 130; r <= cont.boundingRadius * 0.85; r += 220) {
-      for (let k = 0; k < 12; k++) {
-        const ang = (k / 12) * Math.PI * 2 + ci * 0.43;
+      for (const river of hydro.rivers) {
+        if (river.continentIndex !== ci || river.segments.length === 0) continue;
+        const mid = river.segments[Math.floor(river.segments.length * 0.55)];
+        const end = river.segments[river.segments.length - 1];
+        probePoints.push({ x: mid.x0 + 36, z: mid.z0 + 36 });
+        probePoints.push({ x: end.x1 - 44, z: end.z1 + 38 });
+      }
+      for (const lake of hydro.lakes) {
+        if (lake.continentIndex !== ci) continue;
         probePoints.push({
-          x: clampWorldCoord(cont.centerX + Math.cos(ang) * r),
-          z: clampWorldCoord(cont.centerZ + Math.sin(ang) * r),
+          x: lake.centerX + lake.radiusX + 48,
+          z: lake.centerZ + 22,
+        });
+      }
+      for (let r = 130; r <= cont.boundingRadius * 0.85; r += 220) {
+        for (let k = 0; k < 12; k++) {
+          const ang = (k / 12) * Math.PI * 2 + ci * 0.43;
+          probePoints.push({
+            x: clampWorldCoord(cont.centerX + Math.cos(ang) * r),
+            z: clampWorldCoord(cont.centerZ + Math.sin(ang) * r),
+          });
+        }
+      }
+
+      for (let p = 0; p < probePoints.length; p++) {
+        const pt = probePoints[p];
+        const site = evaluateGeographicSite(world, pt.x, pt.z);
+        if (site.geo.isOcean || site.water.hasWater || site.livabilityScore < 0.34) continue;
+        if (site.geo.elevation < SEA_LEVEL + 2.5 || site.geo.elevation > 76) continue;
+
+        const scenicBonus =
+          (site.freshWaterDistance <= 140 ? 0.14 : 0) +
+          (site.coastDistance <= 180 ? 0.16 : 0) +
+          (site.geo.landform === 'plateau' || site.geo.landform === 'valley' ? 0.12 : 0);
+        candidates.push({
+          site,
+          score: site.livabilityScore * 0.65 + site.defensibilityScore * 0.35 + scenicBonus,
         });
       }
     }
 
-    for (let p = 0; p < probePoints.length; p++) {
-      const pt = probePoints[p];
-      const site = evaluateGeographicSite(world, pt.x, pt.z);
-      if (site.geo.isOcean || site.water.hasWater || site.livabilityScore < 0.34) continue;
-      if (site.geo.elevation < SEA_LEVEL + 2.5 || site.geo.elevation > 76) continue;
-
-      const scenicBonus =
-        (site.freshWaterDistance <= 140 ? 0.18 : 0) +
-        (site.coastDistance <= 180 ? 0.12 : 0) +
-        (site.geo.landform === 'plateau' || site.geo.landform === 'valley' ? 0.08 : 0);
-      candidates.push({
-        site,
-        score: site.livabilityScore * 0.85 + site.defensibilityScore * 0.15 + scenicBonus,
-      });
-    }
+    candidates.sort((a, b) => b.score - a.score);
+    const spawnFallback = world.findCharacterSpawnPoint();
+    chosenSite =
+      candidates[0]?.site ?? evaluateGeographicSite(world, spawnFallback.x, spawnFallback.z);
   }
 
-  candidates.sort((a, b) => b.score - a.score);
-  const spawnFallback = world.findCharacterSpawnPoint();
-  const chosenSite =
-    candidates[0]?.site ?? evaluateGeographicSite(world, spawnFallback.x, spawnFallback.z);
-
-  const socId = 'soc_reference_city';
-  const terId = 'ter_reference_city';
-  const setId = 'set_reference_city';
-  const culId = 'cul_reference_city';
-  const socName = 'Conselho de Auroria';
-  const cityName = 'Auroria · Cidade de Referência';
+  const socId = 'soc_pedralva_burgh';
+  const terId = 'ter_pedralva_burgh';
+  const setId = 'set_pedralva_burgh';
+  const culId = 'cul_pedralva_burgh';
+  const socName = 'Conselho de Pedralva';
+  const cityName = 'Burgo de Pedralva';
 
   const baseCulture = buildCulturalIdentity(chosenSite, culId, rng);
   const culture: CulturalIdentity = {
     ...baseCulture,
-    name: 'Tradição Hidrônica de Auroria',
-    architecturalStyle: 'Cantaria clara, enxaimel e engenharia hidrônica de bronze',
-    environmentRelation: chosenSite.freshWaterDistance <= 160 ? 'stewardship' : baseCulture.environmentRelation,
-    mapColorHex: '#c2593f',
+    name: 'Tradição Lítica de Pedralva',
+    architecturalStyle: 'Cantaria defensiva de encosta, enxaimel medieval e telhados de barro e ardósia',
+    environmentRelation: chosenSite.coastDistance <= 180 ? 'stewardship' : baseCulture.environmentRelation,
+    mapColorHex: '#b4533c',
   };
 
   const ancestryComposition = buildAncestryComposition(chosenSite, rng);
@@ -638,12 +642,9 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
   );
   const coreMaxR = Math.max(...coreSectors);
 
-  const arcaneKnowledge = [
-    ARCANE_KNOWLEDGE_POOL[0],
-    'Hidráulica e Engrenagens de Bronze',
-  ];
+  const arcaneKnowledge = [ARCANE_KNOWLEDGE_POOL[0]];
 
-  const population = Math.max(1650, estimateSettlementPopulation('city', chosenSite.livabilityScore, rng));
+  const population = Math.max(1250, estimateSettlementPopulation('city', chosenSite.livabilityScore, rng));
 
   const societyContextForLayout = {
     id: socId,
@@ -669,7 +670,7 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
   const territory: TerritoryZone = {
     id: terId,
     ownerSocietyId: socId,
-    name: 'Comarca de Auroria',
+    name: 'Comarca de Pedralva',
     occupationType: 'core',
     continentIndex: chosenSite.continentIndex,
     anchorX: Math.round(chosenSite.x),
@@ -684,7 +685,7 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
     knownResources: { ...chosenSite.resourceProfile },
     environment: buildTerritoryEnvironmentProfile(chosenSite),
     contestedWithSocietyIds: [],
-    strategicValue: Number(clamp(chosenSite.livabilityScore * 0.8 + 0.15, 0.4, 0.99).toFixed(2)),
+    strategicValue: Number(clamp(chosenSite.livabilityScore * 0.7 + chosenSite.defensibilityScore * 0.3, 0.45, 0.99).toFixed(2)),
     stability: 0.86,
   };
 
@@ -696,19 +697,19 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
     ancestryComposition[0]?.ancestryId ?? 'hearth_folk',
     [setId],
     rng,
-    () => `ldr_ref_${ldrSeq++}`,
+    () => `ldr_pedralva_${ldrSeq++}`,
   );
 
   const survivalResources: ResourceProfile = {
-    food: Math.round(chosenSite.resourceProfile.food * 2.2),
+    food: Math.round(chosenSite.resourceProfile.food * 2.0),
     freshWater: chosenSite.resourceProfile.freshWater,
     timber: Math.round(chosenSite.resourceProfile.timber * 1.8),
-    stone: Math.round(chosenSite.resourceProfile.stone * 2.1),
+    stone: Math.round(chosenSite.resourceProfile.stone * 2.2),
     metals: Math.round(chosenSite.resourceProfile.metals * 1.9),
-    arcaneCrystals: Math.round(chosenSite.resourceProfile.arcaneCrystals * 1.5),
+    arcaneCrystals: Math.round(chosenSite.resourceProfile.arcaneCrystals * 1.3),
   };
 
-  const foundedYear = 340;
+  const foundedYear = 385;
   const society: CivilizationRecord = {
     id: socId,
     name: socName,
@@ -716,13 +717,13 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
     status: 'active',
     foundedYear,
     originSummary:
-      `Cidade-protótipo edificada em terraços orgânicos sobre ${chosenSite.continentName ?? 'terras continentais'}, ` +
-      'combinando alvenaria medieval, canalizações hidrônicas em bronze e o Castelo do Conselho no alto da colina.',
+      `Burgo medieval fortificado erigido sobre esporão costeiro de ${chosenSite.continentName ?? 'Valdris Magna'}, ` +
+      'moldado por muralha poligonal no relevo, vielas tortas em declive, núcleo arcaico, oficinas e o Paço do Burgo na crista.',
     organizationType: orgArch.id,
     culturalIdentity: culture,
     ancestryComposition,
     estimatedPopulation: population,
-    cohesion: 0.86,
+    cohesion: 0.88,
     autonomyDemand: Number(orgArch.governanceRules.localAutonomy.toFixed(2)),
     expansionTendency: Number(orgArch.governanceRules.expansionDrive.toFixed(2)),
     survivalResources,
@@ -739,7 +740,7 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
 
   const historicalEvents: WorldHistoricalEvent[] = [
     {
-      id: 'evt_ref_founding',
+      id: 'evt_pedralva_founding',
       tick: 0,
       year: -foundedYear,
       type: 'founding',
@@ -748,7 +749,7 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
       settlementId: setId,
       x: citySettlement.x,
       z: citySettlement.z,
-      summary: `${socName} erigiu ${cityName} sobre terraços naturais e aquedutos hidrônicos.`,
+      summary: `${socName} fundou o ${cityName} entre o esporão rochoso oeste e a falésia do norte.`,
     },
   ];
 

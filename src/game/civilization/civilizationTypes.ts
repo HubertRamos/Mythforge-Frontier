@@ -338,6 +338,7 @@ export interface SettlementRoadSegment {
   id: string;
   kind:
     | 'road_cobble'
+    | 'cobble_tile'
     | 'road_timber'
     | 'city_stair_stone'
     | 'city_ramp_stone'

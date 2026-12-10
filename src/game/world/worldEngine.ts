@@ -1397,59 +1397,64 @@ export class WorldEngine {
         spawnZ = surfSpawn.z;
       }
     } else if (this.initialInspectCity) {
-      const refCity =
-        this.world.getCivilizations().getSettlementById('set_reference_city') ??
+      const burgh =
+        this.world.getCivilizations().getSettlementById('set_pedralva_burgh') ??
         this.world.getCivilizations().getSettlements()[0];
-      const layout = refCity?.physicalLayout;
-      if (refCity && layout) {
+      const layout = burgh?.physicalLayout;
+      if (burgh && layout) {
         const target = this.initialInspectCity;
         const gateBp = layout.buildings.find((b) => b.role === 'gatehouse');
-        const mirBp = layout.buildings.find((b) => b.role === 'castle_overlook');
-        const keepBp = layout.buildings.find((b) => b.role === 'castle_keep');
-        if (target === 'castle' && gateBp) {
-          // Spawn at the clean foot of the aligned ceremonial gate stairs looking straight through open arch into courtyard
+        const civicBp = layout.buildings.find((b) => b.role === 'civic_hall');
+        if ((target === 'gate' || target === 'castle') && gateBp) {
+          // Stand on the southern arrival road looking straight through the open barbican gatehouse
           const cos = Math.cos(gateBp.yaw);
           const sin = Math.sin(gateBp.yaw);
           const lx = 0;
-          const lz = 9.2;
+          const lz = 11.5;
           spawnX = gateBp.centerX + (lx * cos + lz * sin);
           spawnZ = gateBp.centerZ + (-lx * sin + lz * cos);
           const dx = gateBp.centerX - spawnX;
           const dz = gateBp.centerZ - spawnZ;
           initialYaw = Math.atan2(dx, dz);
           cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(-dx, -dz));
-        } else if (target === 'mirante' && mirBp) {
-          const sin = Math.sin(mirBp.yaw);
-          const cos = Math.cos(mirBp.yaw);
-          spawnX = mirBp.centerX + 0.8 * sin;
-          spawnZ = mirBp.centerZ + 0.8 * cos;
-          spawnY = mirBp.centerY + 0.24;
-          // Look outward across -Z balustrade over the panoramic valley vista
-          const outX = -sin;
-          const outZ = -cos;
-          initialYaw = Math.atan2(outX, outZ);
-          cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(-outX, -outZ));
-        } else if (target === 'artisans' || target === 'archive') {
-          const distId = target === 'artisans' ? 'dist_artisans' : 'dist_archive';
-          const dist = layout.districts?.find((d) => d.id === distId);
+        } else if (target === 'civic' && civicBp) {
+          spawnX = civicBp.centerX + 14.5;
+          spawnZ = civicBp.centerZ + 4.4;
+          const lx = civicBp.centerX - spawnX;
+          const lz = civicBp.centerZ - spawnZ;
+          initialYaw = Math.atan2(lx, lz);
+          cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(-lx, -lz));
+        } else if (
+          target === 'oldcore' ||
+          target === 'craft' ||
+          target === 'residential' ||
+          target === 'market'
+        ) {
+          const distMap: Record<string, string> = {
+            oldcore: 'dist_old_core',
+            craft: 'dist_craft',
+            residential: 'dist_residential',
+            market: 'dist_market',
+          };
+          const dist = layout.districts?.find((d) => d.id === distMap[target]);
           const anchorX = dist?.x ?? layout.plazaX;
           const anchorZ = dist?.z ?? layout.plazaZ;
-          const dx = layout.plazaX - anchorX;
-          const dz = layout.plazaZ - anchorZ;
-          const len = Math.max(1, Math.hypot(dx, dz));
-          spawnX = anchorX + (dx / len) * 6.0;
-          spawnZ = anchorZ + (dz / len) * 6.0;
-          initialYaw = Math.atan2(-dx, -dz);
-          cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(dx, dz));
+          const offX = target === 'oldcore' ? 8.5 : target === 'craft' ? -9.5 : -7.5;
+          const offZ = target === 'market' ? 9.5 : 8.5;
+          spawnX = anchorX + offX;
+          spawnZ = anchorZ + offZ;
+          const dx = anchorX - spawnX;
+          const dz = anchorZ - spawnZ;
+          initialYaw = Math.atan2(dx, dz);
+          cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(-dx, -dz));
         } else {
-          // Default market / plaza view: stand on cobblestone edge facing fountain & Castelo beyond
-          const focusX = keepBp?.centerX ?? layout.plazaX;
-          const focusZ = keepBp?.centerZ ?? layout.plazaZ - 40;
-          const dx = focusX - layout.plazaX;
-          const dz = focusZ - layout.plazaZ;
-          const len = Math.max(1, Math.hypot(dx, dz));
-          spawnX = layout.plazaX - (dx / len) * 4.8;
-          spawnZ = layout.plazaZ - (dz / len) * 4.8;
+          // Overview / default: open cobblestone street vantage at Largo da Balança looking NW across burgh toward Paço ridge
+          const focusX = civicBp?.centerX ?? layout.plazaX;
+          const focusZ = civicBp?.centerZ ?? layout.plazaZ;
+          spawnX = layout.plazaX + 9.5;
+          spawnZ = layout.plazaZ + 22.5;
+          const dx = focusX - spawnX;
+          const dz = focusZ - spawnZ;
           initialYaw = Math.atan2(dx, dz);
           cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(-dx, -dz));
         }
