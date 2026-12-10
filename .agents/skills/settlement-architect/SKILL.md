@@ -1,6 +1,6 @@
 ---
 name: mythforge-settlement-architect
-description: Design and build believable villages, towns, cities, neighborhoods, and civic districts in MYTHFORGE FRONTIER. Use whenever planning, generating, placing, expanding, or refining settlements in the main world.
+description: Design and build believable villages, towns, cities, medieval burgs, neighborhoods, and civic districts in MYTHFORGE FRONTIER. Use whenever planning, generating, placing, expanding, or refining settlements in the main world.
 ---
 
 # MYTHFORGE FRONTIER — Settlement Architect
@@ -15,10 +15,11 @@ Before every settlement task:
 
 1. Read `AGENTS.md`.
 2. Read this skill and `references/settlement-design-principles.md`.
-3. Read `.agents/skills/architecture/SKILL.md` and its relevant references. The settlement skill governs urban composition; the architecture skill governs each individual building and modular assembly.
-4. Inspect the current settlement/world-generation implementation, its callers, data ownership, persistence, placement constraints, terrain queries, navigation/pathing, and relevant building showcase/catalog code.
-5. Identify the actual entry point and extension point. Extend the existing system; do not create a parallel settlement generator or disconnected showcase unless explicitly requested.
-6. Treat current source as authoritative. Do not rely on stale documentation where code differs.
+3. For a medieval burgh, fortified market town, or historically layered walled settlement, also read `references/burgh-design-patterns.md`.
+4. Read `.agents/skills/architecture/SKILL.md` and its relevant references. The settlement skill governs urban composition; the architecture skill governs each individual building and modular assembly.
+5. Inspect the current settlement/world-generation implementation, its callers, data ownership, persistence, placement constraints, terrain queries, navigation/pathing, and relevant building showcase/catalog code.
+6. Identify the actual entry point and extension point. Extend the existing system; do not create a parallel settlement generator or disconnected showcase unless explicitly requested.
+7. Treat current source as authoritative. Do not rely on stale documentation where code differs.
 
 If an expected system or file cannot be found, report the exact search performed and continue only with a clearly isolated plan that does not invent APIs or data structures.
 
@@ -29,7 +30,7 @@ If an expected system or file cannot be found, report the exact search performed
 Establish its identity before placing buildings:
 - Why this place was founded and what sustains it.
 - Its relationship to terrain, water, resources, routes, climate, and nearby landmarks.
-- Its scale and role: hamlet, village, town, city, trading hub, frontier outpost, port, religious center, craft center, or another justified type.
+- Its scale and role: hamlet, village, town, burgh, city, trading hub, frontier outpost, port, religious center, craft center, or another justified type.
 - Its cultural and architectural character, expressed through spatial organization and building variation—not just recoloring.
 
 Do not add lore systems, NPC simulation, economy, factions, quests, or conflict mechanics unless separately requested. These are design context, not permission to implement gameplay systems.
@@ -51,13 +52,31 @@ Before placing buildings, establish:
 - Main arrival routes and connections to the wider world.
 - A hierarchy of streets, lanes, paths, alleys, and shortcuts.
 - Public, commercial, residential, craft/service, agricultural, and civic areas where appropriate.
-- Small plazas, market spaces, courtyards, wells, gardens, yards, waterfronts, and transition spaces only where they serve a purpose.
+- Public spaces, market places, courtyards, wells, gardens, yards, waterfronts, and transition spaces only where they serve a purpose.
 - Building plots, setbacks, orientation, spacing, sightlines, and access.
 - A legible center or landmark when appropriate, without forcing every building to face one plaza.
 
 The layout may be clustered, linear, branching, terraced, riverside, coastal, crossroads-based, dispersed, or hybrid. Choose a pattern that follows the site and settlement identity. Avoid defaulting to a walled rectangle, concentric rings, rigid grids, or a single central plaza.
 
-### 4. Buildings remain architecturally independent
+**Anti-template rule:** Never solve a settlement layout by placing a fountain, well, statue, or plaza at the center and arranging houses in a ring around it. A public node may exist, but it must be one element in a larger route-and-district structure, not the generator's universal organizing template.
+
+### 4. Special typology: medieval burgh
+
+When the requested settlement is a burgh, use the detailed guidance in `references/burgh-design-patterns.md`. A burgh is not a village with a fountain, nor a modern city divided into evenly sized zones. It should read as a compact, historically layered medieval town whose form emerges from topography, access, trade, defense, and gradual growth.
+
+At minimum, reason about:
+- An older, denser core with irregular plots and narrow lanes.
+- A principal market street or connected market spaces, not necessarily a single central square.
+- Distinct but interwoven residential, mercantile, craft, storage, civic, and service areas.
+- An arrival sequence through gates, bridges, roads, slopes, or waterfront approaches.
+- Fortifications that respond to the actual perimeter and terrain; walls and towers should not form an arbitrary perfect rectangle.
+- One or more meaningful landmarks, placed for visibility and function rather than symmetry.
+- Organic later growth beyond or near the older core where the site supports it.
+- A varied skyline and building massing, with no repetitive ring of identical houses.
+
+Do not assume every burgh is coastal, a peninsula, or a port. Select the site morphology from actual world geography and the user's stated direction. If the user provides a visual reference, extract its spatial principles; do not trace its exact footprint or copy every landmark.
+
+### 5. Buildings remain architecturally independent
 
 A settlement is composed of distinct buildings and meaningful shared spaces:
 - Each house, shop, workshop, inn, civic building, shrine, barn, and other structure must have its own footprint, entrance, roof assembly, and architectural identity unless a genuinely connected complex is intended.
@@ -69,7 +88,7 @@ A settlement is composed of distinct buildings and meaningful shared spaces:
 
 A district can have a coherent shared style without cloning the same building.
 
-### 5. Make the place feel inhabited through design, not clutter
+### 6. Make the place feel inhabited through design, not clutter
 
 Use purposeful details:
 - Gardens, woodpiles, work yards, storage, docks, drying areas, animal pens, carts, signs, lamps, benches, fences, and service paths only when they fit the building's function and local culture.
@@ -78,7 +97,7 @@ Use purposeful details:
 - Avoid prop spam, dense foliage over paths, random clutter, and decorative objects that block movement.
 - Do not add NPCs, animals, schedules, shops with working inventories, or simulation systems unless requested.
 
-### 6. Scale and variation
+### 7. Scale and variation
 
 Choose settlement scale from the task, available performance budget, and intended role. Do not inflate counts just to make a place look populated.
 
@@ -114,7 +133,7 @@ Before assembly, define:
 9. Performance and streaming considerations.
 10. What is intentionally excluded from this first iteration.
 
-The plan must describe how the settlement works spatially, not just list building names.
+The plan must describe how the settlement works spatially, not just list building names. For a burgh, provide a written or diagrammatic spatial plan that shows street hierarchy, district relationships, gate/arrival logic, old-core growth, and landmarks before building placement.
 
 ### Phase C — Implement incrementally
 When implementation is authorized:
