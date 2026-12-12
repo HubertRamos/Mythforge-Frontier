@@ -19,6 +19,8 @@ export interface GameEnvironmentConfig {
   allowSandboxEnemyTools: boolean;
   /** Pre-populates terraforming tools (shovel, pickaxe, leveler, explosives) in 3D open-world exploration */
   starterTerraformingKit?: boolean;
+  /** Enables the unified auto-connecting & adaptive fortification wall system in the player catalog and bar */
+  experimentalConnectableWalls?: boolean;
 }
 
 /**
@@ -32,6 +34,7 @@ export const DEFAULT_TEST_ARENA_CONFIG: GameEnvironmentConfig = {
   unlockAllBuildingPieces: true,
   freeEquipmentTesting: true,
   allowSandboxEnemyTools: true,
+  experimentalConnectableWalls: true,
 };
 
 /**
@@ -45,6 +48,7 @@ export const CAMPAIGN_STANDARD_CONFIG: GameEnvironmentConfig = {
   unlockAllBuildingPieces: false,
   freeEquipmentTesting: false,
   allowSandboxEnemyTools: false,
+  experimentalConnectableWalls: true,
 };
 
 /**
@@ -59,4 +63,5 @@ export const WORLD_EXPLORATION_CONFIG: GameEnvironmentConfig = {
   freeEquipmentTesting: true,
   allowSandboxEnemyTools: false,
   starterTerraformingKit: true,
+  experimentalConnectableWalls: true,
 };

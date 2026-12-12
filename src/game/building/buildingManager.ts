@@ -4,6 +4,7 @@ import {
   buildBarHudView,
   DEFAULT_BUILD_BAR_SLOTS,
   isDoorPiece,
+  isFortificationWallPiece,
 } from './buildingCatalog';
 import {
   buildObstaclesForProjectiles,
@@ -22,6 +23,16 @@ import {
   BuildingTargetInfo,
   PlacementMode,
 } from './buildingTypes';
+import {
+  computeConnectableWallPreviewState,
+  computeConnectableWallState,
+  CONNECTABLE_WALL_MAX_HORIZONTAL_SPAN,
+  CONNECTABLE_WALL_MAX_VERTICAL_STEP,
+  ConnectableWallState,
+  detectFortifiedSquarePerimeters,
+  isConnectableWallPiece,
+  isConventionalWallForConnectable,
+} from './connectableWall';
 import { validatePlacement, ValidationContext } from './buildingValidation';
 import { recomputeStructuralIntegrity } from './structuralIntegrity';
 import {
@@ -96,8 +107,24 @@ const EMPTY_VALIDATION = {
   connectedIds: [],
 };
 
+function useUnifiedConnectableWalls(env: GameEnvironmentConfig): boolean {
+  return env.experimentalConnectableWalls !== false;
+}
+
+function resolveDefaultBarSlots(
+  env: GameEnvironmentConfig,
+): (BuildingPieceId | null)[] {
+  const unified = useUnifiedConnectableWalls(env);
+  return DEFAULT_BUILD_BAR_SLOTS.map((slot) =>
+    unified && slot && isFortificationWallPiece(slot)
+      ? 'wall_connectable'
+      : slot,
+  );
+}
+
 export function createInitialBuildingHudSnapshot(): BuildingHudSnapshot {
-  const firstPiece = DEFAULT_BUILD_BAR_SLOTS[0];
+  const initialSlots = resolveDefaultBarSlots(DEFAULT_TEST_ARENA_CONFIG);
+  const firstPiece = initialSlots[0];
   const def = firstPiece ? BUILDING_PIECES[firstPiece] : null;
   return {
     active: false,
@@ -116,8 +143,9 @@ export function createInitialBuildingHudSnapshot(): BuildingHudSnapshot {
     snappedToName: null,
     placedCount: 0,
     infiniteResources: DEFAULT_TEST_ARENA_CONFIG.infiniteBuildingResources,
+    experimentalConnectableWalls: Boolean(DEFAULT_TEST_ARENA_CONFIG.experimentalConnectableWalls),
     environmentLabel: DEFAULT_TEST_ARENA_CONFIG.label,
-    barSlots: buildBarHudView(DEFAULT_BUILD_BAR_SLOTS),
+    barSlots: buildBarHudView(initialSlots),
     targetBuilding: null,
     statusBanner: null,
   };
@@ -172,6 +200,7 @@ export class BuildingManager {
   private placedMeshesArrayCache: THREE.Object3D[] | null = null;
   private previewMesh: THREE.Group | null = null;
   private previewMeshPieceId: BuildingPieceId | null = null;
+  private previewConnectableSignature: string | null = null;
   private highlightedBuildingId: string | null = null;
 
   // Performance caches (invalidated only when structures or barSlots change)
@@ -196,10 +225,23 @@ export class BuildingManager {
 
   constructor(environment: GameEnvironmentConfig = DEFAULT_TEST_ARENA_CONFIG) {
     this.environment = { ...environment };
+    this.barSlots = resolveDefaultBarSlots(this.environment);
+    this.barSlotsDirty = true;
   }
 
   public setEnvironmentConfig(environment: GameEnvironmentConfig): void {
     this.environment = { ...environment };
+    const unified = useUnifiedConnectableWalls(this.environment);
+    this.barSlots = this.barSlots.map((slot) => {
+      if (unified && slot && isFortificationWallPiece(slot)) {
+        return 'wall_connectable';
+      }
+      if (!unified && slot && isConnectableWallPiece(slot)) {
+        return 'wall_battlement';
+      }
+      return slot;
+    });
+    this.barSlotsDirty = true;
   }
 
   public getEnvironmentConfig(): GameEnvironmentConfig {
@@ -453,6 +495,15 @@ export class BuildingManager {
   }
 
   public selectPieceFromCatalog(pieceId: BuildingPieceId): void {
+    const unified = useUnifiedConnectableWalls(this.environment);
+    if (isConnectableWallPiece(pieceId) && !unified) {
+      this.setStatusBanner('Muralha Medieval desativada neste perfil de compatibilidade', 2.0);
+      return;
+    }
+    if (isFortificationWallPiece(pieceId) && unified) {
+      this.setStatusBanner('Peça legada substituída pela Muralha Medieval', 2.0);
+      return;
+    }
     const existingIdx = this.barSlots.indexOf(pieceId);
     if (existingIdx >= 0) {
       this.selectedBarIndex = existingIdx;
@@ -555,6 +606,7 @@ export class BuildingManager {
           pieceDef,
           this.quarterSteps,
           this.structures,
+          ctx.terrainHeightAt,
         )
       : null;
 
@@ -565,6 +617,13 @@ export class BuildingManager {
     if (snapCandidate) {
       mode = 'snap';
       pos = { ...snapCandidate.position };
+      if (
+        ((isFortificationWallPiece(pieceId) && isFortificationWallPiece(snapCandidate.hostPieceId)) ||
+          (isConnectableWallPiece(pieceId) && isConnectableWallPiece(snapCandidate.hostPieceId))) &&
+        this.heightOffset !== 0
+      ) {
+        pos.y += this.heightOffset;
+      }
       yaw = snapCandidate.yaw;
       const snapKey = `${snapCandidate.hostId}:${snapCandidate.socketId}`;
       if (snapKey !== this.lastSnapKey) {
@@ -607,7 +666,10 @@ export class BuildingManager {
       validation,
     };
 
-    this.syncPreviewMesh(pieceId, pos, yaw, validation.valid, mode === 'snap');
+    const previewWallState = isConnectableWallPiece(pieceId)
+      ? computeConnectableWallPreviewState(pos, yaw, this.structures)
+      : undefined;
+    this.syncPreviewMesh(pieceId, pos, yaw, validation.valid, mode === 'snap', previewWallState);
     this.updateHighlightMesh(this.targetBuilding?.id ?? null);
 
     return { snapChanged };
@@ -619,6 +681,13 @@ export class BuildingManager {
     }
 
     const pieceDef = BUILDING_PIECES[this.preview.pieceId];
+    const unified = useUnifiedConnectableWalls(this.environment);
+    if (isConnectableWallPiece(pieceDef.id) && !unified) {
+      return { placed: false, instance: null, reason: 'Muralha Medieval desativada neste perfil' };
+    }
+    if (isFortificationWallPiece(pieceDef.id) && unified) {
+      return { placed: false, instance: null, reason: 'Peça legada substituída pela Muralha Medieval' };
+    }
     const valCtx: ValidationContext = {
       playerPos: ctx.playerPos,
       playerRadius: ctx.playerRadius,
@@ -697,7 +766,14 @@ export class BuildingManager {
       }
     }
     this.structureVersion++;
-    this.spawnPlacedMesh(instance);
+    if (isConnectableWallPiece(instance.pieceId)) {
+      this.refreshConnectableWallMeshes();
+    } else {
+      this.spawnPlacedMesh(instance);
+      if (isConventionalWallForConnectable(instance.pieceId)) {
+        this.refreshConnectableWallMeshes();
+      }
+    }
 
     return { placed: true, instance, reason: null };
   }
@@ -740,6 +816,7 @@ export class BuildingManager {
           !s.settlementId &&
           Math.hypot(s.position.x - removed.position.x, s.position.z - removed.position.z) <= 28,
       );
+      const purgedIds = new Set<string>([removed.id]);
       if (localSub.length > 0) {
         const integrity = recomputeStructuralIntegrity(localSub, zones, terrainHeightAt);
         if (integrity.unsupportedIds.length > 0) {
@@ -749,9 +826,14 @@ export class BuildingManager {
               const [lost] = this.structures.splice(i, 1);
               this.despawnPlacedMesh(lost.id);
               collapsed.push(lost);
+              purgedIds.add(lost.id);
             }
           }
           if (collapsed.length > 0) {
+            const survivingLocal = localSub.filter((s) => !purgedIds.has(s.id));
+            if (survivingLocal.length > 0) {
+              recomputeStructuralIntegrity(survivingLocal, zones, terrainHeightAt);
+            }
             this.setStatusBanner(
               `${collapsed.length} estrutura(s) perderam sustentação e colapsaram`,
               2.6,
@@ -759,6 +841,21 @@ export class BuildingManager {
           }
         }
       }
+      for (const s of this.structures) {
+        if (s.connections.some((connId) => purgedIds.has(connId))) {
+          s.connections = s.connections.filter((connId) => !purgedIds.has(connId));
+        }
+      }
+    }
+
+    if (
+      isConnectableWallPiece(removed.pieceId) ||
+      isConventionalWallForConnectable(removed.pieceId) ||
+      collapsed.some(
+        (c) => isConnectableWallPiece(c.pieceId) || isConventionalWallForConnectable(c.pieceId),
+      )
+    ) {
+      this.refreshConnectableWallMeshes();
     }
 
     this.structureVersion++;
@@ -841,10 +938,15 @@ export class BuildingManager {
         connections: [...src.connections],
       };
       this.structures.push(copy);
-      this.spawnPlacedMesh(copy);
+      if (!isConnectableWallPiece(copy.pieceId)) {
+        this.spawnPlacedMesh(copy);
+      }
       added++;
     }
     if (added > 0) {
+      if (instances.some((src) => isConnectableWallPiece(src.pieceId) || isConventionalWallForConnectable(src.pieceId))) {
+        this.refreshConnectableWallMeshes();
+      }
       this.structureVersion++;
     }
     return added;
@@ -852,9 +954,13 @@ export class BuildingManager {
 
   public unmountStructuresBySettlementId(settlementId: string): number {
     let removedCount = 0;
+    let hadWallChange = false;
     for (let i = this.structures.length - 1; i >= 0; i--) {
       if (this.structures[i].settlementId === settlementId) {
         const [removed] = this.structures.splice(i, 1);
+        if (isConnectableWallPiece(removed.pieceId) || isConventionalWallForConnectable(removed.pieceId)) {
+          hadWallChange = true;
+        }
         this.despawnPlacedMesh(removed.id);
         if (this.targetBuilding?.id === removed.id) {
           this.targetBuilding = null;
@@ -863,6 +969,9 @@ export class BuildingManager {
       }
     }
     if (removedCount > 0) {
+      if (hadWallChange) {
+        this.refreshConnectableWallMeshes();
+      }
       this.structureVersion++;
     }
     return removedCount;
@@ -972,6 +1081,7 @@ export class BuildingManager {
           : null,
       placedCount: this.structures.length,
       infiniteResources: this.environment.infiniteBuildingResources,
+      experimentalConnectableWalls: useUnifiedConnectableWalls(this.environment),
       environmentLabel: this.environment.label,
       barSlots: this.cachedBarSlotsView,
       targetBuilding: this.targetBuilding,
@@ -979,13 +1089,43 @@ export class BuildingManager {
     };
   }
 
-  private spawnPlacedMesh(inst: BuildingInstance): void {
+  private refreshConnectableWallMeshes(): void {
+    const perimeters = detectFortifiedSquarePerimeters(this.structures);
+    for (let i = 0; i < this.structures.length; i++) {
+      const inst = this.structures[i];
+      if (!isConnectableWallPiece(inst.pieceId)) continue;
+      const nextState = computeConnectableWallState(inst, this.structures, perimeters);
+      const changed = inst.connectableWallSignature !== nextState.signature;
+      inst.connectableWallSignature = nextState.signature;
+      if (this.scene && this.modelLib && (changed || !this.placedMeshes.has(inst.id))) {
+        const wasHighlighted = this.highlightedBuildingId === inst.id;
+        this.despawnPlacedMesh(inst.id);
+        this.spawnPlacedMesh(inst, nextState);
+        if (wasHighlighted) {
+          this.updateHighlightMesh(inst.id);
+        }
+      }
+    }
+  }
+
+  private spawnPlacedMesh(
+    inst: BuildingInstance,
+    precomputedWallState?: ConnectableWallState,
+  ): void {
+    const isConnWall = isConnectableWallPiece(inst.pieceId);
+    const wallState = isConnWall
+      ? precomputedWallState ?? computeConnectableWallState(inst, this.structures)
+      : undefined;
+    if (isConnWall && wallState) {
+      inst.connectableWallSignature = wallState.signature;
+    }
     if (!this.scene || !this.modelLib) return;
     const group = this.modelLib.createPieceMesh(
       inst.pieceId,
       inst.materialTier,
       false,
       inst.culturalAccentHex,
+      wallState,
     );
     group.position.set(inst.position.x, inst.position.y, inst.position.z);
     group.rotation.set(0, inst.yaw, 0);
@@ -1001,14 +1141,20 @@ export class BuildingManager {
     this.placedMeshesArrayCache = null;
 
     const dims = BUILDING_PIECES[inst.pieceId].dimensions;
-    const hw = dims.width * 0.5 + 0.35;
-    const hd = dims.depth * 0.5 + 0.35;
+    const connPad = wallState ? wallState.profileSpec.bastionHalf + 0.25 : 0.85;
+    const hw = isConnWall ? CONNECTABLE_WALL_MAX_HORIZONTAL_SPAN * 0.5 + connPad : dims.width * 0.5 + 0.35;
+    const hd = isConnWall ? CONNECTABLE_WALL_MAX_HORIZONTAL_SPAN * 0.5 + connPad : dims.depth * 0.5 + 0.35;
     const ac = Math.abs(Math.cos(inst.yaw));
     const as = Math.abs(Math.sin(inst.yaw));
-    const rx = ac * hw + as * hd;
-    const rz = as * hw + ac * hd;
-    const minY = inst.position.y - Math.max(0.55, dims.height * 0.25);
-    const maxY = inst.position.y + dims.height + 0.65;
+    const rx = isConnWall ? hw : ac * hw + as * hd;
+    const rz = isConnWall ? hd : as * hw + ac * hd;
+    const minY =
+      inst.position.y -
+      Math.max(isConnWall ? CONNECTABLE_WALL_MAX_VERTICAL_STEP + 0.55 : 0.55, dims.height * 0.25);
+    const maxY =
+      inst.position.y +
+      (wallState ? wallState.profileSpec.outerCrestHeight : dims.height) +
+      0.65;
     this.placedBounds.set(inst.id, {
       minX: inst.position.x - rx,
       minY,
@@ -1050,17 +1196,30 @@ export class BuildingManager {
     yaw: number,
     valid: boolean,
     snapped: boolean,
+    connectableWallState?: ConnectableWallState,
   ): void {
     if (!this.scene || !this.modelLib) return;
 
-    if (!this.previewMesh || this.previewMeshPieceId !== pieceId) {
+    const nextSig = connectableWallState ? connectableWallState.signature : null;
+    if (
+      !this.previewMesh ||
+      this.previewMeshPieceId !== pieceId ||
+      this.previewConnectableSignature !== nextSig
+    ) {
       if (this.previewMesh) {
         this.scene.remove(this.previewMesh);
       }
-      this.previewMesh = this.modelLib.createPieceMesh(pieceId, 'wood', true);
+      this.previewMesh = this.modelLib.createPieceMesh(
+        pieceId,
+        'wood',
+        true,
+        undefined,
+        connectableWallState,
+      );
       this.previewMesh.renderOrder = 5;
       this.previewMesh.userData.cameraIgnore = true;
       this.previewMeshPieceId = pieceId;
+      this.previewConnectableSignature = nextSig;
       this.scene.add(this.previewMesh);
     }
 
@@ -1096,6 +1255,7 @@ export class BuildingManager {
     }
     this.previewMesh = null;
     this.previewMeshPieceId = null;
+    this.previewConnectableSignature = null;
     this.modelLib?.dispose();
     this.modelLib = null;
     this.scene = null;

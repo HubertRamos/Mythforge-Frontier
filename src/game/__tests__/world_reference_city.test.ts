@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { BUILDING_PIECE_LIST, isDoorPiece } from '../building/buildingCatalog';
+import { BUILDING_PIECES, isDoorPiece } from '../building/buildingCatalog';
 import { BuildingManager } from '../building/buildingManager';
 import { BuildingModelLibrary } from '../building/buildingModels';
+import { BURGH_PERIMETER_WALLS_ENABLED } from '../civilization/burghLayoutGenerator';
 import { recomputeStructuralIntegrity } from '../building/structuralIntegrity';
 import { commandSetMoveDirection, createPlayerCharacter } from '../character/playerCharacter';
 import { getDistanceToBurghRoadNetwork } from '../civilization/burghRoadNetwork';
 import { evaluateBurghStreetAt } from '../civilization/burghStreetSurface';
-import { CivilizationStorageAdapter } from '../civilization/civilizationSimulation';
+import { CivilizationStorageAdapter, CivilizationWorldManager } from '../civilization/civilizationSimulation';
 import { resolveSettlementCharacterSpawn } from '../civilization/civilizationTeleport';
 import { SETTLEMENT_LAYOUT_VERSION } from '../civilization/settlementLayoutGenerator';
 import { stepCombatSimulation } from '../combat/combatSystem';
@@ -204,13 +205,13 @@ test('Every modular piece in Burgo de Pedralva is valid in BUILDING_PIECES and p
   const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
   const civs = world.getCivilizations(createMemoryStorage());
   const burgh = civs.getSettlements()[0];
-  const validIds = new Set(BUILDING_PIECE_LIST.map((p) => p.id));
-
   let totalModularPieces = 0;
+  let connectableWallPieces = 0;
   for (const bp of burgh.physicalLayout.buildings) {
     if (bp.structuralPieces.length === 0) continue;
     for (const p of bp.structuralPieces) {
-      assert.ok(validIds.has(p.pieceId), `Invalid building pieceId ${p.pieceId}`);
+      assert.ok(Object.prototype.hasOwnProperty.call(BUILDING_PIECES, p.pieceId), `Invalid building pieceId ${p.pieceId}`);
+      if (p.pieceId === 'wall_connectable') connectableWallPieces++;
     }
     totalModularPieces += bp.structuralPieces.length;
 
@@ -226,7 +227,32 @@ test('Every modular piece in Burgo de Pedralva is valid in BUILDING_PIECES and p
     );
   }
 
+  assert.equal(BURGH_PERIMETER_WALLS_ENABLED, false, 'Burgo perimeter wall generation should currently be suspended');
+  assert.equal(connectableWallPieces, 0, 'Burgo de Pedralva must not emit wall_connectable while perimeter walls are suspended');
   assert.ok(totalModularPieces >= 260, `Expected rich modular burgh assembly (got ${totalModularPieces} pieces)`);
+
+  // Verify complete absence of perimeter wall blueprints and wall pieces (legacy and unified) while preserving all 34 other structures and their IDs
+  assert.equal(burgh.physicalLayout.buildings.length, 34, 'Expected all 34 non-wall burgh blueprints to remain intact');
+  assert.equal(
+    burgh.physicalLayout.buildings.some((bp) => bp.role === 'wall_segment'),
+    false,
+    'Burgo de Pedralva must not contain any wall_segment blueprints while perimeter walls are suspended',
+  );
+  assert.ok(burgh.physicalLayout.buildings.some((bp) => bp.id === 'set_pedralva_burgh_b1_gatehouse'));
+  assert.ok(burgh.physicalLayout.buildings.some((bp) => bp.id === 'set_pedralva_burgh_b18_civic_hall'));
+  assert.ok(burgh.physicalLayout.buildings.some((bp) => bp.id === 'set_pedralva_burgh_b42_dwelling'));
+
+  const allBurghPieces = burgh.physicalLayout.buildings.flatMap((bp) => bp.structuralPieces);
+  assert.equal(
+    allBurghPieces.some(
+      (p) =>
+        p.pieceId === 'wall_battlement' ||
+        p.pieceId === 'wall_fortress_tall' ||
+        p.pieceId === 'wall_connectable',
+    ),
+    false,
+    'Burgo de Pedralva must not contain wall_battlement, wall_fortress_tall, or wall_connectable pieces',
+  );
 });
 
 test('New-game default spawn places character inside Burgo de Pedralva and saved player positions persist per seed without forced reset', () => {
@@ -372,3 +398,150 @@ test('Emergent frontier outposts remain open/wall-free and support runtime build
   const expanded = civs.expandSettlement(outpost.id, 'dwelling', { twoStory: true });
   assert.ok(expanded);
 });
+
+test('Persisted civilization save with legacy and connectable burgh walls strips them idempotently without wiping world state, IDs, or player pieces', () => {
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const storage = createMemoryStorage();
+  const initial = new CivilizationWorldManager(world, storage);
+  const serialized = initial.exportSerializedState();
+
+  serialized.worldYear = 412;
+  serialized.simulationTick = 9876;
+  const savedBurgh = serialized.settlements.find((s) => s.id === 'set_pedralva_burgh')!;
+  const originalNonWallIds = savedBurgh.physicalLayout.buildings.map((bp) => bp.id);
+  savedBurgh.physicalLayout.version = SETTLEMENT_LAYOUT_VERSION;
+  savedBurgh.physicalLayout.revision = 3;
+
+  // Inject legacy wall_fortress_tall, wall_connectable, and northern coastal wall_segment blueprints + dangling connection
+  const gatePiece = savedBurgh.physicalLayout.buildings[0].structuralPieces[0];
+  gatePiece.connections = [...gatePiece.connections, 'legacy_wall_piece_1', 'connectable_wall_piece_1'];
+  savedBurgh.physicalLayout.buildings.push(
+    {
+      id: 'set_pedralva_burgh_b10_wall_segment',
+      role: 'wall_segment',
+      label: 'Muralha Sudoeste da Encosta',
+      districtId: 'dist_defense',
+      origin: 'initial',
+      state: 'active',
+      centerX: savedBurgh.x - 20,
+      centerY: savedBurgh.y,
+      centerZ: savedBurgh.z + 20,
+      yaw: 0,
+      footprintRadius: 12,
+      structuralPieces: [
+        {
+          id: 'legacy_wall_piece_1',
+          pieceId: 'wall_fortress_tall',
+          materialTier: 'stone',
+          position: { x: savedBurgh.x - 20, y: savedBurgh.y, z: savedBurgh.z + 20 },
+          yaw: 0,
+          connections: [gatePiece.id],
+          supported: true,
+          supportDepth: 0,
+          stability: 1,
+          settlementId: savedBurgh.id,
+          settlementBuildingId: 'set_pedralva_burgh_b10_wall_segment_seg0',
+        },
+        {
+          id: 'connectable_wall_piece_1',
+          pieceId: 'wall_connectable',
+          materialTier: 'stone',
+          position: { x: savedBurgh.x - 17, y: savedBurgh.y, z: savedBurgh.z + 20 },
+          yaw: 0,
+          connections: [gatePiece.id],
+          supported: true,
+          supportDepth: 0,
+          stability: 1,
+          settlementId: savedBurgh.id,
+          settlementBuildingId: 'set_pedralva_burgh_b10_wall_segment_seg1',
+        },
+      ],
+      architecturalProps: [],
+    },
+    {
+      id: 'set_pedralva_burgh_b12_wall_segment',
+      role: 'wall_segment',
+      label: 'Parapeito do Miradouro Norte',
+      districtId: 'dist_defense',
+      origin: 'initial',
+      state: 'active',
+      centerX: savedBurgh.x,
+      centerY: savedBurgh.y,
+      centerZ: savedBurgh.z - 40,
+      yaw: 0,
+      footprintRadius: 15,
+      structuralPieces: [
+        {
+          id: 'coastal_wall_piece_1',
+          pieceId: 'wall_stone',
+          materialTier: 'stone',
+          position: { x: savedBurgh.x, y: savedBurgh.y, z: savedBurgh.z - 40 },
+          yaw: 0,
+          connections: [],
+          supported: true,
+          supportDepth: 0,
+          stability: 1,
+          settlementId: savedBurgh.id,
+          settlementBuildingId: 'set_pedralva_burgh_b12_wall_segment_seg0',
+        },
+      ],
+      architecturalProps: [],
+    },
+  );
+  savedBurgh.physicalLayout.extraPlayerPieces = [
+    {
+      id: 'player_custom_foundation_1',
+      pieceId: 'foundation_stone',
+      materialTier: 'stone',
+      position: { x: savedBurgh.x + 2, y: savedBurgh.y, z: savedBurgh.z + 2 },
+      yaw: 0,
+      connections: ['connectable_wall_piece_1'],
+      supported: true,
+      supportDepth: 0,
+      stability: 1,
+      settlementId: savedBurgh.id,
+      settlementBuildingId: 'player_custom',
+    },
+  ];
+
+  const storageKey = initial.getStorageKey();
+  storage.setItem(storageKey, JSON.stringify(serialized));
+
+  // First load removes all burgh wall_segment blueprints and wall pieces, prunes dangling connections, preserves world state
+  const reloaded = new CivilizationWorldManager(world, storage);
+  assert.equal(reloaded.getState().worldYear, 412);
+  assert.equal(reloaded.getState().simulationTick, 9876);
+
+  const cleanedBurgh = reloaded.getSettlementById('set_pedralva_burgh')!;
+  assert.equal(cleanedBurgh.physicalLayout.revision, 4);
+  assert.deepEqual(
+    cleanedBurgh.physicalLayout.buildings.map((bp) => bp.id),
+    originalNonWallIds,
+  );
+  assert.equal(
+    cleanedBurgh.physicalLayout.buildings[0].structuralPieces[0].connections.includes('legacy_wall_piece_1'),
+    false,
+  );
+  assert.equal(
+    cleanedBurgh.physicalLayout.buildings[0].structuralPieces[0].connections.includes('connectable_wall_piece_1'),
+    false,
+  );
+  const extra = cleanedBurgh.physicalLayout.extraPlayerPieces ?? [];
+  assert.equal(extra.length, 1);
+  assert.equal(extra[0].id, 'player_custom_foundation_1');
+  assert.deepEqual(extra[0].connections, []);
+
+  // Cleaned state was persisted immediately
+  const persisted = JSON.parse(storage.getItem(storageKey)!) as ReturnType<typeof initial.exportSerializedState>;
+  const persistedBurgh = persisted.settlements.find((s) => s.id === 'set_pedralva_burgh')!;
+  assert.equal(persistedBurgh.physicalLayout.buildings.length, 34);
+  assert.equal(persistedBurgh.physicalLayout.revision, 4);
+
+  // Second load is strictly idempotent (no revision bump, no mutation)
+  const reloadedAgain = new CivilizationWorldManager(world, storage);
+  const secondBurgh = reloadedAgain.getSettlementById('set_pedralva_burgh')!;
+  assert.equal(secondBurgh.physicalLayout.revision, 4);
+  assert.equal(secondBurgh.physicalLayout.buildings.length, 34);
+});
+
+

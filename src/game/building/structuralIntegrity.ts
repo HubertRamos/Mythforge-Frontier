@@ -2,16 +2,26 @@ import {
   BUILDING_PIECES,
   isBalconyPiece,
   isFloorPiece,
+  isFortificationWallPiece,
   isFoundationPiece,
   isPillarPiece,
   isWallSegmentPiece,
 } from './buildingCatalog';
 import {
   BUILDING_CELL_SIZE,
+  BUILDING_FOUNDATION_HEIGHT,
   BUILDING_OCTAGON_OUTER_APOTHEM,
   BuildingInstance,
   BuildingPieceId,
 } from './buildingTypes';
+import {
+  CONNECTABLE_WALL_BASE_HEIGHT,
+  CONNECTABLE_WALL_FOUNDATION_ANCHOR_PENALTY,
+  CONNECTABLE_WALL_HOP_PENALTY,
+  evaluateConnectableWallLink,
+  isConnectableWallPiece,
+  isConnectableWallVerticalStack,
+} from './connectableWall';
 import { getTerrainHeightAt } from '../core/math';
 import { TerrainZone, Vec3 } from '../core/types';
 
@@ -19,6 +29,224 @@ export interface IntegrityEvalResult {
   supportedIds: Set<string>;
   unsupportedIds: string[];
   connectionsById: Map<string, string[]>;
+}
+
+/**
+ * Maximum horizontal center-to-center reach between two connected fortification walls,
+ * derived directly from one standard modular foundation width/depth (`BUILDING_CELL_SIZE` = 3.0m).
+ */
+export const FORTIFICATION_WALL_MAX_HORIZONTAL_SPAN = BUILDING_CELL_SIZE;
+
+/**
+ * Maximum vertical elevation difference between two connected fortification walls,
+ * derived directly from one standard modular foundation height (`BUILDING_FOUNDATION_HEIGHT` = 0.65m).
+ */
+export const FORTIFICATION_WALL_MAX_VERTICAL_STEP = BUILDING_FOUNDATION_HEIGHT;
+
+const FORTIFICATION_LIMIT_EPS = 0.015;
+const FORTIFICATION_ENDPOINT_TOL = 0.18;
+const FORTIFICATION_ANGLE_TOL_RAD = (5 * Math.PI) / 180;
+const FORTIFICATION_WALL_HOP_PENALTY = 0.005;
+const FORTIFICATION_FOUNDATION_ANCHOR_PENALTY = 0.02;
+
+export type FortificationWallJointType = 'colinear' | 'corner' | 'angled_45';
+
+export type FortificationWallRejectionReason =
+  | 'not_fortification_wall'
+  | 'horizontal_limit_exceeded'
+  | 'vertical_limit_exceeded'
+  | 'incompatible_orientation'
+  | 'overlapping_segments'
+  | 'endpoints_misaligned';
+
+export interface FortificationWallConnectionResult {
+  connected: boolean;
+  jointType: FortificationWallJointType | null;
+  reason: FortificationWallRejectionReason | null;
+  horizontalDistance: number;
+  verticalDistance: number;
+  endpointDistance: number;
+}
+
+export interface FortificationWallPose {
+  pieceId: BuildingPieceId;
+  position: Vec3;
+  yaw: number;
+}
+
+function getWallEndpointsXZ(pose: FortificationWallPose): [{ x: number; z: number }, { x: number; z: number }] {
+  const halfW = BUILDING_PIECES[pose.pieceId].dimensions.width * 0.5;
+  const off = rotateXZ(halfW, 0, pose.yaw);
+  return [
+    { x: pose.position.x - off.x, z: pose.position.z - off.z },
+    { x: pose.position.x + off.x, z: pose.position.z + off.z },
+  ];
+}
+
+function classifyFortificationJoint(yawA: number, yawB: number): FortificationWallJointType | null {
+  let diff = Math.abs((yawB - yawA) % Math.PI);
+  if (diff < 0) diff += Math.PI;
+  if (diff > Math.PI * 0.5) {
+    diff = Math.PI - diff;
+  }
+  if (diff <= FORTIFICATION_ANGLE_TOL_RAD) return 'colinear';
+  if (Math.abs(diff - Math.PI * 0.5) <= FORTIFICATION_ANGLE_TOL_RAD) return 'corner';
+  if (Math.abs(diff - Math.PI * 0.25) <= FORTIFICATION_ANGLE_TOL_RAD) return 'angled_45';
+  return null;
+}
+
+/**
+ * Validates whether two fortification wall segments (muralhas) may establish a direct
+ * structural connection based on orientation, endpoint continuity, and real catalog
+ * foundation horizontal/vertical limits.
+ */
+export function evaluateFortificationWallConnection(
+  a: FortificationWallPose,
+  b: FortificationWallPose,
+): FortificationWallConnectionResult {
+  const horizontalDistance = Math.hypot(b.position.x - a.position.x, b.position.z - a.position.z);
+  const verticalDistance = Math.abs(b.position.y - a.position.y);
+
+  if (!isFortificationWallPiece(a.pieceId) || !isFortificationWallPiece(b.pieceId)) {
+    return {
+      connected: false,
+      jointType: null,
+      reason: 'not_fortification_wall',
+      horizontalDistance,
+      verticalDistance,
+      endpointDistance: Infinity,
+    };
+  }
+
+  const [a0, a1] = getWallEndpointsXZ(a);
+  const [b0, b1] = getWallEndpointsXZ(b);
+  const endpointDistance = Math.min(
+    Math.hypot(a0.x - b0.x, a0.z - b0.z),
+    Math.hypot(a0.x - b1.x, a0.z - b1.z),
+    Math.hypot(a1.x - b0.x, a1.z - b0.z),
+    Math.hypot(a1.x - b1.x, a1.z - b1.z),
+  );
+
+  if (horizontalDistance > FORTIFICATION_WALL_MAX_HORIZONTAL_SPAN + FORTIFICATION_LIMIT_EPS) {
+    return {
+      connected: false,
+      jointType: null,
+      reason: 'horizontal_limit_exceeded',
+      horizontalDistance,
+      verticalDistance,
+      endpointDistance,
+    };
+  }
+
+  if (verticalDistance > FORTIFICATION_WALL_MAX_VERTICAL_STEP + FORTIFICATION_LIMIT_EPS) {
+    return {
+      connected: false,
+      jointType: null,
+      reason: 'vertical_limit_exceeded',
+      horizontalDistance,
+      verticalDistance,
+      endpointDistance,
+    };
+  }
+
+  const jointType = classifyFortificationJoint(a.yaw, b.yaw);
+  if (!jointType) {
+    return {
+      connected: false,
+      jointType: null,
+      reason: 'incompatible_orientation',
+      horizontalDistance,
+      verticalDistance,
+      endpointDistance,
+    };
+  }
+
+  const halfWA = BUILDING_PIECES[a.pieceId].dimensions.width * 0.5;
+  const halfWB = BUILDING_PIECES[b.pieceId].dimensions.width * 0.5;
+  const expectedMinCenter =
+    jointType === 'colinear'
+      ? halfWA + halfWB - FORTIFICATION_ENDPOINT_TOL
+      : jointType === 'corner'
+        ? Math.hypot(halfWA, halfWB) - FORTIFICATION_ENDPOINT_TOL
+        : Math.hypot(
+            halfWA + halfWB * Math.SQRT1_2,
+            halfWB * Math.SQRT1_2,
+          ) - FORTIFICATION_ENDPOINT_TOL;
+
+  if (horizontalDistance < expectedMinCenter) {
+    return {
+      connected: false,
+      jointType: null,
+      reason: 'overlapping_segments',
+      horizontalDistance,
+      verticalDistance,
+      endpointDistance,
+    };
+  }
+
+  if (endpointDistance > FORTIFICATION_ENDPOINT_TOL) {
+    return {
+      connected: false,
+      jointType: null,
+      reason: 'endpoints_misaligned',
+      horizontalDistance,
+      verticalDistance,
+      endpointDistance,
+    };
+  }
+
+  return {
+    connected: true,
+    jointType,
+    reason: null,
+    horizontalDistance,
+    verticalDistance,
+    endpointDistance,
+  };
+}
+
+function isFortificationCompatibleAuxPiece(pieceId: BuildingPieceId): boolean {
+  const def = BUILDING_PIECES[pieceId];
+  return (
+    isFoundationPiece(pieceId) ||
+    def.supportRole === 'attachment' ||
+    pieceId === 'buttress'
+  );
+}
+
+function canPropagateSupport(from: BuildingInstance, to: BuildingInstance): boolean {
+  const fromIsConn = isConnectableWallPiece(from.pieceId);
+  const toIsConn = isConnectableWallPiece(to.pieceId);
+  if (fromIsConn && toIsConn) {
+    return true;
+  }
+  if (fromIsConn && !toIsConn) {
+    // Muralhas never stabilize unsupported conventional structural pieces; only direct attachments (e.g. parapets, machicolations).
+    return BUILDING_PIECES[to.pieceId].supportRole === 'attachment';
+  }
+  if (!fromIsConn && toIsConn) {
+    // Accept external support strictly from a foundation seated beneath the wall node.
+    return isFoundationPiece(from.pieceId) && from.position.y < to.position.y;
+  }
+
+  const fromIsFort = isFortificationWallPiece(from.pieceId);
+  const toIsFort = isFortificationWallPiece(to.pieceId);
+
+  if (fromIsFort && toIsFort) {
+    // Stepped upward/downward muralha propagation is already bounded by FORTIFICATION_WALL_MAX_VERTICAL_STEP.
+    return true;
+  }
+  if (fromIsFort && !toIsFort) {
+    // Muralhas never stabilize unsupported conventional structural pieces; only direct attachments (e.g. parapets, corbels, windows).
+    return BUILDING_PIECES[to.pieceId].supportRole === 'attachment';
+  }
+  if (!fromIsFort && toIsFort) {
+    // Muralhas only accept external support from a foundation directly beneath them (never from conventional walls/floors/etc.).
+    return isFoundationPiece(from.pieceId) && from.position.y < to.position.y;
+  }
+
+  // Conventional structures keep the original elevation rule untouched.
+  return !(to.position.y < from.position.y - 0.35 && !isFoundationPiece(to.pieceId));
 }
 
 function rotateXZ(x: number, z: number, yaw: number): { x: number; z: number } {
@@ -48,6 +276,7 @@ export function isPieceGroundedOnTerrain(
   if (
     isPillarPiece(pieceId) ||
     isWallSegmentPiece(pieceId) ||
+    isConnectableWallPiece(pieceId) ||
     pieceId === 'stair' ||
     pieceId === 'stair_stone' ||
     pieceId === 'stair_grand' ||
@@ -73,6 +302,45 @@ export function isPieceGroundedOnTerrain(
 }
 
 function areStructuresConnected(a: BuildingInstance, b: BuildingInstance): boolean {
+  const aIsConn = isConnectableWallPiece(a.pieceId);
+  const bIsConn = isConnectableWallPiece(b.pieceId);
+  if (aIsConn && bIsConn) {
+    return (
+      evaluateConnectableWallLink(a, b).connected ||
+      isConnectableWallVerticalStack(a, b)
+    );
+  }
+  if (aIsConn && !isFortificationCompatibleAuxPiece(b.pieceId)) {
+    return false;
+  }
+  if (bIsConn && !isFortificationCompatibleAuxPiece(a.pieceId)) {
+    return false;
+  }
+  if (aIsConn || bIsConn) {
+    const wallNode = aIsConn ? a : b;
+    const aux = aIsConn ? b : a;
+    if (BUILDING_PIECES[aux.pieceId].supportRole === 'attachment') {
+      const dXZ = Math.hypot(aux.position.x - wallNode.position.x, aux.position.z - wallNode.position.z);
+      const topY = wallNode.position.y + CONNECTABLE_WALL_BASE_HEIGHT;
+      if (dXZ <= BUILDING_CELL_SIZE * 0.55 && Math.abs(aux.position.y - topY) <= 0.3) {
+        return true;
+      }
+    }
+  }
+
+  const aIsFort = isFortificationWallPiece(a.pieceId);
+  const bIsFort = isFortificationWallPiece(b.pieceId);
+
+  if (aIsFort && bIsFort) {
+    return evaluateFortificationWallConnection(a, b).connected;
+  }
+  if (aIsFort && !isFortificationCompatibleAuxPiece(b.pieceId)) {
+    return false;
+  }
+  if (bIsFort && !isFortificationCompatibleAuxPiece(a.pieceId)) {
+    return false;
+  }
+
   const defA = BUILDING_PIECES[a.pieceId];
   const defB = BUILDING_PIECES[b.pieceId];
 
@@ -158,6 +426,23 @@ function areStructuresConnected(a: BuildingInstance, b: BuildingInstance): boole
 }
 
 function getSupportPenalty(from: BuildingInstance, to: BuildingInstance): number {
+  const fromIsConn = isConnectableWallPiece(from.pieceId);
+  const toIsConn = isConnectableWallPiece(to.pieceId);
+  if (fromIsConn && toIsConn) {
+    return CONNECTABLE_WALL_HOP_PENALTY;
+  }
+  if (isFoundationPiece(from.pieceId) && toIsConn) {
+    return CONNECTABLE_WALL_FOUNDATION_ANCHOR_PENALTY;
+  }
+  const fromIsFort = isFortificationWallPiece(from.pieceId);
+  const toIsFort = isFortificationWallPiece(to.pieceId);
+  if (fromIsFort && toIsFort) {
+    // Minimal strictly positive decay lets long fortification perimeters stay stable while remaining cycle-safe.
+    return FORTIFICATION_WALL_HOP_PENALTY;
+  }
+  if (isFoundationPiece(from.pieceId) && toIsFort) {
+    return FORTIFICATION_FOUNDATION_ANCHOR_PENALTY;
+  }
   const toRole = BUILDING_PIECES[to.pieceId].supportRole;
   // Grounded foundations & pillars transfer strong support; horizontal spans lose stability per hop
   if (isFoundationPiece(from.pieceId) && isFoundationPiece(to.pieceId)) {
@@ -238,8 +523,7 @@ export function recomputeStructuralIntegrity(
     for (const neighborId of curr.connections) {
       const next = byId.get(neighborId);
       if (!next) continue;
-      // Only propagate upward or horizontally (or foundation-to-foundation); a hanging floor doesn't support a foundation
-      if (next.position.y < curr.position.y - 0.35 && !isFoundationPiece(next.pieceId)) {
+      if (!canPropagateSupport(curr, next)) {
         continue;
       }
 
@@ -303,7 +587,7 @@ export function evaluateCandidateSupport(
     connectedIds.push(existing.id);
 
     if (!existing.supported || existing.stability <= 0.05) continue;
-    if (pos.y < existing.position.y - 0.35 && !isFoundationPiece(pieceId)) continue;
+    if (!canPropagateSupport(existing, temp)) continue;
 
     const stab = Number((existing.stability - getSupportPenalty(existing, temp)).toFixed(3));
     if (stab > 0.05 && stab > bestStability) {

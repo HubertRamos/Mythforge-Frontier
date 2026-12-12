@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
   BUILDING_CATEGORIES,
-  BUILDING_PIECE_LIST,
+  getCatalogPieceList,
 } from '../../game/building/buildingCatalog';
 import {
   BuildingCategory,
   BuildingHudSnapshot,
+  BuildingPieceDef,
   BuildingPieceId,
 } from '../../game/building/buildingTypes';
 import { PieceIcon } from './PieceIcon';
@@ -47,18 +48,36 @@ export const BuildingCatalogModal: React.FC<BuildingCatalogModalProps> = ({
   const [activeCategory, setActiveCategory] = useState<'all' | BuildingCategory>('all');
   const [query, setQuery] = useState('');
 
+  const useUnifiedWalls = building.experimentalConnectableWalls !== false;
+  const catalogPieces = useMemo(
+    () => getCatalogPieceList(useUnifiedWalls),
+    [useUnifiedWalls],
+  );
+
+  const matchesCategory = (piece: BuildingPieceDef, cat: 'all' | BuildingCategory) => {
+    if (cat === 'all') return true;
+    if (cat === 'muralhas') {
+      if (useUnifiedWalls) {
+        return piece.category === 'muralhas';
+      }
+      return piece.category === 'muralhas' || piece.id === 'foundation_octagonal';
+    }
+    return piece.category === cat;
+  };
+
   const filteredPieces = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return BUILDING_PIECE_LIST.filter((p) => {
-      if (activeCategory !== 'all' && p.category !== activeCategory) return false;
+    return catalogPieces.filter((p) => {
+      if (!matchesCategory(p, activeCategory)) return false;
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
         p.shortName.toLowerCase().includes(q) ||
-        p.categoryLabel.toLowerCase().includes(q)
+        p.categoryLabel.toLowerCase().includes(q) ||
+        p.description.toLowerCase().includes(q)
       );
     });
-  }, [activeCategory, query]);
+  }, [activeCategory, catalogPieces, query]);
 
   return (
     <div
@@ -72,7 +91,7 @@ export const BuildingCatalogModal: React.FC<BuildingCatalogModalProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 bg-[#121a26] border-b border-[#3a4759]">
           <div>
             <p className="text-[10px] uppercase tracking-[0.22em] text-[#d4a054] font-semibold">
-              Mesa de Construção · Biblioteca Modular ({BUILDING_PIECE_LIST.length} peças)
+              Mesa de Construção · Biblioteca Modular ({catalogPieces.length} peças)
             </p>
             <h2
               className="text-lg sm:text-xl font-bold tracking-wide text-[#f8f3ea]"
@@ -135,10 +154,10 @@ export const BuildingCatalogModal: React.FC<BuildingCatalogModalProps> = ({
                 : 'bg-[#141c27] border-[#334155] text-[#94a3b8] hover:text-[#e2e8f0]'
             }`}
           >
-            Todas ({BUILDING_PIECE_LIST.length})
+            Todas ({catalogPieces.length})
           </button>
           {BUILDING_CATEGORIES.map((cat) => {
-            const count = BUILDING_PIECE_LIST.filter((p) => p.category === cat.id).length;
+            const count = catalogPieces.filter((p) => matchesCategory(p, cat.id)).length;
             const active = activeCategory === cat.id;
             return (
               <button

@@ -16,6 +16,7 @@ import {
   sampleOrganicSectorRadius,
 } from './civilizationGeography';
 import { normalizeLegacyPieceId } from '../building/buildingCatalog';
+import { migrateLegacyWallInstances } from '../building/connectableWall';
 import { BuildingInstance } from '../building/buildingTypes';
 import {
   CivilizationPointQueryResult,
@@ -32,6 +33,10 @@ import {
   TerritoryZone,
   WorldHistoricalEvent,
 } from './civilizationTypes';
+import {
+  BURGH_PERIMETER_WALLS_ENABLED,
+  generateBurghPhysicalLayout,
+} from './burghLayoutGenerator';
 import {
   addStructureToSettlementLayout,
   SETTLEMENT_LAYOUT_VERSION,
@@ -105,8 +110,10 @@ export class CivilizationWorldManager {
     this.storage = storage;
 
     this.purgeLegacyStorageKey();
-    const loaded = this.tryReadStorageState();
-    if (loaded) {
+    const loadedResult = this.tryReadStorageState();
+    let shouldPersistInitial = false;
+    if (loadedResult) {
+      const { payload: loaded, migrated } = loadedResult;
       this.state = {
         version: loaded.version,
         generatorVersion: loaded.generatorVersion,
@@ -119,13 +126,28 @@ export class CivilizationWorldManager {
         historicalEvents: loaded.historicalEvents,
       };
       this.nextIdSeq = loaded.nextIdSeq;
+      shouldPersistInitial = migrated;
     } else {
+      const hadStaleEntry = this.hasStoredStateEntry();
       const generated = generateWorldCivilizations(world);
       this.state = generated.state;
       this.nextIdSeq = generated.nextIdSeq;
+      shouldPersistInitial = hadStaleEntry;
     }
 
     this.rebuildIndices();
+    if (shouldPersistInitial) {
+      this.saveToStorage();
+    }
+  }
+
+  private hasStoredStateEntry(): boolean {
+    if (!this.storage) return false;
+    try {
+      return this.storage.getItem(this.getStorageKey()) !== null;
+    } catch {
+      return false;
+    }
   }
 
   private purgeLegacyStorageKey(): void {
@@ -964,7 +986,9 @@ export class CivilizationWorldManager {
       simulationTick: payload.simulationTick ?? 0,
       societies: payload.societies,
       territories: payload.territories,
-      settlements: payload.settlements.map((s) => this.normalizeSettlementPieces(s)),
+      settlements: payload.settlements.map((s) =>
+        this.upgradeSettlementLayoutIfNeeded(s, payload.societies).settlement,
+      ),
       historicalEvents: Array.isArray(payload.historicalEvents) ? payload.historicalEvents : [],
     };
     this.nextIdSeq = typeof payload.nextIdSeq === 'number' ? payload.nextIdSeq : 1000;
@@ -973,18 +997,176 @@ export class CivilizationWorldManager {
     return true;
   }
 
-  private normalizeSettlementPieces(settlement: SettlementRecord): SettlementRecord {
-    for (const bp of settlement.physicalLayout.buildings) {
-      for (const piece of bp.structuralPieces) {
-        piece.pieceId = normalizeLegacyPieceId(piece.pieceId as string);
+  private isFortifiedWallBlueprint(bp: SettlementBuildingBlueprint): boolean {
+    return (
+      bp.role === 'wall_segment' &&
+      bp.structuralPieces.some(
+        (p) =>
+          p.pieceId === 'foundation_bastion' ||
+          p.pieceId === 'wall_fortress_tall' ||
+          p.pieceId === 'wall_battlement' ||
+          p.pieceId === 'wall_connectable',
+      )
+    );
+  }
+
+  private isPerimeterWallPieceId(pieceId: string): boolean {
+    return (
+      pieceId === 'wall_connectable' ||
+      pieceId === 'wall_battlement' ||
+      pieceId === 'wall_fortress_tall'
+    );
+  }
+
+  private stripBurghPerimeterWalls(settlement: SettlementRecord): boolean {
+    const layout = settlement.physicalLayout;
+    const removedPieceIds = new Set<string>();
+    const keptBuildings: SettlementBuildingBlueprint[] = [];
+    let changed = false;
+
+    for (const bp of layout.buildings) {
+      const isWallBlueprint =
+        bp.role === 'wall_segment' ||
+        (bp.structuralPieces.length > 0 &&
+          bp.structuralPieces.every((p) => this.isPerimeterWallPieceId(p.pieceId as string)));
+      if (isWallBlueprint) {
+        for (const p of bp.structuralPieces) {
+          removedPieceIds.add(p.id);
+        }
+        changed = true;
+        continue;
       }
+
+      const filtered = bp.structuralPieces.filter((p) => {
+        if (this.isPerimeterWallPieceId(p.pieceId as string)) {
+          removedPieceIds.add(p.id);
+          return false;
+        }
+        return true;
+      });
+      if (filtered.length !== bp.structuralPieces.length) {
+        bp.structuralPieces = filtered;
+        changed = true;
+      }
+      keptBuildings.push(bp);
+    }
+
+    if (changed) {
+      layout.buildings = keptBuildings;
+    }
+
+    if (removedPieceIds.size > 0) {
+      for (const bp of layout.buildings) {
+        for (const piece of bp.structuralPieces) {
+          if (!Array.isArray(piece.connections) || piece.connections.length === 0) continue;
+          const pruned = piece.connections.filter((id) => !removedPieceIds.has(id));
+          if (pruned.length !== piece.connections.length) {
+            piece.connections = pruned;
+          }
+        }
+      }
+      if (layout.extraPlayerPieces) {
+        for (const piece of layout.extraPlayerPieces) {
+          if (!Array.isArray(piece.connections) || piece.connections.length === 0) continue;
+          const pruned = piece.connections.filter((id) => !removedPieceIds.has(id));
+          if (pruned.length !== piece.connections.length) {
+            piece.connections = pruned;
+          }
+        }
+      }
+    }
+
+    return changed;
+  }
+
+  private upgradeSettlementLayoutIfNeeded(
+    settlement: SettlementRecord,
+    societies: readonly CivilizationRecord[],
+  ): { settlement: SettlementRecord; migrated: boolean } {
+    let migrated = false;
+    let revisionBumped = false;
+    const layout = settlement.physicalLayout;
+    const isBurgh =
+      settlement.id === 'set_pedralva_burgh' ||
+      settlement.id === 'set_reference_city' ||
+      (settlement.scale === 'city' && settlement.isCapital);
+
+    if (layout.version < SETTLEMENT_LAYOUT_VERSION) {
+      if (isBurgh && BURGH_PERIMETER_WALLS_ENABLED) {
+        const society = societies.find((c) => c.id === settlement.societyId);
+        if (society) {
+          const fresh = generateBurghPhysicalLayout(
+            this.world,
+            settlement,
+            society,
+            layout.revision ?? 1,
+          );
+          const freshFortifiedById = new Map<string, SettlementBuildingBlueprint>();
+          const freshFortifiedByLabel = new Map<string, SettlementBuildingBlueprint>();
+          for (const bp of fresh.buildings) {
+            if (!this.isFortifiedWallBlueprint(bp)) continue;
+            freshFortifiedById.set(bp.id, bp);
+            freshFortifiedByLabel.set(bp.label, bp);
+          }
+          layout.buildings = layout.buildings.map((bp) => {
+            if (!this.isFortifiedWallBlueprint(bp)) return bp;
+            return freshFortifiedById.get(bp.id) ?? freshFortifiedByLabel.get(bp.label) ?? bp;
+          });
+        }
+      }
+      layout.version = SETTLEMENT_LAYOUT_VERSION;
+      layout.revision = (layout.revision ?? 1) + 1;
+      revisionBumped = true;
+      migrated = true;
+    }
+
+    if (isBurgh && !BURGH_PERIMETER_WALLS_ENABLED) {
+      const stripped = this.stripBurghPerimeterWalls(settlement);
+      if (stripped) {
+        if (!revisionBumped) {
+          layout.revision = (layout.revision ?? 1) + 1;
+        }
+        migrated = true;
+      }
+    }
+
+    const piecesMigrated = this.normalizeSettlementPieces(settlement);
+    return { settlement, migrated: migrated || piecesMigrated };
+  }
+
+  private normalizeSettlementPieces(settlement: SettlementRecord): boolean {
+    let changed = false;
+    for (const bp of settlement.physicalLayout.buildings) {
+      const prev = bp.structuralPieces;
+      const next = migrateLegacyWallInstances(prev);
+      if (next.length !== prev.length || next.some((p, idx) => p !== prev[idx])) {
+        changed = true;
+      }
+      for (const piece of next) {
+        const normalized = normalizeLegacyPieceId(piece.pieceId as string);
+        if (normalized !== piece.pieceId) {
+          piece.pieceId = normalized;
+          changed = true;
+        }
+      }
+      bp.structuralPieces = next;
     }
     if (settlement.physicalLayout.extraPlayerPieces) {
-      for (const piece of settlement.physicalLayout.extraPlayerPieces) {
-        piece.pieceId = normalizeLegacyPieceId(piece.pieceId as string);
+      const prev = settlement.physicalLayout.extraPlayerPieces;
+      const next = migrateLegacyWallInstances(prev);
+      if (next.length !== prev.length || next.some((p, idx) => p !== prev[idx])) {
+        changed = true;
       }
+      for (const piece of next) {
+        const normalized = normalizeLegacyPieceId(piece.pieceId as string);
+        if (normalized !== piece.pieceId) {
+          piece.pieceId = normalized;
+          changed = true;
+        }
+      }
+      settlement.physicalLayout.extraPlayerPieces = next;
     }
-    return settlement;
+    return changed;
   }
 
   public saveToStorage(storageOverride: CivilizationStorageAdapter | null = this.storage): boolean {
@@ -1005,7 +1187,7 @@ export class CivilizationWorldManager {
     }
   }
 
-  private tryReadStorageState(): SerializedCivilizationState | null {
+  private tryReadStorageState(): { payload: SerializedCivilizationState; migrated: boolean } | null {
     if (!this.storage) return null;
     try {
       const raw = this.storage.getItem(this.getStorageKey());
@@ -1021,14 +1203,20 @@ export class CivilizationWorldManager {
         parsed.settlements.some(
           (s) =>
             !s.physicalLayout ||
-            s.physicalLayout.version !== SETTLEMENT_LAYOUT_VERSION ||
+            typeof s.physicalLayout.version !== 'number' ||
+            s.physicalLayout.version > SETTLEMENT_LAYOUT_VERSION ||
             !Array.isArray(s.physicalLayout.buildings),
         )
       ) {
         return null;
       }
-      parsed.settlements = parsed.settlements.map((s) => this.normalizeSettlementPieces(s));
-      return parsed;
+      let migrated = false;
+      parsed.settlements = parsed.settlements.map((s) => {
+        const res = this.upgradeSettlementLayoutIfNeeded(s, parsed.societies);
+        if (res.migrated) migrated = true;
+        return res.settlement;
+      });
+      return { payload: parsed, migrated };
     } catch {
       return null;
     }

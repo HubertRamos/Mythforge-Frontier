@@ -30,6 +30,7 @@ export type BuildingPieceId =
   | 'doorframe_tall'
   | 'wall_gable_wide'
   | 'wall_fortress_tall'
+  | 'wall_connectable'
   | 'wall_hall_lancet'
   | 'wall_storefront_wide'
   // 3. Portas e Janelas (16)
@@ -128,6 +129,7 @@ export type BuildingPieceId =
 export type BuildingCategory =
   | 'fundacoes'
   | 'paredes'
+  | 'muralhas'
   | 'aberturas'
   | 'coberturas'
   | 'pisos'
@@ -276,6 +278,8 @@ export interface BuildingInstance {
   settlementId?: string;
   /** Optional logical building ID within settlement blueprint */
   settlementBuildingId?: string;
+  /** Deterministic neighbor-arm topology signature for experimental auto-connecting walls */
+  connectableWallSignature?: string;
 }
 
 export interface SnapCandidate {
@@ -346,6 +350,7 @@ export interface BuildingHudSnapshot {
   snappedToName: string | null;
   placedCount: number;
   infiniteResources: boolean;
+  experimentalConnectableWalls?: boolean;
   environmentLabel: string;
   barSlots: readonly BuildingBarSlotHudView[];
   targetBuilding: BuildingTargetInfo | null;

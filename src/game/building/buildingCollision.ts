@@ -20,6 +20,15 @@ import {
   BUILDING_WIDE_STEEP_ROOF_HEIGHT,
   BuildingInstance,
 } from './buildingTypes';
+import {
+  computeConnectableWallState,
+  CONNECTABLE_WALL_ARM_THICKNESS,
+  CONNECTABLE_WALL_BASE_HEIGHT,
+  ConnectableWallPerimeterInfo,
+  detectFortifiedSquarePerimeters,
+  getConnectableWallColliderSpecs,
+  isConnectableWallPiece,
+} from './connectableWall';
 import { getTerrainHeightAt } from '../core/math';
 import { ObstacleShape, TerrainZone } from '../core/types';
 
@@ -67,11 +76,17 @@ export function buildObstaclesForStructures(
   actorHeight = 1.75,
 ): ObstacleShape[] {
   const out: ObstacleShape[] = [];
+  let perimeters: Map<string, ConnectableWallPerimeterInfo> | null = null;
 
   for (const s of structures) {
     const def = BUILDING_PIECES[s.pieceId];
-    for (let i = 0; i < def.colliders.length; i++) {
-      const col = def.colliders[i];
+    let colliders = def.colliders;
+    if (isConnectableWallPiece(s.pieceId)) {
+      if (!perimeters) perimeters = detectFortifiedSquarePerimeters(structures);
+      colliders = getConnectableWallColliderSpecs(s, structures, perimeters);
+    }
+    for (let i = 0; i < colliders.length; i++) {
+      const col = colliders[i];
       if (col.onlyWhenClosed && s.isOpen) {
         continue;
       }
@@ -125,11 +140,17 @@ export function buildObstaclesForProjectiles(
   structures: readonly BuildingInstance[],
 ): ObstacleShape[] {
   const out: ObstacleShape[] = [];
+  let perimeters: Map<string, ConnectableWallPerimeterInfo> | null = null;
 
   for (const s of structures) {
     const def = BUILDING_PIECES[s.pieceId];
-    for (let i = 0; i < def.colliders.length; i++) {
-      const col = def.colliders[i];
+    let colliders = def.colliders;
+    if (isConnectableWallPiece(s.pieceId)) {
+      if (!perimeters) perimeters = detectFortifiedSquarePerimeters(structures);
+      colliders = getConnectableWallColliderSpecs(s, structures, perimeters);
+    }
+    for (let i = 0; i < colliders.length; i++) {
+      const col = colliders[i];
       if (col.onlyWhenClosed && s.isOpen) {
         continue;
       }
@@ -185,6 +206,7 @@ export function getWalkableGroundHeightAt(
     ? terrainHeightAt(x, z, actorY)
     : getTerrainHeightAt(x, z, zones);
   const halfCell = BUILDING_CELL_SIZE * 0.5;
+  let perimeters: Map<string, ConnectableWallPerimeterInfo> | null = null;
 
   for (const s of structures) {
     const local = worldToLocalXZ(x, z, s.position.x, s.position.z, s.yaw);
@@ -433,6 +455,44 @@ export function getWalkableGroundHeightAt(
         const roofY = s.position.y + 0.1 + t * BUILDING_PYRAMID_ROOF_HEIGHT;
         if (roofY <= actorY + 0.48 && roofY > highestY) {
           highestY = roofY;
+        }
+      }
+    } else if (isConnectableWallPiece(s.pieceId)) {
+      const deckY = s.position.y + CONNECTABLE_WALL_BASE_HEIGHT;
+      if (deckY <= actorY + 0.42 && deckY > highestY) {
+        if (!perimeters) perimeters = detectFortifiedSquarePerimeters(structures);
+        const state = computeConnectableWallState(s, structures, perimeters);
+        let onWall = false;
+        if (state.isFortifiedCorner) {
+          const cb = Math.cos(state.bastionLocalAngle);
+          const sb = Math.sin(state.bastionLocalAngle);
+          const bx = local.x * cb - local.z * sb;
+          const bz = local.x * sb + local.z * cb;
+          const limit = state.profileSpec.bastionHalf + 0.06;
+          onWall = Math.abs(bx) <= limit && Math.abs(bz) <= limit;
+        } else {
+          onWall = Math.hypot(local.x, local.z) <= state.profileSpec.bastionHalf + 0.06;
+        }
+        if (!onWall) {
+          for (let i = 0; i < state.arms.length; i++) {
+            const arm = state.arms[i];
+            const armThick =
+              arm.isPerimeterArm && state.profile !== 'normal'
+                ? state.profileSpec.wallThickness
+                : CONNECTABLE_WALL_ARM_THICKNESS;
+            const halfThick = armThick * 0.5 + 0.06;
+            const ca = Math.cos(arm.localAngle);
+            const sa = Math.sin(arm.localAngle);
+            const ax = local.x * ca - local.z * sa;
+            const az = local.x * sa + local.z * ca;
+            if (ax >= -0.06 && ax <= arm.halfSpan + 0.06 && Math.abs(az) <= halfThick) {
+              onWall = true;
+              break;
+            }
+          }
+        }
+        if (onWall) {
+          highestY = deckY;
         }
       }
     }

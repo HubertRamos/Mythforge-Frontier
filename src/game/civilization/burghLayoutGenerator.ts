@@ -235,6 +235,13 @@ class PieceCollector {
  *   with >= 6 truly independent residences across >= 4 roof hues, an exterior Arrabalde house,
  *   and open eastern meadow reserved for organic future growth.
  */
+/**
+ * Temporarily suspends perimeter curtain wall generation (`wall_segment`) in Burgo de Pedralva
+ * so urban development can proceed without walls. Flip back to `true` to re-enable generation;
+ * wall pieces, models, catalog entries, and placement systems remain intact.
+ */
+export const BURGH_PERIMETER_WALLS_ENABLED = false;
+
 export function generateBurghPhysicalLayout(
   world: WorldGeographicModel,
   settlement: Pick<
@@ -550,7 +557,7 @@ export function generateBurghPhysicalLayout(
     z: number;
     yaw: number;
     tiers: 2 | 3;
-    roofKind: 'roof_conical_grand' | 'roof_octagonal' | 'roof_cupola_lantern';
+    roofKind: 'roof_conical_grand' | 'roof_octagonal' | 'roof_cupola_lantern' | 'crenellated';
     accent: string;
     doorAngleIndex?: number;
   }): SettlementBuildingBlueprint => {
@@ -622,11 +629,13 @@ export function generateBurghPhysicalLayout(
         -theta,
       );
     }
-    c.add(opts.roofKind, 0, curY, 0, 0, { accent: opts.accent });
-    if (opts.roofKind === 'roof_conical_grand') {
-      c.add('roof_spire', 0, curY + GCR_H, 0, 0, { tier: 'metal' });
-    } else if (opts.roofKind === 'roof_cupola_lantern') {
-      c.add('roof_spire', 0, curY + 2.8, 0, 0, { tier: 'metal' });
+    if (opts.roofKind !== 'crenellated') {
+      c.add(opts.roofKind, 0, curY, 0, 0, { accent: opts.accent });
+      if (opts.roofKind === 'roof_conical_grand') {
+        c.add('roof_spire', 0, curY + GCR_H, 0, 0, { tier: 'metal' });
+      } else if (opts.roofKind === 'roof_cupola_lantern') {
+        c.add('roof_spire', 0, curY + 2.8, 0, 0, { tier: 'metal' });
+      }
     }
     c.add('brazier_standing', 0, curY, OCT_OUTER_A - 1.2, 0, { tier: 'metal' });
 
@@ -894,7 +903,7 @@ export function generateBurghPhysicalLayout(
   const vNE = pt(38, -44);
   const vSE = pt(38, 40);
 
-  buildSquareBastionTower({
+  buildOctagonalTower({
     id: allocId('watchtower'),
     label: 'Baluarte Sudoeste da Encosta',
     x: vSW.x,
@@ -902,21 +911,21 @@ export function generateBurghPhysicalLayout(
     yaw: 0.35,
     tiers: 2,
     accent: '#5a566b',
-    doorSide: 'E',
+    doorAngleIndex: 2,
     roofKind: 'crenellated',
   });
-  buildSquareBastionTower({
+  buildOctagonalTower({
     id: allocId('watchtower'),
     label: 'Torre do Penhasco Oeste',
     x: vWestCrag.x,
     z: vWestCrag.z,
     yaw: 0,
-    tiers: 3,
+    tiers: 2,
     accent: '#475c7a',
-    doorSide: 'E',
-    roofKind: 'roof_pyramid',
+    doorAngleIndex: 2,
+    roofKind: 'crenellated',
   });
-  buildSquareBastionTower({
+  buildOctagonalTower({
     id: allocId('watchtower'),
     label: 'Torreão Noroeste da Crista',
     x: vNW.x,
@@ -924,8 +933,8 @@ export function generateBurghPhysicalLayout(
     yaw: 0.25,
     tiers: 2,
     accent: '#5a566b',
-    doorSide: 'S',
-    roofKind: 'roof_conical',
+    doorAngleIndex: 4,
+    roofKind: 'crenellated',
   });
   buildOctagonalTower({
     id: allocId('watchtower'),
@@ -938,7 +947,7 @@ export function generateBurghPhysicalLayout(
     accent: '#4d6b53',
     doorAngleIndex: 4,
   });
-  buildSquareBastionTower({
+  buildOctagonalTower({
     id: allocId('watchtower'),
     label: 'Baluarte Sudeste',
     x: vSE.x,
@@ -946,11 +955,11 @@ export function generateBurghPhysicalLayout(
     yaw: -0.35,
     tiers: 2,
     accent: '#8c4a32',
-    doorSide: 'W',
-    roofKind: 'roof_pyramid',
+    doorAngleIndex: 6,
+    roofKind: 'crenellated',
   });
 
-  // Helper: Terrain-following modular curtain wall line (`foundation_bastion` + `wall_fortress_tall` + `machicolation_parapet` + optional inner stair)
+  // Helper: Terrain-following modular curtain wall line (`foundation_bastion` + stacked 2-tier `wall_connectable` + `machicolation_parapet` + optional inner stair)
   const buildCurtainWallRun = (opts: {
     label: string;
     from: { x: number; z: number };
@@ -965,10 +974,13 @@ export function generateBurghPhysicalLayout(
     const dx = opts.to.x - opts.from.x;
     const dz = opts.to.z - opts.from.z;
     const len = Math.hypot(dx, dz);
-    const trimS = opts.trimStartMeters ?? 3.6;
-    const trimE = opts.trimEndMeters ?? 3.6;
+    const trimS = opts.trimStartMeters ?? Number(OCT_WALL_A.toFixed(4));
+    const trimE = opts.trimEndMeters ?? Number(OCT_WALL_A.toFixed(4));
     const usable = len - trimS - trimE;
     if (usable < 2.6) return;
+    // Reserve the blueprint sequence slot even while walls are suspended so all subsequent building IDs stay stable.
+    const wallBpId = allocId('wall_segment');
+    if (!BURGH_PERIMETER_WALLS_ENABLED) return;
 
     const ux = dx / len;
     const uz = dz / len;
@@ -979,13 +991,20 @@ export function generateBurghPhysicalLayout(
     // Orient wall's local -Z outward
     const wallYaw = round2(Math.atan2(-outX, -outZ));
 
-    const bayCount = Math.max(1, Math.round(usable / CELL));
-    const stepLen = usable / bayCount;
-    const wallBpId = allocId('wall_segment');
+    const isFortifiedConnectableRun = !opts.lowCliffBreastwork;
+    const effSpan = isFortifiedConnectableRun ? Math.max(0.1, usable - 0.9) : usable;
+    const bayCount = isFortifiedConnectableRun
+      ? Math.max(1, Math.ceil(effSpan / CELL))
+      : Math.max(1, Math.round(usable / CELL));
+    const stepLen = effSpan / bayCount;
+    const nodeCount = isFortifiedConnectableRun ? bayCount + 1 : bayCount;
     const allPieces: BuildingInstance[] = [];
 
-    for (let i = 0; i < bayCount; i++) {
-      const dist = trimS + stepLen * (i + 0.5);
+    const sampledNodes: Array<{ i: number; bx: number; bz: number; by: number }> = [];
+    for (let i = 0; i < nodeCount; i++) {
+      const dist = isFortifiedConnectableRun
+        ? trimS + 0.45 + stepLen * i
+        : trimS + stepLen * (i + 0.5);
       const bx = round2(opts.from.x + ux * dist);
       const bz = round2(opts.from.z + uz * dist);
       if (
@@ -995,8 +1014,28 @@ export function generateBurghPhysicalLayout(
       ) {
         continue;
       }
-
       const by = resolvePlotFoundationBaseY(world, bx, bz, wallYaw, [[-1.1, 0], [0, 0], [1.1, 0]]);
+      sampledNodes.push({ i, bx, bz, by });
+    }
+
+    // Clamp steep voxel terrace transitions to <= 0.60m (strictly within CONNECTABLE_WALL_MAX_VERTICAL_STEP = 0.65m)
+    // using a downward-safe bidirectional pass so bastion foundations remain 100% grounded without gaps.
+    if (isFortifiedConnectableRun && sampledNodes.length > 1) {
+      const maxVerticalStep = 0.6;
+      for (let k = 1; k < sampledNodes.length; k++) {
+        if (sampledNodes[k].by > sampledNodes[k - 1].by + maxVerticalStep) {
+          sampledNodes[k].by = round2(sampledNodes[k - 1].by + maxVerticalStep);
+        }
+      }
+      for (let k = sampledNodes.length - 2; k >= 0; k--) {
+        if (sampledNodes[k].by > sampledNodes[k + 1].by + maxVerticalStep) {
+          sampledNodes[k].by = round2(sampledNodes[k + 1].by + maxVerticalStep);
+        }
+      }
+    }
+
+    for (const node of sampledNodes) {
+      const { i, bx, bz, by } = node;
       const c = new PieceCollector(
         settlement.id,
         `${wallBpId}_seg${i}`,
@@ -1014,10 +1053,12 @@ export function generateBurghPhysicalLayout(
         c.add('wall_stone', 0, F_H, 0, 0);
         c.add('parapet_crenellated', 0, F_H + H, 0, 0);
       } else {
+        const isInteriorNode = i > 0 && i < nodeCount - 1;
         c.add('foundation_bastion', 0, 0, 0, 0);
-        c.add('wall_fortress_tall', 0, EF_H, 0, 0);
-        c.add(i % 2 === 0 ? 'machicolation_parapet' : 'parapet_crenellated', 0, EF_H + MH, -0.25, 0);
-        if (i % 3 === 1) {
+        // Two stacked unified adaptive wall tiers matching monumental height (2 × 2.6m = 5.2m)
+        c.add('wall_connectable', 0, EF_H, 0, 0);
+        c.add('wall_connectable', 0, EF_H + H, 0, 0);
+        if (isInteriorNode && i % 3 === 1) {
           c.add('buttress', 0, EF_H, -0.4, 0);
         }
         if (opts.addInnerRampartStair && i === Math.floor(bayCount * 0.5)) {
@@ -2566,7 +2607,7 @@ export function generateBurghPhysicalLayout(
   ];
 
   return {
-    version: 5,
+    version: 8,
     revision,
     materialTier: tier,
     accentHex,

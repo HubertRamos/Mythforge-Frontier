@@ -29,6 +29,17 @@ import {
   BuildingPieceId,
   SettlementArchitecturalModuleId,
 } from './buildingTypes';
+import {
+  CONNECTABLE_WALL_ARM_THICKNESS,
+  CONNECTABLE_WALL_BASE_HEIGHT,
+  CONNECTABLE_WALL_PIER_FOOTPRINT,
+  CONNECTABLE_WALL_PIER_RADIUS,
+  CONNECTABLE_WALL_PROFILE_SPECS,
+  CONNECTABLE_WALL_TOTAL_HEIGHT,
+  ConnectableWallState,
+  getUniformSideMerlonLayout,
+  shouldBuildPierSectorMerlon,
+} from './connectableWall';
 
 export interface BuildingMaterialPalette {
   plankMat: THREE.MeshStandardMaterial;
@@ -42,6 +53,7 @@ export interface BuildingMaterialPalette {
   crystalMat: THREE.MeshStandardMaterial;
   plasterMat: THREE.MeshStandardMaterial;
   slateMat: THREE.MeshStandardMaterial;
+  walkwayStoneMat: THREE.MeshStandardMaterial;
   glassMat: THREE.MeshStandardMaterial;
   bronzeMat: THREE.MeshStandardMaterial;
 }
@@ -56,6 +68,7 @@ export interface BuildingModelLibrary {
     tier: BuildingMaterialTier,
     isPreview: boolean,
     culturalAccentHex?: string,
+    connectableWallState?: ConnectableWallState,
   ) => THREE.Group;
   createSettlementPropMesh: (
     kind: SettlementArchitecturalModuleId,
@@ -764,6 +777,7 @@ export function createBuildingModelLibrary(
     if (mat === p.crystalMat) return 'crystalMat';
     if (mat === p.plasterMat) return 'plasterMat';
     if (mat === p.slateMat) return 'slateMat';
+    if (mat === p.walkwayStoneMat) return 'walkwayStoneMat';
     if (mat === p.glassMat) return 'glassMat';
     if (mat === p.bronzeMat) return 'bronzeMat';
     return 'stoneMat';
@@ -1029,6 +1043,15 @@ export function createBuildingModelLibrary(
       metalness: 0.78,
     });
 
+    const walkwayStoneMat = makeStd({
+      color: tier === 'arcane' ? 0x94a3b8 : 0x7d838b,
+      map: stoneAlbedo,
+      bumpMap: stoneBump,
+      bumpScale: 0.036,
+      roughness: 0.9,
+      metalness: 0.04,
+    });
+
     const built: BuildingMaterialPalette = {
       plankMat,
       plankAltMat,
@@ -1041,6 +1064,7 @@ export function createBuildingModelLibrary(
       crystalMat,
       plasterMat,
       slateMat,
+      walkwayStoneMat,
       glassMat,
       bronzeMat,
     };
@@ -1095,6 +1119,7 @@ export function createBuildingModelLibrary(
     tier: BuildingMaterialTier,
     isPreview: boolean,
     culturalAccentHex = '#c27d38',
+    connectableWallState?: ConnectableWallState,
   ): THREE.Group {
     const root = new THREE.Group();
     root.name = `BuildPiece_${pieceId}`;
@@ -1103,8 +1128,9 @@ export function createBuildingModelLibrary(
     const matOf = (m: THREE.MeshStandardMaterial): THREE.Material =>
       isPreview ? previewFreeMat : m;
 
+    const isDynamicConnectableWall = pieceId === 'wall_connectable';
     const cachedPieceKey = `piece:${pieceId}`;
-    const cachedMain = mergedPartsCache.get(cachedPieceKey);
+    const cachedMain = isDynamicConnectableWall ? undefined : mergedPartsCache.get(cachedPieceKey);
     const isSingleHingeDoor =
       pieceId === 'door' ||
       pieceId === 'door_ornate' ||
@@ -1927,15 +1953,37 @@ export function createBuildingModelLibrary(
       addMesh(root, getBox(CELL - 0.012, 0.08, 0.14), matOf(palette.slateMat), 0, PL_H - 0.05, HALF - 0.076, isPreview);
     } else if (pieceId === 'wall_battlement') {
       const BH = BUILDING_BATTLEMENT_HEIGHT;
-      addWallCornerPosts(root, matOf(palette.stoneMat), matOf(palette.stoneMat), 0.185, H, isPreview);
-      addMesh(root, getBox(CELL - 0.24, H - 0.2, WT + 0.06), matOf(palette.stoneMat), 0, (H - 0.2) * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
-      addMesh(root, getBox(CELL - 0.24, 0.18, WT + 0.14), matOf(palette.plankAltMat), 0, H - 0.09, 0, isPreview);
-      for (const mx of [-1.02, 0, 1.02]) {
-        addMesh(root, getBox(0.68, BH - H, WT + 0.06), matOf(palette.stoneMat), mx, H + (BH - H) * 0.5, -0.02, isPreview, 0, 0, 0, 'stoneMat');
-        addMesh(root, getBox(0.74, 0.1, WT + 0.14), matOf(palette.plankAltMat), mx, BH - 0.05, -0.02, isPreview);
+      const merlonH = BH - H;
+      // Rotational corner-joint masonry piers close straight, 45° octagonal, and 90° joins without gaps
+      addWallCornerPosts(root, matOf(palette.stoneMat), matOf(palette.stoneMat), 0.21, H + 0.02, isPreview);
+      // Battered stone plinth footing
+      addMesh(root, getBox(CELL - 0.14, 0.44, WT + 0.18), matOf(palette.stoneMat), 0, 0.22, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(CELL - 0.16, 0.1, WT + 0.14), matOf(palette.plankAltMat), 0, 0.48, 0, isPreview);
+      // Robust curtain body & mid horizontal string course
+      addMesh(root, getBox(CELL - 0.18, H - 0.66, WT + 0.1), matOf(palette.stoneMat), 0, 0.52 + (H - 0.66) * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(CELL - 0.16, 0.1, WT + 0.14), matOf(palette.plankAltMat), 0, 1.56, 0, isPreview);
+      // Projecting corbels supporting the outer battlement cornice (local -Z faces outward)
+      for (const cx of [-1.05, -0.35, 0.35, 1.05]) {
+        addMesh(root, getBox(0.18, 0.22, 0.16), matOf(palette.plankAltMat), cx, H - 0.26, -(WT * 0.5 + 0.08), isPreview);
       }
-      addMesh(root, getBox(0.14, 0.72, 0.12), matOf(palette.slateMat), 0, 1.45, -0.15, isPreview);
-      addMesh(root, getBox(CELL - 0.28, 0.14, 0.18), matOf(palette.timberMat), 0, 0.12, 0.18, isPreview);
+      // Upper parapet cornice slab (roofless top)
+      addMesh(root, getBox(CELL - 0.12, 0.18, WT + 0.2), matOf(palette.plankAltMat), 0, H - 0.09, -0.02, isPreview);
+      // Integrated merlons with beveled/stepped stone caps + continuous cylindrical vertex merlons
+      for (const mx of [-0.56, 0.56]) {
+        addMesh(root, getBox(0.58, merlonH - 0.08, WT + 0.08), matOf(palette.stoneMat), mx, H + (merlonH - 0.08) * 0.5, -0.02, isPreview, 0, 0, 0, 'stoneMat');
+        addMesh(root, getBox(0.64, 0.09, WT + 0.15), matOf(palette.plankAltMat), mx, BH - 0.045, -0.02, isPreview);
+      }
+      for (const [side, hOff] of [[-1, -0.008], [1, 0]] as const) {
+        const px = side * HALF;
+        const bodyH = merlonH - 0.08 + hOff;
+        addMesh(root, getCyl(0.215 + side * 0.003, 0.215 + side * 0.003, bodyH, 12), matOf(palette.stoneMat), px, H + bodyH * 0.5, 0, isPreview);
+        addMesh(root, getCyl(0.245 + side * 0.003, 0.23 + side * 0.003, 0.09, 12), matOf(palette.plankAltMat), px, BH - 0.045 + hOff, 0, isPreview);
+      }
+      // Deep central medieval crosslet arrow slit (distinct from gate/window openings)
+      addMesh(root, getBox(0.13, 0.78, 0.1), matOf(palette.slateMat), 0, 1.82, -(WT * 0.5 + 0.04), isPreview);
+      addMesh(root, getBox(0.38, 0.1, 0.1), matOf(palette.slateMat), 0, 1.94, -(WT * 0.5 + 0.04), isPreview);
+      // Inner defensive timber/stone curb ledge
+      addMesh(root, getBox(CELL - 0.24, 0.16, 0.22), matOf(palette.timberMat), 0, 0.14, WT * 0.5 + 0.12, isPreview);
     } else if (pieceId === 'gate_portcullis') {
       // Overhead stone/timber winch header stays on root; wrought-iron spiked grille lives in DoorLift
       addMesh(root, getBox(2.14, 0.22, 0.26), matOf(palette.timberMat), 0, 2.26, 0, isPreview);
@@ -2442,13 +2490,43 @@ export function createBuildingModelLibrary(
       addMesh(root, getBox(rLen + 0.16, 0.18, WT + 0.06), matOf(palette.timberMat), -HALF, WR_H * 0.5, 0, isPreview, 0, 0, rAng);
       addMesh(root, getBox(rLen + 0.16, 0.18, WT + 0.06), matOf(palette.timberMat), HALF, WR_H * 0.5, 0, isPreview, 0, 0, -rAng);
     } else if (pieceId === 'wall_fortress_tall') {
-      addWallCornerPosts(root, matOf(palette.stoneMat), matOf(palette.stoneMat), 0.48, MH, isPreview);
-      addMesh(root, getBox(CELL - 0.06, 0.65, 1.08), matOf(palette.stoneMat), 0, 0.325, 0, isPreview, 0, 0, 0, 'stoneMat');
-      addMesh(root, getBox(CELL - 0.06, MH - 0.25, 0.92), matOf(palette.stoneMat), 0, MH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
-      addMesh(root, getBox(CELL - 0.02, 0.24, 1.06), matOf(palette.plankAltMat), 0, MH - 0.12, 0, isPreview);
-      addMesh(root, getBox(CELL - 0.04, 0.18, 1.02), matOf(palette.plankAltMat), 0, 2.75, 0, isPreview);
-      addMesh(root, getBox(0.16, 1.24, 0.2), matOf(palette.slateMat), 0, 3.65, -0.44, isPreview);
-      addMesh(root, getBox(0.42, 0.96, 1.02), matOf(palette.plankAltMat), 0, 1.4, 0, isPreview);
+      const deckY = MH - 0.68;
+      // Rotational corner-joint masonry piers close straight, 45° octagonal, and 90° joins smoothly
+      addWallCornerPosts(root, matOf(palette.stoneMat), matOf(palette.stoneMat), 0.485, deckY + 0.02, isPreview);
+      // Stepped battered escarpment footing
+      addMesh(root, getBox(CELL - 0.04, 0.68, 1.12), matOf(palette.stoneMat), 0, 0.34, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(CELL - 0.04, 0.34, 1.04), matOf(palette.stoneMat), 0, 0.85, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(CELL - 0.02, 0.12, 1.08), matOf(palette.plankAltMat), 0, 1.06, 0, isPreview);
+      // Massive solid fortress curtain body (no central gate arch or residential framing)
+      addMesh(root, getBox(CELL - 0.06, deckY - 1.24, 0.94), matOf(palette.stoneMat), 0, 1.12 + (deckY - 1.24) * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+      addMesh(root, getBox(CELL - 0.02, 0.16, 1.04), matOf(palette.plankAltMat), 0, 2.74, 0, isPreview);
+      // Outer corbel brackets carrying the heavy defensive parapet cornice (local -Z faces outward)
+      for (const cx of [-1.05, -0.35, 0.35, 1.05]) {
+        addMesh(root, getBox(0.24, 0.34, 0.22), matOf(palette.plankAltMat), cx, deckY - 0.32, -0.5, isPreview);
+      }
+      // Walkable roofless wall-walk (adarve) cornice slab
+      addMesh(root, getBox(CELL - 0.02, 0.2, 1.1), matOf(palette.plankAltMat), 0, deckY - 0.08, -0.02, isPreview);
+      // Continuous outer breastwork wall + integrated top battlements (ameias) reaching MH (5.2m)
+      addMesh(root, getBox(CELL - 0.02, 0.24, 0.32), matOf(palette.stoneMat), 0, deckY + 0.12, -0.36, isPreview, 0, 0, 0, 'stoneMat');
+      for (const mx of [-0.56, 0.56]) {
+        addMesh(root, getBox(0.58, 0.36, 0.32), matOf(palette.stoneMat), mx, deckY + 0.42, -0.36, isPreview, 0, 0, 0, 'stoneMat');
+        addMesh(root, getBox(0.66, 0.09, 0.38), matOf(palette.plankAltMat), mx, MH - 0.045, -0.36, isPreview);
+      }
+      // Corner turret merlon piers along shared ±HALF vertices for seamless crenellated curve transitions
+      for (const [side, hOff] of [[-1, -0.008], [1, 0]] as const) {
+        const px = side * HALF;
+        const capBodyH = 0.58 + hOff;
+        addMesh(root, getCyl(0.25 + side * 0.003, 0.26 + side * 0.003, capBodyH, 12), matOf(palette.stoneMat), px, deckY + capBodyH * 0.5, -0.28, isPreview);
+        addMesh(root, getCyl(0.29 + side * 0.003, 0.27 + side * 0.003, 0.09, 12), matOf(palette.plankAltMat), px, MH - 0.045 + hOff, -0.28, isPreview);
+      }
+      // Low rear curb along inner wall-walk edge
+      addMesh(root, getBox(CELL - 0.06, 0.22, 0.16), matOf(palette.stoneMat), 0, deckY + 0.11, 0.4, isPreview, 0, 0, 0, 'stoneMat');
+      // Twin narrow vertical arrow slits on the outward curtain face
+      for (const sx of [-0.78, 0.78]) {
+        addMesh(root, getBox(0.14, 1.08, 0.14), matOf(palette.slateMat), sx, 3.42, -0.44, isPreview);
+        addMesh(root, getBox(0.42, 0.11, 0.14), matOf(palette.slateMat), sx, 3.62, -0.44, isPreview);
+        addMesh(root, getBox(0.34, 0.1, 0.18), matOf(palette.plankAltMat), sx, 2.84, -0.46, isPreview);
+      }
     } else if (pieceId === 'wall_hall_lancet') {
       addWallCornerPosts(root, matOf(palette.stoneMat), matOf(palette.stoneMat), 0.23, MH, isPreview);
       addMesh(root, getBox(CELL - 0.24, 0.32, 0.48), matOf(palette.stoneMat), 0, 0.16, 0, isPreview);
@@ -2754,6 +2832,522 @@ export function createBuildingModelLibrary(
       for (const sx of [-2.6, -0.9, 0.9, 2.6]) {
         addMesh(root, getBox(0.12, 0.14, 1.75), matOf(palette.timberMat), sx, 0.5, -0.02, isPreview, 0.38, 0, 0);
       }
+    } else if (pieceId === 'wall_connectable') {
+      const state: ConnectableWallState = connectableWallState ?? {
+        arms: [],
+        topology: 'isolated',
+        profile: 'normal',
+        profileSpec: CONNECTABLE_WALL_PROFILE_SPECS.normal,
+        perimeter: null,
+        isFortifiedCorner: false,
+        bastionLocalAngle: 0,
+        inwardSignX: 1,
+        inwardSignZ: 1,
+        hasUpperWallTier: false,
+        hasLowerWallTier: false,
+        isFlushStraight: false,
+        embeddedWallAngles: [],
+        signature: 'isolated',
+      };
+      const stoneM = matOf(palette.stoneMat);
+      const trimM = matOf(palette.plankAltMat);
+      const slitM = matOf(palette.slateMat);
+      const walkM = matOf(palette.walkwayStoneMat);
+      const timberM = matOf(palette.timberMat);
+
+      // Shared vertical datum so decks meet at exact y = 2.600m with zero step or Z-fighting
+      const baseH = CONNECTABLE_WALL_BASE_HEIGHT; // 2.60m walkable wall-walk
+      const topH = CONNECTABLE_WALL_TOTAL_HEIGHT; // 3.20m normal battlement crest
+      const deckH = 0.12;
+      const deckY = baseH - deckH * 0.5;
+      const plinthH = 0.46;
+      const dripH = 0.07;
+      const stringY = 1.48;
+      const corniceH = 0.14;
+      const corniceY = baseH - deckH - corniceH * 0.5;
+
+      const spec = state.profileSpec;
+      const isFortified = state.profile !== 'normal';
+      const isGrand3x3 = state.profile === 'fortified_3x3';
+      const merlonLayout = state.perimeter
+        ? getUniformSideMerlonLayout(state.perimeter.gridSize)
+        : null;
+      const nonPerimeterArms = state.arms.filter((a) => !a.isPerimeterArm);
+      const hasSpurNearAngle = (localAng: number): boolean =>
+        !shouldBuildPierSectorMerlon(localAng, nonPerimeterArms, state.embeddedWallAngles);
+
+      // Recessed medieval crosslet arrow slit with beveled dressed-stone sill
+      const addCrossletSlit = (
+        parent: THREE.Object3D,
+        x: number,
+        y: number,
+        faceZ: number,
+        outSign: 1 | -1,
+      ): void => {
+        const slitZ = faceZ + outSign * 0.008;
+        addMesh(parent, getBox(0.12, 0.72, 0.05), slitM, x, y, slitZ, isPreview, 0, 0, 0, 'slateMat');
+        addMesh(parent, getBox(0.36, 0.1, 0.05), slitM, x, y + 0.09, slitZ, isPreview, 0, 0, 0, 'slateMat');
+        addMesh(parent, getBox(0.34, 0.08, 0.12), trimM, x, y - 0.39, faceZ + outSign * 0.04, isPreview, 0, 0, 0, 'plankAltMat');
+      };
+
+      const addCrossletSlitX = (
+        parent: THREE.Object3D,
+        faceX: number,
+        y: number,
+        z: number,
+        outSign: 1 | -1,
+      ): void => {
+        const slitX = faceX + outSign * 0.008;
+        addMesh(parent, getBox(0.05, 0.72, 0.12), slitM, slitX, y, z, isPreview, 0, 0, 0, 'slateMat');
+        addMesh(parent, getBox(0.05, 0.1, 0.36), slitM, slitX, y + 0.09, z, isPreview, 0, 0, 0, 'slateMat');
+        addMesh(parent, getBox(0.12, 0.08, 0.34), trimM, faceX + outSign * 0.04, y - 0.39, z, isPreview, 0, 0, 0, 'plankAltMat');
+      };
+
+      // Normal-profile dimensions
+      const thick = CONNECTABLE_WALL_ARM_THICKNESS; // 0.86m
+      const pierFoot = CONNECTABLE_WALL_PIER_FOOTPRINT; // 0.98m
+      const pierR = CONNECTABLE_WALL_PIER_RADIUS; // 0.54m
+      const curbH = 0.22;
+      const curbSillH = 0.05;
+      const curbThick = 0.38;
+      const merlonCapH = 0.08;
+      const merlonBodyH = Math.max(0.18, topH - (baseH + curbH + curbSillH) - merlonCapH);
+      const merlonBodyY = baseH + curbH + curbSillH + merlonBodyH * 0.5;
+      const merlonCapY = baseH + curbH + curbSillH + merlonBodyH + merlonCapH * 0.5;
+
+      if (isFortified && state.isFortifiedCorner && merlonLayout) {
+        // Uniform flush 90° mitered medieval fortress corner (halfW === spec.wallThickness * 0.5)
+        const halfW = spec.wallThickness * 0.5;
+        const bSize = halfW * 2;
+        const outT = spec.outerParapetThick;
+        const inT = spec.innerParapetThick;
+        const inSignX = state.inwardSignX;
+        const inSignZ = state.inwardSignZ;
+        const outSignX: 1 | -1 = inSignX === 1 ? -1 : 1;
+        const outSignZ: 1 | -1 = inSignZ === 1 ? -1 : 1;
+        const outBreastH = isGrand3x3 ? 0.54 : 0.48;
+        const sillH = 0.06;
+        const capH = 0.09;
+        const outMerlonH = Math.max(0.24, spec.outerCrestHeight - (baseH + outBreastH + sillH) - capH);
+        const inParapetH = spec.innerParapetHeight - baseH;
+        const hasBasePlinth = !state.hasLowerWallTier;
+        const coreH = baseH - deckH;
+        const bodyH = hasBasePlinth ? coreH - plinthH : coreH;
+        const bodyY = hasBasePlinth ? plinthH + bodyH * 0.5 : coreH * 0.5;
+
+        const corner = new THREE.Group();
+        corner.name = `FortifiedCorner_${state.profile}`;
+        corner.rotation.y = state.bastionLocalAngle;
+
+        const maxSkirt = state.arms.reduce((acc, arm) => Math.max(acc, arm.stepSkirtDepth), 0);
+        if (maxSkirt > 0.02) {
+          addMesh(corner, getBox(bSize + 0.24, maxSkirt, bSize + 0.24), stoneM, 0, -maxSkirt * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+        }
+
+        // Unified solid stone corner shaft + flush stone flagstone wall-walk deck (exact y = 2.600)
+        if (hasBasePlinth) {
+          addMesh(corner, getBox(bSize, plinthH, bSize), stoneM, 0, plinthH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+        }
+        addMesh(corner, getBox(bSize, bodyH, bSize), stoneM, 0, bodyY, 0, isPreview, 0, 0, 0, 'stoneMat');
+        addMesh(corner, getBox(bSize, deckH, bSize), walkM, 0, deckY, 0, isPreview, 0, 0, 0, 'walkwayStoneMat');
+
+        // Helper for non-overlapping mitered exterior L-flanges (prevents coplanar overlap at shared corner)
+        const addOuterLFlange = (
+          proj: number,
+          h: number,
+          y: number,
+          mat: THREE.Material,
+          slot: keyof BuildingMaterialPalette,
+        ): void => {
+          const fullLen = bSize + proj;
+          addMesh(corner, getBox(proj, h, fullLen), mat, outSignX * (halfW + proj * 0.5), y, outSignZ * (proj * 0.5), isPreview, 0, 0, 0, slot);
+          addMesh(corner, getBox(bSize, h, proj), mat, 0, y, outSignZ * (halfW + proj * 0.5), isPreview, 0, 0, 0, slot);
+        };
+
+        if (hasBasePlinth) {
+          const effPlinthH = state.hasUpperWallTier ? plinthH + 0.2 : plinthH;
+          addOuterLFlange(0.16, effPlinthH, effPlinthH * 0.5, stoneM, 'stoneMat');
+          addOuterLFlange(0.11, dripH, effPlinthH + dripH * 0.5, trimM, 'plankAltMat');
+        }
+
+        // Mid-height horizontal dressed-stone string course and cantilevered outer cornice
+        addOuterLFlange(0.08, 0.12, stringY, trimM, 'plankAltMat');
+        addOuterLFlange(0.13, corniceH, corniceY, trimM, 'plankAltMat');
+
+        // Projecting outer cornice corbel brackets along both exterior corner faces
+        const corbelOffsets = isGrand3x3
+          ? [-halfW + 0.42, 0, halfW - 0.42]
+          : [-halfW + 0.44, halfW - 0.44];
+        for (const off of corbelOffsets) {
+          addMesh(corner, getBox(0.16, 0.24, 0.17), trimM, outSignX * (halfW + 0.065), corniceY - corniceH * 0.5 - 0.11, off, isPreview, 0, 0, 0, 'plankAltMat');
+          addMesh(corner, getBox(0.17, 0.24, 0.16), trimM, off, corniceY - corniceH * 0.5 - 0.11, outSignZ * (halfW + 0.065), isPreview, 0, 0, 0, 'plankAltMat');
+        }
+
+        // Subtle outer corner vertex dressed quoin column + alternating bossed ashlar quoins
+        const qSize = 0.34;
+        const qOff = halfW - qSize * 0.5 + 0.03;
+        addMesh(corner, getBox(qSize, bodyH, qSize), trimM, outSignX * qOff, bodyY, outSignZ * qOff, isPreview, 0, 0, 0, 'plankAltMat');
+        for (const qy of [0.76, 1.18, 1.8, 2.18]) {
+          addMesh(corner, getBox(qSize + 0.06, 0.2, qSize + 0.06), trimM, outSignX * (qOff + 0.005), qy, outSignZ * (qOff + 0.005), isPreview, 0, 0, 0, 'plankAltMat');
+        }
+
+        // Subtle inner corner courtyard trim & warm timber ledger notch
+        addMesh(corner, getBox(inT + 0.1, corniceH, inT + 0.1), trimM, inSignX * (halfW - inT * 0.5 + 0.02), corniceY, inSignZ * (halfW - inT * 0.5 + 0.02), isPreview, 0, 0, 0, 'plankAltMat');
+
+        // Recessed medieval crosslet arrow slits on grand 3x3 exterior corner faces
+        const outXAngle = state.bastionLocalAngle + (outSignX > 0 ? 0 : Math.PI);
+        const outZAngle = state.bastionLocalAngle + (outSignZ > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
+        const openOutX = hasSpurNearAngle(outXAngle);
+        const openOutZ = hasSpurNearAngle(outZAngle);
+        if (isGrand3x3) {
+          if (!openOutX) addCrossletSlitX(corner, outSignX * halfW, 1.96, 0, outSignX);
+          if (!openOutZ) addCrossletSlit(corner, 0, 1.96, outSignZ * halfW, outSignZ);
+        }
+
+        if (!state.hasUpperWallTier) {
+          const outFaceX = outSignX * (halfW - outT * 0.5);
+          const outFaceZ = outSignZ * (halfW - outT * 0.5);
+          const gapHalf = 0.44;
+          const sillY = baseH + outBreastH + sillH * 0.5;
+
+          const addBreastSegmentX = (z0: number, z1: number): void => {
+            const segLen = z1 - z0;
+            if (segLen <= 0.04) return;
+            const cz = (z0 + z1) * 0.5;
+            addMesh(corner, getBox(outT, outBreastH, segLen), stoneM, outFaceX, baseH + outBreastH * 0.5, cz, isPreview, 0, 0, 0, 'stoneMat');
+            addMesh(corner, getBox(outT + 0.06, sillH, segLen), trimM, outFaceX, sillY, cz, isPreview, 0, 0, 0, 'plankAltMat');
+          };
+          const addBreastSegmentZ = (x0: number, x1: number): void => {
+            const segLen = x1 - x0;
+            if (segLen <= 0.04) return;
+            const cx = (x0 + x1) * 0.5;
+            addMesh(corner, getBox(segLen, outBreastH, outT), stoneM, cx, baseH + outBreastH * 0.5, outFaceZ, isPreview, 0, 0, 0, 'stoneMat');
+            addMesh(corner, getBox(segLen, sillH, outT + 0.06), trimM, cx, sillY, outFaceZ, isPreview, 0, 0, 0, 'plankAltMat');
+          };
+
+          // Outer X breastwork (full bSize span, split cleanly if a spur exits through it)
+          if (openOutX) {
+            addBreastSegmentX(-halfW, -gapHalf);
+            addBreastSegmentX(gapHalf, halfW);
+          } else {
+            addBreastSegmentX(-halfW, halfW);
+          }
+          // Outer Z breastwork (trimmed by outT at the shared corner miter)
+          const zMinX = outSignX < 0 ? -halfW + outT : -halfW;
+          const zMaxX = outSignX > 0 ? halfW - outT : halfW;
+          if (openOutZ) {
+            addBreastSegmentZ(zMinX, Math.min(zMaxX, -gapHalf));
+            addBreastSegmentZ(Math.max(zMinX, gapHalf), zMaxX);
+          } else {
+            addBreastSegmentZ(zMinX, zMaxX);
+          }
+
+          // Single authoritative wrap-around square corner merlon flush with both outer facades
+          const mW = merlonLayout.merlonWidth;
+          const cMerlonX = outSignX * (halfW - mW * 0.5);
+          const cMerlonZ = outSignZ * (halfW - mW * 0.5);
+          const mY = baseH + outBreastH + sillH + outMerlonH * 0.5;
+          const cY = baseH + outBreastH + sillH + outMerlonH + capH * 0.5;
+          addMesh(corner, getBox(mW, outMerlonH, mW), stoneM, cMerlonX, mY, cMerlonZ, isPreview, 0, 0, 0, 'stoneMat');
+          addMesh(corner, getBox(mW + 0.08, capH, mW + 0.08), trimM, cMerlonX, cY, cMerlonZ, isPreview, 0, 0, 0, 'plankAltMat');
+
+          // Flush inT × inT inner courtyard corner parapet miter with flat overhanging stone coping
+          const inCornerX = inSignX * (halfW - inT * 0.5);
+          const inCornerZ = inSignZ * (halfW - inT * 0.5);
+          const inBodyH = Math.max(0.18, inParapetH - 0.07);
+          addMesh(corner, getBox(inT, inBodyH, inT), stoneM, inCornerX, baseH + inBodyH * 0.5, inCornerZ, isPreview, 0, 0, 0, 'stoneMat');
+          addMesh(corner, getBox(inT + 0.06, 0.07, inT + 0.06), trimM, inCornerX, baseH + inParapetH - 0.035, inCornerZ, isPreview, 0, 0, 0, 'plankAltMat');
+        }
+
+        root.add(corner);
+      } else if (isFortified) {
+        // Flush fortified straight/junction node: optional exterior/courtyard relieving pilasters for 3x3
+        const permArm = state.arms.find((a) => a.isPerimeterArm);
+        if (permArm) {
+          const halfW = spec.wallThickness * 0.5;
+          const outS = permArm.outwardSide;
+          const inS: 1 | -1 = outS === 1 ? -1 : 1;
+          const coreH = baseH - deckH;
+          const bodyH = state.hasLowerWallTier ? coreH : coreH - plinthH;
+          const bodyY = state.hasLowerWallTier ? coreH * 0.5 : plinthH + bodyH * 0.5;
+          const alignGroup = new THREE.Group();
+          alignGroup.name = `FortifiedStraightDetail_${state.profile}`;
+          alignGroup.rotation.y = permArm.localAngle;
+          if (!permArm.openOuterAtOrigin) {
+            if (isGrand3x3) {
+              addMesh(alignGroup, getBox(0.32, bodyH, 0.12), trimM, 0, bodyY, outS * (halfW + 0.05), isPreview, 0, 0, 0, 'plankAltMat');
+            } else {
+              addCrossletSlit(alignGroup, 0, 1.96, outS * halfW, outS);
+            }
+          }
+          if (!permArm.openInnerAtOrigin && isGrand3x3) {
+            addMesh(alignGroup, getBox(0.28, bodyH, 0.08), trimM, 0, bodyY, inS * (halfW + 0.03), isPreview, 0, 0, 0, 'plankAltMat');
+          }
+          root.add(alignGroup);
+        }
+      } else if (state.isFlushStraight && state.arms.length === 2) {
+        // Seamless uninterrupted normal medieval curtain-wall node for flat 180° runs
+        const alignGroup = new THREE.Group();
+        alignGroup.name = 'ConnectableWallStraightCore';
+        alignGroup.rotation.y = state.arms[0].localAngle;
+        for (const side of [-1, 1] as const) {
+          addCrossletSlit(alignGroup, 0, 1.96, side * (thick * 0.5), side);
+        }
+        if (!state.hasUpperWallTier) {
+          addMesh(alignGroup, getBox(0.56, merlonBodyH, curbThick), stoneM, 0, merlonBodyY, 0, isPreview, 0, 0, 0, 'stoneMat');
+          addMesh(alignGroup, getBox(0.64, merlonCapH, curbThick + 0.08), trimM, 0, merlonCapY, 0, isPreview, 0, 0, 0, 'plankAltMat');
+        }
+        root.add(alignGroup);
+      } else {
+        // Dressed medieval stone pier: octagonal drum for angled/hub bends, chamfered square with quoins otherwise
+        const isOctagonal = state.topology === 'angled' || state.topology === 'hub';
+        const hasBasePlinth = !state.hasLowerWallTier;
+        const effPlinthH = hasBasePlinth ? (state.hasUpperWallTier ? plinthH + 0.22 : plinthH) : 0;
+        const coreH = baseH - deckH;
+        const bodyH = coreH - effPlinthH;
+        const bodyY = effPlinthH + bodyH * 0.5;
+        const maxSkirt = state.arms.reduce((acc, arm) => Math.max(acc, arm.stepSkirtDepth), 0);
+
+        if (isOctagonal) {
+          const octRot = Math.PI / 8;
+          if (maxSkirt > 0.02) {
+            addMesh(root, getCyl(pierR + 0.08, pierR + 0.14, maxSkirt, 8), stoneM, 0, -maxSkirt * 0.5, 0, isPreview, 0, octRot, 0, 'stoneMat');
+          }
+          if (hasBasePlinth) {
+            addMesh(root, getCyl(pierR + 0.04, pierR + 0.11, effPlinthH, 8), stoneM, 0, effPlinthH * 0.5, 0, isPreview, 0, octRot, 0, 'stoneMat');
+            addMesh(root, getCyl(pierR + 0.07, pierR + 0.05, dripH, 8), trimM, 0, effPlinthH + dripH * 0.5, 0, isPreview, 0, octRot, 0, 'plankAltMat');
+          }
+          addMesh(root, getCyl(pierR, pierR + 0.015, bodyH, 8), stoneM, 0, bodyY, 0, isPreview, 0, octRot, 0, 'stoneMat');
+          addMesh(root, getCyl(pierR + 0.055, pierR + 0.055, 0.12, 8), trimM, 0, stringY, 0, isPreview, 0, octRot, 0, 'plankAltMat');
+          addMesh(root, getCyl(pierR + 0.1, pierR + 0.045, corniceH, 8), trimM, 0, corniceY, 0, isPreview, 0, octRot, 0, 'plankAltMat');
+          addMesh(root, getCyl(pierR + 0.01, pierR + 0.01, deckH, 8), walkM, 0, deckY, 0, isPreview, 0, octRot, 0, 'walkwayStoneMat');
+
+          if (!state.hasUpperWallTier) {
+            const capR = 0.36;
+            const baseCapH = curbH + curbSillH;
+            addMesh(root, getCyl(capR + 0.08, capR + 0.1, baseCapH, 8), stoneM, 0, baseH + baseCapH * 0.5, 0, isPreview, 0, octRot, 0, 'stoneMat');
+            addMesh(root, getCyl(capR, capR + 0.02, merlonBodyH, 8), stoneM, 0, merlonBodyY, 0, isPreview, 0, octRot, 0, 'stoneMat');
+            addMesh(root, getCyl(capR + 0.07, capR + 0.03, merlonCapH, 8), trimM, 0, merlonCapY, 0, isPreview, 0, octRot, 0, 'plankAltMat');
+          }
+        } else {
+          if (maxSkirt > 0.02) {
+            addMesh(root, getBox(pierFoot + 0.22, maxSkirt, pierFoot + 0.22), stoneM, 0, -maxSkirt * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+          }
+          if (hasBasePlinth) {
+            addMesh(root, getBox(pierFoot + 0.2, effPlinthH, pierFoot + 0.2), stoneM, 0, effPlinthH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+            addMesh(root, getBox(pierFoot + 0.14, dripH, pierFoot + 0.14), trimM, 0, effPlinthH + dripH * 0.5, 0, isPreview, 0, 0, 0, 'plankAltMat');
+          }
+          addMesh(root, getBox(pierFoot, bodyH, pierFoot), stoneM, 0, bodyY, 0, isPreview, 0, 0, 0, 'stoneMat');
+          // Subtle dressed vertical corner quoins framing the pier edges
+          const qOff = pierFoot * 0.5 - 0.08;
+          for (const sx of [-1, 1]) {
+            for (const sz of [-1, 1]) {
+              addMesh(root, getBox(0.2, bodyH, 0.2), trimM, sx * qOff, bodyY, sz * qOff, isPreview, 0, 0, 0, 'plankAltMat');
+            }
+          }
+          addMesh(root, getBox(pierFoot + 0.1, 0.12, pierFoot + 0.1), trimM, 0, stringY, 0, isPreview, 0, 0, 0, 'plankAltMat');
+          addMesh(root, getBox(pierFoot + 0.18, corniceH, pierFoot + 0.18), trimM, 0, corniceY, 0, isPreview, 0, 0, 0, 'plankAltMat');
+          // Small cardinal corbels beneath pier cornice collar
+          const pCorbY = corniceY - corniceH * 0.5 - 0.1;
+          for (const side of [-1, 1]) {
+            addMesh(root, getBox(0.16, 0.2, 0.12), trimM, 0, pCorbY, side * (pierFoot * 0.5 + 0.045), isPreview, 0, 0, 0, 'plankAltMat');
+            addMesh(root, getBox(0.12, 0.2, 0.16), trimM, side * (pierFoot * 0.5 + 0.045), pCorbY, 0, isPreview, 0, 0, 0, 'plankAltMat');
+          }
+          addMesh(root, getBox(pierFoot, deckH, pierFoot), walkM, 0, deckY, 0, isPreview, 0, 0, 0, 'walkwayStoneMat');
+
+          if (!state.hasUpperWallTier) {
+            const isTerminal = state.topology === 'isolated' || state.topology === 'end';
+            const turretBase = isTerminal ? pierFoot * 0.72 : 0.6;
+            const turretCapW = isTerminal ? pierFoot * 0.58 : 0.48;
+            addMesh(root, getBox(turretBase, curbH, turretBase), stoneM, 0, baseH + curbH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+            addMesh(root, getBox(turretBase + 0.06, curbSillH, turretBase + 0.06), trimM, 0, baseH + curbH + curbSillH * 0.5, 0, isPreview, 0, 0, 0, 'plankAltMat');
+            addMesh(root, getBox(turretCapW, merlonBodyH, turretCapW), stoneM, 0, merlonBodyY, 0, isPreview, 0, 0, 0, 'stoneMat');
+            addMesh(root, getBox(turretCapW + 0.1, merlonCapH, turretCapW + 0.1), trimM, 0, merlonCapY, 0, isPreview, 0, 0, 0, 'plankAltMat');
+          }
+        }
+      }
+
+      // Dynamic directional masonry arms (wide fortified curtain for active 2x2/3x3 perimeter edges, normal otherwise)
+      for (let i = 0; i < state.arms.length; i++) {
+        const arm = state.arms[i];
+        const isWideArm = arm.isPerimeterArm && isFortified;
+        const armStartX = state.isFortifiedCorner
+          ? spec.bastionHalf
+          : isWideArm || state.isFlushStraight
+            ? 0
+            : 0.28;
+        const len = arm.halfSpan - armStartX;
+        if (len <= 0.03) continue;
+        const midX = armStartX + len * 0.5;
+        const armGroup = new THREE.Group();
+        armGroup.name = isWideArm ? `FortifiedWallArm_${i}` : `ConnectableWallArm_${i}`;
+        armGroup.rotation.y = arm.localAngle;
+
+        if (isWideArm) {
+          const wThick = spec.wallThickness;
+          const halfW = wThick * 0.5;
+          const outS = arm.outwardSide;
+          const inS: 1 | -1 = outS === 1 ? -1 : 1;
+          const outT = spec.outerParapetThick;
+          const inT = spec.innerParapetThick;
+          const outBreastH = isGrand3x3 ? 0.54 : 0.48;
+          const sillH = 0.06;
+          const capH = 0.09;
+          const outMerlonH = Math.max(0.24, spec.outerCrestHeight - (baseH + outBreastH + sillH) - capH);
+          const inParapetH = spec.innerParapetHeight - baseH;
+          const hasBasePlinth = !state.hasLowerWallTier;
+          const effPlinthH = hasBasePlinth ? (state.hasUpperWallTier ? plinthH + 0.2 : plinthH) : 0;
+          const coreH = baseH - deckH;
+          const bodyH = coreH - effPlinthH;
+          const bodyY = effPlinthH + bodyH * 0.5;
+
+          if (arm.stepSkirtDepth > 0.02) {
+            addMesh(armGroup, getBox(len, arm.stepSkirtDepth, wThick + 0.24), stoneM, midX, -arm.stepSkirtDepth * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+          }
+
+          // Unified solid stone curtain wall mass + exact flush flagstone wall-walk deck (y = 2.600)
+          if (hasBasePlinth) {
+            addMesh(armGroup, getBox(len, effPlinthH, wThick), stoneM, midX, effPlinthH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+            // Outer battered plinth + drip belt
+            addMesh(armGroup, getBox(len, effPlinthH, 0.16), stoneM, midX, effPlinthH * 0.5, outS * (halfW + 0.08), isPreview, 0, 0, 0, 'stoneMat');
+            addMesh(armGroup, getBox(len, dripH, 0.11), trimM, midX, effPlinthH + dripH * 0.5, outS * (halfW + 0.055), isPreview, 0, 0, 0, 'plankAltMat');
+            // Inner courtyard stone footing
+            addMesh(armGroup, getBox(len, effPlinthH - 0.08, 0.08), stoneM, midX, (effPlinthH - 0.08) * 0.5, inS * (halfW + 0.04), isPreview, 0, 0, 0, 'stoneMat');
+          }
+          addMesh(armGroup, getBox(len, bodyH, wThick), stoneM, midX, bodyY, 0, isPreview, 0, 0, 0, 'stoneMat');
+          addMesh(armGroup, getBox(len, deckH, wThick), walkM, midX, deckY, 0, isPreview, 0, 0, 0, 'walkwayStoneMat');
+
+          // Outer horizontal string course & cantilevered cornice
+          addMesh(armGroup, getBox(len, 0.12, 0.08), trimM, midX, stringY, outS * (halfW + 0.04), isPreview, 0, 0, 0, 'plankAltMat');
+          addMesh(armGroup, getBox(len, corniceH, 0.13), trimM, midX, corniceY, outS * (halfW + 0.065), isPreview, 0, 0, 0, 'plankAltMat');
+
+          // Inner courtyard horizontal timber ledger beam, cornice, and grand 3x3 wooden knee braces
+          const ledgerY = corniceY - corniceH * 0.5 - 0.07;
+          addMesh(armGroup, getBox(len, 0.14, 0.11), timberM, midX, ledgerY, inS * (halfW + 0.045), isPreview, 0, 0, 0, 'timberMat');
+          addMesh(armGroup, getBox(len, corniceH, 0.08), trimM, midX, corniceY, inS * (halfW + 0.04), isPreview, 0, 0, 0, 'plankAltMat');
+          if (isGrand3x3 && len >= 0.9) {
+            const braceX = midX;
+            addMesh(armGroup, getBox(0.12, 0.54, 0.11), timberM, braceX, ledgerY - 0.24, inS * (halfW + 0.14), isPreview, -inS * 0.52, 0, 0, 'timberMat');
+          }
+
+          // Projecting outer corbel brackets beneath the cantilevered cornice
+          if (len >= 0.42) {
+            const corbelXs = len >= 1.1 ? [armStartX + 0.36, arm.halfSpan - 0.36] : [midX];
+            for (const cx of corbelXs) {
+              addMesh(armGroup, getBox(0.17, 0.24, 0.16), trimM, cx, corniceY - corniceH * 0.5 - 0.11, outS * (halfW + 0.065), isPreview, 0, 0, 0, 'plankAltMat');
+            }
+          }
+
+          // Centered bay crosslet arrow slit on grand 3x3 wide straight arms
+          if (isGrand3x3 && !state.isFortifiedCorner && len >= 1.1) {
+            addCrossletSlit(armGroup, midX + 0.1, 1.96, outS * halfW, outS);
+          }
+
+          if (!state.hasUpperWallTier && merlonLayout) {
+            const outParapetZ = outS * (halfW - outT * 0.5);
+            const inParapetZ = inS * (halfW - inT * 0.5);
+            const gapHalf = 0.44;
+
+            // Outer defensive breastwork + beveled sill (respecting spur opening at origin)
+            const outStart = arm.openOuterAtOrigin ? Math.max(armStartX, gapHalf) : armStartX;
+            const outLen = arm.halfSpan - outStart;
+            if (outLen > 0.04) {
+              const outMid = outStart + outLen * 0.5;
+              addMesh(armGroup, getBox(outLen, outBreastH, outT), stoneM, outMid, baseH + outBreastH * 0.5, outParapetZ, isPreview, 0, 0, 0, 'stoneMat');
+              addMesh(armGroup, getBox(outLen, sillH, outT + 0.06), trimM, outMid, baseH + outBreastH + sillH * 0.5, outParapetZ, isPreview, 0, 0, 0, 'plankAltMat');
+            }
+
+            // Low inner courtyard safety parapet + overhanging flat stone coping
+            const inStart = arm.openInnerAtOrigin ? Math.max(armStartX, gapHalf) : armStartX;
+            const inLen = arm.halfSpan - inStart;
+            if (inLen > 0.04) {
+              const inMid = inStart + inLen * 0.5;
+              const inBodyH = Math.max(0.18, inParapetH - 0.07);
+              addMesh(armGroup, getBox(inLen, inBodyH, inT), stoneM, inMid, baseH + inBodyH * 0.5, inParapetZ, isPreview, 0, 0, 0, 'stoneMat');
+              addMesh(armGroup, getBox(inLen, 0.07, inT + 0.06), trimM, inMid, baseH + inParapetH - 0.035, inParapetZ, isPreview, 0, 0, 0, 'plankAltMat');
+            }
+
+            // Uniformly spaced exterior merlons strictly owned by this arm half-span
+            const mW = merlonLayout.merlonWidth;
+            const mY = baseH + outBreastH + sillH + outMerlonH * 0.5;
+            const cY = baseH + outBreastH + sillH + outMerlonH + capH * 0.5;
+            for (const mX of arm.merlonLocalXs) {
+              if (arm.openOuterAtOrigin && mX < gapHalf + mW * 0.5 - 0.02) continue;
+              addMesh(armGroup, getBox(mW, outMerlonH, outT + 0.02), stoneM, mX, mY, outParapetZ, isPreview, 0, 0, 0, 'stoneMat');
+              addMesh(armGroup, getBox(mW + 0.07, capH, outT + 0.08), trimM, mX, cY, outParapetZ, isPreview, 0, 0, 0, 'plankAltMat');
+            }
+          }
+        } else {
+          // Normal-thickness modular medieval curtain arm (also used for spurs, Burgo 2-tier runs, and conventional-wall transitions)
+          const hasBasePlinth = !state.hasLowerWallTier;
+          const effPlinthH = hasBasePlinth ? (state.hasUpperWallTier ? plinthH + 0.22 : plinthH) : 0;
+          const coreH = baseH - deckH;
+          const bodyH = coreH - effPlinthH;
+          const bodyY = effPlinthH + bodyH * 0.5;
+          const merlonStartX = state.isFlushStraight ? 0.52 : pierFoot * 0.5 + 0.08;
+
+          if (arm.stepSkirtDepth > 0.02) {
+            addMesh(armGroup, getBox(len, arm.stepSkirtDepth, thick + 0.2), stoneM, midX, -arm.stepSkirtDepth * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+            addMesh(armGroup, getBox(0.14, baseH, thick + 0.06), trimM, arm.halfSpan - 0.07, baseH * 0.5, 0, isPreview, 0, 0, 0, 'plankAltMat');
+          }
+
+          if (hasBasePlinth) {
+            addMesh(armGroup, getBox(len, effPlinthH, thick + 0.2), stoneM, midX, effPlinthH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+            addMesh(armGroup, getBox(len, dripH, thick + 0.14), trimM, midX, effPlinthH + dripH * 0.5, 0, isPreview, 0, 0, 0, 'plankAltMat');
+          }
+          addMesh(armGroup, getBox(len, bodyH, thick), stoneM, midX, bodyY, 0, isPreview, 0, 0, 0, 'stoneMat');
+          addMesh(armGroup, getBox(len, 0.11, thick + 0.09), trimM, midX, stringY, 0, isPreview, 0, 0, 0, 'plankAltMat');
+          addMesh(armGroup, getBox(len, corniceH, thick + 0.16), trimM, midX, corniceY, 0, isPreview, 0, 0, 0, 'plankAltMat');
+          addMesh(armGroup, getBox(len, deckH, thick), walkM, midX, deckY, 0, isPreview, 0, 0, 0, 'walkwayStoneMat');
+
+          // Projecting corbel brackets supporting the cantilevered cornice on both faces
+          const corbelStart = merlonStartX + 0.14;
+          if (arm.halfSpan - corbelStart >= 0.22) {
+            const corbelXs =
+              arm.halfSpan - corbelStart >= 0.58
+                ? [corbelStart, arm.halfSpan - 0.22]
+                : [(corbelStart + arm.halfSpan) * 0.5];
+            for (const cx of corbelXs) {
+              for (const side of [-1, 1]) {
+                addMesh(armGroup, getBox(0.15, 0.22, 0.13), trimM, cx, corniceY - corniceH * 0.5 - 0.1, side * (thick * 0.5 + 0.05), isPreview, 0, 0, 0, 'plankAltMat');
+              }
+            }
+          }
+
+          // Crosslet arrow slit on non-flush arms long enough to carry a recessed embrasure cleanly
+          if (!state.isFlushStraight && arm.halfSpan - merlonStartX >= 0.62) {
+            const slitX = (merlonStartX + arm.halfSpan) * 0.5;
+            for (const side of [-1, 1] as const) {
+              addCrossletSlit(armGroup, slitX, 1.96, side * (thick * 0.5), side);
+            }
+          }
+
+          // End stone collar pilaster when abutting a conventional wall for crisp architectural transition
+          if (arm.kind === 'conventional_wall') {
+            addMesh(armGroup, getBox(0.22, baseH + (state.hasUpperWallTier ? 0 : curbH), thick + 0.1), trimM, arm.halfSpan - 0.11, (baseH + (state.hasUpperWallTier ? 0 : curbH)) * 0.5, 0, isPreview, 0, 0, 0, 'plankAltMat');
+          }
+
+          // Single authoritative centered medieval battlement parapet (omitted on lower story of 2-tier stacks)
+          if (!state.hasUpperWallTier) {
+            addMesh(armGroup, getBox(len, curbH, curbThick), stoneM, midX, baseH + curbH * 0.5, 0, isPreview, 0, 0, 0, 'stoneMat');
+            addMesh(armGroup, getBox(len, curbSillH, curbThick + 0.06), trimM, midX, baseH + curbH + curbSillH * 0.5, 0, isPreview, 0, 0, 0, 'plankAltMat');
+
+            const availMerlonLen = arm.halfSpan - merlonStartX;
+            if (availMerlonLen >= 0.44) {
+              const merlonW = state.isFlushStraight ? 0.54 : Math.min(0.5, availMerlonLen - 0.14);
+              const merlonX = state.isFlushStraight
+                ? Math.min(1.06, arm.halfSpan - merlonW * 0.5 - 0.12)
+                : merlonStartX + availMerlonLen * 0.52;
+              addMesh(armGroup, getBox(merlonW, merlonBodyH, curbThick), stoneM, merlonX, merlonBodyY, 0, isPreview, 0, 0, 0, 'stoneMat');
+              addMesh(armGroup, getBox(merlonW + 0.08, merlonCapH, curbThick + 0.08), trimM, merlonX, merlonCapY, 0, isPreview, 0, 0, 0, 'plankAltMat');
+            }
+          }
+        }
+
+        root.add(armGroup);
+      }
+      root.userData.connectableWallSignature = state.signature;
+      root.userData.connectableWallProfile = state.profile;
     }
 
     // Store palette keys & material slot references for shared fast highlighting
@@ -2761,7 +3355,7 @@ export function createBuildingModelLibrary(
     root.userData.buildingTier = tier;
     root.userData.buildingAccentHex = culturalAccentHex;
     root.userData.isPreview = isPreview;
-    if (!isPreview) {
+    if (!isPreview && !isDynamicConnectableWall) {
       bakeDirectMeshChildren(root, cachedPieceKey, palette, false);
       const hinge = root.getObjectByName('DoorHinge');
       if (hinge) {

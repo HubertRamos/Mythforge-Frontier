@@ -986,10 +986,22 @@ export const PieceIcon: React.FC<PieceIconProps> = ({
     case 'wall_fortress_tall':
       return (
         <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Muralha Monumental 5,2m'}>
-          <rect x="6" y="4" width="24" height="28" fill="#64748b" stroke="#0b1017" strokeWidth="1.5" />
-          <rect x="16.5" y="11" width="3" height="10" rx="1" fill="#1e293b" />
-          <line x1="6" y1="18" x2="30" y2="18" stroke="#94a3b8" strokeWidth="1.5" />
-          <rect x="5" y="4" width="26" height="3" fill="#94a3b8" stroke="#0b1017" strokeWidth="1.1" />
+          <path d="M5,4 H11 V9 H15 V4 H21 V9 H25 V4 H31 V32 H5 Z" fill="#64748b" stroke="#0b1017" strokeWidth="1.5" strokeLinejoin="round" />
+          <rect x="11" y="14" width="3" height="8" rx="0.8" fill="#1e293b" />
+          <rect x="22" y="14" width="3" height="8" rx="0.8" fill="#1e293b" />
+          <line x1="5" y1="25" x2="31" y2="25" stroke="#94a3b8" strokeWidth="1.5" />
+          <line x1="5" y1="11" x2="31" y2="11" stroke="#cbd5e1" strokeWidth="1.2" />
+        </svg>
+      );
+
+    case 'wall_connectable':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Muralha Conectável (Exp.)'}>
+          <path d="M2,13 H6 V16 H10 V13 H12 V30 H2 Z" fill="#64748b" stroke="#0b1017" strokeWidth="1.2" strokeLinejoin="round" />
+          <path d="M24,13 H26 V16 H30 V13 H34 V30 H24 Z" fill="#64748b" stroke="#0b1017" strokeWidth="1.2" strokeLinejoin="round" />
+          <path d="M12,7 H16 V11 H20 V7 H24 V31 H12 Z" fill="#94a3b8" stroke="#0b1017" strokeWidth="1.5" strokeLinejoin="round" />
+          <line x1="2" y1="22" x2="34" y2="22" stroke="#cbd5e1" strokeWidth="1.2" />
+          <circle cx="18" cy="17" r="1.8" fill="#e0b266" />
         </svg>
       );
 

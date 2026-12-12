@@ -32,6 +32,25 @@ import {
   BuildingPieceId,
   SnapSocketDef,
 } from './buildingTypes';
+import { CONNECTABLE_WALL_PIER_FOOTPRINT } from './connectableWall';
+
+const CONNECTABLE_WALL_SOCKETS: readonly SnapSocketDef[] = Array.from({ length: 8 }, (_, k) => {
+  const deg = k * 45;
+  const rad = (deg * Math.PI) / 180;
+  return {
+    id: `conn_${deg}`,
+    socketType: 'wall_side' as const,
+    acceptsTypes: ['wall_connectable'] as const,
+    localPos: {
+      x: Number((Math.cos(rad) * BUILDING_CELL_SIZE).toFixed(4)),
+      y: 0,
+      z: Number((-Math.sin(rad) * BUILDING_CELL_SIZE).toFixed(4)),
+    },
+    localYaw: 0,
+    providesSupport: true,
+    rotationMode: 'quarter' as const,
+  };
+});
 
 const HALF_CELL = BUILDING_CELL_SIZE * 0.5;
 const H = BUILDING_WALL_HEIGHT;
@@ -63,6 +82,7 @@ const OCT_OUTER_A = BUILDING_OCTAGON_OUTER_APOTHEM;
 export const BUILDING_CATEGORIES: readonly { id: BuildingCategory; label: string }[] = [
   { id: 'fundacoes', label: 'Fundações e Estruturas' },
   { id: 'paredes', label: 'Paredes e Fachadas' },
+  { id: 'muralhas', label: 'Muralhas' },
   { id: 'aberturas', label: 'Portas e Janelas' },
   { id: 'coberturas', label: 'Telhados' },
   { id: 'pisos', label: 'Pisos e Pavimentos' },
@@ -117,6 +137,19 @@ export const WALL_SEGMENT_PIECE_IDS: readonly BuildingPieceId[] = [
   'gatehouse_arch_wide',
   'colonnade_arch_tall',
 ];
+
+/**
+ * Modular pieces explicitly classified as fortification walls (muralhas).
+ * Kept isolated from residential/castle/structural walls for dedicated snap and integrity rules.
+ */
+export const FORTIFICATION_WALL_PIECE_IDS: readonly BuildingPieceId[] = [
+  'wall_battlement',
+  'wall_fortress_tall',
+];
+
+export function isFortificationWallPiece(id: BuildingPieceId): boolean {
+  return FORTIFICATION_WALL_PIECE_IDS.includes(id);
+}
 
 export const FLOOR_PIECE_IDS: readonly BuildingPieceId[] = [
   'floor',
@@ -262,6 +295,9 @@ export function isTrimOrAttachmentPiece(id: BuildingPieceId): boolean {
  * Maps deprecated legacy piece IDs from older serialized saves to supported pieces.
  */
 export function normalizeLegacyPieceId(rawId: string): BuildingPieceId {
+  if (rawId === 'wall_battlement' || rawId === 'wall_fortress_tall') {
+    return 'wall_connectable';
+  }
   if (rawId === 'wall_tower_curved') {
     return 'wall_stone';
   }
@@ -1137,6 +1173,89 @@ const WALL_SOCKETS: readonly SnapSocketDef[] = makeWallSockets(H, 1.55);
 const TALL_WALL_SOCKETS: readonly SnapSocketDef[] = makeWallSockets(TH, 2.35);
 const MONUMENTAL_WALL_SOCKETS: readonly SnapSocketDef[] = makeWallSockets(MH, 3.25);
 
+function makeFortificationWallSockets(wallHeight: number, facadeY: number): readonly SnapSocketDef[] {
+  const base = makeWallSockets(wallHeight, facadeY).map((socket) => {
+    if (socket.socketType === 'wall_side') {
+      return {
+        ...socket,
+        acceptsTypes: FORTIFICATION_WALL_PIECE_IDS,
+      };
+    }
+    if (socket.socketType === 'wall_top') {
+      return {
+        ...socket,
+        acceptsTypes: socket.acceptsTypes.filter((id) => !isFortificationWallPiece(id)),
+      };
+    }
+    return socket;
+  });
+
+  // Tangent octagonal foundation corner-node sockets aligned to exact OCT_WALL_A faces
+  // so every direction change (45°, 90°, 135°, 180°) pivots seamlessly around foundation_octagonal without gaps.
+  const octApothem = Number(OCT_WALL_A.toFixed(4));
+  const octagonCornerSockets: SnapSocketDef[] = [
+    {
+      id: 'fort_oct_right_in',
+      socketType: 'foundation_side',
+      acceptsTypes: ['foundation_octagonal'],
+      localPos: { x: BUILDING_CELL_SIZE, y: -F_H, z: octApothem },
+      localYaw: 0,
+      providesSupport: false,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'fort_oct_right_out',
+      socketType: 'foundation_side',
+      acceptsTypes: ['foundation_octagonal'],
+      localPos: { x: BUILDING_CELL_SIZE, y: -F_H, z: -octApothem },
+      localYaw: 0,
+      providesSupport: false,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'fort_oct_left_in',
+      socketType: 'foundation_side',
+      acceptsTypes: ['foundation_octagonal'],
+      localPos: { x: -BUILDING_CELL_SIZE, y: -F_H, z: octApothem },
+      localYaw: 0,
+      providesSupport: false,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'fort_oct_left_out',
+      socketType: 'foundation_side',
+      acceptsTypes: ['foundation_octagonal'],
+      localPos: { x: -BUILDING_CELL_SIZE, y: -F_H, z: -octApothem },
+      localYaw: 0,
+      providesSupport: false,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'fort_oct_seat_in',
+      socketType: 'foundation_side',
+      acceptsTypes: ['foundation_octagonal'],
+      localPos: { x: 0, y: -F_H, z: octApothem },
+      localYaw: 0,
+      providesSupport: false,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'fort_oct_seat_out',
+      socketType: 'foundation_side',
+      acceptsTypes: ['foundation_octagonal'],
+      localPos: { x: 0, y: -F_H, z: -octApothem },
+      localYaw: 0,
+      providesSupport: false,
+      rotationMode: 'quarter',
+    },
+  ];
+
+  return [...base, ...octagonCornerSockets];
+}
+
+const FORTIFICATION_WALL_SOCKETS: readonly SnapSocketDef[] = makeFortificationWallSockets(H, 1.55);
+const MONUMENTAL_FORTIFICATION_WALL_SOCKETS: readonly SnapSocketDef[] = makeFortificationWallSockets(MH, 3.25);
+
 function makeFloorSockets(): readonly SnapSocketDef[] {
   return [
     {
@@ -1972,16 +2091,16 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     id: 'wall_battlement',
     name: 'Muralha com Ameias',
     shortName: 'Mur. Ameias',
-    category: 'paredes',
-    categoryLabel: 'Paredes e Fachadas',
-    description: 'Muralha defensiva espessa em cantaria coroada com merlões de proteção.',
+    category: 'muralhas',
+    categoryLabel: 'Muralhas',
+    description: 'Muralha defensiva espessa em cantaria, sem telhado e coroada com ameias. Use a Base Octogonal para curvas contínuas.',
     materialTier: 'stone',
     dimensions: { width: BUILDING_CELL_SIZE, height: BH, depth: 0.38 },
     supportRole: 'span_support',
     canPlaceOnTerrain: true,
     rotatesInFreeMode: true,
     sockets: [
-      ...WALL_SOCKETS,
+      ...FORTIFICATION_WALL_SOCKETS,
       {
         id: 'top_walk_floor',
         socketType: 'wall_floor',
@@ -2162,16 +2281,16 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     id: 'wall_fortress_tall',
     name: 'Muralha Monumental (5,2m)',
     shortName: 'Muralha 5,2m',
-    category: 'paredes',
-    categoryLabel: 'Paredes e Fachadas',
-    description: 'Muralha pesada em cantaria com adarve superior caminhável (5,2m) e seteiras defensivas.',
+    category: 'muralhas',
+    categoryLabel: 'Muralhas',
+    description: 'Muralha pesada de fortaleza (5,2m), sem telhado, com adarve caminhável, seteiras duplas e ameias integradas. Use a Base Octogonal para curvas.',
     materialTier: 'stone',
     dimensions: { width: BUILDING_CELL_SIZE, height: MH, depth: 0.96 },
     supportRole: 'span_support',
     canPlaceOnTerrain: true,
     rotatesInFreeMode: true,
     sockets: [
-      ...MONUMENTAL_WALL_SOCKETS,
+      ...MONUMENTAL_FORTIFICATION_WALL_SOCKETS,
       {
         id: 'top_walk_floor',
         socketType: 'wall_floor',
@@ -2184,6 +2303,36 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     ],
     colliders: [
       { offsetX: 0, offsetY: MH * 0.5, offsetZ: 0, halfWidth: HALF_CELL - 0.03, halfHeight: MH * 0.5, halfDepth: 0.48, isStepBlocked: true },
+    ],
+  },
+
+  wall_connectable: {
+    id: 'wall_connectable',
+    name: 'Muralha Medieval',
+    shortName: 'Muralha',
+    category: 'muralhas',
+    categoryLabel: 'Muralhas',
+    description: 'Muralha medieval unificada para o mundo e o jogador. Conecta-se automaticamente a muralhas vizinhas (até 3,0m horizontal e ±0,65m vertical), encaixa em fundações e paredes convencionais e amplia-se automaticamente com adarve caminhável ao fechar perímetros quadrados 2×2 ou 3×3.',
+    materialTier: 'stone',
+    dimensions: {
+      width: CONNECTABLE_WALL_PIER_FOOTPRINT,
+      height: BUILDING_BATTLEMENT_HEIGHT,
+      depth: CONNECTABLE_WALL_PIER_FOOTPRINT,
+    },
+    supportRole: 'vertical_support',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: CONNECTABLE_WALL_SOCKETS,
+    colliders: [
+      {
+        offsetX: 0,
+        offsetY: H * 0.5,
+        offsetZ: 0,
+        halfWidth: CONNECTABLE_WALL_PIER_FOOTPRINT * 0.5,
+        halfHeight: H * 0.5,
+        halfDepth: CONNECTABLE_WALL_PIER_FOOTPRINT * 0.5,
+        isStepBlocked: true,
+      },
     ],
   },
 
@@ -4295,7 +4444,28 @@ export const BUILDING_PIECE_LIST: readonly BuildingPieceDef[] = [
   BUILDING_PIECES.hearth_fireplace,
 ];
 
-// Preserves indices 0..7 for backward compatibility while filling slot 9 with window_wall
+/**
+ * Unified auto-connecting medieval wall entry (`wall_connectable`).
+ * Legacy fortification definitions remain registered internally in `BUILDING_PIECES` and
+ * `BUILDING_PIECE_LIST` solely for backward-compatible static blueprints and data migration.
+ */
+export const EXPERIMENTAL_TEST_ARENA_PIECE_IDS: readonly BuildingPieceId[] = [
+  'wall_connectable',
+];
+
+export const EXPERIMENTAL_TEST_ARENA_PIECES: readonly BuildingPieceDef[] =
+  EXPERIMENTAL_TEST_ARENA_PIECE_IDS.map((id) => BUILDING_PIECES[id]);
+
+export function getCatalogPieceList(includeUnifiedWalls = true): readonly BuildingPieceDef[] {
+  return includeUnifiedWalls
+    ? [
+        ...EXPERIMENTAL_TEST_ARENA_PIECES,
+        ...BUILDING_PIECE_LIST.filter((p) => !isFortificationWallPiece(p.id)),
+      ]
+    : BUILDING_PIECE_LIST;
+}
+
+// Preserves indices 0..7 for backward compatibility while filling slot 9 with playable fortification wall
 export const DEFAULT_BUILD_BAR_SLOTS: readonly (BuildingPieceId | null)[] = [
   'foundation',
   'pillar',
@@ -4305,7 +4475,7 @@ export const DEFAULT_BUILD_BAR_SLOTS: readonly (BuildingPieceId | null)[] = [
   'floor',
   'stair',
   'roof',
-  'window_wall',
+  'wall_battlement',
 ];
 
 export function buildBarHudView(

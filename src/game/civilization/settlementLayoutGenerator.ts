@@ -27,7 +27,7 @@ import {
   SettlementWalkableSurface,
 } from './civilizationTypes';
 
-export const SETTLEMENT_LAYOUT_VERSION = 5;
+export const SETTLEMENT_LAYOUT_VERSION = 8;
 
 const CELL = BUILDING_CELL_SIZE; // 3.0m
 const HALF = CELL * 0.5; // 1.5m

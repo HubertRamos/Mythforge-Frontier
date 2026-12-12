@@ -3,14 +3,18 @@ import {
   isBalconyPiece,
   isDoorPiece,
   isDoorframePiece,
+  isFortificationWallPiece,
   isTrimOrAttachmentPiece,
   isWindowPiece,
   isWindowWallPiece,
 } from './buildingCatalog';
 import {
+  BUILDING_CELL_SIZE,
+  BUILDING_FOUNDATION_HEIGHT,
   BUILDING_MAX_REACH,
   BUILDING_OCTAGON_OUTER_APOTHEM,
   BUILDING_OCTAGON_OUTER_RADIUS,
+  BUILDING_OCTAGON_WALL_APOTHEM,
   BuildingInstance,
   BuildingPieceDef,
   BuildingPieceId,
@@ -18,7 +22,19 @@ import {
   PlacementValidationResult,
   SnapCandidate,
 } from './buildingTypes';
-import { evaluateCandidateSupport } from './structuralIntegrity';
+import {
+  CONNECTABLE_WALL_LIMIT_EPS,
+  CONNECTABLE_WALL_MIN_SPACING,
+  evaluateConnectableWallLink,
+  getConventionalWallEndpointsXZ,
+  isConnectableWallPiece,
+  isConventionalWallForConnectable,
+} from './connectableWall';
+import {
+  evaluateCandidateSupport,
+  evaluateFortificationWallConnection,
+  FORTIFICATION_WALL_MAX_VERTICAL_STEP,
+} from './structuralIntegrity';
 import { getTerrainHeightAt } from '../core/math';
 import { ArenaBounds, ObstacleShape, TerrainZone, Vec2, Vec3 } from '../core/types';
 
@@ -35,6 +51,50 @@ function toLocalXZ(px: number, pz: number, originX: number, originZ: number, yaw
 
 function isOctagonShapePiece(id: BuildingPieceId): boolean {
   return id === 'foundation_octagonal' || id === 'floor_octagonal' || id === 'roof_octagonal';
+}
+
+function isColinearYaw(yawA: number, yawB: number, tolRad = (5 * Math.PI) / 180): boolean {
+  let diff = Math.abs((yawB - yawA) % Math.PI);
+  if (diff < 0) diff += Math.PI;
+  if (diff > Math.PI * 0.5) diff = Math.PI - diff;
+  return diff <= tolRad;
+}
+
+/**
+ * Permits clean flush tangent continuation between a fortification wall (including 0.96m-deep
+ * wall_fortress_tall) and a foundation_octagonal edge without allowing the wall to intersect the deck.
+ */
+function isTangentFortificationOctagonJoin(
+  fortPos: Vec3,
+  fortYaw: number,
+  octPos: Vec3,
+  octYaw: number,
+): boolean {
+  const dy = fortPos.y - octPos.y;
+  if (
+    Math.abs(dy) > FORTIFICATION_WALL_MAX_VERTICAL_STEP + 0.02 &&
+    Math.abs(dy - BUILDING_FOUNDATION_HEIGHT) > 0.02
+  ) {
+    return false;
+  }
+  const localCenter = toLocalXZ(fortPos.x, fortPos.z, octPos.x, octPos.z, octYaw);
+  const relYaw = fortYaw - octYaw;
+  for (let k = 0; k < 8; k++) {
+    const theta = k * (Math.PI / 4);
+    const edgeYaw = -theta;
+    if (!isColinearYaw(relYaw, edgeYaw)) continue;
+    const edgeX = BUILDING_OCTAGON_WALL_APOTHEM * Math.sin(theta);
+    const edgeZ = -BUILDING_OCTAGON_WALL_APOTHEM * Math.cos(theta);
+    const relToEdge = toLocalXZ(localCenter.x, localCenter.z, edgeX, edgeZ, edgeYaw);
+    if (Math.abs(relToEdge.z) > 0.18) continue;
+    if (
+      Math.abs(relToEdge.x) <= 0.18 ||
+      Math.abs(Math.abs(relToEdge.x) - BUILDING_CELL_SIZE) <= 0.18
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const OCT_NORMALS_LOCAL: readonly Vec2[] = [
@@ -360,11 +420,61 @@ function overlapsExistingStructure(
       return true;
     }
 
+    // Enforce minimum center-to-center spacing between experimental auto-connecting wall piers
+    if (isConnectableWallPiece(pieceDef.id) && isConnectableWallPiece(s.pieceId)) {
+      if (distXZ < CONNECTABLE_WALL_MIN_SPACING - CONNECTABLE_WALL_LIMIT_EPS) {
+        return true;
+      }
+      continue;
+    }
+
+    // Allow a connectable wall pier to cleanly seat around a conventional wall's vertical endpoint (wall_corner snap)
+    if (isConnectableWallPiece(pieceDef.id) && isConventionalWallForConnectable(s.pieceId)) {
+      const [e0, e1] = getConventionalWallEndpointsXZ(s);
+      if (
+        Math.hypot(pos.x - e0.x, pos.z - e0.z) <= 0.3 ||
+        Math.hypot(pos.x - e1.x, pos.z - e1.z) <= 0.3
+      ) {
+        continue;
+      }
+    }
+    if (isConventionalWallForConnectable(pieceDef.id) && isConnectableWallPiece(s.pieceId)) {
+      const [e0, e1] = getConventionalWallEndpointsXZ({ pieceId: pieceDef.id, position: pos, yaw });
+      if (
+        Math.hypot(s.position.x - e0.x, s.position.z - e0.z) <= 0.3 ||
+        Math.hypot(s.position.x - e1.x, s.position.z - e1.z) <= 0.3
+      ) {
+        continue;
+      }
+    }
+
+    // Allow clean mitered corner/angled end joints between thick fortification walls (e.g. wall_fortress_tall 0.96m depth)
+    if (isFortificationWallPiece(pieceDef.id) && isFortificationWallPiece(s.pieceId)) {
+      const fortConn = evaluateFortificationWallConnection(s, {
+        pieceId: pieceDef.id,
+        position: pos,
+        yaw,
+      });
+      if (fortConn.connected && (fortConn.jointType === 'corner' || fortConn.jointType === 'angled_45')) {
+        continue;
+      }
+    }
+
     const bHalfW = Math.max(0.1, bDef.dimensions.width * 0.5 - 0.22);
     const bHalfD = Math.max(0.1, bDef.dimensions.depth * 0.5 - 0.22);
     const bIsOct = isOctagonShapePiece(s.pieceId);
 
     if (aIsOct || bIsOct) {
+      if (
+        (isFortificationWallPiece(pieceDef.id) &&
+          s.pieceId === 'foundation_octagonal' &&
+          isTangentFortificationOctagonJoin(pos, yaw, s.position, s.yaw)) ||
+        (pieceDef.id === 'foundation_octagonal' &&
+          isFortificationWallPiece(s.pieceId) &&
+          isTangentFortificationOctagonJoin(s.position, s.yaw, pos, yaw))
+      ) {
+        continue;
+      }
       if (satShapeOverlapXZ(aIsOct, pos, yaw, aHalfW, aHalfD, bIsOct, s.position, s.yaw, bHalfW, bHalfD)) {
         return true;
       }
@@ -604,6 +714,72 @@ export function validatePlacement(
         supportDepth: 99,
         connectedIds: [],
       };
+    }
+  }
+
+  if (
+    mode === 'snap' &&
+    snapCandidate &&
+    isConnectableWallPiece(pieceDef.id) &&
+    isConnectableWallPiece(snapCandidate.hostPieceId)
+  ) {
+    const host = ctx.structures.find((s) => s.id === snapCandidate.hostId);
+    if (host) {
+      const linkCheck = evaluateConnectableWallLink(host, {
+        pieceId: pieceDef.id,
+        position: pos,
+        yaw,
+      });
+      if (!linkCheck.connected) {
+        const reason =
+          linkCheck.reason === 'horizontal_limit_exceeded'
+            ? 'Distância horizontal excede o limite de 1 fundação'
+            : linkCheck.reason === 'vertical_limit_exceeded'
+              ? 'Desnível vertical excede o limite de 1 fundação'
+              : 'Muito próximo de outra muralha conectável';
+        return {
+          valid: false,
+          reason,
+          hasSurface: false,
+          hasSupport: false,
+          stability: 0,
+          supportDepth: 99,
+          connectedIds: [],
+        };
+      }
+    }
+  }
+
+  if (
+    mode === 'snap' &&
+    snapCandidate &&
+    isFortificationWallPiece(pieceDef.id) &&
+    isFortificationWallPiece(snapCandidate.hostPieceId)
+  ) {
+    const host = ctx.structures.find((s) => s.id === snapCandidate.hostId);
+    if (host) {
+      const fortCheck = evaluateFortificationWallConnection(host, {
+        pieceId: pieceDef.id,
+        position: pos,
+        yaw,
+      });
+      if (!fortCheck.connected) {
+        const reason =
+          fortCheck.reason === 'horizontal_limit_exceeded'
+            ? 'Distância horizontal excede o limite de 1 fundação'
+            : fortCheck.reason === 'vertical_limit_exceeded'
+              ? 'Desnível vertical excede o limite de 1 fundação'
+              : 'Conexão de muralha desalinhada';
+        return {
+          valid: false,
+          reason,
+          hasSurface: false,
+          hasSupport: false,
+          stability: 0,
+          supportDepth: 99,
+          connectedIds: [],
+        };
+      }
     }
   }
 
