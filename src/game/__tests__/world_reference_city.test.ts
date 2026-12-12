@@ -544,4 +544,157 @@ test('Persisted civilization save with legacy and connectable burgh walls strips
   assert.equal(secondBurgh.physicalLayout.buildings.length, 34);
 });
 
+test('Pedralva street sanitation eliminates all building paving overlaps while improving circuit continuity and preserving dead-ends', () => {
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const civs = world.getCivilizations(createMemoryStorage());
+  const burgh = civs.getSettlementById('set_pedralva_burgh')!;
+  const layout = burgh.physicalLayout;
+
+  // 1. All 34 buildings remain intact at their established positions and no foundation is paved over
+  assert.equal(layout.buildings.length, 34);
+
+  const previouslyCollidingLabels = [
+    'Solar dos Alvarenga',
+    'Sobrado Estreito da Ladeira',
+    'Pátio dos Oleiros',
+    'Morada do Miradouro Norte',
+    'Banca de Cerâmica',
+  ];
+  for (const label of previouslyCollidingLabels) {
+    const bp = layout.buildings.find((b) => b.label === label);
+    assert.ok(bp, `Missing preserved building ${label}`);
+    if (bp.role === 'market_stall') {
+      for (const [dx, dz] of [
+        [0, 0],
+        [-0.9, -0.9],
+        [0.9, -0.9],
+        [-0.9, 0.9],
+        [0.9, 0.9],
+      ] as const) {
+        const ev = evaluateBurghStreetAt(bp.centerX + dx, bp.centerZ + dz, burgh.x, burgh.z, 123);
+        assert.notEqual(
+          ev?.isCorePaving,
+          true,
+          `${label} offset (${dx},${dz}) must stay clear of core cobblestone paving`,
+        );
+      }
+    }
+  }
+
+  for (const bp of layout.buildings) {
+    if (bp.role === 'gatehouse') continue;
+    for (const sp of bp.structuralPieces) {
+      if (!sp.pieceId.startsWith('foundation')) continue;
+      // Exclude Paço's buried forecourt landing plinths beneath stair_ceremonial_wide
+      if (bp.id === 'set_pedralva_burgh_b18_civic_hall' && sp.position.y < bp.centerY) continue;
+      const cosY = Math.cos(sp.yaw);
+      const sinY = Math.sin(sp.yaw);
+      for (const lx of [-0.9, 0, 0.9]) {
+        for (const lz of [-0.9, 0, 0.9]) {
+          const wx = sp.position.x + lx * cosY + lz * sinY;
+          const wz = sp.position.z - lx * sinY + lz * cosY;
+          const ev = evaluateBurghStreetAt(wx, wz, burgh.x, burgh.z, 123);
+          assert.notEqual(
+            ev?.isCorePaving,
+            true,
+            `Foundation ${sp.id} of ${bp.label} overlapped by core street paving (${ev?.tier})`,
+          );
+        }
+      }
+    }
+    for (const prop of bp.architecturalProps) {
+      if (prop.kind === 'lantern_post' || prop.kind === 'market_stall_awning') continue;
+      const ev = evaluateBurghStreetAt(prop.x, prop.z, burgh.x, burgh.z, 123);
+      assert.notEqual(
+        ev?.isCorePaving,
+        true,
+        `Prop ${prop.id} (${prop.kind}) of ${bp.label} overlapped by core street paving`,
+      );
+    }
+  }
+
+  // 2. Verify connected urban circuit graph & new continuity links
+  const graph = getDistanceToBurghRoadNetwork(burgh.x, burgh.z, burgh.x, burgh.z);
+  assert.ok(graph.distance >= 0);
+
+  const checkCoreStreet = (rx: number, rz: number, desc: string) => {
+    const ev = evaluateBurghStreetAt(burgh.x + rx, burgh.z + rz, burgh.x, burgh.z, 123);
+    assert.ok(ev && ev.isCorePaving, `Expected core cobblestone street along ${desc} at (${rx}, ${rz})`);
+  };
+  // old_core_lane -> civic_forecourt -> north_ridge_link -> merc_spine
+  checkCoreStreet(-24.5, -11.5, 'old_core_lane west ascent');
+  checkCoreStreet(-14.5, -28.0, 'north_ridge_link behind Paço');
+  checkCoreStreet(-1.5, -37.5, 'north_ridge_link north of Casa do Mercador de Lã');
+  // merc_spine -> north_cliff_walk -> alley_lighthouse_spur
+  checkCoreStreet(22.0, -45.5, 'north_cliff_walk coastal link');
+  // res_se_lane -> Ferraria / craft_east
+  checkCoreStreet(34.5, 23.5, 'res_se_lane east of Pátio dos Oleiros');
+  checkCoreStreet(27.8, 19.5, 'res_se_lane link toward Ferraria');
+  // res_sw_lane -> Baluarte SW -> alley_guard_tower
+  checkCoreStreet(-36.0, 38.2, 'res_sw_lane west of Baluarte SW');
+  // Intentional doorway/arrabalde dead-ends remain served
+  checkCoreStreet(15.9, 86.7, 'arrabalde_east_spur');
+  checkCoreStreet(-9.1, 79.6, 'arrabalde_west_spur');
+  checkCoreStreet(72.0, -10.0, 'craft_east eastern expansion exit');
+});
+
+test('Persisted v8 Pedralva save upgrades cleanly to v9 street metadata while preserving buildings, player pieces, and world year', () => {
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const storage = createMemoryStorage();
+  const initial = new CivilizationWorldManager(world, storage);
+  const serialized = initial.exportSerializedState();
+
+  serialized.worldYear = 285;
+  serialized.simulationTick = 4321;
+  const savedBurgh = serialized.settlements.find((s) => s.id === 'set_pedralva_burgh')!;
+  const originalBuildingIds = savedBurgh.physicalLayout.buildings.map((b) => b.id);
+  savedBurgh.physicalLayout.version = 8;
+  savedBurgh.physicalLayout.revision = 5;
+  savedBurgh.physicalLayout.lanterns = [];
+  savedBurgh.physicalLayout.walkableSurfaces = [];
+  savedBurgh.physicalLayout.extraPlayerPieces = [
+    {
+      id: 'player_v8_hearth_keep',
+      pieceId: 'foundation_stone',
+      materialTier: 'stone',
+      position: { x: savedBurgh.x + 8, y: savedBurgh.y, z: savedBurgh.z + 20 },
+      yaw: 0,
+      connections: [],
+      supported: true,
+      supportDepth: 0,
+      stability: 1,
+      settlementId: savedBurgh.id,
+      settlementBuildingId: 'player_custom',
+    },
+  ];
+
+  const storageKey = initial.getStorageKey();
+  storage.setItem(storageKey, JSON.stringify(serialized));
+
+  const upgraded = new CivilizationWorldManager(world, storage);
+  assert.equal(upgraded.getState().worldYear, 285);
+  assert.equal(upgraded.getState().simulationTick, 4321);
+
+  const burgh = upgraded.getSettlementById('set_pedralva_burgh')!;
+  assert.equal(burgh.physicalLayout.version, SETTLEMENT_LAYOUT_VERSION);
+  assert.equal(burgh.physicalLayout.revision, 6);
+  assert.deepEqual(
+    burgh.physicalLayout.buildings.map((b) => b.id),
+    originalBuildingIds,
+  );
+  assert.equal(burgh.physicalLayout.extraPlayerPieces?.length, 1);
+  assert.ok(burgh.physicalLayout.lanterns.length >= 25, 'Upgraded v9 save must regenerate street lanterns');
+  assert.ok(
+    (burgh.physicalLayout.walkableSurfaces?.length ?? 0) >= 15,
+    'Upgraded v9 save must regenerate walkable street ramps/stairs',
+  );
+
+  // Idempotent on second load
+  const reloaded = new CivilizationWorldManager(world, storage);
+  const burgh2 = reloaded.getSettlementById('set_pedralva_burgh')!;
+  assert.equal(burgh2.physicalLayout.version, SETTLEMENT_LAYOUT_VERSION);
+  assert.equal(burgh2.physicalLayout.revision, 6);
+});
+
+
 

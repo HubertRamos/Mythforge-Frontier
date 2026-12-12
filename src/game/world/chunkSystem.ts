@@ -32,6 +32,7 @@ import {
 } from '../rendering/worldTerrainMaterial';
 import { BURGH_STREET_BOUND_RADIUS } from '../civilization/burghRoadNetwork';
 import { evaluateBurghStreetAt } from '../civilization/burghStreetSurface';
+import { evaluateFreeBuildPavingAt } from '../learning/freeBuildPaving';
 import { ConservativeVisibilitySystem } from './visibilityOcclusion';
 
 const SECTION_VOXEL_COUNT = CHUNK_SIZE_X * SECTION_SIZE * CHUNK_SIZE_Z; // 4096
@@ -166,6 +167,13 @@ function evaluateUnloadedVoxelPoint(
       const street = evaluateBurghStreetAt(wx, wz, anchor.x, anchor.z, world.tectonics.seedNum);
       if (street?.isCorePaving) {
         return { solid: true, material: street.primaryMaterial };
+      }
+    }
+    const freePaving = world.getFreeBuildPaving();
+    if (freePaving) {
+      const creativeStreet = evaluateFreeBuildPavingAt(wx, wz, freePaving, world.tectonics.seedNum);
+      if (creativeStreet?.isCorePaving) {
+        return { solid: true, material: creativeStreet.primaryMaterial };
       }
     }
   }
@@ -489,6 +497,8 @@ export function generateVoxelChunkData(
     worldZ0 + CHUNK_SIZE_Z >= burghAnchor.z - BURGH_STREET_BOUND_RADIUS &&
     worldZ0 <= burghAnchor.z + BURGH_STREET_BOUND_RADIUS;
 
+  const freeBuildPaving = world.getFreeBuildPaving();
+
   for (let lz = 0; lz < CHUNK_SIZE_Z; lz++) {
     const fz = (lz + 0.5) / 4;
     const iz0 = Math.min(3, Math.floor(fz));
@@ -548,10 +558,13 @@ export function generateVoxelChunkData(
         ? Math.floor(Math.max(world.config.seaLevel, water.baseSurfaceY))
         : world.config.seaLevel;
 
-      const streetOverlay =
+      let streetOverlay =
         checkBurghStreets && burghAnchor
           ? evaluateBurghStreetAt(wx, wz, burghAnchor.x, burghAnchor.z, seedNum)
           : null;
+      if (!streetOverlay && freeBuildPaving) {
+        streetOverlay = evaluateFreeBuildPavingAt(wx, wz, freeBuildPaving, seedNum);
+      }
 
       const blendInfo = evaluateSurfaceMaterialBlend(
         sample,
@@ -1932,6 +1945,35 @@ export class ChunkStreamingManager {
     this.lastFocusCx = Number.NaN;
     this.lastFocusCz = Number.NaN;
     this.lastFocusSecY = Number.NaN;
+  }
+
+  /**
+   * Rebuilds any loaded chunks overlapping the given world XZ bounds so real-time
+   * terrain-conforming paving updates are immediately visible and walkable.
+   */
+  public invalidateWorldBounds(
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number,
+    focusY?: number,
+  ): void {
+    const cx0 = Math.floor(minX / CHUNK_SIZE_X);
+    const cx1 = Math.floor(maxX / CHUNK_SIZE_X);
+    const cz0 = Math.floor(minZ / CHUNK_SIZE_Z);
+    const cz1 = Math.floor(maxZ / CHUNK_SIZE_Z);
+
+    for (let cz = cz0; cz <= cz1; cz++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const key = chunkKey(cx, cz);
+        const existing = this.chunks.get(key);
+        if (!existing) continue;
+        this.unloadChunk(key, existing);
+        this.buildAndAttachChunk(cx, cz, true, focusY);
+      }
+    }
+    this.lastFocusCx = Number.NaN;
+    this.lastFocusCz = Number.NaN;
   }
 
   /**

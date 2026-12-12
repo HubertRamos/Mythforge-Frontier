@@ -1,14 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BuildingPieceId } from './game/building/buildingTypes';
 import { WorldCameraScalePreset } from './game/camera/freeWorldCamera';
 import { InventorySlotLocation } from './game/equipment/equipmentSystem';
+import { BuildingCatalogModal } from './components/hud/BuildingCatalogModal';
 import { HUDRoot } from './components/hud/HUDRoot';
+import { CreativeModeHUD } from './components/creative/CreativeModeHUD';
+import {
+  CreativeKnowledgeModal,
+  KnowledgeModalTab,
+} from './components/creative/CreativeKnowledgeModal';
 import { StatusModal } from './components/StatusModal';
 import { TitleScreen } from './components/TitleScreen';
 import { WorldExplorerHUD } from './components/world/WorldExplorerHUD';
 import { WorldMapModal } from './components/world/WorldMapModal';
 import { createInitialBuildingHudSnapshot } from './game/building/buildingManager';
-import { DEFAULT_TEST_ARENA_CONFIG } from './game/core/environmentConfig';
+import {
+  DEFAULT_TEST_ARENA_CONFIG,
+  FREE_BUILD_CONFIG,
+} from './game/core/environmentConfig';
 import { GameEngine } from './game/core/gameEngine';
 import { HUDStateSnapshot } from './game/core/types';
 import {
@@ -19,6 +28,19 @@ import {
   getEquippedItem,
   getEquippedWeaponDefinition,
 } from './game/equipment/equipmentSystem';
+import {
+  ArchitecturalCategoryTag,
+  CreativeHudSnapshot,
+  CreativeToolMode,
+  DEFAULT_FREE_BUILD_SPAWN,
+  LearnedNeighborhoodPattern,
+  PavingSurfaceKind,
+  StreetHierarchyKind,
+} from './game/learning/freeBuildTypes';
+import {
+  createEmptyArchitecturalStore,
+  createEmptyUrbanisticStore,
+} from './game/learning/knowledgeBase';
 import { createSpecialAttackState } from './game/weapons/specialAttacks';
 import { PLAYER_SPAWN, resolveArenaZoneAt } from './game/world/arenaData';
 import { DEFAULT_WORLD_SEED } from './game/world/worldConfig';
@@ -26,7 +48,7 @@ import { AtmosphereQualityPreset } from './game/world/worldAtmosphere';
 import { WorldEngine, WorldExplorerHudSnapshot } from './game/world/worldEngine';
 import { MapLayerMode, MapMarkerCategory } from './game/world/worldMapSystem';
 
-type ActiveExperience = 'title' | 'world' | 'arena';
+type ActiveExperience = 'title' | 'world' | 'free_build' | 'arena';
 
 const _initInventory = createInitialInventory(DEFAULT_TEST_ARENA_CONFIG);
 const _initSpecials = createSpecialAttackState();
@@ -190,6 +212,40 @@ const INITIAL_WORLD_SNAPSHOT: WorldExplorerHudSnapshot = {
   },
 };
 
+const INITIAL_CREATIVE_HUD: CreativeHudSnapshot = {
+  enabled: false,
+  toolMode: 'place',
+  rotationAxis: 'yaw',
+  allowFloating: false,
+  snapEnabled: true,
+  noclip: false,
+  flySpeedMultiplier: 1.0,
+  walkTestMode: false,
+  canUndo: false,
+  canRedo: false,
+  selectedIds: [],
+  selectedCount: 0,
+  movingGroup: false,
+  inspectedPiece: null,
+  activeBlueprintId: null,
+  activeBlueprintName: null,
+  streetHierarchy: 'rua_principal',
+  pavingSurface: 'cobble',
+  streetWidth: 4.6,
+  plazaRadius: 9.0,
+  activeStreetPointsCount: 0,
+  streetsCount: 0,
+  plazasCount: 0,
+  operationsCount: 0,
+  recentOperations: [],
+  learnedBlueprintsCount: 0,
+  architecturalPatternsCount: 0,
+  neighborhoodPatternsCount: 0,
+  knowledgeVersion: 0,
+  cameraPos: { ...DEFAULT_FREE_BUILD_SPAWN },
+  statusMessage: null,
+};
+
 function resolveInitialExperience(): {
   experience: ActiveExperience;
   seed: string;
@@ -201,6 +257,9 @@ function resolveInitialExperience(): {
 
   if (mode === 'arena') {
     return { experience: 'arena', seed };
+  }
+  if (mode === 'free_build' || mode === 'creative') {
+    return { experience: 'free_build', seed };
   }
   if (autostart || mode === 'world') {
     return { experience: 'world', seed };
@@ -220,6 +279,9 @@ export default function App() {
   const experienceRef = useRef<ActiveExperience>(initial.experience);
   const [hud, setHud] = useState<HUDStateSnapshot>(INITIAL_HUD);
   const [worldHud, setWorldHud] = useState<HUDStateSnapshot>(INITIAL_HUD);
+  const [creativeHud, setCreativeHud] = useState<CreativeHudSnapshot>(INITIAL_CREATIVE_HUD);
+  const [knowledgeModalOpen, setKnowledgeModalOpen] = useState(false);
+  const [knowledgeModalTab, setKnowledgeModalTab] = useState<KnowledgeModalTab>('architectural');
   const [worldSnapshot, setWorldSnapshot] = useState<WorldExplorerHudSnapshot>({
     ...INITIAL_WORLD_SNAPSHOT,
     seed: initial.seed,
@@ -228,7 +290,8 @@ export default function App() {
   worldSeedRef.current = worldSeed;
   experienceRef.current = experience;
 
-  const engineMode = experience === 'arena' ? 'arena' : 'world';
+  const engineMode: 'arena' | 'free_build' | 'world' =
+    experience === 'arena' ? 'arena' : experience === 'free_build' ? 'free_build' : 'world';
 
   useEffect(() => {
     const mountEl = canvasMountRef.current;
@@ -246,6 +309,7 @@ export default function App() {
       };
     } else {
       const orbitMode = experienceRef.current === 'title';
+      const isFreeBuild = engineMode === 'free_build';
       const engine = new WorldEngine(
         mountEl,
         worldSeedRef.current,
@@ -256,8 +320,23 @@ export default function App() {
         (hudSnap) => {
           setWorldHud(hudSnap);
         },
+        isFreeBuild
+          ? {
+              worldProfile: 'free_build',
+              environmentConfig: FREE_BUILD_CONFIG,
+              onCreativeHudUpdate: (cSnap) => {
+                setCreativeHud(cSnap);
+              },
+            }
+          : undefined,
       );
       worldEngineRef.current = engine;
+      if (isFreeBuild) {
+        setCreativeHud(engine.getCreativeSnapshot());
+      } else {
+        setCreativeHud(INITIAL_CREATIVE_HUD);
+        setKnowledgeModalOpen(false);
+      }
 
       return () => {
         engine.dispose();
@@ -266,12 +345,37 @@ export default function App() {
     }
   }, [engineMode]);
 
+  useEffect(() => {
+    if (experience !== 'free_build') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+      if (e.code === 'Escape' && knowledgeModalOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setKnowledgeModalOpen(false);
+        return;
+      }
+      if (typing || e.repeat) return;
+      if (e.code === 'KeyK') {
+        e.preventDefault();
+        e.stopPropagation();
+        setKnowledgeModalTab('architectural');
+        setKnowledgeModalOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [experience, knowledgeModalOpen]);
+
   const handleStartWorld = useCallback(
     (seed: string) => {
       const cleanSeed = seed.trim() || DEFAULT_WORLD_SEED;
       setWorldSeed(cleanSeed);
       worldSeedRef.current = cleanSeed;
-      if (worldEngineRef.current) {
+      if (worldEngineRef.current && experienceRef.current !== 'free_build') {
         if (cleanSeed !== worldEngineRef.current.getWorldModel().getSeed()) {
           worldEngineRef.current.regenerateSeed(cleanSeed);
         }
@@ -282,6 +386,14 @@ export default function App() {
     [],
   );
 
+  const handleStartFreeBuild = useCallback((seed: string) => {
+    const cleanSeed = seed.trim() || DEFAULT_WORLD_SEED;
+    setWorldSeed(cleanSeed);
+    worldSeedRef.current = cleanSeed;
+    setKnowledgeModalOpen(false);
+    setExperience('free_build');
+  }, []);
+
   const handleStartArena = useCallback(() => {
     setExperience('arena');
   }, []);
@@ -290,6 +402,7 @@ export default function App() {
     if (experience === 'world' && worldEngineRef.current) {
       worldEngineRef.current.setTitleOrbitMode(true);
     }
+    setKnowledgeModalOpen(false);
     setExperience('title');
   }, [experience]);
 
@@ -442,9 +555,37 @@ export default function App() {
   }, [getActiveGameplayEngine]);
 
   const showWorldGameplayHud =
-    experience === 'world' &&
+    (experience === 'world' || experience === 'free_build') &&
     worldSnapshot.exploreMode === 'character' &&
     (worldHud.phase === 'playing' || worldHud.phase === 'paused');
+
+  const handleOpenKnowledgeModal = useCallback((tab: KnowledgeModalTab = 'architectural') => {
+    setKnowledgeModalTab(tab);
+    setKnowledgeModalOpen(true);
+  }, []);
+
+  const knowledgeData = useMemo(() => {
+    if (experience !== 'free_build') {
+      return {
+        architectural: createEmptyArchitecturalStore(),
+        urbanistic: createEmptyUrbanisticStore(),
+        operations: [] as ReturnType<WorldEngine['getOperations']>,
+      };
+    }
+    const kb = worldEngineRef.current?.getKnowledgeBase();
+    const ops = worldEngineRef.current?.getOperations() ?? [];
+    return {
+      architectural: kb ? kb.getArchitecturalKnowledge() : createEmptyArchitecturalStore(),
+      urbanistic: kb ? kb.getUrbanisticKnowledge() : createEmptyUrbanisticStore(),
+      operations: ops,
+    };
+    // Re-read whenever creative knowledge version, operations count, or modal open state changes
+  }, [
+    experience,
+    knowledgeModalOpen,
+    creativeHud.knowledgeVersion,
+    creativeHud.operationsCount,
+  ]);
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#161e27]">
@@ -459,6 +600,7 @@ export default function App() {
         <TitleScreen
           initialSeed={worldSeed}
           onStartWorld={handleStartWorld}
+          onStartFreeBuild={handleStartFreeBuild}
           onStartArena={handleStartArena}
         />
       )}
@@ -495,6 +637,94 @@ export default function App() {
         />
       )}
 
+      {experience === 'free_build' && (
+        <CreativeModeHUD
+          creative={creativeHud}
+          building={worldHud.building}
+          onSelectTool={(tool: CreativeToolMode) =>
+            worldEngineRef.current?.setCreativeTool(tool)
+          }
+          onSelectBarSlot={handleSelectBuildingBarSlot}
+          onToggleCatalog={handleToggleCatalog}
+          onToggleSnap={handleToggleSnap}
+          onToggleFloating={() => worldEngineRef.current?.toggleCreativeAllowFloating()}
+          onCycleRotationAxis={() => worldEngineRef.current?.cycleCreativeRotationAxis()}
+          onRotatePiece={() => worldEngineRef.current?.rotateCreativeSelectionOrPreview(false)}
+          onToggleNoclip={() => worldEngineRef.current?.toggleCreativeNoclip()}
+          onSetFlySpeed={(spd) => worldEngineRef.current?.setCreativeFlySpeed(spd)}
+          onToggleWalkTest={handleToggleExploreMode}
+          onUndo={() => worldEngineRef.current?.creativeUndo()}
+          onRedo={() => worldEngineRef.current?.creativeRedo()}
+          onSelectCluster={() => worldEngineRef.current?.selectConnectedCluster()}
+          onClearSelection={() => worldEngineRef.current?.clearCreativeSelection()}
+          onDuplicateSelection={() => worldEngineRef.current?.duplicateCreativeSelection()}
+          onStartMoveGroup={() => worldEngineRef.current?.startCreativeGroupMove()}
+          onDeleteSelection={() => worldEngineRef.current?.deleteCreativeSelectionOrTarget()}
+          onSetStreetConfig={(opts: {
+            hierarchy?: StreetHierarchyKind;
+            surface?: PavingSurfaceKind;
+            width?: number;
+          }) => worldEngineRef.current?.setStreetConfig(opts)}
+          onFinishStreet={() => worldEngineRef.current?.finishStreetStroke()}
+          onCancelStreet={() => worldEngineRef.current?.cancelStreetStroke()}
+          onSetPlazaConfig={(opts: { surface?: PavingSurfaceKind; radius?: number }) =>
+            worldEngineRef.current?.setPlazaConfig(opts)
+          }
+          onClearBlueprint={() => worldEngineRef.current?.selectBlueprintForPlacement(null)}
+          onOpenKnowledgeModal={handleOpenKnowledgeModal}
+          onCloseInspection={() => worldEngineRef.current?.clearCreativeSelection()}
+          onReturnTitle={handleReturnTitle}
+        />
+      )}
+
+      {experience === 'free_build' &&
+        worldSnapshot.exploreMode === 'aerial' &&
+        worldHud.building.catalogOpen && (
+          <BuildingCatalogModal
+            building={worldHud.building}
+            onSelectPiece={handleSelectBuildingPiece}
+            onClose={handleCloseCatalog}
+            onToggleSnap={handleToggleSnap}
+            onExitBuildMode={handleCloseCatalog}
+            blueprints={knowledgeData.architectural.blueprints}
+            activeBlueprintId={creativeHud.activeBlueprintId}
+            onSelectBlueprint={(bpId) =>
+              worldEngineRef.current?.selectBlueprintForPlacement(bpId)
+            }
+          />
+        )}
+
+      {experience === 'free_build' && (
+        <CreativeKnowledgeModal
+          open={knowledgeModalOpen}
+          initialTab={knowledgeModalTab}
+          architectural={knowledgeData.architectural}
+          urbanistic={knowledgeData.urbanistic}
+          operations={knowledgeData.operations}
+          selectedCount={creativeHud.selectedCount}
+          placedCount={worldHud.building.placedCount}
+          onClose={() => setKnowledgeModalOpen(false)}
+          onSelectBlueprintForPlacement={(bpId) =>
+            worldEngineRef.current?.selectBlueprintForPlacement(bpId)
+          }
+          onDeleteBlueprint={(bpId) => worldEngineRef.current?.deleteBlueprint(bpId)}
+          onRegisterBlueprint={(input: {
+            name: string;
+            category: ArchitecturalCategoryTag;
+            functionLabel: string;
+            notes: string;
+          }) => Boolean(worldEngineRef.current?.registerSelectedAsBlueprint(input))}
+          onRegisterNeighborhoodPattern={(input: {
+            name: string;
+            districtRole: LearnedNeighborhoodPattern['districtRole'];
+            notes: string;
+          }) => Boolean(worldEngineRef.current?.registerNeighborhoodPattern(input))}
+          onDeleteNeighborhoodPattern={(id) =>
+            worldEngineRef.current?.deleteNeighborhoodPattern(id)
+          }
+        />
+      )}
+
       {((experience === 'arena' && (hud.phase === 'playing' || hud.phase === 'paused')) ||
         showWorldGameplayHud) && (
         <HUDRoot
@@ -526,14 +756,15 @@ export default function App() {
         />
       )}
 
-      {experience === 'world' && worldSnapshot.exploreMode === 'character' && (
-        <StatusModal
-          hud={worldHud}
-          onResume={() => worldEngineRef.current?.togglePause()}
-          onRestart={() => worldEngineRef.current?.restartCharacter()}
-          onTitle={handleReturnTitle}
-        />
-      )}
+      {(experience === 'world' || experience === 'free_build') &&
+        worldSnapshot.exploreMode === 'character' && (
+          <StatusModal
+            hud={worldHud}
+            onResume={() => worldEngineRef.current?.togglePause()}
+            onRestart={() => worldEngineRef.current?.restartCharacter()}
+            onTitle={handleReturnTitle}
+          />
+        )}
     </main>
   );
 }

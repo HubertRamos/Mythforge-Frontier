@@ -2607,7 +2607,7 @@ export function generateBurghPhysicalLayout(
   ];
 
   return {
-    version: 8,
+    version: 9,
     revision,
     materialTier: tier,
     accentHex,

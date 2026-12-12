@@ -4,12 +4,14 @@ import { DEFAULT_WORLD_SEED } from '../game/world/worldConfig';
 interface TitleScreenProps {
   initialSeed?: string;
   onStartWorld: (seed: string) => void;
+  onStartFreeBuild: (seed: string) => void;
   onStartArena: () => void;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   initialSeed = DEFAULT_WORLD_SEED,
   onStartWorld,
+  onStartFreeBuild,
   onStartArena,
 }) => {
   const [seed, setSeed] = useState(initialSeed);
@@ -23,7 +25,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       }}
     >
       {/* Upper-Left Calm Negative Space Lockup */}
-      <div className="max-w-lg pt-4 md:pt-8 pointer-events-auto">
+      <div className="max-w-3xl pt-4 md:pt-8 pointer-events-auto">
         {/* Bespoke Inline SVG Crest + Title Emblem */}
         <svg
           viewBox="0 0 420 130"
@@ -114,6 +116,18 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
           <button
             type="button"
+            data-start-creative="true"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onStartFreeBuild(seed);
+            }}
+            className="px-5 py-3.5 text-sm md:text-base font-bold tracking-wider uppercase text-[#7dd3fc] bg-[#10202e]/95 hover:bg-[#173046] active:translate-y-0.5 border-2 border-[#38bdf8]/80 shadow-lg transition-colors cursor-pointer"
+          >
+            Construção Livre
+          </button>
+
+          <button
+            type="button"
             data-start-arena="true"
             onClick={(e) => {
               e.currentTarget.blur();
@@ -128,7 +142,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Single Flat Control Hint Line in Bottom Safe Margin */}
       <div className="text-xs md:text-sm tracking-wide text-[#cbd5e1] font-medium">
-        Mundo Aberto: WASD Voar · Arrastar Mouse Rotacionar · Scroll Zoom · Space/C Subir/Descer · Arena: Combate, Arco, Inventário e Construção
+        Mundo Aberto: Exploração em Terra e Mar · Construção Livre: Voo 3D, Arquitetura Modular e Aprendizado Urbano · Arena: Combate e Testes
       </div>
     </div>
   );

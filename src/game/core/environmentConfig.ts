@@ -21,6 +21,8 @@ export interface GameEnvironmentConfig {
   starterTerraformingKit?: boolean;
   /** Enables the unified auto-connecting & adaptive fortification wall system in the player catalog and bar */
   experimentalConnectableWalls?: boolean;
+  /** Enables full Creative Free Building Mode + Architectural Learning tools */
+  freeBuildMode?: boolean;
 }
 
 /**
@@ -64,4 +66,20 @@ export const WORLD_EXPLORATION_CONFIG: GameEnvironmentConfig = {
   allowSandboxEnemyTools: false,
   starterTerraformingKit: true,
   experimentalConnectableWalls: true,
+};
+
+/**
+ * Dedicated Free Building & Architectural/Urban Learning Mode configuration.
+ */
+export const FREE_BUILD_CONFIG: GameEnvironmentConfig = {
+  mode: 'test_sandbox',
+  label: 'Construção Livre',
+  infiniteBuildingResources: true,
+  consumeBuildingMaterials: false,
+  unlockAllBuildingPieces: true,
+  freeEquipmentTesting: true,
+  allowSandboxEnemyTools: false,
+  starterTerraformingKit: true,
+  experimentalConnectableWalls: true,
+  freeBuildMode: true,
 };

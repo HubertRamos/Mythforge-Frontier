@@ -166,7 +166,15 @@ export class BuildingManager {
 
   public quarterSteps = 0;
   public freeAngleRad = 0;
+  public pitchRad = 0;
+  public rollRad = 0;
+  public activeRotationAxis: 'yaw' | 'pitch' | 'roll' = 'yaw';
   public heightOffset = 0;
+
+  public creativeModeEnabled = false;
+  public creativeAllowFloating = true;
+  public creativeMaxReach = BUILDING_MAX_REACH;
+  public selectedPieceIds = new Set<string>();
 
   public readonly structures: BuildingInstance[] = [];
   public preview: BuildingPreviewState = {
@@ -532,9 +540,47 @@ export class BuildingManager {
     return this.snapEnabled;
   }
 
+  public setCreativeOptions(opts: {
+    enabled: boolean;
+    allowFloating?: boolean;
+    maxReach?: number;
+  }): void {
+    this.creativeModeEnabled = opts.enabled;
+    if (opts.allowFloating !== undefined) {
+      this.creativeAllowFloating = opts.allowFloating;
+    }
+    this.creativeMaxReach = opts.maxReach ?? (opts.enabled ? 75 : BUILDING_MAX_REACH);
+  }
+
+  public setRotationAxis(axis: 'yaw' | 'pitch' | 'roll'): void {
+    this.activeRotationAxis = axis;
+    const labels = { yaw: 'Eixo Y (Rotação)', pitch: 'Eixo X (Inclinação)', roll: 'Eixo Z (Rolagem)' };
+    this.setStatusBanner(`Eixo ativo: ${labels[axis]}`, 1.4);
+  }
+
+  public cycleRotationAxis(): 'yaw' | 'pitch' | 'roll' {
+    const order: ('yaw' | 'pitch' | 'roll')[] = ['yaw', 'pitch', 'roll'];
+    const next = order[(order.indexOf(this.activeRotationAxis) + 1) % order.length];
+    this.setRotationAxis(next);
+    return next;
+  }
+
+  public resetExtraAxes(): void {
+    this.pitchRad = 0;
+    this.rollRad = 0;
+  }
+
   public rotatePreview(reverse = false): void {
     if (!this.active || this.placementCancelled) return;
     const step = reverse ? -1 : 1;
+    if (this.creativeModeEnabled && this.activeRotationAxis === 'pitch') {
+      this.pitchRad = normalizeAngle(this.pitchRad + step * (Math.PI / 12));
+      return;
+    }
+    if (this.creativeModeEnabled && this.activeRotationAxis === 'roll') {
+      this.rollRad = normalizeAngle(this.rollRad + step * (Math.PI / 12));
+      return;
+    }
     this.quarterSteps += step;
     this.freeAngleRad = normalizeAngle(this.freeAngleRad + step * (Math.PI / 8));
   }
@@ -543,7 +589,9 @@ export class BuildingManager {
     if (!this.active || this.placementCancelled) return;
     const dir = -Math.sign(wheelDeltaY);
     if (dir === 0) return;
-    this.heightOffset = Number(clamp(this.heightOffset + dir * 0.25, -1.25, 6.0).toFixed(2));
+    const minH = this.creativeModeEnabled ? -12 : -1.25;
+    const maxH = this.creativeModeEnabled ? 36 : 6.0;
+    this.heightOffset = Number(clamp(this.heightOffset + dir * 0.25, minH, maxH).toFixed(2));
   }
 
   public getSelectedPieceId(): BuildingPieceId | null {
@@ -569,8 +617,9 @@ export class BuildingManager {
       return { snapChanged: false };
     }
 
-    // Update targeted existing building (for removal or door interaction)
-    if (hit?.hitBuildingId && hit.distanceToPlayer <= BUILDING_MAX_REACH) {
+    // Update targeted existing building (for removal, inspection, selection, or door interaction)
+    const reachLimit = this.creativeModeEnabled ? this.creativeMaxReach : BUILDING_MAX_REACH;
+    if (hit?.hitBuildingId && hit.distanceToPlayer <= reachLimit) {
       const target = this.structures.find((s) => s.id === hit.hitBuildingId) ?? null;
       if (target) {
         const def = BUILDING_PIECES[target.pieceId];
@@ -651,9 +700,20 @@ export class BuildingManager {
       zones: ctx.zones,
       structures: this.structures,
       terrainHeightAt: ctx.terrainHeightAt,
+      creativeOptions: this.creativeModeEnabled
+        ? {
+            maxReach: this.creativeMaxReach,
+            allowFloating: this.creativeAllowFloating,
+            ignoreActorCollision: true,
+            ignoreOverlap: !this.snapEnabled,
+          }
+        : undefined,
     };
 
     const validation = validatePlacement(pieceDef, pos, yaw, mode, snapCandidate, valCtx);
+
+    const pitch = this.creativeModeEnabled ? this.pitchRad : 0;
+    const roll = this.creativeModeEnabled ? this.rollRad : 0;
 
     this.preview = {
       visible: true,
@@ -661,6 +721,8 @@ export class BuildingManager {
       mode,
       position: pos,
       yaw,
+      pitch,
+      roll,
       heightOffset: this.heightOffset,
       snapCandidate,
       validation,
@@ -669,7 +731,16 @@ export class BuildingManager {
     const previewWallState = isConnectableWallPiece(pieceId)
       ? computeConnectableWallPreviewState(pos, yaw, this.structures)
       : undefined;
-    this.syncPreviewMesh(pieceId, pos, yaw, validation.valid, mode === 'snap', previewWallState);
+    this.syncPreviewMesh(
+      pieceId,
+      pos,
+      yaw,
+      validation.valid,
+      mode === 'snap',
+      previewWallState,
+      pitch,
+      roll,
+    );
     this.updateHighlightMesh(this.targetBuilding?.id ?? null);
 
     return { snapChanged };
@@ -698,6 +769,14 @@ export class BuildingManager {
       zones: ctx.zones,
       structures: this.structures,
       terrainHeightAt: ctx.terrainHeightAt,
+      creativeOptions: this.creativeModeEnabled
+        ? {
+            maxReach: this.creativeMaxReach,
+            allowFloating: this.creativeAllowFloating,
+            ignoreActorCollision: true,
+            ignoreOverlap: !this.snapEnabled,
+          }
+        : undefined,
     };
 
     const recheck = validatePlacement(
@@ -736,6 +815,8 @@ export class BuildingManager {
       materialTier: pieceDef.materialTier,
       position: { ...this.preview.position },
       yaw: this.preview.yaw,
+      pitch: this.preview.pitch ?? 0,
+      roll: this.preview.roll ?? 0,
       connections: [...recheck.connectedIds],
       supported: true,
       supportDepth: recheck.supportDepth,
@@ -744,7 +825,10 @@ export class BuildingManager {
     };
 
     this.structures.push(instance);
-    if (this.structures.length <= 260 && !this.structures.some((s) => Boolean(s.settlementId))) {
+    if (this.creativeModeEnabled && this.creativeAllowFloating) {
+      instance.supported = true;
+      instance.stability = Math.max(0.75, recheck.stability || 1);
+    } else if (this.structures.length <= 260 && !this.structures.some((s) => Boolean(s.settlementId))) {
       recomputeStructuralIntegrity(this.structures, ctx.zones, ctx.terrainHeightAt);
     } else {
       const localSub = this.structures.filter(
@@ -790,9 +874,16 @@ export class BuildingManager {
 
     const [removed] = this.structures.splice(idx, 1);
     this.despawnPlacedMesh(removed.id);
+    this.selectedPieceIds.delete(removed.id);
 
     const collapsed: BuildingInstance[] = [];
-    if (this.structures.length <= 260 && !this.structures.some((s) => Boolean(s.settlementId))) {
+    if (this.creativeModeEnabled && this.creativeAllowFloating) {
+      for (const s of this.structures) {
+        if (s.connections.includes(removed.id)) {
+          s.connections = s.connections.filter((cid) => cid !== removed.id);
+        }
+      }
+    } else if (this.structures.length <= 260 && !this.structures.some((s) => Boolean(s.settlementId))) {
       const integrity = recomputeStructuralIntegrity(this.structures, zones, terrainHeightAt);
       if (integrity.unsupportedIds.length > 0) {
         const dropSet = new Set(integrity.unsupportedIds);
@@ -977,6 +1068,175 @@ export class BuildingManager {
     return removedCount;
   }
 
+  public allocateNextId(): string {
+    return `build_${this.nextIdCounter++}`;
+  }
+
+  public getConnectedClusterIds(seedId: string): string[] {
+    const byId = new Map(this.structures.map((s) => [s.id, s]));
+    const seed = byId.get(seedId);
+    if (!seed) return [];
+    const visited = new Set<string>([seedId]);
+    const queue: BuildingInstance[] = [seed];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const cid of cur.connections) {
+        if (!visited.has(cid)) {
+          const next = byId.get(cid);
+          if (next) {
+            visited.add(cid);
+            queue.push(next);
+          }
+        }
+      }
+      for (const other of this.structures) {
+        if (visited.has(other.id)) continue;
+        const dist = Math.hypot(
+          other.position.x - cur.position.x,
+          other.position.y - cur.position.y,
+          other.position.z - cur.position.z,
+        );
+        if (dist <= 3.35) {
+          visited.add(other.id);
+          queue.push(other);
+        }
+      }
+    }
+    return Array.from(visited);
+  }
+
+  public setSelectedPieceIds(ids: Iterable<string>): void {
+    const next = new Set(ids);
+    const prev = Array.from(this.selectedPieceIds);
+    this.selectedPieceIds = next;
+    if (this.modelLib) {
+      for (const id of prev) {
+        if (!next.has(id) && id !== this.highlightedBuildingId) {
+          const grp = this.placedMeshes.get(id);
+          if (grp) this.modelLib.setTargetHighlight(grp, false);
+        }
+      }
+      for (const id of next) {
+        const grp = this.placedMeshes.get(id);
+        if (grp) this.modelLib.setTargetHighlight(grp, true);
+      }
+    }
+  }
+
+  public removeBatchByIds(ids: readonly string[]): BuildingInstance[] {
+    const idSet = new Set(ids);
+    const removed: BuildingInstance[] = [];
+    let hadWallChange = false;
+    for (let i = this.structures.length - 1; i >= 0; i--) {
+      if (idSet.has(this.structures[i].id)) {
+        const [item] = this.structures.splice(i, 1);
+        removed.push(item);
+        this.selectedPieceIds.delete(item.id);
+        this.despawnPlacedMesh(item.id);
+        if (isConnectableWallPiece(item.pieceId) || isConventionalWallForConnectable(item.pieceId)) {
+          hadWallChange = true;
+        }
+      }
+    }
+    if (removed.length > 0) {
+      for (const s of this.structures) {
+        if (s.connections.some((c) => idSet.has(c))) {
+          s.connections = s.connections.filter((c) => !idSet.has(c));
+        }
+      }
+      if (hadWallChange) this.refreshConnectableWallMeshes();
+      this.structureVersion++;
+    }
+    return removed.reverse();
+  }
+
+  public applyTransforms(
+    updates: readonly {
+      id: string;
+      position: Vec3;
+      yaw: number;
+      pitch?: number;
+      roll?: number;
+    }[],
+  ): void {
+    const byId = new Map(this.structures.map((s) => [s.id, s]));
+    let hadWallChange = false;
+    for (const u of updates) {
+      const target = byId.get(u.id);
+      if (!target) continue;
+      target.position = { ...u.position };
+      target.yaw = u.yaw;
+      target.pitch = u.pitch ?? target.pitch ?? 0;
+      target.roll = u.roll ?? target.roll ?? 0;
+      if (isConnectableWallPiece(target.pieceId) || isConventionalWallForConnectable(target.pieceId)) {
+        hadWallChange = true;
+      } else {
+        this.despawnPlacedMesh(target.id);
+        this.spawnPlacedMesh(target);
+        if (this.selectedPieceIds.has(target.id) && this.modelLib) {
+          const grp = this.placedMeshes.get(target.id);
+          if (grp) this.modelLib.setTargetHighlight(grp, true);
+        }
+      }
+    }
+    if (hadWallChange) {
+      this.refreshConnectableWallMeshes();
+    }
+    if (updates.length > 0) {
+      this.structureVersion++;
+    }
+  }
+
+  public duplicateIds(
+    ids: readonly string[],
+    offset: Vec3,
+  ): BuildingInstance[] {
+    const idSet = new Set(ids);
+    const sources = this.structures.filter((s) => idSet.has(s.id));
+    if (sources.length === 0) return [];
+    const oldToNew = new Map<string, string>();
+    for (const src of sources) {
+      oldToNew.set(src.id, this.allocateNextId());
+    }
+    const copies: BuildingInstance[] = sources.map((src) => ({
+      ...src,
+      id: oldToNew.get(src.id)!,
+      position: {
+        x: Math.round((src.position.x + offset.x) * 1000) / 1000,
+        y: Math.round((src.position.y + offset.y) * 1000) / 1000,
+        z: Math.round((src.position.z + offset.z) * 1000) / 1000,
+      },
+      connections: src.connections
+        .map((cid) => oldToNew.get(cid))
+        .filter((nid): nid is string => Boolean(nid)),
+    }));
+    this.mountExternalStructures(copies);
+    return copies;
+  }
+
+  public inspectStructure(id: string) {
+    const target = this.structures.find((s) => s.id === id);
+    if (!target) return null;
+    const def = BUILDING_PIECES[target.pieceId];
+    return {
+      id: target.id,
+      pieceId: target.pieceId,
+      name: def.name,
+      categoryLabel: def.categoryLabel,
+      materialTier: target.materialTier,
+      position: { ...target.position },
+      yawDeg: Math.round(((target.yaw * 180) / Math.PI + 360) % 360),
+      pitchDeg: Math.round((((target.pitch ?? 0) * 180) / Math.PI + 360) % 360),
+      rollDeg: Math.round((((target.roll ?? 0) * 180) / Math.PI + 360) % 360),
+      dimensions: { ...def.dimensions },
+      stability: target.stability,
+      supportDepth: target.supportDepth,
+      supported: target.supported,
+      connectionsCount: target.connections.length,
+      connectedIds: [...target.connections],
+    };
+  }
+
   public getObstaclesForActor(actorY: number, actorHeight = 1.75): ObstacleShape[] {
     if (this.structures.length === 0) {
       return this.EMPTY_OBSTACLES;
@@ -1033,6 +1293,10 @@ export class BuildingManager {
     this.selectedBarIndex = 0;
     this.quarterSteps = 0;
     this.freeAngleRad = 0;
+    this.pitchRad = 0;
+    this.rollRad = 0;
+    this.activeRotationAxis = 'yaw';
+    this.selectedPieceIds.clear();
     this.heightOffset = 0;
     this.targetBuilding = null;
     this.statusBanner = null;
@@ -1051,6 +1315,8 @@ export class BuildingManager {
         ? this.quarterSteps * Math.PI * 0.5
         : this.freeAngleRad;
     const deg = ((Math.round((activeAngle * 180) / Math.PI) % 360) + 360) % 360;
+    const pitchDeg = ((Math.round((this.pitchRad * 180) / Math.PI) % 360) + 360) % 360;
+    const rollDeg = ((Math.round((this.rollRad * 180) / Math.PI) % 360) + 360) % 360;
 
     if (this.barSlotsDirty) {
       this.cachedBarSlotsView = buildBarHudView(this.barSlots);
@@ -1073,6 +1339,10 @@ export class BuildingManager {
       selectedPieceCategory: pieceDef?.categoryLabel ?? null,
       heightOffset: this.heightOffset,
       rotationDeg: deg,
+      pitchDeg,
+      rollDeg,
+      activeRotationAxis: this.activeRotationAxis,
+      creativeMode: this.creativeModeEnabled,
       isValidPlacement: this.preview.visible ? this.preview.validation.valid : false,
       invalidReason: this.preview.visible ? this.preview.validation.reason : null,
       snappedToName:
@@ -1128,7 +1398,8 @@ export class BuildingManager {
       wallState,
     );
     group.position.set(inst.position.x, inst.position.y, inst.position.z);
-    group.rotation.set(0, inst.yaw, 0);
+    group.rotation.order = 'YXZ';
+    group.rotation.set(inst.pitch ?? 0, inst.yaw, inst.roll ?? 0);
     group.userData.buildingId = inst.id;
     group.userData.pieceId = inst.pieceId;
     group.userData.settlementId = inst.settlementId ?? null;
@@ -1197,6 +1468,8 @@ export class BuildingManager {
     valid: boolean,
     snapped: boolean,
     connectableWallState?: ConnectableWallState,
+    pitch = 0,
+    roll = 0,
   ): void {
     if (!this.scene || !this.modelLib) return;
 
@@ -1225,7 +1498,8 @@ export class BuildingManager {
 
     this.previewMesh.visible = true;
     this.previewMesh.position.set(pos.x, pos.y, pos.z);
-    this.previewMesh.rotation.set(0, yaw, 0);
+    this.previewMesh.rotation.order = 'YXZ';
+    this.previewMesh.rotation.set(pitch, yaw, roll);
     this.modelLib.setPreviewVisualState(this.previewMesh, valid, snapped);
   }
 
@@ -1237,7 +1511,7 @@ export class BuildingManager {
 
   private updateHighlightMesh(targetId: string | null): void {
     if (!this.modelLib || this.highlightedBuildingId === targetId) return;
-    if (this.highlightedBuildingId) {
+    if (this.highlightedBuildingId && !this.selectedPieceIds.has(this.highlightedBuildingId)) {
       const prev = this.placedMeshes.get(this.highlightedBuildingId);
       if (prev) this.modelLib.setTargetHighlight(prev, false);
     }

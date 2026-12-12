@@ -5,7 +5,7 @@ import { BuildingManager } from '../building/buildingManager';
 import { BuildingModelLibrary, createBuildingModelLibrary } from '../building/buildingModels';
 import { BUILDING_PIECES } from '../building/buildingCatalog';
 import { raycastBuildingAim } from '../building/buildingRaycast';
-import { BuildingPieceId } from '../building/buildingTypes';
+import { BuildingInstance, BuildingPieceId } from '../building/buildingTypes';
 import { SceneCameraEnvironment } from '../camera/cameraEnvironment';
 import {
   FreeCameraPose,
@@ -47,9 +47,51 @@ import { COMBAT_BALANCE } from '../combat/balanceConfig';
 import { stepCombatSimulation } from '../combat/combatSystem';
 import { createProjectileWorld, ProjectileWorld } from '../combat/projectileSystem';
 import {
+  FREE_BUILD_CONFIG,
   GameEnvironmentConfig,
   WORLD_EXPLORATION_CONFIG,
 } from '../core/environmentConfig';
+import {
+  ArchitecturalCategoryTag,
+  CREATIVE_MAX_REACH,
+  CreativeHudSnapshot,
+  CreativeToolMode,
+  DEFAULT_FREE_BUILD_SPAWN,
+  FreeBuildPavingData,
+  FreeBuildPlazaArea,
+  FreeBuildStreetStroke,
+  FreeBuildWorldSave,
+  LearnedArchitecturalBlueprint,
+  LearnedNeighborhoodPattern,
+  PavingSurfaceKind,
+  PieceInspectionSnapshot,
+  RotationAxis,
+  StreetHierarchyKind,
+  WorldProfile,
+} from '../learning/freeBuildTypes';
+import {
+  FREE_BUILD_MOD_STORAGE_PREFIX,
+  FREE_BUILD_PLAYER_STORAGE_PREFIX,
+  loadFreeBuildWorldSave,
+  PEDRALVA_VILLAGE_SETTLEMENT_ID,
+  saveFreeBuildWorldSave,
+} from '../learning/freeBuildEnvironment';
+import {
+  computePlazaWorldBounds,
+  computeStreetWorldBounds,
+  isPointOnFreeBuildPaving,
+} from '../learning/freeBuildPaving';
+import { CreativeUndoHistory } from '../learning/undoHistory';
+import { ArchitecturalOperationRecorder } from '../learning/architecturalRecorder';
+import {
+  extractArchitecturalBlueprint,
+  instantiateArchitecturalBlueprint,
+} from '../learning/architecturalBlueprint';
+import {
+  analyzeUrbanLayout,
+  extractNeighborhoodPattern,
+} from '../learning/urbanAnalyzer';
+import { CivilizationKnowledgeBase } from '../learning/knowledgeBase';
 import {
   advanceFixedAccumulator,
   cameraInputToWorldDir,
@@ -228,6 +270,12 @@ const WATER_BODY_LABELS: Record<WaterBodyType, string> = {
 
 export type WorldExploreMode = 'aerial' | 'character';
 
+export interface WorldEngineOptions {
+  worldProfile?: WorldProfile;
+  environmentConfig?: GameEnvironmentConfig;
+  onCreativeHudUpdate?: (snap: CreativeHudSnapshot) => void;
+}
+
 export interface WorldContinentHudInfo {
   id: string;
   index: number;
@@ -405,6 +453,8 @@ export class WorldEngine {
   private readonly container: HTMLElement;
   private readonly onSnapshot: (snap: WorldExplorerHudSnapshot) => void;
   private readonly onHudUpdate?: (snapshot: HUDStateSnapshot) => void;
+  private readonly onCreativeHudUpdate?: (snapshot: CreativeHudSnapshot) => void;
+  private readonly worldProfile: WorldProfile = 'exploration';
   private readonly isSoftwareGl: boolean;
   private readonly useSoftwareThrottle: boolean;
   private debugRenderStage: number | null = null;
@@ -724,6 +774,43 @@ export class WorldEngine {
   private lastPointerX = 0;
   private lastPointerY = 0;
 
+  // Free Building Mode & Architectural Learning state (scoped to worldProfile === 'free_build')
+  private creativeSave: FreeBuildWorldSave | null = null;
+  private creativeUndoHistory = new CreativeUndoHistory();
+  private operationRecorder = new ArchitecturalOperationRecorder();
+  private knowledgeBase: CivilizationKnowledgeBase | null = null;
+  private creativeToolMode: CreativeToolMode = 'place';
+  private creativeNoclip = false;
+  private creativeFlySpeed = 1.0;
+  private creativeCursorNdc = { x: 0, y: 0 };
+  private pointerDownClientX = 0;
+  private pointerDownClientY = 0;
+  private pointerDownButton = -1;
+  private pointerMovedSinceDown = false;
+  private creativeSelectedIds: string[] = [];
+  private creativeMovingOrigin: { x: number; y: number; z: number } | null = null;
+  private creativeMovingSnapshots: {
+    id: string;
+    position: { x: number; y: number; z: number };
+    yaw: number;
+    pitch: number;
+    roll: number;
+  }[] = [];
+  private creativeInspectedPiece: PieceInspectionSnapshot | null = null;
+  private creativeActiveBlueprintId: string | null = null;
+  private creativeStreetHierarchy: StreetHierarchyKind = 'rua_principal';
+  private creativePavingSurface: PavingSurfaceKind = 'cobble';
+  private creativeStreetWidth = 4.6;
+  private creativePlazaRadius = 9.0;
+  private creativeActiveStreetPoints: { x: number; z: number }[] = [];
+  private creativeStatusMessage: string | null = null;
+  private creativeStatusTimer = 0;
+  private creativeSaveTimer = 0;
+  private lastCreativeHudDirtyKey = '';
+  private streetPreviewLine: THREE.Line | null = null;
+  private streetPreviewGeo: THREE.BufferGeometry | null = null;
+  private streetPreviewMat: THREE.LineBasicMaterial | null = null;
+
   private readonly boundPointerDown: (e: PointerEvent) => void;
   private readonly boundPointerMove: (e: PointerEvent) => void;
   private readonly boundPointerUp: (e: PointerEvent) => void;
@@ -769,11 +856,17 @@ export class WorldEngine {
     titleOrbitMode = false,
     onSnapshot: (snap: WorldExplorerHudSnapshot) => void,
     onHudUpdate?: (snap: HUDStateSnapshot) => void,
+    options?: WorldEngineOptions,
   ) {
     this.container = container;
     this.titleOrbitMode = titleOrbitMode;
     this.onSnapshot = onSnapshot;
     this.onHudUpdate = onHudUpdate;
+    this.worldProfile = options?.worldProfile ?? 'exploration';
+    this.onCreativeHudUpdate = options?.onCreativeHudUpdate;
+    this.environmentConfig =
+      options?.environmentConfig ??
+      (this.worldProfile === 'free_build' ? FREE_BUILD_CONFIG : WORLD_EXPLORATION_CONFIG);
     const urlParams =
       typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
     const forceGpuPipeline = urlParams?.get('forceGpuPipeline') === '1';
@@ -903,7 +996,7 @@ export class WorldEngine {
     const maxAniso = this.isSoftwareGl ? 1 : this.renderer.capabilities.getMaxAnisotropy();
     this.textures = createProceduralTextures(maxAniso);
 
-    this.world = new WorldGeographicModel(initialSeed);
+    this.world = new WorldGeographicModel(initialSeed, this.worldProfile);
     this.hydrateWorldPersistence();
     this.mapSystem = new WorldMapSystem(this.world);
     this.oceanMatHandle = createWorldOceanMaterial();
@@ -917,7 +1010,10 @@ export class WorldEngine {
       maxAniso,
     );
 
-    const initialSpawn = this.world.findCharacterSpawnPoint();
+    const initialSpawn =
+      this.worldProfile === 'free_build'
+        ? { x: DEFAULT_FREE_BUILD_SPAWN.x, z: DEFAULT_FREE_BUILD_SPAWN.z }
+        : this.world.findCharacterSpawnPoint();
     this.vegetationStreamer = new VegetationStreamingManager(
       this.world,
       this.scene,
@@ -925,7 +1021,9 @@ export class WorldEngine {
       maxAniso,
       { x: initialSpawn.x, z: initialSpawn.z, radius: 4.2 },
       (x, z, layer) =>
-        this.world.getCivilizations().isPointExcludedForVegetation(x, z, layer === 'groundcover'),
+        this.world.getCivilizations().isPointExcludedForVegetation(x, z, layer === 'groundcover') ||
+        (this.worldProfile === 'free_build' &&
+          isPointOnFreeBuildPaving(x, z, this.world.getFreeBuildPaving())),
     );
     this.groundMist = new WorldGroundMistRenderer(this.world, this.scene);
     this.sunShafts = new WorldSunShaftRenderer(this.world, this.scene);
@@ -956,6 +1054,10 @@ export class WorldEngine {
       this.buildingModels,
     );
     this.animController = new AnimationController(this.scene);
+
+    if (this.worldProfile === 'free_build') {
+      this.initializeFreeBuildProfile(initialSeed);
+    }
 
     this.registerWorldMaterialsWithAtmosphere();
     this.applyQualityToStreamers(initialQualityCfg);
@@ -1068,7 +1170,27 @@ export class WorldEngine {
     this.input.setPhaseState(false, false);
 
     this.boundPointerDown = (e: PointerEvent) => {
+      this.updateCreativeCursorNdc(e.clientX, e.clientY);
       if (this.titleOrbitMode || this.exploreMode === 'character' || this.mapOpen) return;
+      if (this.isFreeBuildMode()) {
+        if (this.buildingManager.catalogOpen) return;
+        this.pointerDownClientX = e.clientX;
+        this.pointerDownClientY = e.clientY;
+        this.pointerDownButton = e.button;
+        this.pointerMovedSinceDown = false;
+        if (e.button === 2 || e.button === 1) {
+          this.isDragging = true;
+          this.lastPointerX = e.clientX;
+          this.lastPointerY = e.clientY;
+          dom.style.cursor = 'grabbing';
+          try {
+            dom.setPointerCapture?.(e.pointerId);
+          } catch {
+            // Ignore pointer capture errors from synthetic pointer events
+          }
+        }
+        return;
+      }
       if (e.button === 0 || e.button === 2) {
         this.isDragging = true;
         this.lastPointerX = e.clientX;
@@ -1083,7 +1205,15 @@ export class WorldEngine {
     };
 
     this.boundPointerMove = (e: PointerEvent) => {
-      if (this.titleOrbitMode || this.exploreMode === 'character' || !this.isDragging) return;
+      this.updateCreativeCursorNdc(e.clientX, e.clientY);
+      if (this.titleOrbitMode || this.exploreMode === 'character') return;
+      if (!this.isDragging) return;
+      if (
+        this.isFreeBuildMode() &&
+        Math.hypot(e.clientX - this.pointerDownClientX, e.clientY - this.pointerDownClientY) > 4
+      ) {
+        this.pointerMovedSinceDown = true;
+      }
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
       this.lastPointerX = e.clientX;
@@ -1092,7 +1222,39 @@ export class WorldEngine {
     };
 
     this.boundPointerUp = (e: PointerEvent) => {
+      this.updateCreativeCursorNdc(e.clientX, e.clientY);
       if (this.exploreMode === 'character') return;
+      if (this.isFreeBuildMode() && !this.titleOrbitMode && !this.mapOpen) {
+        const dragDist = Math.hypot(
+          e.clientX - this.pointerDownClientX,
+          e.clientY - this.pointerDownClientY,
+        );
+        const downBtn = this.pointerDownButton;
+        const moved = this.pointerMovedSinceDown;
+        this.pointerDownButton = -1;
+        this.pointerMovedSinceDown = false;
+
+        if (this.isDragging) {
+          this.isDragging = false;
+          dom.style.cursor = 'crosshair';
+          try {
+            if (dom.hasPointerCapture?.(e.pointerId)) {
+              dom.releasePointerCapture(e.pointerId);
+            }
+          } catch {
+            // Ignore release errors when pointer is already released
+          }
+        }
+
+        if (!this.buildingManager.catalogOpen) {
+          if (e.button === 0 && downBtn === 0 && dragDist <= 6) {
+            this.handleCreativeAerialPrimaryClick(e);
+          } else if (e.button === 2 && downBtn === 2 && !moved && dragDist <= 5) {
+            this.handleCreativeAerialSecondaryClick();
+          }
+        }
+        return;
+      }
       if (this.isDragging) {
         this.isDragging = false;
         dom.style.cursor = this.titleOrbitMode ? 'default' : 'grab';
@@ -1108,8 +1270,15 @@ export class WorldEngine {
 
     this.boundWheel = (e: WheelEvent) => {
       if (this.titleOrbitMode || this.exploreMode === 'character' || this.mapOpen) return;
+      if (this.isFreeBuildMode() && this.buildingManager.catalogOpen) return;
       e.preventDefault();
-      this.cameraController.zoomByWheel(e.deltaY, this.aerialSpatialQuery);
+      if (this.isFreeBuildMode() && (e.shiftKey || e.altKey)) {
+        this.buildingManager.adjustHeight(e.deltaY);
+        this.updateBuildingAim();
+        this.emitCreativeHud(true);
+        return;
+      }
+      this.cameraController.zoomByWheel(e.deltaY, this.aerialSpatialQuery, this.creativeNoclip);
     };
 
     this.boundKeyDown = (e: KeyboardEvent) => {
@@ -1128,7 +1297,26 @@ export class WorldEngine {
         return;
       }
 
-      if (e.code === 'KeyM' && !e.repeat) {
+      if (this.isFreeBuildMode() && (e.ctrlKey || e.metaKey) && !e.repeat) {
+        if (e.code === 'KeyZ') {
+          e.preventDefault();
+          if (e.shiftKey) this.creativeRedo();
+          else this.creativeUndo();
+          return;
+        }
+        if (e.code === 'KeyY') {
+          e.preventDefault();
+          this.creativeRedo();
+          return;
+        }
+        if (e.code === 'KeyD') {
+          e.preventDefault();
+          this.duplicateCreativeSelection();
+          return;
+        }
+      }
+
+      if (!this.isFreeBuildMode() && e.code === 'KeyM' && !e.repeat) {
         // In Character Mode, InputManager routes KeyM; handle Aerial Mode (and closing) here
         if (this.exploreMode === 'aerial') {
           e.preventDefault();
@@ -1158,6 +1346,98 @@ export class WorldEngine {
         return;
       }
 
+      if (this.isFreeBuildMode() && this.exploreMode === 'aerial') {
+        if (e.code === 'Tab' && !e.repeat) {
+          e.preventDefault();
+          this.toggleBuildingCatalog();
+          return;
+        }
+        if (e.code === 'Escape' && !e.repeat) {
+          e.preventDefault();
+          if (this.buildingManager.catalogOpen) {
+            this.closeBuildingCatalog();
+          } else {
+            this.handleCreativeAerialSecondaryClick();
+          }
+          return;
+        }
+        if (!this.buildingManager.catalogOpen) {
+          if (e.code.startsWith('Digit') && !e.repeat) {
+            const d = Number(e.code.slice(5));
+            if (d >= 1 && d <= 9) {
+              e.preventDefault();
+              this.selectBuildingBarSlot(d - 1);
+              return;
+            }
+          }
+          if (e.code === 'KeyR' && !e.repeat) {
+            e.preventDefault();
+            this.rotateCreativeSelectionOrPreview(e.shiftKey);
+            return;
+          }
+          if (e.code === 'KeyX' && !e.repeat) {
+            e.preventDefault();
+            this.cycleCreativeRotationAxis();
+            return;
+          }
+          if (e.code === 'KeyG' && !e.repeat) {
+            e.preventDefault();
+            this.toggleBuildingSnap();
+            return;
+          }
+          if (e.code === 'KeyH' && !e.repeat) {
+            e.preventDefault();
+            this.toggleCreativeAllowFloating();
+            return;
+          }
+          if (e.code === 'KeyN' && !e.repeat) {
+            e.preventDefault();
+            this.toggleCreativeNoclip();
+            return;
+          }
+          if ((e.code === 'KeyF' || e.code === 'Delete' || e.code === 'Backspace') && !e.repeat) {
+            e.preventDefault();
+            this.deleteCreativeSelectionOrTarget();
+            return;
+          }
+          if (e.code === 'KeyM' && !e.repeat) {
+            e.preventDefault();
+            this.startCreativeGroupMove();
+            return;
+          }
+          if (e.code === 'KeyI' && !e.repeat) {
+            e.preventDefault();
+            this.setCreativeTool('inspect');
+            return;
+          }
+          if (e.code === 'KeyP' && !e.repeat) {
+            e.preventDefault();
+            this.setCreativeTool('pave_street');
+            return;
+          }
+          if (e.code === 'BracketLeft' && !e.repeat) {
+            e.preventDefault();
+            this.setCreativeFlySpeed(this.creativeFlySpeed - 0.25);
+            return;
+          }
+          if (e.code === 'BracketRight' && !e.repeat) {
+            e.preventDefault();
+            this.setCreativeFlySpeed(this.creativeFlySpeed + 0.25);
+            return;
+          }
+          if (
+            e.code === 'Enter' &&
+            !e.repeat &&
+            this.creativeToolMode === 'pave_street' &&
+            this.creativeActiveStreetPoints.length >= 2
+          ) {
+            e.preventDefault();
+            this.finishStreetStroke();
+            return;
+          }
+        }
+      }
+
       if (this.exploreMode === 'character') {
         return;
       }
@@ -1183,7 +1463,12 @@ export class WorldEngine {
       this.keysHeld.clear();
       this.isDragging = false;
       if (this.exploreMode === 'aerial') {
-        dom.style.cursor = this.titleOrbitMode || this.mapOpen ? 'default' : 'grab';
+        dom.style.cursor =
+          this.titleOrbitMode || this.mapOpen
+            ? 'default'
+            : this.isFreeBuildMode()
+              ? 'crosshair'
+              : 'grab';
       }
     };
 
@@ -1192,6 +1477,7 @@ export class WorldEngine {
       this.mapSystem.flushPersistence();
       this.world.getCivilizations().flushPersistence();
       this.flushTerraformingPersistence();
+      this.flushFreeBuildPersistence();
     };
 
     dom.addEventListener('pointerdown', this.boundPointerDown);
@@ -1206,13 +1492,18 @@ export class WorldEngine {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
 
-    if (!this.titleOrbitMode && (!this.initialAerialStart || this.initialInspectCave || this.initialInspectCity)) {
+    if (
+      this.worldProfile !== 'free_build' &&
+      !this.titleOrbitMode &&
+      (!this.initialAerialStart || this.initialInspectCave || this.initialInspectCity)
+    ) {
       this.setExploreMode('character');
       this.modeBlend = 1;
     }
 
     this.emitSnapshot(true);
     this.emitHud(true);
+    this.emitCreativeHud(true);
     this.clock.start();
     this.tick();
   }
@@ -1226,6 +1517,7 @@ export class WorldEngine {
     this.input.setInventoryOpen(false);
     if (orbit) {
       this.saveWorldPlayerPersistence(true);
+      this.flushFreeBuildPersistence();
       this.mapSystem.flushPersistence();
       this.mapOpen = false;
       this.input.setMapOpen(false);
@@ -1243,12 +1535,22 @@ export class WorldEngine {
       ? 'default'
       : this.exploreMode === 'character'
         ? 'none'
-        : 'grab';
+        : this.isFreeBuildMode()
+          ? 'crosshair'
+          : 'grab';
 
     if (orbit) {
       this.exploreMode = 'aerial';
       this.modeBlend = 0;
       this.heroRig.root.visible = false;
+    } else if (this.isFreeBuildMode()) {
+      this.exploreMode = 'aerial';
+      this.modeBlend = 0;
+      this.heroRig.root.visible = false;
+      this.buildingManager.enterBuildMode();
+      this.cameraController.snapToPose(this.preservedAerialPose);
+      this.emitSnapshot(true);
+      this.emitCreativeHud(true);
     } else if (this.initialAerialStart && !this.initialInspectCave && !this.initialInspectCity) {
       this.exploreMode = 'aerial';
       this.modeBlend = 0;
@@ -1294,6 +1596,10 @@ export class WorldEngine {
         pitchDeg: this.cameraController.getPitchDeg(),
       };
       this.cameraController.cancelFlight();
+      if (this.isFreeBuildMode()) {
+        this.cancelCreativeGroupMove();
+        this.buildingManager.exitBuildMode();
+      }
 
       if (!this.characterSpawned) {
         this.spawnCharacterOnValidGround();
@@ -1313,6 +1619,7 @@ export class WorldEngine {
       this.clock.getDelta();
       this.syncBodyDataset();
       this.emitHud(true);
+      this.emitCreativeHud(true);
     } else {
       this.saveWorldPlayerPersistence(true);
       this.exitRangedAimMode(false);
@@ -1345,9 +1652,16 @@ export class WorldEngine {
         this.restoreAerialOnExit = restoreAerial;
       }
       this.exploreMode = 'aerial';
-      this.renderer.domElement.style.cursor = 'grab';
+      if (this.isFreeBuildMode()) {
+        this.renderer.domElement.style.cursor = 'crosshair';
+        this.buildingManager.enterBuildMode();
+        this.buildingManager.placementCancelled = this.creativeToolMode !== 'place';
+      } else {
+        this.renderer.domElement.style.cursor = 'grab';
+      }
       this.setBodyDatasetKey('state', 'world_aerial');
       this.setBodyDatasetKey('phase', 'aerial');
+      this.emitCreativeHud(true);
     }
 
     this.emitSnapshot(true);
@@ -1427,6 +1741,28 @@ export class WorldEngine {
       spawnZ = pose.z;
       initialYaw = pose.yaw;
       cameraAzimuthDeg = pose.cameraAzimuthDeg;
+    } else if (this.isFreeBuildMode()) {
+      restoredSave = !ignoreSavedState
+        ? loadWorldPlayerState(this.world.getSeed(), undefined, FREE_BUILD_PLAYER_STORAGE_PREFIX)
+        : null;
+      if (restoredSave) {
+        spawnX = restoredSave.x;
+        spawnY = restoredSave.y;
+        spawnZ = restoredSave.z;
+        initialYaw = restoredSave.yaw;
+        cameraAzimuthDeg = restoredSave.cameraAzimuthDeg;
+      } else {
+        const camPos = this.cameraController.getPosition();
+        const groundAtCam = this.world.getElevationAt(camPos.x, camPos.z);
+        const focus = this.cameraController.getFocusGroundPoint(groundAtCam);
+        const useDefault = focus.altitudeAboveTerrain > 260;
+        const maxC = WORLD_PLAYABLE_BOUNDS.radius - 16;
+        spawnX = clamp(useDefault ? DEFAULT_FREE_BUILD_SPAWN.x : focus.x, -maxC, maxC);
+        spawnZ = clamp(useDefault ? DEFAULT_FREE_BUILD_SPAWN.z : focus.z, -maxC, maxC);
+        spawnY = this.world.getElevationAt(spawnX, spawnZ) + 0.6;
+        initialYaw = THREE.MathUtils.degToRad(this.cameraController.getYawDeg());
+        cameraAzimuthDeg = this.cameraController.getYawDeg();
+      }
     } else {
       restoredSave = !ignoreSavedState ? loadWorldPlayerState(this.world.getSeed()) : null;
       if (restoredSave) {
@@ -1558,7 +1894,11 @@ export class WorldEngine {
     this.exitRangedAimMode(false);
     this.settlementStreamer.unloadAll();
     this.buildingManager.resetAll();
-    clearWorldPlayerState(this.world.getSeed());
+    clearWorldPlayerState(
+      this.world.getSeed(),
+      undefined,
+      this.isFreeBuildMode() ? FREE_BUILD_PLAYER_STORAGE_PREFIX : undefined,
+    );
     this.characterSpawned = false;
     this.spawnCharacterOnValidGround(true);
     this.heroRig.root.visible = true;
@@ -1578,6 +1918,7 @@ export class WorldEngine {
     if (clean === this.world.getSeed()) return;
 
     this.saveWorldPlayerPersistence(true);
+    this.flushFreeBuildPersistence();
     this.mapSystem.flushPersistence();
     this.world.getCivilizations().flushPersistence();
     this.flushTerraformingPersistence();
@@ -1602,14 +1943,16 @@ export class WorldEngine {
     this.projectileWorld = createProjectileWorld();
     this.activeDamagePopups = [];
 
-    this.world = new WorldGeographicModel(clean);
+    this.world = new WorldGeographicModel(clean, this.worldProfile);
     this.cachedCivTeleportVersion = -1;
     this.syncedSettlementLightVersion = -1;
     this.syncedSettlementLightIds.clear();
     this.hydrateWorldPersistence();
     this.mapSystem = new WorldMapSystem(this.world);
     this.inlandWater.rebuild(this.world);
-    const nextSpawn = this.world.findCharacterSpawnPoint();
+    const nextSpawn = this.isFreeBuildMode()
+      ? { x: DEFAULT_FREE_BUILD_SPAWN.x, z: DEFAULT_FREE_BUILD_SPAWN.z }
+      : this.world.findCharacterSpawnPoint();
     const maxAniso = this.isSoftwareGl ? 1 : this.renderer.capabilities.getMaxAnisotropy();
     this.chunkStreamer = new ChunkStreamingManager(this.world, this.scene, maxAniso);
     this.quadTerrain = new WorldQuadtreeTerrain(
@@ -1626,7 +1969,9 @@ export class WorldEngine {
       maxAniso,
       { x: nextSpawn.x, z: nextSpawn.z, radius: 4.2 },
       (x, z, layer) =>
-        this.world.getCivilizations().isPointExcludedForVegetation(x, z, layer === 'groundcover'),
+        this.world.getCivilizations().isPointExcludedForVegetation(x, z, layer === 'groundcover') ||
+        (this.worldProfile === 'free_build' &&
+          isPointOnFreeBuildPaving(x, z, this.world.getFreeBuildPaving())),
     );
     this.settlementStreamer = new SettlementStreamingManager(
       this.world,
@@ -1643,6 +1988,10 @@ export class WorldEngine {
       radius: 10,
     });
 
+    if (this.isFreeBuildMode()) {
+      this.initializeFreeBuildProfile(clean);
+    }
+
     this.registerWorldMaterialsWithAtmosphere();
     this.applyQualityToStreamers(this.atmosphere.getQualityConfig());
     if (this.debugRenderStage !== null) {
@@ -1658,6 +2007,9 @@ export class WorldEngine {
       this.phase = 'playing';
       this.input.setPhaseState(false, true);
       this.syncBuildingInputState();
+    } else if (this.isFreeBuildMode()) {
+      this.heroRig.root.visible = false;
+      this.buildingManager.enterBuildMode();
     } else {
       this.heroRig.root.visible = false;
       this.flyToScale('global');
@@ -1665,6 +2017,7 @@ export class WorldEngine {
 
     this.atmosphere.markShadowDirty();
     this.emitHud(true);
+    this.emitCreativeHud(true);
     this.emitSnapshot(true);
   }
 
@@ -2442,41 +2795,63 @@ export class WorldEngine {
     this.emitHud(true);
   }
 
+  private canBuildNow(): boolean {
+    if (this.titleOrbitMode || this.phase !== 'playing') return false;
+    return this.exploreMode === 'character' || (this.isFreeBuildMode() && this.exploreMode === 'aerial');
+  }
+
   public selectBuildingBarSlot(slotIndex: number): void {
-    if (this.exploreMode !== 'character' || this.phase !== 'playing' || !this.buildingManager.active) {
+    if (!this.canBuildNow() || !this.buildingManager.active) {
       return;
     }
     this.sound.unlock();
     if (this.buildingManager.selectBarSlot(slotIndex)) {
+      if (this.isFreeBuildMode()) {
+        this.creativeToolMode = 'place';
+        this.creativeActiveBlueprintId = null;
+        this.cancelCreativeGroupMove();
+      }
       this.sound.playBuildSnap();
       this.updateBuildingAim();
       this.syncBuildingInputState();
       this.emitHud(true);
+      this.emitCreativeHud(true);
     }
   }
 
   public selectBuildingPiece(pieceId: BuildingPieceId): void {
-    if (this.exploreMode !== 'character' || this.phase !== 'playing' || !this.buildingManager.active) {
+    if (!this.canBuildNow() || !this.buildingManager.active) {
       return;
     }
     this.sound.unlock();
     this.buildingManager.selectPieceFromCatalog(pieceId);
+    if (this.isFreeBuildMode()) {
+      this.creativeToolMode = 'place';
+      this.creativeActiveBlueprintId = null;
+      this.cancelCreativeGroupMove();
+    }
     this.sound.playBuildSnap();
     this.updateBuildingAim();
     this.syncBuildingInputState();
     this.syncBodyDataset();
     this.emitHud(true);
+    this.emitCreativeHud(true);
   }
 
   public toggleBuildingCatalog(): void {
-    if (this.exploreMode !== 'character' || this.phase !== 'playing' || !this.buildingManager.active) {
+    if (!this.canBuildNow() || !this.buildingManager.active) {
       return;
     }
     this.sound.unlock();
-    this.buildingManager.toggleCatalog();
+    const open = this.buildingManager.toggleCatalog();
+    if (open) {
+      this.keysHeld.clear();
+      this.isDragging = false;
+    }
     this.syncBuildingInputState();
     this.syncBodyDataset();
     this.emitHud(true);
+    this.emitCreativeHud(true);
   }
 
   public closeBuildingCatalog(): void {
@@ -2485,10 +2860,11 @@ export class WorldEngine {
     this.syncBuildingInputState();
     this.syncBodyDataset();
     this.emitHud(true);
+    this.emitCreativeHud(true);
   }
 
   public toggleBuildingSnap(): void {
-    if (this.exploreMode !== 'character' || this.phase !== 'playing' || !this.buildingManager.active) {
+    if (!this.canBuildNow() || !this.buildingManager.active) {
       return;
     }
     this.sound.unlock();
@@ -2496,6 +2872,7 @@ export class WorldEngine {
     this.sound.playBuildSnap();
     this.updateBuildingAim();
     this.emitHud(true);
+    this.emitCreativeHud(true);
   }
 
   private syncBuildingInputState(): void {
@@ -2522,18 +2899,29 @@ export class WorldEngine {
   }
 
   private handleBuildConfirm(): void {
-    if (this.exploreMode !== 'character' || this.phase !== 'playing' || !this.buildingManager.active) {
+    if (!this.canBuildNow() || !this.buildingManager.active) {
       return;
     }
     this.sound.unlock();
     this.updateBuildingAim();
     const res = this.buildingManager.confirmPlacement(this.buildSyncContext());
     if (res.placed && res.instance) {
-      const attachedSid = this.world
-        .getCivilizations()
-        .attachPlayerStructureToNearestSettlement(res.instance);
-      if (attachedSid) {
-        this.world.getCivilizations().saveToStorage();
+      if (this.isFreeBuildMode()) {
+        this.creativeUndoHistory.push({
+          kind: 'add_pieces',
+          label: `Colocar ${BUILDING_PIECES[res.instance.pieceId].shortName}`,
+          pieces: [res.instance],
+        });
+        this.operationRecorder.recordPiecePlaced(res.instance, this.buildingManager.structures);
+        this.syncUrbanAnalysis();
+        this.scheduleFreeBuildPersistence();
+      } else {
+        const attachedSid = this.world
+          .getCivilizations()
+          .attachPlayerStructureToNearestSettlement(res.instance);
+        if (attachedSid) {
+          this.world.getCivilizations().saveToStorage();
+        }
       }
       this.sound.playBuildPlace();
       this.animController.spawnBurst(
@@ -2549,23 +2937,26 @@ export class WorldEngine {
       this.syncBodyDataset();
       this.syncSettlementDataset();
       this.emitHud(true);
+      this.emitCreativeHud(true);
     } else if (!this.buildingManager.placementCancelled) {
       this.sound.playBuildInvalid();
       this.emitHud(true);
+      this.emitCreativeHud(true);
     }
   }
 
   private handleBuildCancel(): void {
-    if (this.exploreMode !== 'character' || this.phase !== 'playing' || !this.buildingManager.active) {
+    if (!this.canBuildNow() || !this.buildingManager.active) {
       return;
     }
     this.buildingManager.cancelPlacement();
     this.syncBuildingInputState();
     this.emitHud(true);
+    this.emitCreativeHud(true);
   }
 
   private handleBuildRotate(reverse: boolean): void {
-    if (this.exploreMode !== 'character' || this.phase !== 'playing' || !this.buildingManager.active) {
+    if (!this.canBuildNow() || !this.buildingManager.active) {
       return;
     }
     this.sound.unlock();
@@ -2573,30 +2964,64 @@ export class WorldEngine {
     this.sound.playBuildSnap();
     this.updateBuildingAim();
     this.emitHud(true);
+    this.emitCreativeHud(true);
   }
 
   private handleBuildHeight(deltaY: number): void {
-    if (this.exploreMode !== 'character' || this.phase !== 'playing' || !this.buildingManager.active) {
+    if (!this.canBuildNow() || !this.buildingManager.active) {
       return;
     }
     this.buildingManager.adjustHeight(deltaY);
     this.updateBuildingAim();
     this.emitHud(true);
+    this.emitCreativeHud(true);
   }
 
   private handleBuildRemove(): void {
-    if (this.exploreMode !== 'character' || this.phase !== 'playing' || !this.buildingManager.active) {
+    if (!this.canBuildNow() || !this.buildingManager.active) {
       return;
     }
     this.sound.unlock();
     this.updateBuildingAim();
     const res = this.buildingManager.removeTargetedBuilding(EMPTY_TERRAIN_ZONES, this.terrainHeightAt);
     if (res.removed) {
-      const civMgr = this.world.getCivilizations();
-      let civMutated = false;
-      if (res.removed.settlementId) {
-        civMutated =
-          civMgr.markSettlementPieceRemoved(res.removed.settlementId, res.removed.id) || civMutated;
+      if (this.isFreeBuildMode()) {
+        const allRemoved = [res.removed, ...res.collapsed];
+        this.creativeUndoHistory.push({
+          kind: 'remove_pieces',
+          label: `Remover ${BUILDING_PIECES[res.removed.pieceId].shortName}`,
+          pieces: allRemoved,
+        });
+        this.operationRecorder.record(
+          'remove_piece',
+          `Removeu ${BUILDING_PIECES[res.removed.pieceId].name}`,
+          {
+            pieceIds: allRemoved.map((p) => p.pieceId),
+            instanceIds: allRemoved.map((p) => p.id),
+          },
+        );
+        this.creativeSelectedIds = this.creativeSelectedIds.filter(
+          (id) => !allRemoved.some((r) => r.id === id),
+        );
+        this.buildingManager.setSelectedPieceIds(this.creativeSelectedIds);
+        this.syncUrbanAnalysis();
+        this.scheduleFreeBuildPersistence();
+      } else {
+        const civMgr = this.world.getCivilizations();
+        let civMutated = false;
+        if (res.removed.settlementId) {
+          civMutated =
+            civMgr.markSettlementPieceRemoved(res.removed.settlementId, res.removed.id) ||
+            civMutated;
+        }
+        for (const col of res.collapsed) {
+          if (col.settlementId) {
+            civMutated = civMgr.markSettlementPieceRemoved(col.settlementId, col.id) || civMutated;
+          }
+        }
+        if (civMutated) {
+          civMgr.saveToStorage();
+        }
       }
       this.sound.playBuildRemove();
       this.animController.spawnBurst(
@@ -2608,9 +3033,6 @@ export class WorldEngine {
         3.8,
       );
       for (const col of res.collapsed) {
-        if (col.settlementId) {
-          civMutated = civMgr.markSettlementPieceRemoved(col.settlementId, col.id) || civMutated;
-        }
         this.animController.spawnBurst(
           col.position.x,
           col.position.y + 0.8,
@@ -2620,14 +3042,12 @@ export class WorldEngine {
           4.2,
         );
       }
-      if (civMutated) {
-        civMgr.saveToStorage();
-      }
       this.updateBuildingAim();
       this.atmosphere.markShadowDirty();
       this.syncBodyDataset();
       this.syncSettlementDataset();
       this.emitHud(true);
+      this.emitCreativeHud(true);
     }
   }
 
@@ -2996,16 +3416,22 @@ export class WorldEngine {
   }
 
   private buildSyncContext() {
+    const aerialCreative = this.isFreeBuildMode() && this.exploreMode === 'aerial';
+    const camPos = aerialCreative
+      ? this.cameraController.getPosition()
+      : {
+          x: this.player.movement.x,
+          y: this.player.movement.y,
+          z: this.player.movement.z,
+        };
     return {
-      playerPos: {
-        x: this.player.movement.x,
-        y: this.player.movement.y,
-        z: this.player.movement.z,
-      },
+      playerPos: camPos,
       playerRadius: this.player.movement.radius,
       enemyPos: null,
       enemyRadius: 0.9,
-      cameraYaw: THREE.MathUtils.degToRad(this.isoCamera.getAzimuthDeg()),
+      cameraYaw: aerialCreative
+        ? THREE.MathUtils.degToRad(this.cameraController.getYawDeg())
+        : THREE.MathUtils.degToRad(this.isoCamera.getAzimuthDeg()),
       obstacles: EMPTY_OBSTACLES,
       bounds: WORLD_PLAYABLE_BOUNDS,
       zones: EMPTY_TERRAIN_ZONES,
@@ -3014,26 +3440,63 @@ export class WorldEngine {
   }
 
   private updateBuildingAim(): void {
-    if (this.exploreMode !== 'character' || this.phase !== 'playing' || !this.buildingManager.active) {
+    if (!this.canBuildNow() || !this.buildingManager.active) {
       return;
     }
-    this.isoCamera.camera.updateMatrixWorld();
+    const aerialCreative = this.isFreeBuildMode() && this.exploreMode === 'aerial';
+    const cam = aerialCreative ? this.cameraController.camera : this.isoCamera.camera;
+    const origin = aerialCreative
+      ? this.cameraController.getPosition()
+      : {
+          x: this.player.movement.x,
+          y: this.player.movement.y,
+          z: this.player.movement.z,
+        };
+    const cursorNdc = aerialCreative ? this.creativeCursorNdc : this.input.getCursorNdc();
+    const reach = this.isFreeBuildMode() ? CREATIVE_MAX_REACH : undefined;
+
+    if (aerialCreative) {
+      this.buildingManager.placementCancelled = this.creativeToolMode !== 'place';
+    }
+
+    cam.updateMatrixWorld();
     const hit = raycastBuildingAim(
-      this.isoCamera.camera,
+      cam,
       null,
       this.buildingManager.getPlacedMeshObjects(),
-      {
-        x: this.player.movement.x,
-        y: this.player.movement.y,
-        z: this.player.movement.z,
-      },
+      origin,
       EMPTY_TERRAIN_ZONES,
       this.chunkStreamer,
-      this.input.getCursorNdc(),
+      cursorNdc,
+      reach,
     );
     const { snapChanged } = this.buildingManager.updateAimAndPreview(hit, this.buildSyncContext());
     if (snapChanged) {
       this.sound.playBuildSnap();
+    }
+    if (
+      aerialCreative &&
+      this.creativeToolMode === 'move_group' &&
+      this.creativeMovingOrigin &&
+      this.creativeMovingSnapshots.length > 0 &&
+      hit
+    ) {
+      const dx = hit.point.x - this.creativeMovingOrigin.x;
+      const dy = hit.point.y + this.buildingManager.heightOffset - this.creativeMovingOrigin.y;
+      const dz = hit.point.z - this.creativeMovingOrigin.z;
+      this.buildingManager.applyTransforms(
+        this.creativeMovingSnapshots.map((s) => ({
+          id: s.id,
+          position: {
+            x: Math.round((s.position.x + dx) * 1000) / 1000,
+            y: Math.round((s.position.y + dy) * 1000) / 1000,
+            z: Math.round((s.position.z + dz) * 1000) / 1000,
+          },
+          yaw: s.yaw,
+          pitch: s.pitch,
+          roll: s.roll,
+        })),
+      );
     }
   }
 
@@ -3846,11 +4309,17 @@ export class WorldEngine {
       if (this.exploreMode === 'aerial' && this.modeBlend === 0) {
         const camPosBefore = this.cameraController.getPosition();
         const groundBelow = this.world.getElevationAt(camPosBefore.x, camPosBefore.z);
+        const rawAxes =
+          this.mapOpen || this.buildingManager.catalogOpen
+            ? { forward: 0, right: 0, vertical: 0, boost: false }
+            : this.getAerialMovementAxes();
         this.cameraController.updateFreeFlight(
           dt,
-          this.mapOpen
-            ? { forward: 0, right: 0, vertical: 0, boost: false }
-            : this.getAerialMovementAxes(),
+          {
+            ...rawAxes,
+            speedMultiplier: this.creativeFlySpeed,
+            noclip: this.creativeNoclip,
+          },
           groundBelow,
           this.aerialSpatialQuery,
         );
@@ -3863,6 +4332,15 @@ export class WorldEngine {
         if (showHeroFromAerial) {
           this.syncHeroFirstPersonVisibility(0);
           this.animController.updatePlayerRig(this.heroRig, this.player, dt);
+        }
+        if (this.isFreeBuildMode()) {
+          this.buildingManager.stepTimers(dt);
+          this.stepCreativeTimers(dt);
+          if (!this.mapOpen && !this.buildingManager.catalogOpen) {
+            this.updateBuildingAim();
+            this.updateStreetPreviewLine();
+          }
+          this.emitCreativeHud(false);
         }
         this.animController.updateVfx(dt);
         this.syncSceneFrame(elapsed, cam.position, focus.x, focus.z, focus.altitudeAboveTerrain, null, null);
@@ -4239,6 +4717,8 @@ export class WorldEngine {
       ) {
         this.saveWorldPlayerPersistence();
       }
+    } else if (this.isFreeBuildMode() && nowPostRender - this.lastHudPushTime >= 90) {
+      this.emitHud(false);
     }
 
     if (this.useSoftwareThrottle) {
@@ -5284,20 +5764,29 @@ export class WorldEngine {
     const now = performance.now();
     if (!force && now - this.lastPlayerSaveTime < 1000) return;
     this.lastPlayerSaveTime = now;
-    saveWorldPlayerState(this.world.getSeed(), {
-      x: this.player.movement.x,
-      y: this.player.movement.y,
-      z: this.player.movement.z,
-      yaw: this.player.movement.yaw,
-      cameraAzimuthDeg: this.isoCamera.getAzimuthDeg(),
-      hp: this.player.hp,
-      maxHp: this.player.maxHp,
-      hotbarIndex: this.player.inventory.selectedSlotIndex,
-    });
+    saveWorldPlayerState(
+      this.world.getSeed(),
+      {
+        x: this.player.movement.x,
+        y: this.player.movement.y,
+        z: this.player.movement.z,
+        yaw: this.player.movement.yaw,
+        cameraAzimuthDeg: this.isoCamera.getAzimuthDeg(),
+        hp: this.player.hp,
+        maxHp: this.player.maxHp,
+        hotbarIndex: this.player.inventory.selectedSlotIndex,
+      },
+      undefined,
+      this.isFreeBuildMode() ? FREE_BUILD_PLAYER_STORAGE_PREFIX : undefined,
+    );
   }
 
   private hydrateWorldPersistence(): void {
-    const saved = this.world.modifications.loadFromStorage(this.world.getSeed());
+    const saved = this.world.modifications.loadFromStorage(
+      this.world.getSeed(),
+      undefined,
+      this.isFreeBuildMode() ? FREE_BUILD_MOD_STORAGE_PREFIX : undefined,
+    );
     if (saved?.removedVegetationIds && saved.removedVegetationIds.length > 0) {
       this.world.vegetationModifications.importRemovedIds(saved.removedVegetationIds);
     }
@@ -5321,6 +5810,8 @@ export class WorldEngine {
         this.world.getSeed(),
         removedVeg,
         this.levelTargetY,
+        undefined,
+        this.isFreeBuildMode() ? FREE_BUILD_MOD_STORAGE_PREFIX : undefined,
       );
     }
   }
@@ -5875,9 +6366,1098 @@ export class WorldEngine {
     }
   }
 
+  // ===========================================================================
+  // Free Building Mode & Architectural / Urbanistic Learning Controller
+  // ===========================================================================
+
+  public isFreeBuildMode(): boolean {
+    return this.worldProfile === 'free_build';
+  }
+
+  private initializeFreeBuildProfile(seed: string): void {
+    this.buildingManager.setCreativeOptions({
+      enabled: true,
+      allowFloating: true,
+      maxReach: CREATIVE_MAX_REACH,
+    });
+    if (!this.knowledgeBase) {
+      this.knowledgeBase = new CivilizationKnowledgeBase();
+    }
+
+    const save = loadFreeBuildWorldSave(seed);
+    this.creativeSave = save;
+
+    const civMgr = this.world.getCivilizations();
+    const removal = civMgr.removeVillageSettlements({
+      targetSettlementIds: [PEDRALVA_VILLAGE_SETTLEMENT_ID],
+      removedTombstones: save.removedVillageIds,
+    });
+    this.world.clearBurghStreetAnchor();
+
+    const mergedById = new Map<string, BuildingInstance>();
+    for (const p of save.preservedPlayerPieces) {
+      mergedById.set(p.id, p);
+    }
+    for (const p of removal.preservedPlayerPieces) {
+      if (!mergedById.has(p.id)) {
+        mergedById.set(p.id, p);
+      }
+    }
+    for (const p of save.structures) {
+      mergedById.set(p.id, p);
+    }
+    const initialStructures = Array.from(mergedById.values());
+
+    this.world.setFreeBuildPaving(save.paving);
+    this.buildingManager.resetAll();
+    if (initialStructures.length > 0) {
+      this.buildingManager.mountExternalStructures(initialStructures);
+    }
+    this.buildingManager.enterBuildMode();
+    this.buildingManager.placementCancelled = this.creativeToolMode !== 'place';
+
+    this.operationRecorder = new ArchitecturalOperationRecorder(
+      save.operations,
+      save.nextOpSeq,
+    );
+    this.creativeFlySpeed = clamp(save.flySpeedMultiplier || 1, 0.25, 4);
+    this.creativeNoclip = Boolean(save.noclip);
+    this.creativeUndoHistory.clear();
+    this.creativeSelectedIds = [];
+    this.creativeInspectedPiece = null;
+    this.creativeActiveStreetPoints = [];
+    this.clearStreetPreviewLine();
+
+    const startPose: FreeCameraPose = save.cameraState
+      ? {
+          x: save.cameraState.x,
+          y: save.cameraState.y,
+          z: save.cameraState.z,
+          yawDeg: save.cameraState.yaw,
+          pitchDeg: save.cameraState.pitch,
+        }
+      : {
+          x: DEFAULT_FREE_BUILD_SPAWN.x,
+          y: Math.max(46, this.world.getElevationAt(DEFAULT_FREE_BUILD_SPAWN.x, DEFAULT_FREE_BUILD_SPAWN.z) + 28),
+          z: DEFAULT_FREE_BUILD_SPAWN.z + 36,
+          yawDeg: 0,
+          pitchDeg: -30,
+        };
+    this.preservedAerialPose = { ...startPose };
+    if (!this.titleOrbitMode) {
+      this.cameraController.snapToPose(startPose);
+      this.chunkStreamer.preloadPatchSync(startPose.x, startPose.z, 2);
+      this.quadTerrain.refineAroundSync(startPose.x, startPose.z, 64);
+      this.vegetationStreamer.preloadPatchSync(startPose.x, startPose.z, 2, true);
+    }
+
+    save.removedVillageIds = Array.from(
+      new Set([...save.removedVillageIds, ...removal.removedSettlementIds, PEDRALVA_VILLAGE_SETTLEMENT_ID]),
+    );
+    save.preservedPlayerPieces = removal.preservedPlayerPieces;
+    save.structures = [...this.buildingManager.structures];
+    saveFreeBuildWorldSave(save);
+    this.syncUrbanAnalysis();
+  }
+
+  private scheduleFreeBuildPersistence(): void {
+    if (!this.isFreeBuildMode()) return;
+    this.creativeSaveTimer = 0.25;
+  }
+
+  private flushFreeBuildPersistence(): void {
+    if (!this.isFreeBuildMode() || !this.creativeSave) return;
+    this.creativeSaveTimer = 0;
+    const camPos = this.cameraController.getPosition();
+    const payload: FreeBuildWorldSave = {
+      ...this.creativeSave,
+      seed: this.world.getSeed(),
+      structures: this.buildingManager.structures.map((s) => ({
+        ...s,
+        position: { ...s.position },
+        connections: [...s.connections],
+      })),
+      paving: this.world.getFreeBuildPaving() ?? { streets: [], plazas: [] },
+      operations: [...this.operationRecorder.getEvents()],
+      nextOpSeq: this.operationRecorder.getNextSeq(),
+      flySpeedMultiplier: this.creativeFlySpeed,
+      noclip: this.creativeNoclip,
+      cameraState: {
+        x: Math.round(camPos.x * 100) / 100,
+        y: Math.round(camPos.y * 100) / 100,
+        z: Math.round(camPos.z * 100) / 100,
+        yaw: Math.round(this.cameraController.getYawDeg() * 100) / 100,
+        pitch: Math.round(this.cameraController.getPitchDeg() * 100) / 100,
+        distance: 0,
+      },
+    };
+    this.creativeSave = payload;
+    saveFreeBuildWorldSave(payload);
+    this.knowledgeBase?.save();
+  }
+
+  private stepCreativeTimers(dt: number): void {
+    if (this.creativeStatusTimer > 0) {
+      this.creativeStatusTimer = Math.max(0, this.creativeStatusTimer - dt);
+      if (this.creativeStatusTimer <= 0) {
+        this.creativeStatusMessage = null;
+      }
+    }
+    if (this.creativeSaveTimer > 0) {
+      this.creativeSaveTimer -= dt;
+      if (this.creativeSaveTimer <= 0) {
+        this.flushFreeBuildPersistence();
+      }
+    }
+  }
+
+  private setCreativeStatus(msg: string, duration = 2.8): void {
+    this.creativeStatusMessage = msg;
+    this.creativeStatusTimer = duration;
+    this.emitCreativeHud(true);
+  }
+
+  private updateCreativeCursorNdc(clientX: number, clientY: number): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    this.creativeCursorNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.creativeCursorNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  }
+
+  private raycastCreativeCursor() {
+    this.cameraController.camera.updateMatrixWorld();
+    return raycastBuildingAim(
+      this.cameraController.camera,
+      null,
+      this.buildingManager.getPlacedMeshObjects(),
+      this.cameraController.getPosition(),
+      EMPTY_TERRAIN_ZONES,
+      this.chunkStreamer,
+      this.creativeCursorNdc,
+      CREATIVE_MAX_REACH,
+    );
+  }
+
+  private handleCreativeAerialPrimaryClick(e: PointerEvent): void {
+    if (!this.isFreeBuildMode() || this.exploreMode !== 'aerial') return;
+    this.sound.unlock();
+
+    if (this.creativeToolMode === 'place') {
+      this.handleBuildConfirm();
+      return;
+    }
+
+    const hit = this.raycastCreativeCursor();
+    if (!hit) return;
+
+    if (this.creativeToolMode === 'select') {
+      if (hit.hitBuildingId) {
+        if (e.ctrlKey || e.metaKey || e.detail >= 2) {
+          this.selectConnectedCluster(hit.hitBuildingId);
+        } else if (e.shiftKey) {
+          const exists = this.creativeSelectedIds.includes(hit.hitBuildingId);
+          this.creativeSelectedIds = exists
+            ? this.creativeSelectedIds.filter((id) => id !== hit.hitBuildingId)
+            : [...this.creativeSelectedIds, hit.hitBuildingId];
+          this.buildingManager.setSelectedPieceIds(this.creativeSelectedIds);
+          this.creativeInspectedPiece =
+            this.creativeSelectedIds.length === 1
+              ? this.buildingManager.inspectStructure(this.creativeSelectedIds[0])
+              : null;
+        } else {
+          this.creativeSelectedIds = [hit.hitBuildingId];
+          this.buildingManager.setSelectedPieceIds(this.creativeSelectedIds);
+          this.creativeInspectedPiece = this.buildingManager.inspectStructure(hit.hitBuildingId);
+        }
+        this.sound.playBuildSnap();
+        this.emitCreativeHud(true);
+      } else if (!e.shiftKey) {
+        this.clearCreativeSelection();
+      }
+      return;
+    }
+
+    if (this.creativeToolMode === 'move_group') {
+      if (this.creativeMovingSnapshots.length > 0) {
+        this.confirmCreativeGroupMove(hit.point);
+      } else {
+        if (this.creativeSelectedIds.length === 0 && hit.hitBuildingId) {
+          this.selectConnectedCluster(hit.hitBuildingId);
+        }
+        if (this.creativeSelectedIds.length > 0) {
+          this.beginCreativeMoveFromOrigin(hit.point);
+        } else {
+          this.setCreativeStatus('Selecione uma peça ou estrutura para mover.', 2.2);
+        }
+      }
+      return;
+    }
+
+    if (this.creativeToolMode === 'inspect') {
+      if (hit.hitBuildingId) {
+        this.creativeSelectedIds = [hit.hitBuildingId];
+        this.buildingManager.setSelectedPieceIds(this.creativeSelectedIds);
+        this.creativeInspectedPiece = this.buildingManager.inspectStructure(hit.hitBuildingId);
+        this.sound.playBuildSnap();
+        this.emitCreativeHud(true);
+      } else {
+        this.creativeInspectedPiece = null;
+        this.emitCreativeHud(true);
+      }
+      return;
+    }
+
+    if (this.creativeToolMode === 'pave_street') {
+      this.addStreetVertex(hit.point.x, hit.point.z);
+      return;
+    }
+
+    if (this.creativeToolMode === 'pave_plaza') {
+      this.pavePlazaAt(hit.point.x, hit.point.z);
+      return;
+    }
+
+    if (this.creativeToolMode === 'place_blueprint') {
+      const yaw = this.buildingManager.snapEnabled
+        ? this.buildingManager.quarterSteps * Math.PI * 0.5
+        : this.buildingManager.freeAngleRad;
+      this.placeBlueprintAt(
+        hit.point.x,
+        hit.point.y + this.buildingManager.heightOffset,
+        hit.point.z,
+        yaw,
+      );
+    }
+  }
+
+  private handleCreativeAerialSecondaryClick(): void {
+    if (!this.isFreeBuildMode() || this.exploreMode !== 'aerial') return;
+    if (this.creativeToolMode === 'move_group' && this.creativeMovingSnapshots.length > 0) {
+      this.cancelCreativeGroupMove();
+      this.setCreativeStatus('Movimento cancelado.', 1.8);
+      return;
+    }
+    if (this.creativeToolMode === 'pave_street' && this.creativeActiveStreetPoints.length > 0) {
+      if (this.creativeActiveStreetPoints.length >= 2) {
+        this.finishStreetStroke();
+      } else {
+        this.cancelStreetStroke();
+      }
+      return;
+    }
+    if (this.creativeSelectedIds.length > 0) {
+      this.clearCreativeSelection();
+      return;
+    }
+    if (this.creativeToolMode !== 'place') {
+      this.setCreativeTool('place');
+    } else {
+      this.handleBuildRemove();
+    }
+  }
+
+  public setCreativeTool(tool: CreativeToolMode): void {
+    if (!this.isFreeBuildMode()) return;
+    if (tool !== 'move_group') {
+      this.cancelCreativeGroupMove();
+    }
+    if (tool !== 'pave_street' && this.creativeActiveStreetPoints.length > 0) {
+      this.cancelStreetStroke();
+    }
+    this.creativeToolMode = tool;
+    this.buildingManager.placementCancelled = tool !== 'place';
+    if (tool === 'place') {
+      this.updateBuildingAim();
+    }
+    const labels: Record<CreativeToolMode, string> = {
+      place: 'Colocar Peças',
+      select: 'Selecionar / Grupo',
+      move_group: 'Mover Grupo [M]',
+      inspect: 'Inspecionar Peça [I]',
+      pave_street: 'Traçar Rua / Viela [P]',
+      pave_plaza: 'Demarcar Praça / Largo',
+      place_blueprint: 'Instanciar Blueprint',
+    };
+    this.setCreativeStatus(`Ferramenta: ${labels[tool]}`, 1.8);
+  }
+
+  public setCreativeRotationAxis(axis: RotationAxis): void {
+    this.buildingManager.setRotationAxis(axis);
+    this.emitCreativeHud(true);
+  }
+
+  public cycleCreativeRotationAxis(): void {
+    this.buildingManager.cycleRotationAxis();
+    this.emitCreativeHud(true);
+  }
+
+  public resetCreativeRotationAxes(): void {
+    this.buildingManager.resetExtraAxes();
+    this.buildingManager.quarterSteps = 0;
+    this.buildingManager.freeAngleRad = 0;
+    this.updateBuildingAim();
+    this.emitCreativeHud(true);
+  }
+
+  public toggleCreativeAllowFloating(): void {
+    const next = !this.buildingManager.creativeAllowFloating;
+    this.buildingManager.setCreativeOptions({
+      enabled: true,
+      allowFloating: next,
+      maxReach: CREATIVE_MAX_REACH,
+    });
+    this.setCreativeStatus(
+      next ? 'Peças suspensas livres ativadas [H]' : 'Validação estrutural de apoio ativada [H]',
+      2.2,
+    );
+  }
+
+  public toggleCreativeNoclip(): void {
+    this.creativeNoclip = !this.creativeNoclip;
+    this.scheduleFreeBuildPersistence();
+    this.setCreativeStatus(
+      this.creativeNoclip ? 'Modo atravessar (Noclip) ativado [N]' : 'Colisão de voo restaurada [N]',
+      2.0,
+    );
+  }
+
+  public setCreativeFlySpeed(speed: number): void {
+    this.creativeFlySpeed = Number(clamp(speed, 0.25, 4.0).toFixed(2));
+    this.scheduleFreeBuildPersistence();
+    this.emitCreativeHud(true);
+  }
+
+  public selectConnectedCluster(seedId?: string): void {
+    const targetId = seedId ?? this.creativeSelectedIds[0] ?? this.buildingManager.targetBuilding?.id;
+    if (!targetId) {
+      this.setCreativeStatus('Aponte ou selecione uma peça primeiro.', 2.0);
+      return;
+    }
+    const cluster = this.buildingManager.getConnectedClusterIds(targetId);
+    this.creativeSelectedIds = cluster;
+    this.buildingManager.setSelectedPieceIds(cluster);
+    this.setCreativeStatus(`Grupo conectado selecionado: ${cluster.length} peça(s).`, 2.2);
+  }
+
+  public clearCreativeSelection(): void {
+    this.cancelCreativeGroupMove();
+    this.creativeSelectedIds = [];
+    this.creativeInspectedPiece = null;
+    this.buildingManager.setSelectedPieceIds([]);
+    this.emitCreativeHud(true);
+  }
+
+  public deleteCreativeSelectionOrTarget(): void {
+    if (!this.isFreeBuildMode()) return;
+    if (this.creativeSelectedIds.length > 0) {
+      const removed = this.buildingManager.removeBatchByIds(this.creativeSelectedIds);
+      if (removed.length > 0) {
+        this.creativeUndoHistory.push({
+          kind: 'remove_pieces',
+          label: `Remover ${removed.length} peça(s)`,
+          pieces: removed,
+        });
+        this.operationRecorder.record(
+          'remove_piece',
+          `Removeu grupo de ${removed.length} peça(s)`,
+          {
+            pieceIds: removed.map((p) => p.pieceId),
+            instanceIds: removed.map((p) => p.id),
+          },
+        );
+        this.creativeSelectedIds = [];
+        this.creativeInspectedPiece = null;
+        this.sound.playBuildRemove();
+        this.atmosphere.markShadowDirty();
+        this.syncUrbanAnalysis();
+        this.scheduleFreeBuildPersistence();
+        this.setCreativeStatus(`${removed.length} peça(s) removida(s).`, 2.0);
+      }
+      return;
+    }
+    this.handleBuildRemove();
+  }
+
+  public duplicateCreativeSelection(offset = { x: 4, y: 0, z: 0 }): void {
+    if (!this.isFreeBuildMode()) return;
+    const ids =
+      this.creativeSelectedIds.length > 0
+        ? this.creativeSelectedIds
+        : this.buildingManager.targetBuilding
+          ? this.buildingManager.getConnectedClusterIds(this.buildingManager.targetBuilding.id)
+          : [];
+    if (ids.length === 0) {
+      this.setCreativeStatus('Selecione peças ou aponte para uma obra para duplicar.', 2.2);
+      return;
+    }
+    const copies = this.buildingManager.duplicateIds(ids, offset);
+    if (copies.length > 0) {
+      this.creativeSelectedIds = copies.map((c) => c.id);
+      this.buildingManager.setSelectedPieceIds(this.creativeSelectedIds);
+      this.creativeUndoHistory.push({
+        kind: 'add_pieces',
+        label: `Duplicar ${copies.length} peça(s)`,
+        pieces: copies,
+      });
+      this.operationRecorder.record(
+        'duplicate_group',
+        `Duplicou conjunto de ${copies.length} peça(s)`,
+        {
+          pieceIds: copies.map((c) => c.pieceId),
+          instanceIds: copies.map((c) => c.id),
+          offset,
+        },
+      );
+      this.sound.playBuildPlace();
+      this.atmosphere.markShadowDirty();
+      this.syncUrbanAnalysis();
+      this.scheduleFreeBuildPersistence();
+      this.setCreativeStatus(`${copies.length} peça(s) duplicada(s).`, 2.2);
+    }
+  }
+
+  public startCreativeGroupMove(): void {
+    if (!this.isFreeBuildMode()) return;
+    if (this.creativeSelectedIds.length === 0 && this.buildingManager.targetBuilding) {
+      this.selectConnectedCluster(this.buildingManager.targetBuilding.id);
+    }
+    this.setCreativeTool('move_group');
+    const hit = this.raycastCreativeCursor();
+    if (hit && this.creativeSelectedIds.length > 0) {
+      this.beginCreativeMoveFromOrigin(hit.point);
+    }
+  }
+
+  private beginCreativeMoveFromOrigin(origin: { x: number; y: number; z: number }): void {
+    const idSet = new Set(this.creativeSelectedIds);
+    const snapshots = this.buildingManager.structures
+      .filter((s) => idSet.has(s.id))
+      .map((s) => ({
+        id: s.id,
+        position: { ...s.position },
+        yaw: s.yaw,
+        pitch: s.pitch ?? 0,
+        roll: s.roll ?? 0,
+      }));
+    if (snapshots.length === 0) return;
+    this.creativeMovingOrigin = { ...origin, y: origin.y + this.buildingManager.heightOffset };
+    this.creativeMovingSnapshots = snapshots;
+    this.setCreativeStatus(`Movendo ${snapshots.length} peça(s): clique para confirmar.`, 2.6);
+  }
+
+  private confirmCreativeGroupMove(hitPoint: { x: number; y: number; z: number }): void {
+    if (!this.creativeMovingOrigin || this.creativeMovingSnapshots.length === 0) return;
+    const dx = hitPoint.x - this.creativeMovingOrigin.x;
+    const dy = hitPoint.y + this.buildingManager.heightOffset - this.creativeMovingOrigin.y;
+    const dz = hitPoint.z - this.creativeMovingOrigin.z;
+    const after = this.creativeMovingSnapshots.map((s) => ({
+      id: s.id,
+      position: {
+        x: Math.round((s.position.x + dx) * 1000) / 1000,
+        y: Math.round((s.position.y + dy) * 1000) / 1000,
+        z: Math.round((s.position.z + dz) * 1000) / 1000,
+      },
+      yaw: s.yaw,
+      pitch: s.pitch,
+      roll: s.roll,
+    }));
+    this.buildingManager.applyTransforms(after);
+    this.creativeUndoHistory.push({
+      kind: 'transform_pieces',
+      label: `Mover ${after.length} peça(s)`,
+      before: this.creativeMovingSnapshots.map((s) => ({ ...s, position: { ...s.position } })),
+      after,
+    });
+    this.operationRecorder.record(
+      'move_group',
+      `Moveu grupo de ${after.length} peça(s)`,
+      {
+        instanceIds: after.map((a) => a.id),
+        offset: { x: dx, y: dy, z: dz },
+      },
+    );
+    this.creativeMovingOrigin = null;
+    this.creativeMovingSnapshots = [];
+    this.sound.playBuildPlace();
+    this.atmosphere.markShadowDirty();
+    this.syncUrbanAnalysis();
+    this.scheduleFreeBuildPersistence();
+    this.setCreativeStatus('Grupo reposicionado.', 1.8);
+  }
+
+  private cancelCreativeGroupMove(): void {
+    if (this.creativeMovingSnapshots.length > 0) {
+      this.buildingManager.applyTransforms(this.creativeMovingSnapshots);
+    }
+    this.creativeMovingOrigin = null;
+    this.creativeMovingSnapshots = [];
+  }
+
+  public rotateCreativeSelectionOrPreview(reverse = false): void {
+    if (!this.isFreeBuildMode()) return;
+    if (this.creativeToolMode !== 'place' && this.creativeSelectedIds.length > 0) {
+      const idSet = new Set(this.creativeSelectedIds);
+      const selected = this.buildingManager.structures.filter((s) => idSet.has(s.id));
+      if (selected.length === 0) return;
+
+      const stepRad =
+        (reverse ? -1 : 1) *
+        (this.buildingManager.activeRotationAxis === 'yaw' && this.buildingManager.snapEnabled
+          ? Math.PI * 0.5
+          : Math.PI / 12);
+
+      const cx = selected.reduce((acc, s) => acc + s.position.x, 0) / selected.length;
+      const cz = selected.reduce((acc, s) => acc + s.position.z, 0) / selected.length;
+      const axis = this.buildingManager.activeRotationAxis;
+
+      const before = selected.map((s) => ({
+        id: s.id,
+        position: { ...s.position },
+        yaw: s.yaw,
+        pitch: s.pitch ?? 0,
+        roll: s.roll ?? 0,
+      }));
+      const after = before.map((b) => {
+        if (axis === 'yaw') {
+          const rx = b.position.x - cx;
+          const rz = b.position.z - cz;
+          const cos = Math.cos(stepRad);
+          const sin = Math.sin(stepRad);
+          return {
+            id: b.id,
+            position: {
+              x: Math.round((cx + rx * cos + rz * sin) * 1000) / 1000,
+              y: b.position.y,
+              z: Math.round((cz - rx * sin + rz * cos) * 1000) / 1000,
+            },
+            yaw: b.yaw + stepRad,
+            pitch: b.pitch,
+            roll: b.roll,
+          };
+        }
+        return {
+          id: b.id,
+          position: { ...b.position },
+          yaw: b.yaw,
+          pitch: axis === 'pitch' ? b.pitch + stepRad : b.pitch,
+          roll: axis === 'roll' ? b.roll + stepRad : b.roll,
+        };
+      });
+
+      this.buildingManager.applyTransforms(after);
+      this.creativeUndoHistory.push({
+        kind: 'transform_pieces',
+        label: `Rotacionar ${after.length} peça(s)`,
+        before,
+        after,
+      });
+      this.operationRecorder.record(
+        'rotate_pieces',
+        `Rotacionou ${after.length} peça(s) no eixo ${axis}`,
+        { instanceIds: after.map((a) => a.id) },
+      );
+      this.sound.playBuildSnap();
+      this.atmosphere.markShadowDirty();
+      this.scheduleFreeBuildPersistence();
+      this.emitCreativeHud(true);
+      return;
+    }
+    this.handleBuildRotate(reverse);
+  }
+
+  public creativeUndo(): void {
+    if (!this.isFreeBuildMode()) return;
+    const entry = this.creativeUndoHistory.popUndo();
+    if (!entry) return;
+
+    if (entry.kind === 'add_pieces') {
+      this.buildingManager.removeBatchByIds(entry.pieces.map((p) => p.id));
+      this.creativeSelectedIds = [];
+    } else if (entry.kind === 'remove_pieces') {
+      this.buildingManager.mountExternalStructures(entry.pieces);
+    } else if (entry.kind === 'transform_pieces') {
+      this.buildingManager.applyTransforms(entry.before);
+    } else if (entry.kind === 'add_street') {
+      const paving = this.world.getFreeBuildPaving() ?? { streets: [], plazas: [] };
+      paving.streets = paving.streets.filter((s) => s.id !== entry.street.id);
+      this.world.setFreeBuildPaving(paving);
+      const b = computeStreetWorldBounds(entry.street);
+      this.chunkStreamer.invalidateWorldBounds(b.minX, b.maxX, b.minZ, b.maxZ);
+    } else if (entry.kind === 'add_plaza') {
+      const paving = this.world.getFreeBuildPaving() ?? { streets: [], plazas: [] };
+      paving.plazas = paving.plazas.filter((p) => p.id !== entry.plaza.id);
+      this.world.setFreeBuildPaving(paving);
+      const b = computePlazaWorldBounds(entry.plaza);
+      this.chunkStreamer.invalidateWorldBounds(b.minX, b.maxX, b.minZ, b.maxZ);
+    }
+
+    this.sound.playBuildSnap();
+    this.atmosphere.markShadowDirty();
+    this.syncUrbanAnalysis();
+    this.scheduleFreeBuildPersistence();
+    this.setCreativeStatus(`Desfeito: ${entry.label}`, 1.8);
+  }
+
+  public creativeRedo(): void {
+    if (!this.isFreeBuildMode()) return;
+    const entry = this.creativeUndoHistory.popRedo();
+    if (!entry) return;
+
+    if (entry.kind === 'add_pieces') {
+      this.buildingManager.mountExternalStructures(entry.pieces);
+    } else if (entry.kind === 'remove_pieces') {
+      this.buildingManager.removeBatchByIds(entry.pieces.map((p) => p.id));
+    } else if (entry.kind === 'transform_pieces') {
+      this.buildingManager.applyTransforms(entry.after);
+    } else if (entry.kind === 'add_street') {
+      const paving = this.world.getFreeBuildPaving() ?? { streets: [], plazas: [] };
+      paving.streets = [...paving.streets, entry.street];
+      this.world.setFreeBuildPaving(paving);
+      const b = computeStreetWorldBounds(entry.street);
+      this.chunkStreamer.invalidateWorldBounds(b.minX, b.maxX, b.minZ, b.maxZ);
+    } else if (entry.kind === 'add_plaza') {
+      const paving = this.world.getFreeBuildPaving() ?? { streets: [], plazas: [] };
+      paving.plazas = [...paving.plazas, entry.plaza];
+      this.world.setFreeBuildPaving(paving);
+      const b = computePlazaWorldBounds(entry.plaza);
+      this.chunkStreamer.invalidateWorldBounds(b.minX, b.maxX, b.minZ, b.maxZ);
+    }
+
+    this.sound.playBuildSnap();
+    this.atmosphere.markShadowDirty();
+    this.syncUrbanAnalysis();
+    this.scheduleFreeBuildPersistence();
+    this.setCreativeStatus(`Refeito: ${entry.label}`, 1.8);
+  }
+
+  public setStreetConfig(opts: {
+    hierarchy?: StreetHierarchyKind;
+    surface?: PavingSurfaceKind;
+    width?: number;
+  }): void {
+    if (opts.hierarchy) {
+      this.creativeStreetHierarchy = opts.hierarchy;
+      if (opts.width === undefined) {
+        this.creativeStreetWidth =
+          opts.hierarchy === 'avenida'
+            ? 7.2
+            : opts.hierarchy === 'rua_principal'
+              ? 4.8
+              : opts.hierarchy === 'rua_secundaria'
+                ? 3.4
+                : 2.2;
+      }
+    }
+    if (opts.surface) this.creativePavingSurface = opts.surface;
+    if (opts.width !== undefined) this.creativeStreetWidth = clamp(opts.width, 1.6, 12);
+    this.emitCreativeHud(true);
+  }
+
+  public setPlazaConfig(opts: { surface?: PavingSurfaceKind; radius?: number }): void {
+    if (opts.surface) this.creativePavingSurface = opts.surface;
+    if (opts.radius !== undefined) this.creativePlazaRadius = clamp(opts.radius, 3.5, 28);
+    this.emitCreativeHud(true);
+  }
+
+  public addStreetVertex(x: number, z: number): void {
+    if (!this.isFreeBuildMode()) return;
+    this.creativeActiveStreetPoints.push({
+      x: Math.round(x * 100) / 100,
+      z: Math.round(z * 100) / 100,
+    });
+    this.sound.playBuildSnap();
+    this.updateStreetPreviewLine();
+    this.setCreativeStatus(
+      this.creativeActiveStreetPoints.length === 1
+        ? 'Ponto inicial da rua marcado. Clique em outros pontos e pressione Enter para concluir.'
+        : `${this.creativeActiveStreetPoints.length} vértices marcados (Enter ou "Concluir Rua" para pavimentar).`,
+      2.6,
+    );
+  }
+
+  public finishStreetStroke(customName?: string): FreeBuildStreetStroke | null {
+    if (!this.isFreeBuildMode() || this.creativeActiveStreetPoints.length < 2) {
+      this.setCreativeStatus('Marque ao menos 2 pontos para pavimentar uma rua.', 2.2);
+      return null;
+    }
+    const paving = this.world.getFreeBuildPaving() ?? { streets: [], plazas: [] };
+    const idx = paving.streets.length + 1;
+    const stroke: FreeBuildStreetStroke = {
+      id: `street_${Date.now()}_${idx}`,
+      name: customName?.trim() || `Via ${idx} (${this.creativeStreetHierarchy})`,
+      hierarchy: this.creativeStreetHierarchy,
+      surfaceKind: this.creativePavingSurface,
+      width: this.creativeStreetWidth,
+      points: this.creativeActiveStreetPoints.map((pt) => ({ ...pt })),
+      createdAt: Date.now(),
+    };
+    paving.streets = [...paving.streets, stroke];
+    this.world.setFreeBuildPaving(paving);
+    this.creativeActiveStreetPoints = [];
+    this.clearStreetPreviewLine();
+
+    const bounds = computeStreetWorldBounds(stroke);
+    this.chunkStreamer.invalidateWorldBounds(bounds.minX, bounds.maxX, bounds.minZ, bounds.maxZ);
+    for (const pt of stroke.points) {
+      const ey = this.world.getElevationAt(pt.x, pt.z);
+      this.vegetationStreamer.removeInstancesNear(pt.x, ey, pt.z, stroke.width * 0.65);
+    }
+
+    this.creativeUndoHistory.push({
+      kind: 'add_street',
+      label: `Pavimentar ${stroke.name}`,
+      street: stroke,
+    });
+    this.operationRecorder.record('pave_street', `Pavimentou ${stroke.name}`, {
+      streetId: stroke.id,
+      label: stroke.name,
+    });
+    this.sound.playTerraformFill();
+    this.atmosphere.markShadowDirty();
+    this.syncUrbanAnalysis();
+    this.scheduleFreeBuildPersistence();
+    this.setCreativeStatus(`Rua "${stroke.name}" pavimentada sobre o terreno.`, 2.4);
+    return stroke;
+  }
+
+  public cancelStreetStroke(): void {
+    this.creativeActiveStreetPoints = [];
+    this.clearStreetPreviewLine();
+    this.emitCreativeHud(true);
+  }
+
+  public pavePlazaAt(x: number, z: number, customName?: string): FreeBuildPlazaArea {
+    const paving = this.world.getFreeBuildPaving() ?? { streets: [], plazas: [] };
+    const idx = paving.plazas.length + 1;
+    const plaza: FreeBuildPlazaArea = {
+      id: `plaza_${Date.now()}_${idx}`,
+      name: customName?.trim() || `Praça ${idx}`,
+      surfaceKind: this.creativePavingSurface,
+      centerX: Math.round(x * 100) / 100,
+      centerZ: Math.round(z * 100) / 100,
+      radius: this.creativePlazaRadius,
+      createdAt: Date.now(),
+    };
+    paving.plazas = [...paving.plazas, plaza];
+    this.world.setFreeBuildPaving(paving);
+
+    const bounds = computePlazaWorldBounds(plaza);
+    this.chunkStreamer.invalidateWorldBounds(bounds.minX, bounds.maxX, bounds.minZ, bounds.maxZ);
+    const ey = this.world.getElevationAt(plaza.centerX, plaza.centerZ);
+    this.vegetationStreamer.removeInstancesNear(plaza.centerX, ey, plaza.centerZ, plaza.radius + 0.6);
+
+    this.creativeUndoHistory.push({
+      kind: 'add_plaza',
+      label: `Demarcar ${plaza.name}`,
+      plaza,
+    });
+    this.operationRecorder.record('pave_plaza', `Pavimentou ${plaza.name}`, {
+      plazaId: plaza.id,
+      label: plaza.name,
+    });
+    this.sound.playTerraformFill();
+    this.atmosphere.markShadowDirty();
+    this.syncUrbanAnalysis();
+    this.scheduleFreeBuildPersistence();
+    this.setCreativeStatus(`${plaza.name} (${plaza.radius}m) demarcada.`, 2.4);
+    return plaza;
+  }
+
+  private updateStreetPreviewLine(): void {
+    if (this.creativeToolMode !== 'pave_street' || this.creativeActiveStreetPoints.length === 0) {
+      this.clearStreetPreviewLine();
+      return;
+    }
+    const pts = [...this.creativeActiveStreetPoints];
+    const hit = this.raycastCreativeCursor();
+    if (hit) {
+      pts.push({ x: hit.point.x, z: hit.point.z });
+    }
+    const positions = new Float32Array(pts.length * 3);
+    for (let i = 0; i < pts.length; i++) {
+      const px = pts[i].x;
+      const pz = pts[i].z;
+      const py = this.world.getElevationAt(px, pz) + 0.45;
+      positions[i * 3] = px;
+      positions[i * 3 + 1] = py;
+      positions[i * 3 + 2] = pz;
+    }
+    if (!this.streetPreviewGeo) {
+      this.streetPreviewGeo = new THREE.BufferGeometry();
+    }
+    this.streetPreviewGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    if (!this.streetPreviewMat) {
+      this.streetPreviewMat = new THREE.LineBasicMaterial({ color: 0xfbbf24 });
+    }
+    if (!this.streetPreviewLine) {
+      this.streetPreviewLine = new THREE.Line(this.streetPreviewGeo, this.streetPreviewMat);
+      this.streetPreviewLine.frustumCulled = false;
+      this.streetPreviewLine.renderOrder = 8;
+      this.scene.add(this.streetPreviewLine);
+    }
+  }
+
+  private clearStreetPreviewLine(): void {
+    if (this.streetPreviewLine && this.scene) {
+      this.scene.remove(this.streetPreviewLine);
+    }
+    this.streetPreviewLine = null;
+    this.streetPreviewGeo?.dispose();
+    this.streetPreviewGeo = null;
+    this.streetPreviewMat?.dispose();
+    this.streetPreviewMat = null;
+  }
+
+  public selectBlueprintForPlacement(blueprintId: string | null): void {
+    if (!this.isFreeBuildMode()) return;
+    this.creativeActiveBlueprintId = blueprintId;
+    if (blueprintId) {
+      this.closeBuildingCatalog();
+      this.setCreativeTool('place_blueprint');
+      const bp = this.knowledgeBase?.getBlueprintById(blueprintId);
+      if (bp) {
+        this.setCreativeStatus(`Blueprint "${bp.name}" pronto: clique no terreno para instanciar.`, 2.8);
+      }
+    } else {
+      this.setCreativeTool('place');
+    }
+  }
+
+  public placeBlueprintAt(x: number, y: number, z: number, yaw = 0): BuildingInstance[] {
+    if (!this.isFreeBuildMode() || !this.creativeActiveBlueprintId || !this.knowledgeBase) {
+      return [];
+    }
+    const bp = this.knowledgeBase.getBlueprintById(this.creativeActiveBlueprintId);
+    if (!bp) {
+      this.setCreativeStatus('Blueprint selecionado não encontrado.', 2.2);
+      return [];
+    }
+    const instances = instantiateArchitecturalBlueprint(
+      bp,
+      { x, y, z, yaw },
+      () => this.buildingManager.allocateNextId(),
+    );
+    this.buildingManager.mountExternalStructures(instances);
+    this.creativeSelectedIds = instances.map((i) => i.id);
+    this.buildingManager.setSelectedPieceIds(this.creativeSelectedIds);
+    this.creativeUndoHistory.push({
+      kind: 'add_pieces',
+      label: `Instanciar ${bp.name}`,
+      pieces: instances,
+    });
+    this.operationRecorder.record(
+      'instantiate_blueprint',
+      `Instanciou blueprint "${bp.name}" (${instances.length} peças)`,
+      {
+        blueprintId: bp.id,
+        instanceIds: instances.map((i) => i.id),
+        positions: [{ x, y, z }],
+        label: bp.name,
+      },
+    );
+    this.sound.playBuildPlace();
+    this.atmosphere.markShadowDirty();
+    this.syncUrbanAnalysis();
+    this.scheduleFreeBuildPersistence();
+    this.setCreativeStatus(`Blueprint "${bp.name}" instanciado (${instances.length} peças).`, 2.4);
+    return instances;
+  }
+
+  public registerSelectedAsBlueprint(input: {
+    name: string;
+    category?: ArchitecturalCategoryTag;
+    functionLabel?: string;
+    notes?: string;
+  }): LearnedArchitecturalBlueprint | null {
+    if (!this.isFreeBuildMode() || !this.knowledgeBase) return null;
+    const ids =
+      this.creativeSelectedIds.length > 0
+        ? this.creativeSelectedIds
+        : this.buildingManager.targetBuilding
+          ? this.buildingManager.getConnectedClusterIds(this.buildingManager.targetBuilding.id)
+          : [];
+    const idSet = new Set(ids);
+    const pieces =
+      idSet.size > 0
+        ? this.buildingManager.structures.filter((s) => idSet.has(s.id))
+        : this.buildingManager.structures;
+    if (pieces.length === 0) {
+      this.setCreativeStatus('Nenhuma peça selecionada ou construída para registrar.', 2.4);
+      return null;
+    }
+
+    const bp = extractArchitecturalBlueprint({
+      id: `bp_${Date.now()}`,
+      name: input.name,
+      category: input.category,
+      functionLabel: input.functionLabel,
+      notes: input.notes,
+      pieces,
+      allStructures: this.buildingManager.structures,
+      paving: this.world.getFreeBuildPaving() ?? { streets: [], plazas: [] },
+      world: this.world,
+      sourceSeed: this.world.getSeed(),
+    });
+    this.knowledgeBase.registerArchitecturalBlueprint(bp);
+    this.operationRecorder.record(
+      'register_knowledge',
+      `Registrou blueprint arquitetônico "${bp.name}"`,
+      {
+        blueprintId: bp.id,
+        knowledgeType: 'architectural',
+        label: bp.name,
+      },
+    );
+    this.syncUrbanAnalysis();
+    this.scheduleFreeBuildPersistence();
+    this.setCreativeStatus(`Obra "${bp.name}" registrada no Conhecimento Arquitetônico.`, 2.8);
+    return bp;
+  }
+
+  public registerNeighborhoodPattern(input: {
+    name: string;
+    districtRole: LearnedNeighborhoodPattern['districtRole'];
+    notes?: string;
+  }): LearnedNeighborhoodPattern | null {
+    if (!this.isFreeBuildMode() || !this.knowledgeBase) return null;
+    this.syncUrbanAnalysis();
+    const urban = this.knowledgeBase.getUrbanisticKnowledge();
+    const arch = this.knowledgeBase.getArchitecturalKnowledge();
+    if (urban.lots.length === 0 && urban.streets.length === 0 && urban.plazas.length === 0) {
+      this.setCreativeStatus('Construa edificações, ruas ou praças antes de registrar um bairro.', 2.6);
+      return null;
+    }
+    const pattern = extractNeighborhoodPattern({
+      id: `neigh_${Date.now()}`,
+      name: input.name,
+      districtRole: input.districtRole,
+      notes: input.notes,
+      blueprints: arch.blueprints,
+      lots: urban.lots,
+      streets: urban.streets,
+      plazas: urban.plazas,
+    });
+    this.knowledgeBase.registerNeighborhoodPattern(pattern);
+    this.operationRecorder.record(
+      'register_knowledge',
+      `Registrou padrão de bairro "${pattern.name}"`,
+      {
+        knowledgeType: 'neighborhood',
+        label: pattern.name,
+      },
+    );
+    this.scheduleFreeBuildPersistence();
+    this.setCreativeStatus(`Padrão urbanístico "${pattern.name}" registrado.`, 2.8);
+    return pattern;
+  }
+
+  public deleteBlueprint(id: string): boolean {
+    if (!this.knowledgeBase) return false;
+    const removed = this.knowledgeBase.deleteBlueprint(id);
+    if (removed) {
+      if (this.creativeActiveBlueprintId === id) {
+        this.creativeActiveBlueprintId = null;
+        if (this.creativeToolMode === 'place_blueprint') {
+          this.setCreativeTool('place');
+        }
+      }
+      this.emitCreativeHud(true);
+    }
+    return removed;
+  }
+
+  public deleteNeighborhoodPattern(id: string): boolean {
+    if (!this.knowledgeBase) return false;
+    const removed = this.knowledgeBase.deleteNeighborhoodPattern(id);
+    if (removed) {
+      this.emitCreativeHud(true);
+    }
+    return removed;
+  }
+
+  private syncUrbanAnalysis(): void {
+    if (!this.isFreeBuildMode() || !this.knowledgeBase) return;
+    const paving = this.world.getFreeBuildPaving() ?? { streets: [], plazas: [] };
+    const layout = analyzeUrbanLayout(
+      this.buildingManager.structures,
+      paving,
+      this.world,
+      this.knowledgeBase.getArchitecturalKnowledge().blueprints,
+    );
+    this.knowledgeBase.syncObservedUrbanLayout(layout);
+  }
+
+  public getKnowledgeBase(): CivilizationKnowledgeBase | null {
+    return this.knowledgeBase;
+  }
+
+  public getOperations() {
+    return this.operationRecorder.getEvents();
+  }
+
+  public getCreativeSnapshot(): CreativeHudSnapshot {
+    const paving = this.world.getFreeBuildPaving() ?? { streets: [], plazas: [] };
+    const arch = this.knowledgeBase?.getArchitecturalKnowledge();
+    const urban = this.knowledgeBase?.getUrbanisticKnowledge();
+    const activeBp = this.creativeActiveBlueprintId
+      ? this.knowledgeBase?.getBlueprintById(this.creativeActiveBlueprintId) ?? null
+      : null;
+    const camPos = this.cameraController.getPosition();
+    const ops = this.operationRecorder.getEvents();
+
+    return {
+      enabled: this.isFreeBuildMode(),
+      toolMode: this.creativeToolMode,
+      rotationAxis: this.buildingManager.activeRotationAxis,
+      allowFloating: this.buildingManager.creativeAllowFloating,
+      snapEnabled: this.buildingManager.snapEnabled,
+      noclip: this.creativeNoclip,
+      flySpeedMultiplier: this.creativeFlySpeed,
+      walkTestMode: this.exploreMode === 'character',
+      canUndo: this.creativeUndoHistory.canUndo(),
+      canRedo: this.creativeUndoHistory.canRedo(),
+      selectedIds: [...this.creativeSelectedIds],
+      selectedCount: this.creativeSelectedIds.length,
+      movingGroup: this.creativeMovingSnapshots.length > 0,
+      inspectedPiece: this.creativeInspectedPiece,
+      activeBlueprintId: activeBp?.id ?? null,
+      activeBlueprintName: activeBp?.name ?? null,
+      streetHierarchy: this.creativeStreetHierarchy,
+      pavingSurface: this.creativePavingSurface,
+      streetWidth: this.creativeStreetWidth,
+      plazaRadius: this.creativePlazaRadius,
+      activeStreetPointsCount: this.creativeActiveStreetPoints.length,
+      streetsCount: paving.streets.length,
+      plazasCount: paving.plazas.length,
+      operationsCount: ops.length,
+      recentOperations: ops.slice(-12).reverse(),
+      learnedBlueprintsCount: arch?.blueprints.length ?? 0,
+      architecturalPatternsCount: arch?.patterns.length ?? 0,
+      neighborhoodPatternsCount: urban?.neighborhoodPatterns.length ?? 0,
+      knowledgeVersion: this.knowledgeBase?.getVersion() ?? 0,
+      cameraPos: {
+        x: Math.round(camPos.x),
+        y: Math.round(camPos.y),
+        z: Math.round(camPos.z),
+      },
+      statusMessage: this.creativeStatusMessage,
+    };
+  }
+
+  private emitCreativeHud(force = false): void {
+    if (!this.isFreeBuildMode() || !this.onCreativeHudUpdate) return;
+    const snap = this.getCreativeSnapshot();
+    const dirtyKey = `${snap.toolMode}|${snap.rotationAxis}|${snap.allowFloating}|${snap.snapEnabled}|${snap.noclip}|${snap.flySpeedMultiplier}|${snap.walkTestMode}|${snap.canUndo}|${snap.canRedo}|${snap.selectedCount}|${snap.movingGroup}|${snap.inspectedPiece?.id ?? ''}|${snap.activeBlueprintId ?? ''}|${snap.streetHierarchy}|${snap.pavingSurface}|${snap.streetWidth}|${snap.plazaRadius}|${snap.activeStreetPointsCount}|${snap.streetsCount}|${snap.plazasCount}|${snap.operationsCount}|${snap.knowledgeVersion}|${snap.cameraPos.x},${snap.cameraPos.y},${snap.cameraPos.z}|${snap.statusMessage ?? ''}|${this.buildingManager.catalogOpen}|${this.buildingManager.selectedBarIndex}`;
+    if (!force && dirtyKey === this.lastCreativeHudDirtyKey) return;
+    this.lastCreativeHudDirtyKey = dirtyKey;
+    this.onCreativeHudUpdate(snap);
+  }
+
   public dispose(): void {
     this.disposed = true;
     this.saveWorldPlayerPersistence(true);
+    this.flushFreeBuildPersistence();
+    this.clearStreetPreviewLine();
     this.mapSystem.flushPersistence();
     this.world.getCivilizations().flushPersistence();
     this.flushTerraformingPersistence();

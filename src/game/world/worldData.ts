@@ -23,6 +23,7 @@ import {
   CivilizationStorageAdapter,
   CivilizationWorldManager,
 } from '../civilization/civilizationSimulation';
+import type { FreeBuildPavingData, WorldProfile } from '../learning/freeBuildTypes';
 import { PEDRALVA_DEFAULT_ANCHOR } from '../civilization/burghRoadNetwork';
 import {
   CHUNK_SIZE_X,
@@ -223,11 +224,12 @@ export class WorldModificationStore {
     removedVegetationIds?: readonly string[],
     levelTargetY?: number | null,
     storage: Storage | null = getSafeWorldStorage(),
+    keyPrefix = WORLD_MOD_STORAGE_PREFIX,
   ): boolean {
     if (!storage) return false;
     try {
       const payload = this.exportSerializedState(seed, removedVegetationIds, levelTargetY);
-      storage.setItem(`${WORLD_MOD_STORAGE_PREFIX}${seed}`, JSON.stringify(payload));
+      storage.setItem(`${keyPrefix}${seed}`, JSON.stringify(payload));
       this.dirty = false;
       return true;
     } catch {
@@ -238,10 +240,11 @@ export class WorldModificationStore {
   public loadFromStorage(
     seed: string,
     storage: Storage | null = getSafeWorldStorage(),
+    keyPrefix = WORLD_MOD_STORAGE_PREFIX,
   ): SerializedWorldModifications | null {
     if (!storage) return null;
     try {
-      const raw = storage.getItem(`${WORLD_MOD_STORAGE_PREFIX}${seed}`);
+      const raw = storage.getItem(`${keyPrefix}${seed}`);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as SerializedWorldModifications;
       if (!parsed || parsed.seed !== seed) return null;
@@ -267,15 +270,18 @@ export class WorldModificationStore {
 export class WorldGeographicModel {
   public readonly config: WorldConfig;
   public readonly tectonics: MacroTectonicModel;
+  public readonly worldProfile: WorldProfile;
   public readonly modifications = new WorldModificationStore();
   public readonly vegetationModifications = new VegetationModificationStore();
   private _civilizations: CivilizationWorldManager | null = null;
   private _burghStreetAnchor: { x: number; z: number } | null = null;
+  private _freeBuildPaving: FreeBuildPavingData | null = null;
 
-  constructor(seed: string = DEFAULT_WORLD_SEED) {
+  constructor(seed: string = DEFAULT_WORLD_SEED, worldProfile: WorldProfile = 'exploration') {
+    this.worldProfile = worldProfile;
     this.config = createWorldConfig(seed);
     this.tectonics = buildMacroTectonicModel(this.config.seed);
-    if (this.config.seed === DEFAULT_WORLD_SEED) {
+    if (this.config.seed === DEFAULT_WORLD_SEED && worldProfile === 'exploration') {
       this._burghStreetAnchor = { x: PEDRALVA_DEFAULT_ANCHOR.x, z: PEDRALVA_DEFAULT_ANCHOR.z };
     }
   }
@@ -284,15 +290,27 @@ export class WorldGeographicModel {
     this._burghStreetAnchor = { x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 };
   }
 
+  public clearBurghStreetAnchor(): void {
+    this._burghStreetAnchor = null;
+  }
+
   public getBurghStreetAnchor(): { x: number; z: number } | null {
     return this._burghStreetAnchor;
+  }
+
+  public setFreeBuildPaving(paving: FreeBuildPavingData | null): void {
+    this._freeBuildPaving = paving;
+  }
+
+  public getFreeBuildPaving(): FreeBuildPavingData | null {
+    return this._freeBuildPaving;
   }
 
   public getCivilizations(
     storage?: CivilizationStorageAdapter | null,
   ): CivilizationWorldManager {
     if (!this._civilizations) {
-      this._civilizations = new CivilizationWorldManager(this, storage);
+      this._civilizations = new CivilizationWorldManager(this, storage, this.worldProfile);
     }
     return this._civilizations;
   }

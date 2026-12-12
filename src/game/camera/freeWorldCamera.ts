@@ -141,7 +141,7 @@ export class FreeWorldCameraController {
   /**
    * Progressive zoom along view vector (exponentially scaled by altitude so zooming at 5000m or 25m feels crisp).
    */
-  public zoomByWheel(deltaY: number, spatialQuery?: FreeFlightSpatialQuery): void {
+  public zoomByWheel(deltaY: number, spatialQuery?: FreeFlightSpatialQuery, noclip = false): void {
     if (deltaY === 0) return;
     this.flightActive = false;
     const altScale = clamp(Math.abs(this.targetPosY - SEA_LEVEL) * 0.14 + 8, 8, 650);
@@ -157,7 +157,7 @@ export class FreeWorldCameraController {
     const candY = clamp(this.targetPosY + dirY * step, -190, 6800);
     const candZ = clamp(this.targetPosZ + dirZ * step, -WORLD_HALF_SIZE - 1600, WORLD_HALF_SIZE + 1600);
 
-    if (spatialQuery && candY <= 380 && spatialQuery.isSolidAt(candX, candY, candZ)) {
+    if (!noclip && spatialQuery && candY <= 380 && spatialQuery.isSolidAt(candX, candY, candZ)) {
       // Binary-step toward candidate so wheel zoom stops cleanly at surface/cave wall without clipping inside
       let safeT = 0;
       for (let i = 1; i <= 8; i++) {
@@ -199,10 +199,19 @@ export class FreeWorldCameraController {
 
   public updateFreeFlight(
     dt: number,
-    axes: { forward: number; right: number; vertical: number; boost: boolean },
+    axes: {
+      forward: number;
+      right: number;
+      vertical: number;
+      boost: boolean;
+      speedMultiplier?: number;
+      noclip?: boolean;
+    },
     groundElevationAtTarget: number,
     spatialQuery?: FreeFlightSpatialQuery,
   ): void {
+    const noclip = Boolean(axes.noclip);
+    const speedScale = clamp(axes.speedMultiplier ?? 1, 0.2, 4.0);
     const isUnderground = this.targetPosY < groundElevationAtTarget - 1.5;
     const hasManualInput = axes.forward !== 0 || axes.right !== 0 || axes.vertical !== 0;
 
@@ -213,7 +222,7 @@ export class FreeWorldCameraController {
       const heightRef = Math.max(18, Math.abs(this.targetPosY - Math.min(SEA_LEVEL, groundElevationAtTarget)));
       const rawBaseSpeed = clamp(heightRef * 0.72, 24, 2400);
       const baseSpeed = isUnderground ? 15 : rawBaseSpeed;
-      const speed = baseSpeed * (axes.boost ? (isUnderground ? 2.2 : 2.6) : 1.0);
+      const speed = baseSpeed * speedScale * (axes.boost ? (isUnderground ? 2.2 : 2.6) : 1.0);
 
       const yawRad = THREE.MathUtils.degToRad(this.targetYawDeg);
       const fwdX = -Math.sin(yawRad);
@@ -234,11 +243,12 @@ export class FreeWorldCameraController {
       let dy = 0;
       if (axes.vertical !== 0) {
         const rawVertSpeed = clamp(heightRef * 0.55, 18, 1600);
-        const vertSpeed = (isUnderground ? 12 : rawVertSpeed) * (axes.boost ? 2.2 : 1.0);
+        const vertSpeed = (isUnderground ? 12 : rawVertSpeed) * speedScale * (axes.boost ? 2.2 : 1.0);
         dy = axes.vertical * vertSpeed * dt;
       }
 
       const useVoxelCollision =
+        !noclip &&
         Boolean(spatialQuery) &&
         (this.targetPosY <= groundElevationAtTarget + 4.5 ||
           this.targetPosY + dy <= groundElevationAtTarget + 4.5);
@@ -285,13 +295,13 @@ export class FreeWorldCameraController {
       }
     }
 
-    // Without 3D voxel query, preserve 2D ground clearance; with 3D query, allow flying through carved cave entrances below surface elevation
-    const minAllowedY = spatialQuery ? -192 : Math.max(-192, groundElevationAtTarget + 2.8);
+    // Without 3D voxel query, preserve 2D ground clearance; with 3D query or noclip, allow flying freely
+    const minAllowedY = noclip || spatialQuery ? -192 : Math.max(-192, groundElevationAtTarget + 2.8);
     if (!this.flightActive) {
       this.targetPosY = clamp(this.targetPosY, minAllowedY, 6800);
-      if (!spatialQuery && this.targetPosY < groundElevationAtTarget + 2.8) {
+      if (!noclip && !spatialQuery && this.targetPosY < groundElevationAtTarget + 2.8) {
         this.targetPosY = groundElevationAtTarget + 2.8;
-      } else if (spatialQuery && this.targetPosY <= groundElevationAtTarget + 4.5) {
+      } else if (!noclip && spatialQuery && this.targetPosY <= groundElevationAtTarget + 4.5) {
         // Keep standing hover clearance above solid ground unless flying inside a hollow cave
         if (spatialQuery.isSolidAt(this.targetPosX, this.targetPosY, this.targetPosZ)) {
           this.targetPosY = clamp(this.targetPosY + 0.8, -192, 6800);
@@ -310,6 +320,7 @@ export class FreeWorldCameraController {
     }
 
     if (
+      !noclip &&
       !this.flightActive &&
       spatialQuery &&
       nextPosY <= groundElevationAtTarget + 4.5 &&

@@ -82,45 +82,92 @@ export const BURGH_ROAD_SPECS: ReadonlyArray<BurghRoadPolylineSpec> = [
     ],
   },
   // Main civic approach climbing west ridge from Pátio dos Mercadores to Paço do Burgo forecourt
+  // Threads cleanly north of Banca de Cerâmica (1.8, -9.2) and south of Banca de Couros (2.0, -2.0)
   {
     id: 'civic_climb',
     tier: 'main',
     halfWidth: 2.1,
     points: [
       [6, -6],
-      [-4, -12],
-      [-12, -18],
+      [0.5, -5.5],
+      [-4.2, -6.8],
+      [-11.5, -16.8],
       [-18, -21.6],
     ],
     lanternStride: 3,
     skipNear: [
-      [6, -6, 4.4],
+      [6, -6, 4.0],
       [-18, -21.6, 2.0],
     ],
   },
-  // Secondary lane climbing Old Core hillside past Sobrado, Casa-Torre, Capela & up toward Paço
+  // Secondary lane climbing Old Core hillside outside Solar dos Alvarenga & Sobrado Estreito, connecting into Paço forecourt
   {
     id: 'old_core_lane',
     tier: 'secondary',
     halfWidth: BURGH_ROAD_WIDTHS.secondary,
     points: [
       [-2, 44],
-      [-12, 36],
+      [-10, 42.5],
+      [-18.2, 39.5],
+      [-19.5, 31.5],
       [-21, 24],
-      [-26, 12],
-      [-28, -2],
-      [-25, -14],
+      [-27.6, 13.5],
+      [-28.5, 4.0],
+      [-28.2, -2.5],
+      [-24.5, -11.5],
+      [-17.2, -17.5],
+      [-16.8, -21.6],
     ],
     lanternStride: 3,
-    skipNear: [[-2, 44, 2.2]],
+    skipNear: [
+      [-2, 44, 2.2],
+      [-18.2, -21.6, 2.0],
+    ],
   },
-  // Secondary eastern craft axis exiting cleanly through Postigo Leste into eastern meadow
+  // Upper west-north ridge link closing circulation behind Paço do Burgo & Casa do Mercador de Lã to merc_spine
+  {
+    id: 'north_ridge_link',
+    tier: 'secondary',
+    halfWidth: BURGH_ROAD_WIDTHS.secondary,
+    points: [
+      [-16.8, -21.6],
+      [-14.5, -28.0],
+      [-10.5, -36.2],
+      [-1.5, -37.5],
+      [7, -36],
+    ],
+    lanternStride: 4,
+    skipNear: [
+      [-18.2, -21.6, 2.2],
+      [7, -36, 2.0],
+    ],
+  },
+  // Northern coastal plateau walk linking merc_spine terminus (Postigo Norte) directly to Torre do Farol Marinho
+  {
+    id: 'north_cliff_walk',
+    tier: 'secondary',
+    halfWidth: 1.45,
+    points: [
+      [4, -46],
+      [11.5, -47.5],
+      [22.0, -45.5],
+      [31.5, -42.5],
+      [35.5, -39.5],
+    ],
+    lanternStride: 4,
+    skipNear: [
+      [4, -46, 1.8],
+      [35.5, -39.5, 1.8],
+    ],
+  },
+  // Secondary eastern craft axis exiting cleanly past Estalagem through Postigo Leste into eastern meadow
   {
     id: 'craft_east',
     tier: 'secondary',
     halfWidth: 1.85,
     points: [
       [12, 24],
+      [17.0, 17.8],
       [24, 16],
       [28, 4],
       [34, -5],
@@ -131,47 +178,68 @@ export const BURGH_ROAD_SPECS: ReadonlyArray<BurghRoadPolylineSpec> = [
     lanternStride: 4,
     skipNear: [[12, 24, 4.4]],
   },
-  // Secondary SW residential lane passing Solar dos Alvarenga & south front of Casa da Muralha Sul
+  // Secondary SW residential lane passing Solar dos Alvarenga & south front of Casa da Muralha Sul, looping around Baluarte SW to Guarda Velha
   {
     id: 'res_sw_lane',
     tier: 'secondary',
     halfWidth: BURGH_ROAD_WIDTHS.secondary,
     points: [
       [4, 34],
-      [-8, 38], // Solar dos Alvarenga door (-9, 37.5)
-      [-16, 44],
-      [-18, 49],
-      [-22.5, 49.5], // Casa da Muralha Sul south door (-21.7, 47.5)
-      [-29, 49], // Toward Baluarte Sudoeste (-34, 50)
+      [-6.2, 37.8],
+      [-9.0, 42.2],
+      [-16.5, 44.5],
+      [-21.5, 50.2],
+      [-27.8, 48.2],
+      [-29.0, 42.2],
+      [-36.0, 38.2],
+      [-37.8, 30.0],
+      [-36.8, 24.0],
     ],
     lanternStride: 0,
-    skipNear: [[4, 34, 2.2]],
+    skipNear: [
+      [4, 34, 2.2],
+      [-36.8, 24.0, 1.5],
+    ],
   },
-  // Secondary SE residential lane serving Morada do Alpendre Sul & Pátio dos Oleiros
+  // Secondary SE residential lane serving Morada do Alpendre Sul, curving cleanly around Pátio dos Oleiros and linking north into Ferraria / craft_east
   {
     id: 'res_se_lane',
     tier: 'secondary',
     halfWidth: BURGH_ROAD_WIDTHS.secondary,
     points: [
       [4, 34],
-      [11.5, 35.3], // Fronts Morada do Alpendre Sul (12, 39)
-      [21, 36.4], // Fronts Pátio dos Oleiros arch (22, 36.4)
-      [31, 38.5], // Toward Baluarte Sudeste
+      [12.5, 35.1],
+      [20.0, 35.9],
+      [20.4, 32.6],
+      [28.0, 31.8],
+      [33.2, 32.5],
+      [34.5, 23.5],
+      [27.8, 19.5],
+      [27.6, 11.5],
+      [28, 4],
     ],
     lanternStride: 4,
-    skipNear: [[4, 34, 2.2]],
+    skipNear: [
+      [4, 34, 2.2],
+      [28, 4, 2.0],
+    ],
   },
-  // Secondary NE craft & granary loop linking Oficina, Celeiro, Morada Miradouro Norte & Postigo Norte
+  // Secondary NE craft & granary loop rounding east of Oficina de Cantaria, north of Celeiro, and south-west of Morada do Miradouro Norte
   {
     id: 'craft_ne_loop',
     tier: 'secondary',
     halfWidth: BURGH_ROAD_WIDTHS.secondary,
     points: [
       [34, -5],
-      [34, -14], // Oficina de Cantaria arch (34, -16.5)
-      [25, -28], // Celeiro north stair (23.3, -27.5)
-      [15.5, -32], // Morada do Miradouro Norte door (16.5, -32)
-      [7, -36], // Rejoins merc_spine
+      [34.2, -13.2],
+      [38.4, -16.5],
+      [37.5, -22.5],
+      [28.5, -29.2],
+      [22.8, -30.2],
+      [19.5, -28.0],
+      [14.0, -29.2],
+      [13.5, -32.2],
+      [7, -36],
     ],
     lanternStride: 4,
     skipNear: [
@@ -186,7 +254,8 @@ export const BURGH_ROAD_SPECS: ReadonlyArray<BurghRoadPolylineSpec> = [
     halfWidth: BURGH_ROAD_WIDTHS.alley,
     points: [
       [-21, 24],
-      [-12, 22.5], // Fronts Casa das Vigas Enxaimel (-9, 22)
+      [-14.2, 22.5],
+      [-13.5, 26.2],
       [-5, 27],
       [4, 34],
     ],
@@ -215,23 +284,33 @@ export const BURGH_ROAD_SPECS: ReadonlyArray<BurghRoadPolylineSpec> = [
     halfWidth: BURGH_ROAD_WIDTHS.alley,
     points: [
       [-21, 24],
-      [-18.2, 17],
-      [-18.2, 11.6], // Sobrado Estreito east entrance (-19, 11.6)
-      [-26, 12],
+      [-17.3, 17],
+      [-17.0, 11.5], // Serves Sobrado Estreito east stair without cutting foundation
+      [-18.2, 5.5],
+      [-24.5, 4.2],
+      [-28.5, 4.0], // Rejoins old_core_lane beside Capela da Rocha
     ],
     lanternStride: 0,
+    skipNear: [
+      [-21, 24, 1.8],
+      [-28.5, 4.0, 1.8],
+    ],
   },
   {
     id: 'alley_capela_escada',
     tier: 'alley',
     halfWidth: BURGH_ROAD_WIDTHS.alley,
     points: [
-      [-30.5, 4], // Capela da Rocha double door (-31, 4)
-      [-28, 3.5],
-      [-28, -2],
-      [-20.5, -2.6], // Casa da Escadaria da Capela (-18, -3)
+      [-29.8, 4.0], // Capela da Rocha double door stair (-30.2, 4)
+      [-28.2, 3.5],
+      [-28.2, -2.5],
+      [-22.4, -3.7], // Casa da Escadaria da Capela stair
     ],
     lanternStride: 0,
+    skipNear: [
+      [-28.5, 4.0, 1.4],
+      [-28.2, -2.5, 1.4],
+    ],
   },
   {
     id: 'alley_smith_emporio',
@@ -249,7 +328,7 @@ export const BURGH_ROAD_SPECS: ReadonlyArray<BurghRoadPolylineSpec> = [
     halfWidth: BURGH_ROAD_WIDTHS.alley,
     points: [
       [11, 14],
-      [4.2, 14.2], // Empório front entrance (3.2, 14.2)
+      [4.9, 14.2], // Empório front stair
     ],
     lanternStride: 0,
   },
@@ -259,7 +338,7 @@ export const BURGH_ROAD_SPECS: ReadonlyArray<BurghRoadPolylineSpec> = [
     halfWidth: BURGH_ROAD_WIDTHS.alley,
     points: [
       [8, -5.5],
-      [14.8, -4.8], // Casa do Cambista entrance (15.3, -4.8)
+      [14.1, -4.8], // Casa do Cambista stair
     ],
     lanternStride: 0,
   },
@@ -269,7 +348,7 @@ export const BURGH_ROAD_SPECS: ReadonlyArray<BurghRoadPolylineSpec> = [
     halfWidth: BURGH_ROAD_WIDTHS.alley,
     points: [
       [7, -36],
-      [-1.5, -33.5], // Casa do Mercador de Lã entrance (-2, -33.5)
+      [-0.8, -33.5], // Casa do Mercador de Lã stair
     ],
     lanternStride: 0,
   },
@@ -279,7 +358,7 @@ export const BURGH_ROAD_SPECS: ReadonlyArray<BurghRoadPolylineSpec> = [
     halfWidth: BURGH_ROAD_WIDTHS.alley,
     points: [
       [10, -22],
-      [4.4, -20.5], // Sobrado do Pátio dos Mercadores (2, -20)
+      [6.2, -20.6], // Sobrado do Pátio dos Mercadores stair
     ],
     lanternStride: 0,
   },
@@ -302,7 +381,7 @@ export const BURGH_ROAD_SPECS: ReadonlyArray<BurghRoadPolylineSpec> = [
     points: [
       [3, 88],
       [10, 86.5],
-      [16.8, 86.7], // Pouso do Arrabalde Sul door (17.1, 86.7)
+      [15.9, 86.7], // Pouso do Arrabalde Sul stair
     ],
     lanternStride: 0,
     skipNear: [[3, 88, 2.2]],
@@ -314,7 +393,7 @@ export const BURGH_ROAD_SPECS: ReadonlyArray<BurghRoadPolylineSpec> = [
     points: [
       [1, 80],
       [-5, 79.8],
-      [-9.8, 79.6], // Casa da Tecelã do Arrabalde (-12, 80)
+      [-9.1, 79.6], // Casa da Tecelã do Arrabalde stair
     ],
     lanternStride: 0,
     skipNear: [[1, 80, 2.2]],
@@ -340,10 +419,10 @@ export const BURGH_POCKET_REGIONS: ReadonlyArray<BurghPocketRegionSpec> = [
   },
   {
     id: 'pocket_mercadores',
-    center: [6.2, -5.8],
+    center: [7.4, -5.2],
     yaw: -0.22,
-    rx: 5.4,
-    rz: 5.0,
+    rx: 4.8,
+    rz: 4.5,
     lobeAmp: 0.52,
   },
   {

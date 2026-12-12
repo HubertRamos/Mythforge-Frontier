@@ -266,6 +266,9 @@ export interface BuildingInstance {
   materialTier: BuildingMaterialTier;
   position: Vec3;
   yaw: number;
+  /** Optional multi-axis rotation in radians (Creative / Free Building Mode) */
+  pitch?: number;
+  roll?: number;
   connections: string[];
   supported: boolean;
   supportDepth: number;
@@ -311,6 +314,8 @@ export interface BuildingPreviewState {
   mode: PlacementMode;
   position: Vec3;
   yaw: number;
+  pitch?: number;
+  roll?: number;
   heightOffset: number;
   snapCandidate: SnapCandidate | null;
   validation: PlacementValidationResult;
@@ -345,6 +350,10 @@ export interface BuildingHudSnapshot {
   selectedPieceCategory: string | null;
   heightOffset: number;
   rotationDeg: number;
+  pitchDeg?: number;
+  rollDeg?: number;
+  activeRotationAxis?: 'yaw' | 'pitch' | 'roll';
+  creativeMode?: boolean;
   isValidPlacement: boolean;
   invalidReason: string | null;
   snappedToName: string | null;

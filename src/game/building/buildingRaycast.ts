@@ -57,6 +57,7 @@ export function raycastBuildingAim(
   zones?: readonly TerrainZone[],
   voxelCollider?: VoxelColliderQuery,
   cursorNdc?: { x: number; y: number } | null,
+  maxReach = BUILDING_MAX_REACH,
 ): BuildingRayHit | null {
   camera.updateMatrixWorld();
   _cursorNdcVec.set(cursorNdc?.x ?? 0, cursorNdc?.y ?? 0);
@@ -187,7 +188,7 @@ export function raycastBuildingAim(
   const dx = planeHit.x - playerPos.x;
   const dz = planeHit.z - playerPos.z;
   const dist = Math.hypot(dx, dz);
-  const clampedScale = dist > BUILDING_MAX_REACH ? BUILDING_MAX_REACH / dist : 1;
+  const clampedScale = dist > maxReach ? maxReach / dist : 1;
 
   return {
     point: {
@@ -198,7 +199,7 @@ export function raycastBuildingAim(
     normal: { x: 0, y: 1, z: 0 },
     hitBuildingId: null,
     hitTerrain: true,
-    distanceToPlayer: Math.min(dist, BUILDING_MAX_REACH),
+    distanceToPlayer: Math.min(dist, maxReach),
   };
 }
 

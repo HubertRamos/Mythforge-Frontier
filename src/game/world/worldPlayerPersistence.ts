@@ -34,8 +34,11 @@ function resolveDefaultStorage(): WorldPlayerStorageAdapter | null {
   return null;
 }
 
-export function getWorldPlayerStorageKey(seed: string): string {
-  return `${WORLD_PLAYER_STORAGE_PREFIX}${seed}`;
+export function getWorldPlayerStorageKey(
+  seed: string,
+  prefix: string = WORLD_PLAYER_STORAGE_PREFIX,
+): string {
+  return `${prefix}${seed}`;
 }
 
 export function isValidSavedWorldPlayerState(
@@ -67,6 +70,7 @@ export function saveWorldPlayerState(
   seed: string,
   state: Omit<SavedWorldPlayerState, 'version' | 'seed' | 'savedAt'> & { savedAt?: number },
   storage: WorldPlayerStorageAdapter | null = resolveDefaultStorage(),
+  prefix: string = WORLD_PLAYER_STORAGE_PREFIX,
 ): boolean {
   if (!storage || !seed) return false;
   const payload: SavedWorldPlayerState = {
@@ -84,7 +88,7 @@ export function saveWorldPlayerState(
   };
   if (!isValidSavedWorldPlayerState(payload, seed)) return false;
   try {
-    storage.setItem(getWorldPlayerStorageKey(seed), JSON.stringify(payload));
+    storage.setItem(getWorldPlayerStorageKey(seed, prefix), JSON.stringify(payload));
     return true;
   } catch {
     return false;
@@ -94,10 +98,11 @@ export function saveWorldPlayerState(
 export function loadWorldPlayerState(
   seed: string,
   storage: WorldPlayerStorageAdapter | null = resolveDefaultStorage(),
+  prefix: string = WORLD_PLAYER_STORAGE_PREFIX,
 ): SavedWorldPlayerState | null {
   if (!storage || !seed) return null;
   try {
-    const rawText = storage.getItem(getWorldPlayerStorageKey(seed));
+    const rawText = storage.getItem(getWorldPlayerStorageKey(seed, prefix));
     if (!rawText) return null;
     const parsed: unknown = JSON.parse(rawText);
     return isValidSavedWorldPlayerState(parsed, seed) ? parsed : null;
@@ -109,10 +114,11 @@ export function loadWorldPlayerState(
 export function clearWorldPlayerState(
   seed: string,
   storage: WorldPlayerStorageAdapter | null = resolveDefaultStorage(),
+  prefix: string = WORLD_PLAYER_STORAGE_PREFIX,
 ): void {
   if (!storage || !seed) return;
   try {
-    storage.removeItem(getWorldPlayerStorageKey(seed));
+    storage.removeItem(getWorldPlayerStorageKey(seed, prefix));
   } catch {
     // Ignore storage removal errors
   }

@@ -504,6 +504,13 @@ function overlapsExistingStructure(
   return false;
 }
 
+export interface CreativeValidationOptions {
+  maxReach?: number;
+  allowFloating?: boolean;
+  ignoreActorCollision?: boolean;
+  ignoreOverlap?: boolean;
+}
+
 export interface ValidationContext {
   playerPos: Vec3;
   playerRadius: number;
@@ -514,6 +521,7 @@ export interface ValidationContext {
   zones: readonly TerrainZone[];
   structures: readonly BuildingInstance[];
   terrainHeightAt?: (x: number, z: number, refY: number) => number;
+  creativeOptions?: CreativeValidationOptions;
 }
 
 /**
@@ -529,12 +537,13 @@ export function validatePlacement(
   snapCandidate: SnapCandidate | null,
   ctx: ValidationContext,
 ): PlacementValidationResult {
+  const maxReach = ctx.creativeOptions?.maxReach ?? BUILDING_MAX_REACH;
   const reachDist = Math.hypot(
     pos.x - ctx.playerPos.x,
     pos.y - ctx.playerPos.y,
     pos.z - ctx.playerPos.z,
   );
-  if (reachDist > BUILDING_MAX_REACH) {
+  if (reachDist > maxReach) {
     return {
       valid: false,
       reason: 'Fora de alcance',
@@ -574,7 +583,10 @@ export function validatePlacement(
     };
   }
 
-  if (actorOverlapsBuildingBox(ctx.playerPos, ctx.playerRadius, 1.75, pieceDef, pos, yaw)) {
+  if (
+    !ctx.creativeOptions?.ignoreActorCollision &&
+    actorOverlapsBuildingBox(ctx.playerPos, ctx.playerRadius, 1.75, pieceDef, pos, yaw)
+  ) {
     return {
       valid: false,
       reason: 'Bloqueado pelo personagem',
@@ -587,6 +599,7 @@ export function validatePlacement(
   }
 
   if (
+    !ctx.creativeOptions?.ignoreActorCollision &&
     ctx.enemyPos &&
     actorOverlapsBuildingBox(ctx.enemyPos, ctx.enemyRadius, 2.0, pieceDef, pos, yaw)
   ) {
@@ -613,7 +626,10 @@ export function validatePlacement(
     };
   }
 
-  if (overlapsExistingStructure(pieceDef, pos, yaw, ctx.structures, snapCandidate)) {
+  if (
+    !ctx.creativeOptions?.ignoreOverlap &&
+    overlapsExistingStructure(pieceDef, pos, yaw, ctx.structures, snapCandidate)
+  ) {
     return {
       valid: false,
       reason: 'Sobreposição com estrutura',
@@ -791,6 +807,19 @@ export function validatePlacement(
     ctx.zones,
     ctx.terrainHeightAt,
   );
+
+  const allowFloating = Boolean(ctx.creativeOptions?.allowFloating);
+  if (allowFloating) {
+    return {
+      valid: true,
+      reason: null,
+      hasSurface: true,
+      hasSupport: true,
+      stability: support.hasSupport ? support.stability : 1.0,
+      supportDepth: support.hasSupport ? support.supportDepth : 0,
+      connectedIds: support.connectedIds,
+    };
+  }
 
   // Check if free-mode surface requirement is met
   const hasSurface =

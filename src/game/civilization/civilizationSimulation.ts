@@ -42,6 +42,13 @@ import {
   SETTLEMENT_LAYOUT_VERSION,
 } from './settlementLayoutGenerator';
 
+import {
+  FREE_BUILD_CIV_STORAGE_PREFIX,
+  removeVillageFromWorldState,
+  VillageRemovalResult,
+} from '../learning/freeBuildEnvironment';
+import type { WorldProfile } from '../learning/freeBuildTypes';
+
 export interface CivilizationStorageAdapter {
   getItem: (key: string) => string | null;
   setItem: (key: string, value: string) => void;
@@ -88,6 +95,7 @@ export interface ChunkCivilizationHook {
  */
 export class CivilizationWorldManager {
   public readonly world: WorldGeographicModel;
+  public readonly worldProfile: WorldProfile;
   private readonly storage: CivilizationStorageAdapter | null;
 
   private state: CivilizationWorldState;
@@ -105,11 +113,15 @@ export class CivilizationWorldManager {
   constructor(
     world: WorldGeographicModel,
     storage: CivilizationStorageAdapter | null = getDefaultCivStorage(),
+    worldProfile: WorldProfile = 'exploration',
   ) {
     this.world = world;
+    this.worldProfile = worldProfile;
     this.storage = storage;
 
-    this.purgeLegacyStorageKey();
+    if (this.worldProfile === 'exploration') {
+      this.purgeLegacyStorageKey();
+    }
     const loadedResult = this.tryReadStorageState();
     let shouldPersistInitial = false;
     if (loadedResult) {
@@ -167,7 +179,29 @@ export class CivilizationWorldManager {
   }
 
   public getStorageKey(): string {
-    return `${CIV_STORAGE_PREFIX}${this.world.getSeed()}`;
+    const prefix =
+      this.worldProfile === 'free_build' ? FREE_BUILD_CIV_STORAGE_PREFIX : CIV_STORAGE_PREFIX;
+    return `${prefix}${this.world.getSeed()}`;
+  }
+
+  /**
+   * Purges generated village settlement(s) (e.g. Pedralva) cleanly from this world profile,
+   * preserving non-village settlements, natural terrain, and any player-authored structures.
+   */
+  public removeVillageSettlements(options?: {
+    targetSettlementIds?: readonly string[];
+    removedTombstones?: readonly string[];
+  }): VillageRemovalResult {
+    const result = removeVillageFromWorldState(this.state, options);
+    if (result.clearedBurghStreetAnchor) {
+      this.world.clearBurghStreetAnchor();
+    }
+    if (result.removedSettlementIds.length > 0) {
+      this.rebuildIndices();
+      this.dirty = true;
+      this.saveToStorage();
+    }
+    return result;
   }
 
   public getState(): Readonly<CivilizationWorldState> {
@@ -1092,7 +1126,7 @@ export class CivilizationWorldManager {
       (settlement.scale === 'city' && settlement.isCapital);
 
     if (layout.version < SETTLEMENT_LAYOUT_VERSION) {
-      if (isBurgh && BURGH_PERIMETER_WALLS_ENABLED) {
+      if (isBurgh) {
         const society = societies.find((c) => c.id === settlement.societyId);
         if (society) {
           const fresh = generateBurghPhysicalLayout(
@@ -1101,17 +1135,23 @@ export class CivilizationWorldManager {
             society,
             layout.revision ?? 1,
           );
-          const freshFortifiedById = new Map<string, SettlementBuildingBlueprint>();
-          const freshFortifiedByLabel = new Map<string, SettlementBuildingBlueprint>();
-          for (const bp of fresh.buildings) {
-            if (!this.isFortifiedWallBlueprint(bp)) continue;
-            freshFortifiedById.set(bp.id, bp);
-            freshFortifiedByLabel.set(bp.label, bp);
+          if (BURGH_PERIMETER_WALLS_ENABLED) {
+            const freshFortifiedById = new Map<string, SettlementBuildingBlueprint>();
+            const freshFortifiedByLabel = new Map<string, SettlementBuildingBlueprint>();
+            for (const bp of fresh.buildings) {
+              if (!this.isFortifiedWallBlueprint(bp)) continue;
+              freshFortifiedById.set(bp.id, bp);
+              freshFortifiedByLabel.set(bp.label, bp);
+            }
+            layout.buildings = layout.buildings.map((bp) => {
+              if (!this.isFortifiedWallBlueprint(bp)) return bp;
+              return freshFortifiedById.get(bp.id) ?? freshFortifiedByLabel.get(bp.label) ?? bp;
+            });
           }
-          layout.buildings = layout.buildings.map((bp) => {
-            if (!this.isFortifiedWallBlueprint(bp)) return bp;
-            return freshFortifiedById.get(bp.id) ?? freshFortifiedByLabel.get(bp.label) ?? bp;
-          });
+          layout.roads = fresh.roads;
+          layout.lanterns = fresh.lanterns;
+          layout.walkableSurfaces = fresh.walkableSurfaces;
+          layout.vegetationExclusions = fresh.vegetationExclusions;
         }
       }
       layout.version = SETTLEMENT_LAYOUT_VERSION;
