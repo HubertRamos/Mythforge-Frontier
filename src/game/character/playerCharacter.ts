@@ -99,7 +99,7 @@ export interface PlayerCharacter {
   knockbackVz: number;
   toolWorkTimer: number;
   toolWorkDuration: number;
-  toolWorkKind: 'swing' | 'tamp' | 'throw';
+  toolWorkKind: 'swing' | 'tamp' | 'throw' | 'chop';
 }
 
 export function getPlayerProgressionLevel(player: PlayerCharacter): number | null {
@@ -556,7 +556,7 @@ export function commandShiftRoot(player: PlayerCharacter, rooted: boolean): void
 export function commandTriggerToolSwing(
   player: PlayerCharacter,
   duration = 0.28,
-  kind: 'swing' | 'tamp' | 'throw' = 'swing',
+  kind: 'swing' | 'tamp' | 'throw' | 'chop' = 'swing',
 ): void {
   if (!player.alive) return;
   player.toolWorkDuration = Math.max(0.14, duration);

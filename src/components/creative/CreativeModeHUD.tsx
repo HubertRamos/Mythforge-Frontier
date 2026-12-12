@@ -50,6 +50,7 @@ const TOOL_ITEMS: { id: CreativeToolMode; label: string; hint: string }[] = [
   { id: 'inspect', label: 'Inspecionar', hint: 'I' },
   { id: 'pave_street', label: 'Ruas', hint: 'P' },
   { id: 'pave_plaza', label: 'Praças', hint: 'Clique' },
+  { id: 'chop_tree', label: 'Machado', hint: 'Árvores' },
 ];
 
 const STREET_HIERARCHY_OPTIONS: { id: StreetHierarchyKind; label: string }[] = [
@@ -614,7 +615,11 @@ export const CreativeModeHUD: React.FC<CreativeModeHUDProps> = ({
             >
               {building.isValidPlacement
                 ? building.snappedToName
-                  ? `Encaixe: ${building.snappedToName}`
+                  ? `Encaixe: ${building.snappedToName}${
+                      building.snapAnchorsRequired && building.snapAnchorsRequired > 1
+                        ? ` (${building.snapAnchorsMatched ?? 0}/${building.snapAnchorsRequired} apoios)`
+                        : ''
+                    }`
                   : `Alcance 75m · Alt ${building.heightOffset >= 0 ? '+' : ''}${building.heightOffset.toFixed(1)}m`
                 : building.invalidReason ?? 'Posição inválida'}
             </span>

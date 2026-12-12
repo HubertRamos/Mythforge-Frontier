@@ -169,6 +169,7 @@ import {
 import {
   ActiveExplosiveCharge,
   TerraformingVisualTarget,
+  TreeAimVisualTarget,
   WorldTerraformingRenderer,
 } from '../rendering/worldTerraformingRenderer';
 import { FaunaRenderer } from '../rendering/faunaRenderer';
@@ -186,6 +187,13 @@ import {
   performProgressiveLevelStep,
   VoxelDamageTracker,
 } from '../terrain/terraformingSystem';
+import {
+  getTreeFellingMaxHealth,
+  getTreeSpeciesLabel,
+  TreeDamageTracker,
+  TreeRaycastHit,
+  WOODCUTTER_AXE_SPEC,
+} from '../terrain/treeFellingSystem';
 import { WorldDropManager } from '../terrain/worldDropSystem';
 import {
   buildBowArrowSpawnRequest,
@@ -534,6 +542,7 @@ export class WorldEngine {
   private bubbleSfxTimer = 0;
   private waterfallSfxTimer = 0;
   private readonly voxelDamageTracker = new VoxelDamageTracker();
+  private readonly treeDamageTracker = new TreeDamageTracker();
   private readonly worldDropManager = new WorldDropManager();
   private readonly terraformingRenderer: WorldTerraformingRenderer;
   private readonly activeExplosives: ActiveExplosiveCharge[] = [];
@@ -552,6 +561,8 @@ export class WorldEngine {
     ny: number;
     nz: number;
   } | null = null;
+  private activeTreeAim: TreeRaycastHit | null = null;
+  private readonly _creativeNdcReuse = new THREE.Vector2();
   private lastSceneSyncTime = 0;
   private prevCamPosX = Number.NaN;
   private prevCamPosZ = Number.NaN;
@@ -1584,6 +1595,8 @@ export class WorldEngine {
 
     this.isDragging = false;
     this.keysHeld.clear();
+    this.activeTreeAim = null;
+    this.activeToolAim = null;
 
     if (nextMode === 'character') {
       // Preserve current aerial camera pose untouched so toggling back recovers seamlessly
@@ -1937,9 +1950,11 @@ export class WorldEngine {
     this.chunkStreamer.dispose();
     this.buildingManager.resetAll();
     this.voxelDamageTracker.clear();
+    this.treeDamageTracker.clear();
     this.worldDropManager.clear();
     this.activeExplosives.length = 0;
     this.activeToolAim = null;
+    this.activeTreeAim = null;
     this.projectileWorld = createProjectileWorld();
     this.activeDamagePopups = [];
 
@@ -4336,14 +4351,33 @@ export class WorldEngine {
         if (this.isFreeBuildMode()) {
           this.buildingManager.stepTimers(dt);
           this.stepCreativeTimers(dt);
+          this.stepTerraformingSimulation(dt);
           if (!this.mapOpen && !this.buildingManager.catalogOpen) {
             this.updateBuildingAim();
             this.updateStreetPreviewLine();
+            if (this.creativeToolMode === 'chop_tree') {
+              this.resolveCreativeAerialTreeAim();
+            } else {
+              this.activeTreeAim = null;
+            }
+          } else {
+            this.activeTreeAim = null;
           }
           this.emitCreativeHud(false);
         }
         this.animController.updateVfx(dt);
         this.syncSceneFrame(elapsed, cam.position, focus.x, focus.z, focus.altitudeAboveTerrain, null, null);
+        if (this.isFreeBuildMode()) {
+          this.terraformingRenderer.sync(
+            elapsed,
+            null,
+            this.worldDropManager.drops,
+            this.activeExplosives,
+            _frustum,
+            this.visibilitySystem,
+            this.buildTreeAimVisualTarget(),
+          );
+        }
       } else if (this.characterSpawned) {
         let camFwd: { x: number; z: number };
         if (this.rangedAimCam.isActive()) {
@@ -4446,6 +4480,7 @@ export class WorldEngine {
           this.resolveTerraformingAim();
         } else {
           this.activeToolAim = null;
+          this.activeTreeAim = null;
         }
 
         this._playerProbePos.x = this.player.movement.x;
@@ -4547,6 +4582,7 @@ export class WorldEngine {
           this.activeExplosives,
           _frustum,
           this.visibilitySystem,
+          this.buildTreeAimVisualTarget(),
         );
 
         if (this.exploreMode === 'character') {
@@ -4859,6 +4895,10 @@ export class WorldEngine {
       this.levelTargetY !== null ? String(this.levelTargetY) : 'none',
     );
     this.setBodyDatasetKey('activeToolKind', getEquippedItem(this.player.inventory)?.kind ?? 'none');
+    this.setBodyDatasetKey(
+      'removedVegetationCount',
+      String(this.world.vegetationModifications.getRemovedCount()),
+    );
   }
 
   private emitHud(force: boolean): void {
@@ -5871,22 +5911,60 @@ export class WorldEngine {
       this.buildingManager.active
     ) {
       this.activeToolAim = null;
+      this.activeTreeAim = null;
       return;
     }
 
     const activeItem = getEquippedItem(this.player.inventory);
     if (!activeItem || !isTerraformingToolEquipped(this.player.inventory)) {
       this.activeToolAim = null;
+      this.activeTreeAim = null;
       return;
     }
-
-    const spec = getTerraformingToolSpec(activeItem.id);
-    const reach = spec ? spec.reach : 7.0;
 
     const cam = this.isoCamera.camera;
     cam.updateMatrixWorld();
     _raycaster.setFromCamera(_centerNdc, cam);
     const ray = _raycaster.ray;
+
+    if (activeItem.kind === 'axe') {
+      this.activeToolAim = null;
+      const voxelHit = raycastVoxelCollider(
+        ray.origin.x,
+        ray.origin.y,
+        ray.origin.z,
+        ray.direction.x,
+        ray.direction.y,
+        ray.direction.z,
+        30,
+        this.chunkStreamer,
+      );
+      const maxRayDist = voxelHit ? Math.min(30, voxelHit.distance + 0.25) : 30;
+      const treeHit = this.vegetationStreamer.raycastTree(
+        ray.origin.x,
+        ray.origin.y,
+        ray.origin.z,
+        ray.direction.x,
+        ray.direction.y,
+        ray.direction.z,
+        maxRayDist,
+      );
+      if (!treeHit) {
+        this.activeTreeAim = null;
+        return;
+      }
+      const distToPlayer = Math.hypot(
+        treeHit.hitPoint.x - this.player.movement.x,
+        treeHit.hitPoint.y - (this.player.movement.y + 1.05),
+        treeHit.hitPoint.z - this.player.movement.z,
+      );
+      this.activeTreeAim = distToPlayer <= WOODCUTTER_AXE_SPEC.reach + 0.95 ? treeHit : null;
+      return;
+    }
+
+    this.activeTreeAim = null;
+    const spec = getTerraformingToolSpec(activeItem.id);
+    const reach = spec ? spec.reach : 7.0;
 
     const voxelHit = raycastVoxelCollider(
       ray.origin.x,
@@ -5948,6 +6026,108 @@ export class WorldEngine {
     };
   }
 
+  private resolveCreativeAerialTreeAim(): TreeRaycastHit | null {
+    if (!this.isFreeBuildMode() || this.exploreMode !== 'aerial' || this.creativeToolMode !== 'chop_tree') {
+      this.activeTreeAim = null;
+      return null;
+    }
+    this.cameraController.camera.updateMatrixWorld();
+    this._creativeNdcReuse.set(this.creativeCursorNdc.x, this.creativeCursorNdc.y);
+    _raycaster.setFromCamera(this._creativeNdcReuse, this.cameraController.camera);
+    const ray = _raycaster.ray;
+    const hit = this.vegetationStreamer.raycastTree(
+      ray.origin.x,
+      ray.origin.y,
+      ray.origin.z,
+      ray.direction.x,
+      ray.direction.y,
+      ray.direction.z,
+      WOODCUTTER_AXE_SPEC.aerialReach,
+    );
+    this.activeTreeAim = hit;
+    return hit;
+  }
+
+  private buildTreeAimVisualTarget(): TreeAimVisualTarget | null {
+    const aim = this.activeTreeAim;
+    if (!aim) return null;
+    const ratio = this.treeDamageTracker.getDamageRatio(aim.record.id);
+    return {
+      active: true,
+      x: aim.record.x,
+      y: aim.shape.anchorY,
+      z: aim.record.z,
+      radius: aim.shape.trunkRadius,
+      height: aim.shape.totalHeight,
+      damageRatio: ratio,
+      colorHex: ratio > 0.01 ? 0xf59e0b : 0xa3e635,
+    };
+  }
+
+  private performAxeHitOnTree(
+    treeHit: TreeRaycastHit,
+    originX: number,
+    originZ: number,
+    isCharacterAction: boolean,
+  ): { felled: boolean; label: string; damageRatio: number } {
+    const label = getTreeSpeciesLabel(treeHit.record.speciesId);
+    const maxHealth = getTreeFellingMaxHealth(treeHit.record);
+    const hitRes = this.treeDamageTracker.applyHit(
+      treeHit.record.id,
+      maxHealth,
+      WOODCUTTER_AXE_SPEC.power,
+    );
+
+    this.sound.playAxeChop();
+    this.animController.spawnBurst(
+      treeHit.hitPoint.x,
+      treeHit.hitPoint.y,
+      treeHit.hitPoint.z,
+      hitRes.felled ? 12 : 7,
+      0x9c6b3b,
+      hitRes.felled ? 3.5 : 2.2,
+    );
+
+    if (hitRes.felled) {
+      const fallDx = treeHit.record.x - originX;
+      const fallDz = treeHit.record.z - originZ;
+      this.vegetationStreamer.fellTreeById(treeHit.record.id, fallDx, fallDz, (_rec, ix, iy, iz) => {
+        this.sound.playTreeFell();
+        this.animController.spawnBurst(ix, iy, iz, 14, 0x6f8f48, 3.2);
+      });
+      this.activeTreeAim = null;
+      if (!this.isFreeBuildMode()) {
+        this.worldDropManager.spawnDrop(
+          'wood_timber',
+          Math.max(2, Math.round(treeHit.record.scale * 3)),
+          treeHit.record.x,
+          treeHit.shape.anchorY + 0.5,
+          treeHit.record.z,
+        );
+      }
+      this.scheduleTerraformingPersistence();
+      if (isCharacterAction) {
+        this.setTerraformingStatus(`${label} derrubada!`);
+      } else {
+        this.setCreativeStatus(`${label} derrubada e removida.`, 2.0);
+      }
+    } else if (isCharacterAction) {
+      this.setTerraformingStatus(`${label} (${Math.round(hitRes.damageRatio * 100)}%)`, 1.4);
+    } else {
+      this.setCreativeStatus(`${label}: ${Math.round(hitRes.damageRatio * 100)}% cortada`, 1.4);
+    }
+
+    if (isCharacterAction && !this.isFreeBuildMode()) {
+      const dRes = damageEquippedTool(this.player.inventory, 1);
+      if (dRes.broken) {
+        this.sound.playToolBreak();
+        this.setTerraformingStatus(`${dRes.itemName ?? 'Machado'} quebrou!`);
+      }
+    }
+
+    return { felled: hitRes.felled, label, damageRatio: hitRes.damageRatio };
+  }
+
   private buildTerraformingVisualTarget(): TerraformingVisualTarget | null {
     const activeItem = getEquippedItem(this.player.inventory);
     if (!activeItem || !isTerraformingToolEquipped(this.player.inventory)) {
@@ -6000,10 +6180,24 @@ export class WorldEngine {
       !activeItem ||
       (activeItem.kind !== 'shovel' &&
         activeItem.kind !== 'pickaxe' &&
+        activeItem.kind !== 'axe' &&
         activeItem.kind !== 'leveling_tool' &&
         activeItem.kind !== 'explosive')
     ) {
       return null;
+    }
+
+    if (activeItem.kind === 'axe') {
+      const treeAim = this.activeTreeAim;
+      return {
+        toolKind: 'axe',
+        toolName: activeItem.name,
+        targetMaterialLabel: treeAim ? getTreeSpeciesLabel(treeAim.record.speciesId) : null,
+        targetDamageRatio: treeAim ? this.treeDamageTracker.getDamageRatio(treeAim.record.id) : 0,
+        levelTargetY: null,
+        carriedFillCount: 0,
+        statusMessage: this.terraformingStatusTimer > 0 ? this.terraformingStatusMsg : null,
+      };
     }
 
     const spec = getTerraformingToolSpec(activeItem.id);
@@ -6044,6 +6238,26 @@ export class WorldEngine {
 
     this.updateCenterAim(false);
     this.resolveTerraformingAim();
+
+    if (activeItem.kind === 'axe') {
+      this.terraformingCooldown = WOODCUTTER_AXE_SPEC.cooldown;
+      commandTriggerToolSwing(this.player, Math.min(0.34, WOODCUTTER_AXE_SPEC.cooldown * 0.92), 'chop');
+      const treeAim = this.activeTreeAim;
+      if (!treeAim) {
+        this.sound.playAxeChop();
+        this.setTerraformingStatus('Mire em uma árvore ao alcance do machado.', 1.8);
+        this.syncBodyDataset();
+        this.emitHud(true);
+        return;
+      }
+      this.performAxeHitOnTree(treeAim, this.player.movement.x, this.player.movement.z, true);
+      if (!this.isFreeBuildMode()) {
+        this.onInventoryChanged(false);
+      }
+      this.syncBodyDataset();
+      this.emitHud(true);
+      return;
+    }
 
     if (activeItem.kind === 'explosive') {
       if (!consumeSelectedHotbarItem(this.player.inventory, 1)) {
@@ -6124,14 +6338,22 @@ export class WorldEngine {
       commandTriggerToolSwing(this.player, 0.24, 'tamp');
 
       if (res.worked) {
-        const dRes = damageEquippedTool(this.player.inventory, res.durabilityCost);
-        if (dRes.broken) {
-          this.sound.playToolBreak();
-          this.setTerraformingStatus(`${dRes.itemName ?? 'Nivelador'} quebrou!`);
+        if (!this.isFreeBuildMode()) {
+          const dRes = damageEquippedTool(this.player.inventory, res.durabilityCost);
+          if (dRes.broken) {
+            this.sound.playToolBreak();
+            this.setTerraformingStatus(`${dRes.itemName ?? 'Nivelador'} quebrou!`);
+          } else {
+            this.setTerraformingStatus(
+              res.action === 'cut'
+                ? `Cota Y=${this.levelTargetY}: corte realizado (+material).`
+                : `Cota Y=${this.levelTargetY}: aterro compactado.`,
+            );
+          }
         } else {
           this.setTerraformingStatus(
             res.action === 'cut'
-              ? `Cota Y=${this.levelTargetY}: corte realizado (+material).`
+              ? `Cota Y=${this.levelTargetY}: corte realizado.`
               : `Cota Y=${this.levelTargetY}: aterro compactado.`,
           );
         }
@@ -6180,7 +6402,7 @@ export class WorldEngine {
     commandTriggerToolSwing(this.player, Math.min(0.28, spec.cooldown * 0.9), 'swing');
 
     const profile = getMaterialMiningProfile(hitRes.targetMaterial);
-    if (hitRes.durabilityCost > 0) {
+    if (hitRes.durabilityCost > 0 && !this.isFreeBuildMode()) {
       const dRes = damageEquippedTool(this.player.inventory, hitRes.durabilityCost);
       if (dRes.broken) {
         this.sound.playToolBreak();
@@ -6213,17 +6435,19 @@ export class WorldEngine {
 
     if (hitRes.broken) {
       this.vegetationStreamer.removeInstancesNear(aim.ix + 0.5, aim.iy + 1.0, aim.iz + 0.5, 1.5);
-      for (let i = 0; i < hitRes.drops.length; i++) {
-        const drop = hitRes.drops[i];
-        const addRes = addItemToBackpack(this.player.inventory, drop.itemId, drop.quantity);
-        if (addRes.leftover > 0) {
-          this.worldDropManager.spawnDrop(
-            drop.itemId,
-            addRes.leftover,
-            aim.ix + 0.5,
-            aim.iy + 0.6,
-            aim.iz + 0.5,
-          );
+      if (!this.isFreeBuildMode()) {
+        for (let i = 0; i < hitRes.drops.length; i++) {
+          const drop = hitRes.drops[i];
+          const addRes = addItemToBackpack(this.player.inventory, drop.itemId, drop.quantity);
+          if (addRes.leftover > 0) {
+            this.worldDropManager.spawnDrop(
+              drop.itemId,
+              addRes.leftover,
+              aim.ix + 0.5,
+              aim.iy + 0.6,
+              aim.iz + 0.5,
+            );
+          }
         }
       }
       if (hitRes.flooded) {
@@ -6255,6 +6479,7 @@ export class WorldEngine {
       }
     }
     this.voxelDamageTracker.stepDecay(simDt);
+    this.treeDamageTracker.stepDecay(simDt);
 
     for (let i = this.activeExplosives.length - 1; i >= 0; i--) {
       const c = this.activeExplosives[i];
@@ -6547,6 +6772,17 @@ export class WorldEngine {
       return;
     }
 
+    if (this.creativeToolMode === 'chop_tree') {
+      const treeHit = this.resolveCreativeAerialTreeAim();
+      if (!treeHit) {
+        this.setCreativeStatus('Clique sobre uma árvore para derrubar.', 1.8);
+        return;
+      }
+      const camPos = this.cameraController.getPosition();
+      this.performAxeHitOnTree(treeHit, camPos.x, camPos.z, false);
+      return;
+    }
+
     const hit = this.raycastCreativeCursor();
     if (!hit) return;
 
@@ -6676,6 +6912,7 @@ export class WorldEngine {
       inspect: 'Inspecionar Peça [I]',
       pave_street: 'Traçar Rua / Viela [P]',
       pave_plaza: 'Demarcar Praça / Largo',
+      chop_tree: 'Machado (Derrubar Árvores)',
       place_blueprint: 'Instanciar Blueprint',
     };
     this.setCreativeStatus(`Ferramenta: ${labels[tool]}`, 1.8);

@@ -22,6 +22,11 @@ import {
   isConnectableWallPiece,
   isConnectableWallVerticalStack,
 } from './connectableWall';
+import {
+  getPieceWorldAnchors,
+  getSocketEffectiveWorldPose,
+  isFullSpanHostSocket,
+} from './multiAnchorSnap';
 import { getTerrainHeightAt } from '../core/math';
 import { TerrainZone, Vec3 } from '../core/types';
 
@@ -266,12 +271,21 @@ export function isPieceGroundedOnTerrain(
   pos: Vec3,
   zones: readonly TerrainZone[],
   terrainHeightAt?: (x: number, z: number, refY: number) => number,
+  yaw = 0,
 ): boolean {
-  const terrainY = terrainHeightAt
-    ? terrainHeightAt(pos.x, pos.z, pos.y)
-    : getTerrainHeightAt(pos.x, pos.z, zones);
+  const def = BUILDING_PIECES[pieceId];
+  const checkPoints =
+    def.multiAnchorFootprint && def.multiAnchorFootprint.anchors.length >= 2
+      ? getPieceWorldAnchors(def, pos, yaw)
+      : [pos];
+
   if (isFoundationPiece(pieceId)) {
-    return pos.y >= terrainY - 0.55 && pos.y <= terrainY + 0.85;
+    return checkPoints.every((pt) => {
+      const terrainY = terrainHeightAt
+        ? terrainHeightAt(pt.x, pt.z, pt.y)
+        : getTerrainHeightAt(pt.x, pt.z, zones);
+      return pt.y >= terrainY - 0.55 && pt.y <= terrainY + 0.85;
+    });
   }
   if (
     isPillarPiece(pieceId) ||
@@ -296,7 +310,12 @@ export function isPieceGroundedOnTerrain(
     pieceId === 'banner_standard' ||
     pieceId === 'hearth_fireplace'
   ) {
-    return Math.abs(pos.y - terrainY) <= 0.32;
+    return checkPoints.every((pt) => {
+      const terrainY = terrainHeightAt
+        ? terrainHeightAt(pt.x, pt.z, pt.y)
+        : getTerrainHeightAt(pt.x, pt.z, zones);
+      return Math.abs(pt.y - terrainY) <= 0.32;
+    });
   }
   return false;
 }
@@ -344,29 +363,46 @@ function areStructuresConnected(a: BuildingInstance, b: BuildingInstance): boole
   const defA = BUILDING_PIECES[a.pieceId];
   const defB = BUILDING_PIECES[b.pieceId];
 
-  // Check if any socket on A lands on B's origin
+  const anchorsA = defA.multiAnchorFootprint ? getPieceWorldAnchors(defA, a.position, a.yaw) : [a.position];
+  const anchorsB = defB.multiAnchorFootprint ? getPieceWorldAnchors(defB, b.position, b.yaw) : [b.position];
+
+  // Check if any socket on A lands on B's origin or any of B's multi-bay anchors
   for (const sock of defA.sockets) {
     if (!sock.providesSupport || !sock.acceptsTypes.includes(b.pieceId)) continue;
-    const off = rotateXZ(sock.localPos.x, sock.localPos.z, a.yaw);
-    const sx = a.position.x + off.x;
-    const sy = a.position.y + sock.localPos.y;
-    const sz = a.position.z + off.z;
-    const dXZ = Math.hypot(sx - b.position.x, sz - b.position.z);
-    if (dXZ <= 0.32 && Math.abs(sy - b.position.y) <= 0.28) {
+    const { worldPos: sockPos } = getSocketEffectiveWorldPose(defB, a, sock);
+    if (
+      defB.multiAnchorFootprint &&
+      isFullSpanHostSocket(defB, defA, sock, b.yaw, a.yaw) &&
+      Math.hypot(sockPos.x - b.position.x, sockPos.z - b.position.z) <= 0.35 &&
+      Math.abs(sockPos.y - b.position.y) <= 0.28
+    ) {
       return true;
+    }
+    for (const targetPt of anchorsB) {
+      const dXZ = Math.hypot(sockPos.x - targetPt.x, sockPos.z - targetPt.z);
+      if (dXZ <= 0.35 && Math.abs(sockPos.y - targetPt.y) <= 0.28) {
+        return true;
+      }
     }
   }
 
-  // Check if any socket on B lands on A's origin
+  // Check if any socket on B lands on A's origin or any of A's multi-bay anchors
   for (const sock of defB.sockets) {
     if (!sock.providesSupport || !sock.acceptsTypes.includes(a.pieceId)) continue;
-    const off = rotateXZ(sock.localPos.x, sock.localPos.z, b.yaw);
-    const sx = b.position.x + off.x;
-    const sy = b.position.y + sock.localPos.y;
-    const sz = b.position.z + off.z;
-    const dXZ = Math.hypot(sx - a.position.x, sz - a.position.z);
-    if (dXZ <= 0.32 && Math.abs(sy - a.position.y) <= 0.28) {
+    const { worldPos: sockPos } = getSocketEffectiveWorldPose(defA, b, sock);
+    if (
+      defA.multiAnchorFootprint &&
+      isFullSpanHostSocket(defA, defB, sock, a.yaw, b.yaw) &&
+      Math.hypot(sockPos.x - a.position.x, sockPos.z - a.position.z) <= 0.35 &&
+      Math.abs(sockPos.y - a.position.y) <= 0.28
+    ) {
       return true;
+    }
+    for (const targetPt of anchorsA) {
+      const dXZ = Math.hypot(sockPos.x - targetPt.x, sockPos.z - targetPt.z);
+      if (dXZ <= 0.35 && Math.abs(sockPos.y - targetPt.y) <= 0.28) {
+        return true;
+      }
     }
   }
 
@@ -502,7 +538,7 @@ export function recomputeStructuralIntegrity(
   const queue: BuildingInstance[] = [];
   for (const s of structures) {
     s.connections = connectionsById.get(s.id)!;
-    if (isPieceGroundedOnTerrain(s.pieceId, s.position, zones, terrainHeightAt)) {
+    if (isPieceGroundedOnTerrain(s.pieceId, s.position, zones, terrainHeightAt, s.yaw)) {
       s.supported = true;
       s.supportDepth = 0;
       s.stability = 1.0;
@@ -577,7 +613,7 @@ export function evaluateCandidateSupport(
   let bestStability = 0;
   let bestDepth = 99;
 
-  if (isPieceGroundedOnTerrain(pieceId, pos, zones, terrainHeightAt)) {
+  if (isPieceGroundedOnTerrain(pieceId, pos, zones, terrainHeightAt, yaw)) {
     bestStability = 1.0;
     bestDepth = 0;
   }

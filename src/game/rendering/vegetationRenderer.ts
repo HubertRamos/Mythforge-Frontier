@@ -17,6 +17,7 @@ import {
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z } from '../world/worldConfig';
 import { WorldGeographicModel } from '../world/worldData';
 import { ConservativeVisibilitySystem } from '../world/visibilityOcclusion';
+import { raycastTreeRecords, TreeRaycastHit } from '../terrain/treeFellingSystem';
 import { createVegetationModelLibrary, VegetationModelLibrary } from './vegetationModels';
 
 /** Super-chunk span in 16m chunks: 2x2 = 32m x 32m blocks for efficient InstancedMesh batching */
@@ -83,6 +84,21 @@ interface NearOccluderUnit {
   group: THREE.Group;
   barkMesh: THREE.InstancedMesh | null;
   folMesh: THREE.InstancedMesh | null;
+}
+
+interface FellingTreeAnim {
+  rec: VegetationInstanceRecord;
+  anchorY: number;
+  rootPivot: THREE.Group;
+  fallAxis: THREE.Vector3;
+  fallDirX: number;
+  fallDirZ: number;
+  treeHeight: number;
+  barkMesh: THREE.InstancedMesh | null;
+  folMesh: THREE.InstancedMesh | null;
+  elapsed: number;
+  impactFired: boolean;
+  onImpact?: (rec: VegetationInstanceRecord, impactX: number, impactY: number, impactZ: number) => void;
 }
 
 interface NeededSlotBuild {
@@ -333,9 +349,11 @@ export class VegetationStreamingManager {
   private readonly lib: VegetationModelLibrary;
   private readonly rootGroup = new THREE.Group();
   private readonly nearOccludersGroup = new THREE.Group();
+  private readonly fellingTreesGroup = new THREE.Group();
   private readonly superChunks = new Map<string, SuperChunkSlot>();
   private readonly nearOccluders = new Map<string, NearOccluderUnit>();
   private readonly nearOccluderPool: NearOccluderUnit[] = [];
+  private readonly fellingTrees: FellingTreeAnim[] = [];
   private readonly pendingQueue: {
     key: string;
     scx: number;
@@ -397,6 +415,11 @@ export class VegetationStreamingManager {
     this.nearOccludersGroup.userData.cameraFadeContainer = true;
     this.nearOccludersGroup.visible = false;
     scene.add(this.nearOccludersGroup);
+
+    this.fellingTreesGroup.name = 'FellingTreesRoot';
+    this.fellingTreesGroup.userData.cameraNoFade = true;
+    this.fellingTreesGroup.userData.cameraEnvIgnore = true;
+    scene.add(this.fellingTreesGroup);
   }
 
   public getMaterials(): THREE.MeshStandardMaterial[] {
@@ -594,6 +617,213 @@ export class VegetationStreamingManager {
   }
 
   /**
+   * Raycasts strictly against standing tree records in loaded super-chunks.
+   * Never matches shrubs, grass, flowers, rocks, or already-removed trees.
+   */
+  public raycastTree(
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    maxDistance: number,
+  ): TreeRaycastHit | null {
+    const endX = ox + dx * maxDistance;
+    const endZ = oz + dz * maxDistance;
+    const pad = 6.5;
+    const minScx = Math.floor((Math.min(ox, endX) - pad) / VEGETATION_SUPER_CHUNK_METERS);
+    const maxScx = Math.floor((Math.max(ox, endX) + pad) / VEGETATION_SUPER_CHUNK_METERS);
+    const minScz = Math.floor((Math.min(oz, endZ) - pad) / VEGETATION_SUPER_CHUNK_METERS);
+    const maxScz = Math.floor((Math.max(oz, endZ) + pad) / VEGETATION_SUPER_CHUNK_METERS);
+
+    let bestHit: TreeRaycastHit | null = null;
+    for (let scz = minScz; scz <= maxScz; scz++) {
+      for (let scx = minScx; scx <= maxScx; scx++) {
+        const slot = this.superChunks.get(superKey(scx, scz));
+        if (!slot || slot.records.length === 0 || slot.builtTier === 'none') continue;
+        const hit = raycastTreeRecords(
+          ox,
+          oy,
+          oz,
+          dx,
+          dy,
+          dz,
+          bestHit ? bestHit.distance : maxDistance,
+          slot.records,
+          slot.anchoredToVoxels,
+          (id) => this.modStore.isRemoved(id),
+        );
+        if (hit && (!bestHit || hit.distance < bestHit.distance)) {
+          bestHit = hit;
+        }
+      }
+    }
+    return bestHit;
+  }
+
+  /**
+   * Removes a single vegetation instance cleanly (trunk, branches, canopy) and prevents regeneration.
+   */
+  public removeInstanceById(
+    instanceId: string,
+  ): { rec: VegetationInstanceRecord; useVoxelAnchor: boolean } | null {
+    if (this.modStore.isRemoved(instanceId)) return null;
+
+    let foundSlot: SuperChunkSlot | null = null;
+    let foundRec: VegetationInstanceRecord | null = null;
+
+    for (const slot of this.superChunks.values()) {
+      for (let i = 0; i < slot.records.length; i++) {
+        if (slot.records[i].id === instanceId) {
+          foundSlot = slot;
+          foundRec = slot.records[i];
+          break;
+        }
+      }
+      if (foundRec) break;
+    }
+
+    if (!foundSlot || !foundRec) return null;
+
+    this.modStore.markRemoved(instanceId);
+    const nearUnit = this.nearOccluders.get(instanceId);
+    if (nearUnit) {
+      this.demoteNearUnit(nearUnit, foundSlot);
+    }
+    if (foundSlot.builtTier !== 'none') {
+      this.buildSlotMeshes(foundSlot, foundSlot.builtTier, foundSlot.anchoredToVoxels, true);
+    }
+    return { rec: foundRec, useVoxelAnchor: foundSlot.anchoredToVoxels };
+  }
+
+  /**
+   * Removes a targeted tree from the persistent forest and spawns a gravity-driven
+   * falling transition of that exact tree (trunk + branches + canopy) before cleanup.
+   */
+  public fellTreeById(
+    instanceId: string,
+    fallDirX: number,
+    fallDirZ: number,
+    onImpact?: (rec: VegetationInstanceRecord, impactX: number, impactY: number, impactZ: number) => void,
+  ): { rec: VegetationInstanceRecord; anchorY: number } | null {
+    const removed = this.removeInstanceById(instanceId);
+    if (!removed) return null;
+
+    const { rec, useVoxelAnchor } = removed;
+    const anchorY = useVoxelAnchor ? rec.y : rec.smoothY;
+    const spDef = VEGETATION_CATALOG[rec.speciesId];
+    const geoSet = this.lib.species[rec.speciesId];
+    const treeHeight = Math.max(4.5, spDef.baseHeight * rec.scale);
+
+    const len = Math.hypot(fallDirX, fallDirZ);
+    const dirX = len > 0.05 ? fallDirX / len : Math.sin(rec.yaw);
+    const dirZ = len > 0.05 ? fallDirZ / len : Math.cos(rec.yaw);
+
+    const rootPivot = new THREE.Group();
+    rootPivot.name = `FellingTree_${rec.id}`;
+    rootPivot.position.set(rec.x, anchorY, rec.z);
+
+    const innerGroup = new THREE.Group();
+    innerGroup.rotation.set(rec.tiltX, rec.yaw, rec.tiltZ);
+    innerGroup.scale.setScalar(rec.scale);
+    rootPivot.add(innerGroup);
+
+    const barkMat =
+      rec.speciesId === 'desert_cactus' ? this.lib.staticFoliageMaterial : this.lib.barkMaterial;
+    const folMat =
+      spDef.windSwayStrength > 0.05 ? this.lib.foliageMaterial : this.lib.staticFoliageMaterial;
+
+    let barkMesh: THREE.InstancedMesh | null = null;
+    if (geoSet.lod0Bark) {
+      barkMesh = new THREE.InstancedMesh(geoSet.lod0Bark, barkMat, 1);
+      barkMesh.frustumCulled = false;
+      barkMesh.castShadow = true;
+      barkMesh.receiveShadow = true;
+      barkMesh.setMatrixAt(0, _identityMatrix);
+      applyVegetationInstanceColor(rec, true, this.world, _tmpColor);
+      barkMesh.setColorAt(0, _tmpColor);
+      barkMesh.instanceMatrix.needsUpdate = true;
+      if (barkMesh.instanceColor) barkMesh.instanceColor.needsUpdate = true;
+      innerGroup.add(barkMesh);
+    }
+
+    let folMesh: THREE.InstancedMesh | null = null;
+    if (geoSet.lod0Foliage) {
+      folMesh = new THREE.InstancedMesh(geoSet.lod0Foliage, folMat, 1);
+      folMesh.frustumCulled = false;
+      folMesh.castShadow = true;
+      folMesh.receiveShadow = true;
+      folMesh.setMatrixAt(0, _identityMatrix);
+      applyVegetationInstanceColor(rec, false, this.world, _tmpColor);
+      folMesh.setColorAt(0, _tmpColor);
+      folMesh.instanceMatrix.needsUpdate = true;
+      if (folMesh.instanceColor) folMesh.instanceColor.needsUpdate = true;
+      innerGroup.add(folMesh);
+    }
+
+    this.fellingTreesGroup.add(rootPivot);
+    this.fellingTrees.push({
+      rec,
+      anchorY,
+      rootPivot,
+      fallAxis: new THREE.Vector3(dirZ, 0, -dirX).normalize(),
+      fallDirX: dirX,
+      fallDirZ: dirZ,
+      treeHeight,
+      barkMesh,
+      folMesh,
+      elapsed: 0,
+      impactFired: false,
+      onImpact,
+    });
+
+    return { rec, anchorY };
+  }
+
+  private stepFellingTrees(dtSeconds: number): void {
+    if (this.fellingTrees.length === 0) return;
+    const fallDuration = 0.72;
+    const settleDuration = 0.36;
+    const totalDuration = fallDuration + settleDuration;
+    const targetAngle = 1.49; // ~85.4 deg
+
+    for (let i = this.fellingTrees.length - 1; i >= 0; i--) {
+      const anim = this.fellingTrees[i];
+      anim.elapsed += dtSeconds;
+
+      if (anim.elapsed < fallDuration) {
+        const u = Math.min(1, anim.elapsed / fallDuration);
+        // Gravity-accelerated topple
+        const angle = targetAngle * (u * u * (0.35 + 0.65 * u));
+        anim.rootPivot.setRotationFromAxisAngle(anim.fallAxis, angle);
+      } else {
+        if (!anim.impactFired) {
+          anim.impactFired = true;
+          if (anim.onImpact) {
+            const ix = anim.rec.x + anim.fallDirX * (anim.treeHeight * 0.48);
+            const iz = anim.rec.z + anim.fallDirZ * (anim.treeHeight * 0.48);
+            anim.onImpact(anim.rec, ix, anim.anchorY + 0.35, iz);
+          }
+        }
+        const settleT = Math.min(1, (anim.elapsed - fallDuration) / settleDuration);
+        const bounce = Math.sin(settleT * Math.PI) * 0.055 * (1 - settleT);
+        anim.rootPivot.setRotationFromAxisAngle(anim.fallAxis, targetAngle - bounce);
+        const fadeScale = Math.max(0.02, 1 - settleT * settleT);
+        anim.rootPivot.scale.setScalar(fadeScale);
+        anim.rootPivot.position.y = anim.anchorY - settleT * 0.45;
+      }
+
+      if (anim.elapsed >= totalDuration) {
+        this.fellingTreesGroup.remove(anim.rootPivot);
+        anim.barkMesh?.dispose();
+        anim.folMesh?.dispose();
+        this.fellingTrees.splice(i, 1);
+      }
+    }
+  }
+
+  /**
    * Synchronously preloads high-detail LOD0 vegetation around the character spawn/focus
    * so entering third-person exploration never shows barren terrain popping in slowly.
    */
@@ -641,6 +871,7 @@ export class VegetationStreamingManager {
         : 16.6;
     this.lastElapsedSeconds = elapsedSeconds;
     this.lib.windUniform.value = elapsedSeconds;
+    this.stepFellingTrees(dtMs * 0.001);
 
     // Above 820m orbital altitude, skip 3D foliage meshes (macro terrain biome vertex colors carry continents)
     const active = isCharacterActive || cameraAltitudeAboveTerrain <= 760;
@@ -1659,6 +1890,13 @@ export class VegetationStreamingManager {
       u.folMesh?.dispose();
     }
     this.nearOccluderPool.length = 0;
+    for (let i = 0; i < this.fellingTrees.length; i++) {
+      const anim = this.fellingTrees[i];
+      this.fellingTreesGroup.remove(anim.rootPivot);
+      anim.barkMesh?.dispose();
+      anim.folMesh?.dispose();
+    }
+    this.fellingTrees.length = 0;
     this.dummyEmptyGeo.dispose();
     this.unloadAll();
     this.lib.dispose();
@@ -1667,6 +1905,9 @@ export class VegetationStreamingManager {
     }
     if (this.nearOccludersGroup.parent) {
       this.nearOccludersGroup.parent.remove(this.nearOccludersGroup);
+    }
+    if (this.fellingTreesGroup.parent) {
+      this.fellingTreesGroup.parent.remove(this.fellingTreesGroup);
     }
   }
 }

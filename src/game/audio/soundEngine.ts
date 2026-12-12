@@ -953,6 +953,87 @@ export class SoundEngine {
     osc.stop(now + 0.25);
   }
 
+  public playAxeChop(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const pitch = 0.92 + Math.random() * 0.16;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(240 * pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(76 * pitch, now + 0.085);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(920 * pitch, now);
+      filter.Q.value = 1.6;
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.11, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      src.connect(filter).connect(nGain).connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.09);
+    }
+  }
+
+  public playTreeFell(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Trunk crack
+    const crack = ctx.createOscillator();
+    const crackGain = ctx.createGain();
+    crack.type = 'sawtooth';
+    crack.frequency.setValueAtTime(210, now);
+    crack.frequency.exponentialRampToValueAtTime(58, now + 0.22);
+    crackGain.gain.setValueAtTime(0.16, now);
+    crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    crack.connect(crackGain).connect(ctx.destination);
+    crack.start(now);
+    crack.stop(now + 0.25);
+
+    // Leafy fall & heavy ground thud delayed slightly to match topple impact
+    if (this.noiseBuffer) {
+      const whoosh = ctx.createBufferSource();
+      whoosh.buffer = this.noiseBuffer;
+      const wFilter = ctx.createBiquadFilter();
+      wFilter.type = 'bandpass';
+      wFilter.frequency.setValueAtTime(640, now + 0.12);
+      wFilter.frequency.exponentialRampToValueAtTime(220, now + 0.72);
+      wFilter.Q.value = 0.8;
+      const wGain = ctx.createGain();
+      wGain.gain.setValueAtTime(0.001, now + 0.1);
+      wGain.gain.linearRampToValueAtTime(0.12, now + 0.35);
+      wGain.gain.exponentialRampToValueAtTime(0.001, now + 0.82);
+      whoosh.connect(wFilter).connect(wGain).connect(ctx.destination);
+      whoosh.start(now + 0.1);
+      whoosh.stop(now + 0.85);
+    }
+
+    const thud = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(110, now + 0.62);
+    thud.frequency.exponentialRampToValueAtTime(38, now + 0.92);
+    thudGain.gain.setValueAtTime(0.001, now + 0.6);
+    thudGain.gain.linearRampToValueAtTime(0.22, now + 0.63);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
+    thud.connect(thudGain).connect(ctx.destination);
+    thud.start(now + 0.6);
+    thud.stop(now + 0.96);
+  }
+
   public dispose(): void {
     if (this.ctx) {
       void this.ctx.close();

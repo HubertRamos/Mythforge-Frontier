@@ -21,13 +21,18 @@ export const BuildingBar: React.FC<BuildingBarProps> = React.memo(({
   onToggleCatalog,
   onToggleSnap,
 }) => {
+  const hasMultiAnchors =
+    typeof building.snapAnchorsRequired === 'number' && building.snapAnchorsRequired > 1;
+  const anchorSuffix = hasMultiAnchors
+    ? ` (${building.snapAnchorsMatched ?? 0}/${building.snapAnchorsRequired} apoios)`
+    : '';
   const modeStatusText = building.placementCancelled
     ? 'Posicionamento cancelado · Selecione 1–9 ou peça no catálogo'
     : !building.isValidPlacement
       ? `Inválido: ${building.invalidReason ?? 'Local bloqueado'}`
       : building.snappedToName
-        ? `Encaixe: ${building.snappedToName}`
-        : 'Posicionamento Livre';
+        ? `Encaixe: ${building.snappedToName}${anchorSuffix}`
+        : `Posicionamento Livre${anchorSuffix}`;
 
   const statusToneClass = building.placementCancelled
     ? 'text-[#cbd5e1] border-[#475569]/80'

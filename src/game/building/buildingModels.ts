@@ -28,6 +28,7 @@ import {
   BuildingMaterialTier,
   BuildingPieceId,
   SettlementArchitecturalModuleId,
+  SnapAnchorEvaluation,
 } from './buildingTypes';
 import {
   CONNECTABLE_WALL_ARM_THICKNESS,
@@ -79,6 +80,7 @@ export interface BuildingModelLibrary {
     group: THREE.Group,
     valid: boolean,
     snapped: boolean,
+    anchorEvaluation?: SnapAnchorEvaluation,
   ) => void;
   setTargetHighlight: (group: THREE.Group, highlighted: boolean) => void;
   setDoorOpenVisual: (group: THREE.Group, isOpen: boolean, dt?: number) => void;
@@ -249,6 +251,26 @@ export function createBuildingModelLibrary(
       opacity: 0.48,
       roughness: 0.45,
       metalness: 0.1,
+      depthWrite: false,
+    }),
+  );
+  const previewAnchorValidMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+    }),
+  );
+  const previewAnchorInvalidMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xf87171,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthTest: false,
       depthWrite: false,
     }),
   );
@@ -3355,6 +3377,29 @@ export function createBuildingModelLibrary(
     root.userData.buildingTier = tier;
     root.userData.buildingAccentHex = culturalAccentHex;
     root.userData.isPreview = isPreview;
+    if (isPreview) {
+      const multiFp = BUILDING_PIECES[pieceId].multiAnchorFootprint;
+      if (multiFp && multiFp.anchors.length >= 2) {
+        const ringGeo = trackGeo(new THREE.RingGeometry(0.24, 0.36, 20));
+        ringGeo.rotateX(-Math.PI * 0.5);
+        const coreGeo = trackGeo(new THREE.SphereGeometry(0.14, 12, 10));
+        multiFp.anchors.forEach((anchor, idx) => {
+          const ring = new THREE.Mesh(ringGeo, previewAnchorInvalidMat);
+          ring.position.set(anchor.x, anchor.y + 0.08, anchor.z);
+          ring.renderOrder = 10;
+          ring.userData.isAnchorMarker = true;
+          ring.userData.anchorIndex = idx;
+          root.add(ring);
+
+          const orb = new THREE.Mesh(coreGeo, previewAnchorInvalidMat);
+          orb.position.set(anchor.x, anchor.y + 0.22, anchor.z);
+          orb.renderOrder = 10;
+          orb.userData.isAnchorMarker = true;
+          orb.userData.anchorIndex = idx;
+          root.add(orb);
+        });
+      }
+    }
     if (!isPreview && !isDynamicConnectableWall) {
       bakeDirectMeshChildren(root, cachedPieceKey, palette, false);
       const hinge = root.getObjectByName('DoorHinge');
@@ -3961,12 +4006,21 @@ export function createBuildingModelLibrary(
     group: THREE.Group,
     valid: boolean,
     snapped: boolean,
+    anchorEvaluation?: SnapAnchorEvaluation,
   ): void {
     const targetMat = !valid ? previewInvalidMat : snapped ? previewSnapMat : previewFreeMat;
     group.traverse((child) => {
-      if ((child as THREE.Mesh).isMesh) {
-        (child as THREE.Mesh).material = targetMat;
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      if (mesh.userData.isAnchorMarker) {
+        const idx = typeof mesh.userData.anchorIndex === 'number' ? mesh.userData.anchorIndex : 0;
+        const anchorState = anchorEvaluation?.anchors[idx];
+        mesh.visible = Boolean(anchorEvaluation);
+        const matched = anchorState ? anchorState.matched : valid;
+        mesh.material = matched ? previewAnchorValidMat : previewAnchorInvalidMat;
+        return;
       }
+      mesh.material = targetMat;
     });
   }
 

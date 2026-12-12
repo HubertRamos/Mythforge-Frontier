@@ -30,9 +30,36 @@ import {
   BuildingCategory,
   BuildingPieceDef,
   BuildingPieceId,
+  MultiAnchorFootprint,
+  MultiAnchorLayoutKind,
   SnapSocketDef,
 } from './buildingTypes';
 import { CONNECTABLE_WALL_PIER_FOOTPRINT } from './connectableWall';
+
+/**
+ * Generates an extensible N-bay local anchor grid centered at `(0, 0, 0)` using `BUILDING_CELL_SIZE`.
+ * Supports 2-bay (`±1.5m`), 3-bay (`-3.0m, 0, +3.0m`), 4-bay, or `cols × rows` multi-foundation pieces.
+ */
+export function makeMultiBayFootprint(
+  cols: number,
+  rows: number,
+  layoutKind: MultiAnchorLayoutKind,
+): MultiAnchorFootprint {
+  const anchors = [];
+  for (let r = 0; r < rows; r++) {
+    const z = Number(((r - (rows - 1) * 0.5) * BUILDING_CELL_SIZE).toFixed(4));
+    for (let c = 0; c < cols; c++) {
+      const x = Number(((c - (cols - 1) * 0.5) * BUILDING_CELL_SIZE).toFixed(4));
+      anchors.push({ x, y: 0, z });
+    }
+  }
+  return {
+    cols,
+    rows,
+    anchors,
+    layoutKind,
+  };
+}
 
 const CONNECTABLE_WALL_SOCKETS: readonly SnapSocketDef[] = Array.from({ length: 8 }, (_, k) => {
   const deg = k * 45;
@@ -1173,6 +1200,131 @@ const WALL_SOCKETS: readonly SnapSocketDef[] = makeWallSockets(H, 1.55);
 const TALL_WALL_SOCKETS: readonly SnapSocketDef[] = makeWallSockets(TH, 2.35);
 const MONUMENTAL_WALL_SOCKETS: readonly SnapSocketDef[] = makeWallSockets(MH, 3.25);
 
+function makeWideWallSockets(
+  wallHeight: number,
+  facadeY: number,
+  wallDepth: number,
+  cols = 2,
+  topWallAccepts: readonly BuildingPieceId[] = [
+    ...WALL_SEGMENT_PIECE_IDS,
+    'wall_gable',
+    'wall_gable_wide',
+    'beam_horizontal',
+    'cornice',
+    'roof_eave',
+    'parapet_crenellated',
+    'machicolation_parapet',
+    'gargoyle_corbel',
+    'chimney',
+  ],
+): SnapSocketDef[] {
+  const sockets: SnapSocketDef[] = [];
+  const halfSpanX = cols * HALF_CELL;
+  const edgeNeighborX = halfSpanX + HALF_CELL;
+  const halfZ = wallDepth * 0.5 + 0.14;
+
+  for (let c = 0; c < cols; c++) {
+    const bx = Number(((c - (cols - 1) * 0.5) * BUILDING_CELL_SIZE).toFixed(4));
+    const tag = cols === 2 ? (c === 0 ? 'left' : 'right') : `bay_${c}`;
+    sockets.push(
+      {
+        id: `top_wall_${tag}`,
+        socketType: 'wall_top',
+        acceptsTypes: topWallAccepts,
+        localPos: { x: bx, y: wallHeight, z: 0 },
+        localYaw: 0,
+        providesSupport: true,
+        rotationMode: 'flip180',
+      },
+      {
+        id: `top_floor_in_${tag}`,
+        socketType: 'wall_floor',
+        acceptsTypes: [...FLOOR_PIECE_IDS, ...ROOF_PIECE_IDS, 'vault_rib', 'vault_hammerbeam'],
+        localPos: { x: bx, y: wallHeight, z: HALF_CELL },
+        localYaw: 0,
+        providesSupport: true,
+        rotationMode: 'quarter',
+      },
+      {
+        id: `top_floor_out_${tag}`,
+        socketType: 'wall_floor',
+        acceptsTypes: [...FLOOR_PIECE_IDS, ...ROOF_PIECE_IDS, 'vault_rib', 'vault_hammerbeam'],
+        localPos: { x: bx, y: wallHeight, z: -HALF_CELL },
+        localYaw: Math.PI,
+        providesSupport: true,
+        rotationMode: 'quarter',
+      },
+      {
+        id: `top_balcony_out_${tag}`,
+        socketType: 'wall_floor',
+        acceptsTypes: BALCONY_PIECE_IDS,
+        localPos: { x: bx, y: wallHeight - FL_H, z: -0.75 },
+        localYaw: 0,
+        providesSupport: true,
+        rotationMode: 'quarter',
+      },
+      {
+        id: `facade_front_${tag}`,
+        socketType: 'wall_facade',
+        acceptsTypes: ['facade_ornament', 'banner_standard', 'shop_awning', 'gargoyle_corbel'],
+        localPos: { x: bx, y: facadeY, z: -halfZ },
+        localYaw: 0,
+        providesSupport: true,
+        rotationMode: 'locked',
+      },
+      {
+        id: `facade_back_${tag}`,
+        socketType: 'wall_facade',
+        acceptsTypes: ['facade_ornament', 'banner_standard', 'shop_awning', 'gargoyle_corbel'],
+        localPos: { x: bx, y: facadeY, z: halfZ },
+        localYaw: Math.PI,
+        providesSupport: true,
+        rotationMode: 'locked',
+      },
+    );
+  }
+
+  sockets.push(
+    {
+      id: 'side_left',
+      socketType: 'wall_side',
+      acceptsTypes: WALL_SEGMENT_PIECE_IDS,
+      localPos: { x: -edgeNeighborX, y: 0, z: 0 },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'flip180',
+    },
+    {
+      id: 'side_right',
+      socketType: 'wall_side',
+      acceptsTypes: WALL_SEGMENT_PIECE_IDS,
+      localPos: { x: edgeNeighborX, y: 0, z: 0 },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'flip180',
+    },
+    {
+      id: 'corner_left',
+      socketType: 'wall_corner',
+      acceptsTypes: PILLAR_PIECE_IDS,
+      localPos: { x: -halfSpanX, y: 0, z: 0 },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+    {
+      id: 'corner_right',
+      socketType: 'wall_corner',
+      acceptsTypes: PILLAR_PIECE_IDS,
+      localPos: { x: halfSpanX, y: 0, z: 0 },
+      localYaw: 0,
+      providesSupport: true,
+      rotationMode: 'quarter',
+    },
+  );
+  return sockets;
+}
+
 function makeFortificationWallSockets(wallHeight: number, facadeY: number): readonly SnapSocketDef[] {
   const base = makeWallSockets(wallHeight, facadeY).map((socket) => {
     if (socket.socketType === 'wall_side') {
@@ -2252,6 +2404,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     supportRole: 'dependent',
     canPlaceOnTerrain: false,
     rotatesInFreeMode: true,
+    multiAnchorFootprint: makeMultiBayFootprint(2, 1, 'edge_linear'),
     sockets: [
       {
         id: 'window_slot',
@@ -2380,8 +2533,9 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     supportRole: 'span_support',
     canPlaceOnTerrain: true,
     rotatesInFreeMode: true,
+    multiAnchorFootprint: makeMultiBayFootprint(2, 1, 'edge_linear'),
     sockets: [
-      ...TALL_WALL_SOCKETS,
+      ...makeWideWallSockets(TH, 2.35, 0.38, 2),
       {
         id: 'door_slot',
         socketType: 'door_slot',
@@ -3108,6 +3262,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     supportRole: 'dependent',
     canPlaceOnTerrain: false,
     rotatesInFreeMode: true,
+    multiAnchorFootprint: makeMultiBayFootprint(2, 1, 'bay_grid'),
     sockets: [
       {
         id: 'ridge_top',
@@ -3125,7 +3280,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
         localPos: { x: 0, y: 0, z: -BUILDING_CELL_SIZE },
         localYaw: 0,
         providesSupport: true,
-        rotationMode: 'quarter',
+        rotationMode: 'flip180',
       },
       {
         id: 'side_s',
@@ -3134,7 +3289,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
         localPos: { x: 0, y: 0, z: BUILDING_CELL_SIZE },
         localYaw: 0,
         providesSupport: true,
-        rotationMode: 'quarter',
+        rotationMode: 'flip180',
       },
     ],
     colliders: [],
@@ -3152,6 +3307,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     supportRole: 'dependent',
     canPlaceOnTerrain: false,
     rotatesInFreeMode: true,
+    multiAnchorFootprint: makeMultiBayFootprint(2, 1, 'bay_grid'),
     sockets: [
       {
         id: 'ridge_top',
@@ -3169,7 +3325,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
         localPos: { x: 0, y: 0, z: -BUILDING_CELL_SIZE },
         localYaw: 0,
         providesSupport: true,
-        rotationMode: 'quarter',
+        rotationMode: 'flip180',
       },
       {
         id: 'side_s',
@@ -3178,7 +3334,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
         localPos: { x: 0, y: 0, z: BUILDING_CELL_SIZE },
         localYaw: 0,
         providesSupport: true,
-        rotationMode: 'quarter',
+        rotationMode: 'flip180',
       },
     ],
     colliders: [],
@@ -3574,6 +3730,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     supportRole: 'dependent',
     canPlaceOnTerrain: true,
     rotatesInFreeMode: true,
+    multiAnchorFootprint: makeMultiBayFootprint(2, 1, 'stair_edge'),
     sockets: [],
     colliders: [],
   },
@@ -3992,30 +4149,19 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     supportRole: 'span_support',
     canPlaceOnTerrain: true,
     rotatesInFreeMode: true,
+    multiAnchorFootprint: makeMultiBayFootprint(2, 1, 'edge_linear'),
     sockets: [
+      ...makeWideWallSockets(MH, 3.25, 1.1, 2, [
+        ...WALL_SEGMENT_PIECE_IDS,
+        'parapet_crenellated',
+        'machicolation_parapet',
+        ...FLOOR_PIECE_IDS,
+      ]),
       {
         id: 'door_slot',
         socketType: 'door_slot',
         acceptsTypes: ['gate_portcullis_grand', 'gate_double_grand'],
         localPos: { x: 0, y: 0, z: 0 },
-        localYaw: 0,
-        providesSupport: true,
-        rotationMode: 'flip180',
-      },
-      {
-        id: 'top_wall_left',
-        socketType: 'wall_top',
-        acceptsTypes: [...WALL_SEGMENT_PIECE_IDS, 'parapet_crenellated', 'machicolation_parapet', ...FLOOR_PIECE_IDS],
-        localPos: { x: -HALF_CELL, y: MH, z: 0 },
-        localYaw: 0,
-        providesSupport: true,
-        rotationMode: 'flip180',
-      },
-      {
-        id: 'top_wall_right',
-        socketType: 'wall_top',
-        acceptsTypes: [...WALL_SEGMENT_PIECE_IDS, 'parapet_crenellated', 'machicolation_parapet', ...FLOOR_PIECE_IDS],
-        localPos: { x: HALF_CELL, y: MH, z: 0 },
         localYaw: 0,
         providesSupport: true,
         rotationMode: 'flip180',
@@ -4087,6 +4233,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     supportRole: 'attachment',
     canPlaceOnTerrain: false,
     rotatesInFreeMode: true,
+    multiAnchorFootprint: makeMultiBayFootprint(2, 1, 'bay_grid'),
     sockets: [],
     colliders: [],
   },
@@ -4279,6 +4426,7 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
     supportRole: 'attachment',
     canPlaceOnTerrain: false,
     rotatesInFreeMode: true,
+    multiAnchorFootprint: makeMultiBayFootprint(2, 1, 'facade_linear'),
     sockets: [],
     colliders: [],
   },

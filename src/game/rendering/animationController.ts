@@ -819,6 +819,7 @@ export class AnimationController {
     rig.bowPivot.visible = showBow;
     rig.shovelPivot.visible = activeItem?.kind === 'shovel';
     rig.pickaxePivot.visible = activeItem?.kind === 'pickaxe';
+    rig.axePivot.visible = activeItem?.kind === 'axe';
     rig.levelerPivot.visible = activeItem?.kind === 'leveling_tool';
     rig.explosivePivot.visible = activeItem?.kind === 'explosive';
     if (
@@ -1548,6 +1549,22 @@ export class AnimationController {
         elRX = p < 0.3 ? -0.45 : -0.18;
         shLX = 0.22;
         elLX = -0.65;
+      } else if (player.toolWorkKind === 'chop') {
+        // Diagonal two-step lumberjack cleave (windup right-back -> powerful cross-chop forward)
+        const wind = p < 0.34 ? p / 0.34 : 1;
+        const strike = p < 0.34 ? 0 : clamp((p - 0.34) / 0.42, 0, 1);
+        const recov = p < 0.76 ? 0 : clamp((p - 0.76) / 0.24, 0, 1);
+        const follow = strike * (1 - recov * 0.45);
+        hipsY = 0.85 - follow * 0.05;
+        spineRotX = -0.14 * wind + 0.34 * follow;
+        spineRotY = -0.52 * wind + 0.88 * follow;
+        shRX = -1.35 * wind + 1.15 * follow;
+        shRY = -0.45 * wind + 0.95 * follow;
+        shRZ = -0.58 * wind + 0.42 * follow;
+        elRX = -0.52 + 0.24 * follow;
+        shLX = -0.55 - 0.25 * follow;
+        shLY = -0.25 + 0.35 * follow;
+        elLX = -0.78;
       } else {
         // Overhead-to-forward dig/mine arc
         const arc = p < 0.32 ? -p / 0.32 : -1 + 2.35 * clamp((p - 0.32) / 0.68, 0, 1);

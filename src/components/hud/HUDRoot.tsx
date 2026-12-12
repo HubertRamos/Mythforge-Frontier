@@ -232,19 +232,6 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
         </div>
       )}
 
-      {/* Building Removal Target Prompt (only active inside Building Mode) */}
-      {hud.phase === 'playing' && !anyModalOpen && inBuildMode && hud.building.targetBuilding && (
-        <div
-          data-testid="building-target-prompt"
-          className="fixed left-1/2 bottom-[148px] sm:bottom-[156px] -translate-x-1/2 px-2.5 py-1 bg-[#0b1017]/90 border border-[#455365]/85 text-[11px] text-[#f4efe6] whitespace-nowrap shadow-[0_6px_18px_rgba(0,0,0,0.5)]"
-        >
-          <span className="font-semibold text-[#f4d799]">
-            {hud.building.targetBuilding.name}
-          </span>
-          <span className="ml-2 text-[#fca5a5]">[F] Remover</span>
-        </div>
-      )}
-
       {/* Building Catalog Modal (Tab when Mesa de Construção is equipped) */}
       {hud.phase === 'playing' && inBuildMode && hud.building.catalogOpen && (
         <BuildingCatalogModal
@@ -385,13 +372,26 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
           className="flex flex-col items-center"
         >
           {inBuildMode ? (
-            <BuildingBar
-              building={hud.building}
-              interactive={hud.phase === 'playing'}
-              onSelectBarSlot={onSelectBuildingBarSlot}
-              onToggleCatalog={onToggleCatalog}
-              onToggleSnap={onToggleSnap}
-            />
+            <>
+              {!anyModalOpen && hud.phase === 'playing' && hud.building.targetBuilding && (
+                <div
+                  data-testid="building-target-prompt"
+                  className="mb-1 px-2.5 py-1 bg-[#0b1017]/92 border border-[#455365]/85 text-[11px] text-[#f4efe6] whitespace-nowrap shadow-[0_6px_18px_rgba(0,0,0,0.5)]"
+                >
+                  <span className="font-semibold text-[#f4d799]">
+                    {hud.building.targetBuilding.name}
+                  </span>
+                  <span className="ml-2 text-[#fca5a5]">[F] Remover</span>
+                </div>
+              )}
+              <BuildingBar
+                building={hud.building}
+                interactive={hud.phase === 'playing'}
+                onSelectBarSlot={onSelectBuildingBarSlot}
+                onToggleCatalog={onToggleCatalog}
+                onToggleSnap={onToggleSnap}
+              />
+            </>
           ) : hud.equippedAbilities.length > 0 ? (
             <AbilityBar abilities={hud.equippedAbilities} />
           ) : hud.terraforming ? (
@@ -416,6 +416,9 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
               )}
               {hud.terraforming.toolKind === 'explosive' && !hud.terraforming.statusMessage && (
                 <span className="ml-2 text-[#fdba74]">· LMB Arremessar</span>
+              )}
+              {hud.terraforming.toolKind === 'axe' && !hud.terraforming.statusMessage && (
+                <span className="ml-2 text-[#bef264]">· LMB Derrubar Árvore</span>
               )}
               {hud.terraforming.statusMessage && (
                 <span className="ml-2 text-[#fde047]">· {hud.terraforming.statusMessage}</span>

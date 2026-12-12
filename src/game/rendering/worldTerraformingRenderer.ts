@@ -29,6 +29,17 @@ export interface TerraformingVisualTarget {
   levelTargetY: number | null;
 }
 
+export interface TreeAimVisualTarget {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  height: number;
+  damageRatio: number;
+  colorHex: number;
+}
+
 const DROP_COLOR_MAP: Partial<Record<string, number>> = {
   earth_soil: 0x7c5334,
   coastal_sand: 0xe6c884,
@@ -52,6 +63,10 @@ export class WorldTerraformingRenderer {
   private readonly aimCrackMat: THREE.MeshBasicMaterial;
   private readonly levelRing: THREE.Mesh;
   private readonly levelRingMat: THREE.MeshBasicMaterial;
+  private readonly treeRing: THREE.Mesh;
+  private readonly treeRingMat: THREE.MeshBasicMaterial;
+  private readonly treeCutBand: THREE.Mesh;
+  private readonly treeCutBandMat: THREE.MeshBasicMaterial;
 
   private readonly dropGeo: THREE.BufferGeometry;
   private readonly dropPool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial }> = [];
@@ -113,6 +128,35 @@ export class WorldTerraformingRenderer {
     this.levelRing.visible = false;
     this.root.add(this.levelRing);
 
+    this.treeRingMat = new THREE.MeshBasicMaterial({
+      color: 0xa3e635,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.treeRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.86, 1.08, 24),
+      this.treeRingMat,
+    );
+    this.treeRing.rotation.x = -Math.PI * 0.5;
+    this.treeRing.visible = false;
+    this.root.add(this.treeRing);
+
+    this.treeCutBandMat = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.35,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.treeCutBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.06, 1.06, 0.24, 20, 1, true),
+      this.treeCutBandMat,
+    );
+    this.treeCutBand.visible = false;
+    this.root.add(this.treeCutBand);
+
     this.dropGeo = new THREE.OctahedronGeometry(0.18, 0);
     this.chargeGeo = new THREE.SphereGeometry(0.16, 12, 10);
     this.fuseGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.11, 6);
@@ -127,6 +171,7 @@ export class WorldTerraformingRenderer {
     charges: readonly ActiveExplosiveCharge[],
     frustum?: THREE.Frustum,
     visibility?: ConservativeVisibilitySystem,
+    treeTarget?: TreeAimVisualTarget | null,
   ): void {
     if (target && target.active) {
       const cx = target.ix + 0.5;
@@ -157,6 +202,25 @@ export class WorldTerraformingRenderer {
       this.aimWireframe.visible = false;
       this.aimCrackBox.visible = false;
       this.levelRing.visible = false;
+    }
+
+    if (treeTarget && treeTarget.active) {
+      const pulse = 1 + 0.04 * Math.sin(elapsedSeconds * 5.0);
+      const r = Math.max(0.45, treeTarget.radius * 1.45) * pulse;
+      this.treeRing.position.set(treeTarget.x, treeTarget.y + 0.08, treeTarget.z);
+      this.treeRing.scale.setScalar(r);
+      this.treeRingMat.color.setHex(treeTarget.colorHex);
+      this.treeRing.visible = true;
+
+      const bandR = Math.max(0.32, treeTarget.radius * 1.18);
+      this.treeCutBand.position.set(treeTarget.x, treeTarget.y + 0.85, treeTarget.z);
+      this.treeCutBand.scale.set(bandR, 1, bandR);
+      this.treeCutBandMat.color.setHex(treeTarget.damageRatio > 0.01 ? 0xf59e0b : treeTarget.colorHex);
+      this.treeCutBandMat.opacity = 0.24 + treeTarget.damageRatio * 0.48;
+      this.treeCutBand.visible = true;
+    } else {
+      this.treeRing.visible = false;
+      this.treeCutBand.visible = false;
     }
 
     // Sync world drops with Frustum + HZB occlusion culling
@@ -270,6 +334,10 @@ export class WorldTerraformingRenderer {
     this.aimCrackMat.dispose();
     this.levelRing.geometry.dispose();
     this.levelRingMat.dispose();
+    this.treeRing.geometry.dispose();
+    this.treeRingMat.dispose();
+    this.treeCutBand.geometry.dispose();
+    this.treeCutBandMat.dispose();
     this.dropGeo.dispose();
     this.chargeGeo.dispose();
     this.fuseGeo.dispose();

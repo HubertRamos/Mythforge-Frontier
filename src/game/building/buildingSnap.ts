@@ -15,6 +15,16 @@ import {
   isConnectableWallPiece,
   isConventionalWallForConnectable,
 } from './connectableWall';
+import {
+  evaluateMultiAnchorSockets,
+  getPieceWorldAnchors,
+  getSocketEffectiveWorldPose,
+  hasAdjacentFloorAtAnchorBase,
+  isFullSpanHostSocket,
+  isSameCategoryPiece,
+  isSocketOrientationCompatible,
+  rotateXZLocal,
+} from './multiAnchorSnap';
 import { evaluateFortificationWallConnection } from './structuralIntegrity';
 import {
   BUILDING_OCTAGON_OUTER_APOTHEM,
@@ -30,34 +40,40 @@ import { normalizeAngle } from '../core/math';
 import { Vec3 } from '../core/types';
 
 function rotateXZ(x: number, z: number, yaw: number): { x: number; z: number } {
-  const c = Math.cos(yaw);
-  const s = Math.sin(yaw);
-  return {
-    x: x * c + z * s,
-    z: -x * s + z * c,
-  };
+  return rotateXZLocal(x, z, yaw);
+}
+
+function isSameDuplicateCategory(a: BuildingPieceDef, b: BuildingPieceDef): boolean {
+  if (isSameCategoryPiece(a, b)) return true;
+  if (isDoorPiece(a.id) && isDoorPiece(b.id)) return true;
+  if (isWindowPiece(a.id) && isWindowPiece(b.id)) return true;
+  if (isBalconyPiece(a.id) && isBalconyPiece(b.id)) return true;
+  if (isPillarPiece(a.id) && isPillarPiece(b.id)) return true;
+  return false;
 }
 
 function isDuplicateAtPose(
   pieceDef: BuildingPieceDef,
   pos: Vec3,
-  _yaw: number,
+  yaw: number,
   structures: readonly BuildingInstance[],
 ): boolean {
-  for (const s of structures) {
-    const dXZ = Math.hypot(s.position.x - pos.x, s.position.z - pos.z);
-    const dY = Math.abs(s.position.y - pos.y);
-    if (dXZ >= 0.35 || dY >= 0.35) continue;
+  const candidateAnchors = getPieceWorldAnchors(pieceDef, pos, yaw);
 
-    if (s.pieceId === pieceDef.id) return true;
-    if (isFoundationPiece(pieceDef.id) && isFoundationPiece(s.pieceId)) return true;
-    if (isFloorPiece(pieceDef.id) && isFloorPiece(s.pieceId)) return true;
-    if (isRoofPiece(pieceDef.id) && isRoofPiece(s.pieceId)) return true;
-    if (isWallSegmentPiece(pieceDef.id) && isWallSegmentPiece(s.pieceId)) return true;
-    if (isDoorPiece(pieceDef.id) && isDoorPiece(s.pieceId)) return true;
-    if (isWindowPiece(pieceDef.id) && isWindowPiece(s.pieceId)) return true;
-    if (isBalconyPiece(pieceDef.id) && isBalconyPiece(s.pieceId)) return true;
-    if (isPillarPiece(pieceDef.id) && isPillarPiece(s.pieceId)) return true;
+  for (const s of structures) {
+    const sDef = BUILDING_PIECES[s.pieceId];
+    if (!isSameDuplicateCategory(pieceDef, sDef)) continue;
+
+    const existingAnchors = getPieceWorldAnchors(sDef, s.position, s.yaw);
+    for (const ca of candidateAnchors) {
+      for (const ea of existingAnchors) {
+        const dXZ = Math.hypot(ea.x - ca.x, ea.z - ca.z);
+        const dY = Math.abs(ea.y - ca.y);
+        if (dXZ < 0.35 && dY < 0.35) {
+          return true;
+        }
+      }
+    }
   }
   return false;
 }
@@ -66,16 +82,175 @@ function hasAdjacentFloorAtBase(
   worldPos: Vec3,
   structures: readonly BuildingInstance[],
 ): boolean {
-  for (const s of structures) {
-    if (!isFloorPiece(s.pieceId)) continue;
-    if (Math.abs(s.position.y - worldPos.y) > 0.16) continue;
-    const dXZ = Math.hypot(s.position.x - worldPos.x, s.position.z - worldPos.z);
-    const maxEdgeSpan = s.pieceId === 'floor_octagonal' ? BUILDING_OCTAGON_WALL_APOTHEM + 0.25 : 1.72;
-    if (dXZ <= maxEdgeSpan) {
-      return true;
+  return hasAdjacentFloorAtAnchorBase(worldPos, structures);
+}
+
+function findMultiAnchorSnapCandidate(
+  cursorPoint: Vec3,
+  hitBuildingId: string | null,
+  pieceDef: BuildingPieceDef,
+  quarterSteps: number,
+  structures: readonly BuildingInstance[],
+): SnapCandidate | null {
+  const footprint = pieceDef.multiAnchorFootprint;
+  if (!footprint || footprint.anchors.length < 2) return null;
+
+  let best: SnapCandidate | null = null;
+  let bestScore = Infinity;
+
+  const pieceIsConn = isConnectableWallPiece(pieceDef.id);
+  const pieceIsFort = isFortificationWallPiece(pieceDef.id);
+  const pieceIsWall = isWallSegmentPiece(pieceDef.id);
+
+  for (const host of structures) {
+    const hostIsConn = isConnectableWallPiece(host.pieceId);
+    const hostIsFort = isFortificationWallPiece(host.pieceId);
+    const hostIsWall = isWallSegmentPiece(host.pieceId);
+    if (pieceIsConn || hostIsConn) continue;
+    if (pieceIsWall && hostIsWall && pieceIsFort !== hostIsFort) continue;
+
+    const hostDef = BUILDING_PIECES[host.pieceId];
+    for (const socket of hostDef.sockets) {
+      if (!socket.acceptsTypes.includes(pieceDef.id)) continue;
+
+      const { worldPos: sockWorldPos, worldYaw: sockWorldYaw } = getSocketEffectiveWorldPose(
+        pieceDef,
+        host,
+        socket,
+      );
+
+      if (
+        socket.socketType === 'wall_top' &&
+        footprint.layoutKind === 'edge_linear' &&
+        hasAdjacentFloorAtBase(
+          {
+            x: host.position.x + rotateXZ(socket.localPos.x, socket.localPos.z, host.yaw).x,
+            y: host.position.y + socket.localPos.y,
+            z: host.position.z + rotateXZ(socket.localPos.x, socket.localPos.z, host.yaw).z,
+          },
+          structures,
+        )
+      ) {
+        continue;
+      }
+
+      const distSock = Math.hypot(
+        sockWorldPos.x - cursorPoint.x,
+        (sockWorldPos.y - cursorPoint.y) * 0.85,
+        sockWorldPos.z - cursorPoint.z,
+      );
+      if (distSock > BUILDING_SNAP_RADIUS) continue;
+
+      let primaryYawOffset = 0;
+      if (socket.rotationMode === 'quarter') {
+        primaryYawOffset = quarterSteps * (Math.PI * 0.5);
+      } else if (socket.rotationMode === 'flip180') {
+        primaryYawOffset = (Math.abs(quarterSteps) % 2) * Math.PI;
+      }
+      const primaryYaw = normalizeAngle(sockWorldYaw + primaryYawOffset);
+
+      if (isFullSpanHostSocket(pieceDef, hostDef, socket, primaryYaw, host.yaw)) {
+        if (!isDuplicateAtPose(pieceDef, sockWorldPos, primaryYaw, structures)) {
+          const anchorEvaluation = evaluateMultiAnchorSockets(
+            pieceDef,
+            sockWorldPos,
+            primaryYaw,
+            structures,
+          );
+          if (anchorEvaluation.matchedCount > 0) {
+            const missing = anchorEvaluation.requiredCount - anchorEvaluation.matchedCount;
+            const hostBias = hitBuildingId && host.id === hitBuildingId ? -0.35 : 0;
+            const score = missing * 100 + distSock + hostBias;
+            if (score < bestScore) {
+              bestScore = score;
+              best = {
+                hostId: host.id,
+                hostPieceId: host.pieceId,
+                socketId: socket.id,
+                socketType: socket.socketType,
+                position: sockWorldPos,
+                yaw: primaryYaw,
+                providesSupport: socket.providesSupport,
+                distanceToCursor: distSock,
+                anchorEvaluation,
+              };
+            }
+          }
+        }
+        continue;
+      }
+
+      const yawCandidates: { yaw: number; penalty: number }[] = [
+        { yaw: primaryYaw, penalty: 0 },
+      ];
+      if (socket.rotationMode === 'quarter') {
+        for (const extraStep of [1, 3, 2]) {
+          yawCandidates.push({
+            yaw: normalizeAngle(primaryYaw + extraStep * (Math.PI * 0.5)),
+            penalty: 0.45,
+          });
+        }
+      }
+
+      for (const anchor of footprint.anchors) {
+        for (const { yaw: candYaw, penalty: yawPenalty } of yawCandidates) {
+          if (!isSocketOrientationCompatible(pieceDef, candYaw, socket, sockWorldYaw)) {
+            continue;
+          }
+
+          const rotatedAnchor = rotateXZ(anchor.x, anchor.z, candYaw);
+          const candPos: Vec3 = {
+            x: sockWorldPos.x - rotatedAnchor.x,
+            y: sockWorldPos.y - anchor.y,
+            z: sockWorldPos.z - rotatedAnchor.z,
+          };
+
+          if (isDuplicateAtPose(pieceDef, candPos, candYaw, structures)) {
+            continue;
+          }
+
+          const anchorEvaluation = evaluateMultiAnchorSockets(
+            pieceDef,
+            candPos,
+            candYaw,
+            structures,
+          );
+          if (anchorEvaluation.matchedCount === 0) continue;
+
+          const missingAnchors = anchorEvaluation.requiredCount - anchorEvaluation.matchedCount;
+          const centerDist = Math.hypot(
+            candPos.x - cursorPoint.x,
+            (candPos.y - cursorPoint.y) * 0.85,
+            candPos.z - cursorPoint.z,
+          );
+          const aimsHitHost =
+            Boolean(hitBuildingId) &&
+            (host.id === hitBuildingId ||
+              anchorEvaluation.anchors.some((a) => a.hostId === hitBuildingId));
+          const hostBias = aimsHitHost ? -0.35 : 0;
+          const blendedDist = centerDist * 0.65 + distSock * 0.35;
+          const score = missingAnchors * 100 + yawPenalty + blendedDist + hostBias;
+
+          if (score < bestScore) {
+            bestScore = score;
+            best = {
+              hostId: host.id,
+              hostPieceId: host.pieceId,
+              socketId: socket.id,
+              socketType: socket.socketType,
+              position: candPos,
+              yaw: candYaw,
+              providesSupport: socket.providesSupport,
+              distanceToCursor: centerDist,
+              anchorEvaluation,
+            };
+          }
+        }
+      }
     }
   }
-  return false;
+
+  return best;
 }
 
 /**
@@ -90,6 +265,16 @@ export function findBestSnapCandidate(
   structures: readonly BuildingInstance[],
   terrainHeightAt?: (x: number, z: number, refY: number) => number,
 ): SnapCandidate | null {
+  if (pieceDef.multiAnchorFootprint && pieceDef.multiAnchorFootprint.anchors.length >= 2) {
+    return findMultiAnchorSnapCandidate(
+      cursorPoint,
+      hitBuildingId,
+      pieceDef,
+      quarterSteps,
+      structures,
+    );
+  }
+
   let best: SnapCandidate | null = null;
   let bestScore = Infinity;
 

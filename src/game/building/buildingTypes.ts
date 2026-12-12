@@ -199,6 +199,37 @@ export interface BuildingColliderBoxDef {
   onlyWhenClosed?: boolean;
 }
 
+export type MultiAnchorLayoutKind =
+  | 'edge_linear'
+  | 'bay_grid'
+  | 'stair_edge'
+  | 'facade_linear';
+
+export interface MultiAnchorFootprint {
+  /** Modular 3.0m bays spanned along the piece's local X axis */
+  cols: number;
+  /** Modular 3.0m bays spanned along the piece's local Z axis */
+  rows: number;
+  /** Local bay anchor offsets around (0, 0, 0) computed from cols × rows × BUILDING_CELL_SIZE */
+  anchors: readonly Vec3[];
+  /** Structural alignment family used by multi-anchor snapping and validation */
+  layoutKind: MultiAnchorLayoutKind;
+}
+
+export interface SnapAnchorPointResult {
+  worldPos: Vec3;
+  matched: boolean;
+  hostId: string | null;
+  socketId: string | null;
+}
+
+export interface SnapAnchorEvaluation {
+  requiredCount: number;
+  matchedCount: number;
+  allMatched: boolean;
+  anchors: readonly SnapAnchorPointResult[];
+}
+
 export interface BuildingPieceDef {
   id: BuildingPieceId;
   name: string;
@@ -215,6 +246,7 @@ export interface BuildingPieceDef {
   supportRole: BuildingSupportRole;
   canPlaceOnTerrain: boolean;
   rotatesInFreeMode: boolean;
+  multiAnchorFootprint?: MultiAnchorFootprint;
   sockets: readonly SnapSocketDef[];
   colliders: readonly BuildingColliderBoxDef[];
 }
@@ -294,6 +326,7 @@ export interface SnapCandidate {
   yaw: number;
   providesSupport: boolean;
   distanceToCursor: number;
+  anchorEvaluation?: SnapAnchorEvaluation;
 }
 
 export type PlacementMode = 'snap' | 'free';
@@ -306,6 +339,7 @@ export interface PlacementValidationResult {
   stability: number;
   supportDepth: number;
   connectedIds: string[];
+  anchorEvaluation?: SnapAnchorEvaluation;
 }
 
 export interface BuildingPreviewState {
@@ -357,6 +391,8 @@ export interface BuildingHudSnapshot {
   isValidPlacement: boolean;
   invalidReason: string | null;
   snappedToName: string | null;
+  snapAnchorsRequired?: number;
+  snapAnchorsMatched?: number;
   placedCount: number;
   infiniteResources: boolean;
   experimentalConnectableWalls?: boolean;

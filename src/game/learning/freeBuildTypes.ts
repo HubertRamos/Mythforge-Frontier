@@ -15,6 +15,7 @@ export type CreativeToolMode =
   | 'inspect'
   | 'pave_street'
   | 'pave_plaza'
+  | 'chop_tree'
   | 'place_blueprint';
 
 export type RotationAxis = 'yaw' | 'pitch' | 'roll';

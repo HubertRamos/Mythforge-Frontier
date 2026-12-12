@@ -19,6 +19,7 @@ export interface CharacterRig {
   shovelBladeMat: THREE.MeshStandardMaterial;
   pickaxePivot: THREE.Group;
   pickaxeHeadMat: THREE.MeshStandardMaterial;
+  axePivot: THREE.Group;
   levelerPivot: THREE.Group;
   explosivePivot: THREE.Group;
   bowPivot: THREE.Group;
@@ -578,6 +579,88 @@ export function buildCharacterRig(
   pickSpikeBack.rotation.x = -0.14;
   pickaxePivot.add(pickSpikeBack);
 
+  // Composite Woodcutter's Axe (haft, bronze collar & pommel, beveled extruded bearded head, honed edge, poll)
+  const axePivot = new THREE.Group();
+  axePivot.position.set(0, -0.27, 0.03);
+  axePivot.rotation.set(Math.PI * 0.45, 0, 0);
+  axePivot.visible = false;
+  rightArm.elbow.add(axePivot);
+
+  const axeShaft = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.022, 0.027, 0.92, 8)),
+    bowStaveMat,
+  );
+  axeShaft.position.y = 0.34;
+  axeShaft.castShadow = true;
+  axePivot.add(axeShaft);
+
+  const axePommel = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.031, 0.025, 0.06, 8)),
+    bronzeMat,
+  );
+  axePommel.position.y = -0.12;
+  axePivot.add(axePommel);
+
+  const axeCollar = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.085, 0.11, 0.095)),
+    bronzeMat,
+  );
+  axeCollar.position.set(0, 0.74, 0.01);
+  axePivot.add(axeCollar);
+
+  const axePoll = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.065, 0.095, 0.08)),
+    pickaxeHeadMat,
+  );
+  axePoll.position.set(0, 0.74, -0.055);
+  axePivot.add(axePoll);
+
+  const axeBladeShape = new THREE.Shape();
+  axeBladeShape.moveTo(0, -0.05);
+  axeBladeShape.lineTo(0.22, -0.14);
+  axeBladeShape.quadraticCurveTo(0.28, -0.02, 0.23, 0.11);
+  axeBladeShape.lineTo(0, 0.06);
+  axeBladeShape.closePath();
+  const axeBladeGeo = trackGeo(
+    new THREE.ExtrudeGeometry(axeBladeShape, {
+      depth: 0.032,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.007,
+      bevelSegments: 2,
+    }),
+  );
+  axeBladeGeo.center();
+  const axeBladeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x8f9aa6,
+      roughness: 0.42,
+      metalness: 0.8,
+      bumpMap: metalBump,
+      bumpScale: 0.014,
+    }),
+  );
+  const axeHead = new THREE.Mesh(axeBladeGeo, axeBladeMat);
+  axeHead.rotation.y = Math.PI * 0.5;
+  axeHead.position.set(0, 0.73, 0.14);
+  axeHead.castShadow = true;
+  axePivot.add(axeHead);
+
+  const axeEdgeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.18,
+      metalness: 0.92,
+    }),
+  );
+  const axeEdge = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.014, 0.23, 0.03)),
+    axeEdgeMat,
+  );
+  axeEdge.position.set(0, 0.725, 0.255);
+  axeEdge.rotation.x = 0.06;
+  axePivot.add(axeEdge);
+
   const levelerPivot = new THREE.Group();
   levelerPivot.position.set(0, -0.27, 0.03);
   levelerPivot.rotation.set(Math.PI * 0.45, 0, 0);
@@ -838,6 +921,7 @@ export function buildCharacterRig(
     shovelBladeMat,
     pickaxePivot,
     pickaxeHeadMat,
+    axePivot,
     levelerPivot,
     explosivePivot,
     bowPivot,

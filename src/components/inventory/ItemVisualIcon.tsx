@@ -260,6 +260,31 @@ export const ItemVisualIcon: React.FC<ItemVisualIconProps> = ({
     );
   }
 
+  if (iconId === 'woodcutter_axe') {
+    return (
+      <svg viewBox="0 0 36 36" className={`${className} pointer-events-none`} role="img" aria-label={name}>
+        <path d="M8.5 28.5 Q16 20.5 24.5 10.5" fill="none" stroke="#0b1017" strokeWidth="4.4" strokeLinecap="round" />
+        <path d="M8.5 28.5 Q16 20.5 24.5 10.5" fill="none" stroke="#9a6439" strokeWidth="2.5" strokeLinecap="round" />
+        <circle cx="8.5" cy="28.5" r="2" fill="#d4a054" stroke="#0b1017" strokeWidth="1" />
+        <path
+          d="M19 10.5 L23.5 7.5 C27 10.5, 28.5 16, 26.5 21.5 L20.5 17.5 C19.5 15, 18.8 12.8, 19 10.5 Z"
+          fill="#94a3b8"
+          stroke="#0b1017"
+          strokeWidth="1.4"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M24.2 8.2 C27 11.2, 28.2 15.8, 26.5 20.8"
+          fill="none"
+          stroke="#e2e8f0"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+        <rect x="17.8" y="10.2" width="4.2" height="4.4" rx="0.8" transform="rotate(-38 19.9 12.4)" fill="#d4a054" stroke="#0b1017" strokeWidth="1" />
+      </svg>
+    );
+  }
+
   if (iconId === 'terrain_leveler') {
     return (
       <svg viewBox="0 0 36 36" className={`${className} pointer-events-none`} role="img" aria-label={name}>

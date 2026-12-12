@@ -95,6 +95,7 @@ export type ItemVisualIconId =
   | 'reinforced_shovel'
   | 'iron_pickaxe'
   | 'runesteel_pickaxe'
+  | 'woodcutter_axe'
   | 'terrain_leveler'
   | 'blasting_charge'
   | 'healing_draught'
@@ -448,6 +449,19 @@ export const ITEM_REGISTRY: Record<string, InventoryItemDefinition> = {
     stats: {},
     hotbarKind: 'pickaxe',
     maxDurability: 320,
+  },
+  woodcutter_axe: {
+    id: 'woodcutter_axe',
+    name: 'Machado de Lenhador',
+    category: 'tool',
+    rarity: 'incomum',
+    maxStack: CATEGORY_DEFAULT_MAX_STACK.tool,
+    iconId: 'woodcutter_axe',
+    description: 'Machado de aço forjado para derrubar árvores individuais no Modo de Construção Livre sem danificar a vegetação vizinha.',
+    compatibleSlots: [],
+    stats: {},
+    hotbarKind: 'axe',
+    maxDurability: 200,
   },
   terrain_leveler: {
     id: 'terrain_leveler',

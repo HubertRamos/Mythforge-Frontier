@@ -20,8 +20,14 @@ import {
   BuildingPieceId,
   PlacementMode,
   PlacementValidationResult,
+  SnapAnchorEvaluation,
   SnapCandidate,
 } from './buildingTypes';
+import {
+  evaluateMultiAnchorFreeSupport,
+  evaluateMultiAnchorSockets,
+  getPieceWorldAnchors,
+} from './multiAnchorSnap';
 import {
   CONNECTABLE_WALL_LIMIT_EPS,
   CONNECTABLE_WALL_MIN_SPACING,
@@ -571,16 +577,25 @@ export function validatePlacement(
   const terrainY = ctx.terrainHeightAt
     ? ctx.terrainHeightAt(pos.x, pos.z, pos.y)
     : getTerrainHeightAt(pos.x, pos.z, ctx.zones);
-  if (pos.y < terrainY - 0.7) {
-    return {
-      valid: false,
-      reason: 'Abaixo do terreno',
-      hasSurface: false,
-      hasSupport: false,
-      stability: 0,
-      supportDepth: 99,
-      connectedIds: [],
-    };
+  const anchorCheckPoints =
+    pieceDef.multiAnchorFootprint && pieceDef.multiAnchorFootprint.anchors.length >= 2
+      ? getPieceWorldAnchors(pieceDef, pos, yaw)
+      : [pos];
+  for (const pt of anchorCheckPoints) {
+    const ptTerrainY = ctx.terrainHeightAt
+      ? ctx.terrainHeightAt(pt.x, pt.z, pt.y)
+      : getTerrainHeightAt(pt.x, pt.z, ctx.zones);
+    if (pt.y < ptTerrainY - 0.7) {
+      return {
+        valid: false,
+        reason: 'Abaixo do terreno',
+        hasSurface: false,
+        hasSupport: false,
+        stability: 0,
+        supportDepth: 99,
+        connectedIds: [],
+      };
+    }
   }
 
   if (
@@ -799,6 +814,36 @@ export function validatePlacement(
     }
   }
 
+  const allowFloating = Boolean(ctx.creativeOptions?.allowFloating);
+  let anchorEvaluation: SnapAnchorEvaluation | undefined;
+  if (pieceDef.multiAnchorFootprint && pieceDef.multiAnchorFootprint.anchors.length >= 2) {
+    anchorEvaluation =
+      mode === 'snap'
+        ? snapCandidate?.anchorEvaluation ??
+          evaluateMultiAnchorSockets(pieceDef, pos, yaw, ctx.structures)
+        : evaluateMultiAnchorFreeSupport(
+            pieceDef,
+            pos,
+            yaw,
+            ctx.structures,
+            ctx.zones,
+            ctx.terrainHeightAt,
+          );
+
+    if (!allowFloating && !anchorEvaluation.allMatched) {
+      return {
+        valid: false,
+        reason: `Requer ${anchorEvaluation.requiredCount} apoios alinhados (${anchorEvaluation.matchedCount}/${anchorEvaluation.requiredCount})`,
+        hasSurface: false,
+        hasSupport: false,
+        stability: 0,
+        supportDepth: 99,
+        connectedIds: [],
+        anchorEvaluation,
+      };
+    }
+  }
+
   const support = evaluateCandidateSupport(
     pieceDef.id,
     pos,
@@ -808,7 +853,6 @@ export function validatePlacement(
     ctx.terrainHeightAt,
   );
 
-  const allowFloating = Boolean(ctx.creativeOptions?.allowFloating);
   if (allowFloating) {
     return {
       valid: true,
@@ -818,6 +862,7 @@ export function validatePlacement(
       stability: support.hasSupport ? support.stability : 1.0,
       supportDepth: support.hasSupport ? support.supportDepth : 0,
       connectedIds: support.connectedIds,
+      anchorEvaluation,
     };
   }
 
@@ -837,6 +882,7 @@ export function validatePlacement(
       stability: 0,
       supportDepth: 99,
       connectedIds: support.connectedIds,
+      anchorEvaluation,
     };
   }
 
@@ -848,5 +894,6 @@ export function validatePlacement(
     stability: support.stability,
     supportDepth: support.supportDepth,
     connectedIds: support.connectedIds,
+    anchorEvaluation,
   };
 }

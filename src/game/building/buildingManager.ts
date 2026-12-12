@@ -22,6 +22,7 @@ import {
   BuildingPreviewState,
   BuildingTargetInfo,
   PlacementMode,
+  SnapAnchorEvaluation,
 } from './buildingTypes';
 import {
   computeConnectableWallPreviewState,
@@ -731,6 +732,8 @@ export class BuildingManager {
     const previewWallState = isConnectableWallPiece(pieceId)
       ? computeConnectableWallPreviewState(pos, yaw, this.structures)
       : undefined;
+    const anchorEvaluation =
+      validation.anchorEvaluation ?? snapCandidate?.anchorEvaluation;
     this.syncPreviewMesh(
       pieceId,
       pos,
@@ -740,6 +743,7 @@ export class BuildingManager {
       previewWallState,
       pitch,
       roll,
+      anchorEvaluation,
     );
     this.updateHighlightMesh(this.targetBuilding?.id ?? null);
 
@@ -1323,6 +1327,9 @@ export class BuildingManager {
       this.barSlotsDirty = false;
     }
 
+    const anchorEval = this.preview.visible
+      ? this.preview.validation.anchorEvaluation ?? this.preview.snapCandidate?.anchorEvaluation
+      : undefined;
     return {
       active: this.active,
       catalogOpen: this.catalogOpen,
@@ -1349,6 +1356,8 @@ export class BuildingManager {
         this.preview.visible && this.preview.snapCandidate
           ? BUILDING_PIECES[this.preview.snapCandidate.hostPieceId].shortName
           : null,
+      snapAnchorsRequired: anchorEval?.requiredCount,
+      snapAnchorsMatched: anchorEval?.matchedCount,
       placedCount: this.structures.length,
       infiniteResources: this.environment.infiniteBuildingResources,
       experimentalConnectableWalls: useUnifiedConnectableWalls(this.environment),
@@ -1470,6 +1479,7 @@ export class BuildingManager {
     connectableWallState?: ConnectableWallState,
     pitch = 0,
     roll = 0,
+    anchorEvaluation?: SnapAnchorEvaluation,
   ): void {
     if (!this.scene || !this.modelLib) return;
 
@@ -1500,7 +1510,12 @@ export class BuildingManager {
     this.previewMesh.position.set(pos.x, pos.y, pos.z);
     this.previewMesh.rotation.order = 'YXZ';
     this.previewMesh.rotation.set(pitch, yaw, roll);
-    this.modelLib.setPreviewVisualState(this.previewMesh, valid, snapped);
+    this.modelLib.setPreviewVisualState(
+      this.previewMesh,
+      valid,
+      snapped,
+      anchorEvaluation,
+    );
   }
 
   private syncPreviewVisibility(visible: boolean): void {

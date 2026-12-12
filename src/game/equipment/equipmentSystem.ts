@@ -260,7 +260,7 @@ function syncMainHandFromActiveHotbar(inventory: EquipmentInventoryState): void 
 export function createInitialInventory(
   environment?: Pick<
     GameEnvironmentConfig,
-    'freeEquipmentTesting' | 'infiniteBuildingResources' | 'starterTerraformingKit'
+    'freeEquipmentTesting' | 'infiniteBuildingResources' | 'starterTerraformingKit' | 'freeBuildMode'
   >,
 ): EquipmentInventoryState {
   const slots: (EquipmentItemDef | null)[] = new Array<EquipmentItemDef | null>(
@@ -333,11 +333,24 @@ export function createInitialInventory(
       durability: levelerMax,
       maxDurability: levelerMax,
     };
-    slots[5] = createEquipmentItemDefFromId('blasting_charge');
-    hotbarStacks[5] = {
-      itemId: 'blasting_charge',
-      quantity: 4,
-    };
+    if (environment?.freeBuildMode) {
+      const axeDef = getItemDefinition('woodcutter_axe');
+      const axeMax = axeDef?.maxDurability ?? 200;
+      slots[5] = createEquipmentItemDefFromId('woodcutter_axe');
+      hotbarStacks[5] = {
+        itemId: 'woodcutter_axe',
+        quantity: 1,
+        durability: axeMax,
+        maxDurability: axeMax,
+      };
+      backpackSlots[19] = { itemId: 'blasting_charge', quantity: 4 };
+    } else {
+      slots[5] = createEquipmentItemDefFromId('blasting_charge');
+      hotbarStacks[5] = {
+        itemId: 'blasting_charge',
+        quantity: 4,
+      };
+    }
 
     backpackSlots[14] = { itemId: 'earth_soil', quantity: 24 };
     backpackSlots[15] = { itemId: 'coastal_sand', quantity: 16 };
@@ -375,6 +388,7 @@ export function isTerraformingToolEquipped(inventory: EquipmentInventoryState): 
   return (
     kind === 'shovel' ||
     kind === 'pickaxe' ||
+    kind === 'axe' ||
     kind === 'leveling_tool' ||
     kind === 'explosive'
   );
