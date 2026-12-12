@@ -17,6 +17,10 @@ import {
   SECTION_SIZE,
   VOXEL_STREAM_ALTITUDE_THRESHOLD,
 } from '../world/worldConfig';
+import {
+  CARTOGRAPHIC_FRAME,
+  evaluateContinentalMask,
+} from '../world/continentGenerator';
 import { WorldGeographicModel } from '../world/worldData';
 
 test('World seed determinism: same seed reproduces identical geography, different seed diverges', () => {
@@ -277,4 +281,65 @@ test('FreeWorldCameraController: altitude-scaled flight, rotation, progressive z
   camCtrl.snapToPose({ x: 0, y: -40, z: 0, yawDeg: 0, pitchDeg: -15 });
   camCtrl.updateFreeFlight(0.2, { forward: 0, right: 0, vertical: -1, boost: false }, -150);
   assert.ok(camCtrl.getPosition().y < SEA_LEVEL - 40, 'Camera should dive smoothly below sea level');
+});
+
+test('Stage-1 Cartographic Macro-Geography: ~45/55 ratio, cardinal quadrants, secondary landmasses, named archipelagos, and open straits', () => {
+  const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const conts = world.getContinents();
+
+  // 1. Cardinal quadrant checks (NW Valdris, Center-SE Kaelthar, SW Orodun, SE Ignis, NE Skarnhal)
+  assert.equal(conts[0].name, 'Valdris Magna');
+  assert.ok(conts[0].centerX < 0 && conts[0].centerZ < 0, 'Valdris Magna must sit in NW quadrant');
+  assert.equal(conts[1].name, 'Kaelthar Arco');
+  assert.ok(conts[1].centerX > 0 && conts[1].centerZ > 0, 'Kaelthar must sit in center-SE');
+  assert.equal(conts[2].name, 'Orodun Platô');
+  assert.ok(conts[2].centerX < 0 && conts[2].centerZ > 0, 'Orodun must sit in SW quadrant');
+  assert.equal(conts[3].name, 'Ignis Bastion');
+  assert.ok(conts[3].centerX > 2200 && conts[3].centerZ > 800, 'Ignis must sit in extreme SE');
+  assert.equal(conts[4].name, 'Skarnhal Fiordes');
+  assert.ok(conts[4].centerX > 0 && conts[4].centerZ < 0, 'Skarnhal must sit in NE quadrant');
+
+  // 2. Secondary landmasses Eryndor & Veyr are independent (continentIndex === -1)
+  assert.equal(world.tectonics.secondaryLandmasses.length, 2);
+  const eryndor = world.tectonics.secondaryLandmasses[0];
+  const veyr = world.tectonics.secondaryLandmasses[1];
+  assert.equal(eryndor.name, 'Eryndor');
+  assert.equal(veyr.name, 'Veyr');
+  const eryMask = evaluateContinentalMask(eryndor.centerX, eryndor.centerZ, world.tectonics);
+  const veyrMask = evaluateContinentalMask(veyr.centerX, veyr.centerZ, world.tectonics);
+  assert.ok(eryMask.continentalness > 0.25 && eryMask.continentIndex === -1);
+  assert.ok(veyrMask.continentalness > 0.25 && veyrMask.continentIndex === -1);
+
+  // 3. Named archipelagos Coroa Partida & Arquipelago das Cinzas
+  assert.equal(world.tectonics.archipelagos[0].name, 'Coroa Partida');
+  assert.equal(world.tectonics.archipelagos[1].name, 'Arquipélago das Cinzas');
+
+  // 4. ~45% land / ~55% ocean inside 16:9 cartographic frame
+  let frameTotal = 0;
+  let frameLand = 0;
+  for (let z = CARTOGRAPHIC_FRAME.minZ; z <= CARTOGRAPHIC_FRAME.maxZ; z += 64) {
+    for (let x = CARTOGRAPHIC_FRAME.minX; x <= CARTOGRAPHIC_FRAME.maxX; x += 64) {
+      frameTotal++;
+      if (evaluateContinentalMask(x, z, world.tectonics).continentalness > 0) {
+        frameLand++;
+      }
+    }
+  }
+  const landPct = (frameLand / frameTotal) * 100;
+  assert.ok(landPct >= 41 && landPct <= 49, `Expected ~45% land in cartographic frame, got ${landPct.toFixed(2)}%`);
+
+  // 5. Key straits and gulfs remain open sea (< 0)
+  const openWaterChecks = [
+    [(0.195 - 0.5) * 8480, (0.564 - 0.5) * 4770], // Valdris-Orodun SW strait
+    [(0.785 - 0.5) * 8480, (0.382 - 0.5) * 4770], // Skarnhal-Veyr channel
+    [(0.768 - 0.5) * 8480, (0.574 - 0.5) * 4770], // Veyr-Kaelthar channel
+    [(0.520 - 0.5) * 8480, (0.680 - 0.5) * 4770], // Vast Gulf
+    [(0.252 - 0.5) * 8480, (0.205 - 0.5) * 4770], // Bacia Auren
+  ];
+  for (const [px, pz] of openWaterChecks) {
+    assert.ok(
+      evaluateContinentalMask(px, pz, world.tectonics).continentalness < 0,
+      `Expected open water at (${px.toFixed(0)}, ${pz.toFixed(0)})`,
+    );
+  }
 });
