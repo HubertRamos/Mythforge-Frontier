@@ -206,9 +206,15 @@ import {
   buildCivilizationTeleportDestinations,
   CivilizationTeleportDestination,
   computeSafeFlightTeleportPose,
+  resolveSettlementCharacterSpawn,
 } from '../civilization/civilizationTeleport';
 import { SettlementBuildingRole } from '../civilization/civilizationTypes';
 import { SettlementStreamingManager } from './settlementStreamer';
+import {
+  clearWorldPlayerState,
+  loadWorldPlayerState,
+  saveWorldPlayerState,
+} from './worldPlayerPersistence';
 
 const WATER_BODY_LABELS: Record<WaterBodyType, string> = {
   none: '',
@@ -691,6 +697,8 @@ export class WorldEngine {
   private activeLodDistanceScale = 1;
   private initialInspectCave: string | null = null;
   private initialInspectCity: string | null = null;
+  private initialAerialStart = false;
+  private lastPlayerSaveTime = 0;
   private syncedSettlementLightVersion = -1;
   private syncedSettlementLightIds = new Set<string>();
   private readonly _settlementLightsReuse: LocalLightAnchor[] = [];
@@ -781,6 +789,9 @@ export class WorldEngine {
     const inspectCityParam = urlParams?.get('inspectCity');
     if (inspectCityParam) {
       this.initialInspectCity = inspectCityParam;
+    }
+    if (urlParams?.get('explore') === 'aerial') {
+      this.initialAerialStart = true;
     }
     const parsedStage = debugStageParam ? Number(debugStageParam) : Number.NaN;
     if (Number.isInteger(parsedStage) && parsedStage >= 1 && parsedStage <= 10) {
@@ -1177,6 +1188,7 @@ export class WorldEngine {
     };
 
     this.boundBeforeUnload = () => {
+      this.saveWorldPlayerPersistence(true);
       this.mapSystem.flushPersistence();
       this.world.getCivilizations().flushPersistence();
       this.flushTerraformingPersistence();
@@ -1194,7 +1206,7 @@ export class WorldEngine {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
 
-    if ((this.initialInspectCave || this.initialInspectCity) && !this.titleOrbitMode) {
+    if (!this.titleOrbitMode && (!this.initialAerialStart || this.initialInspectCave || this.initialInspectCity)) {
       this.setExploreMode('character');
       this.modeBlend = 1;
     }
@@ -1213,6 +1225,7 @@ export class WorldEngine {
     this.inventoryOpen = false;
     this.input.setInventoryOpen(false);
     if (orbit) {
+      this.saveWorldPlayerPersistence(true);
       this.mapSystem.flushPersistence();
       this.mapOpen = false;
       this.input.setMapOpen(false);
@@ -1236,7 +1249,7 @@ export class WorldEngine {
       this.exploreMode = 'aerial';
       this.modeBlend = 0;
       this.heroRig.root.visible = false;
-    } else {
+    } else if (this.initialAerialStart && !this.initialInspectCave && !this.initialInspectCity) {
       this.exploreMode = 'aerial';
       this.modeBlend = 0;
       this.heroRig.root.visible = false;
@@ -1247,6 +1260,11 @@ export class WorldEngine {
         yawDeg: 0,
         pitchDeg: -51,
       });
+      this.emitSnapshot(true);
+    } else {
+      this.exploreMode = 'aerial';
+      this.modeBlend = 1;
+      this.setExploreMode('character', false);
       this.emitSnapshot(true);
     }
   }
@@ -1296,6 +1314,7 @@ export class WorldEngine {
       this.syncBodyDataset();
       this.emitHud(true);
     } else {
+      this.saveWorldPlayerPersistence(true);
       this.exitRangedAimMode(false);
       this.inventoryOpen = false;
       this.input.setInventoryOpen(false);
@@ -1334,12 +1353,13 @@ export class WorldEngine {
     this.emitSnapshot(true);
   }
 
-  private spawnCharacterOnValidGround(): void {
+  private spawnCharacterOnValidGround(ignoreSavedState = false): void {
     let spawnX = 0;
     let spawnZ = 0;
     let spawnY: number | undefined;
     let initialYaw = PLAYER_INITIAL_YAW;
     let cameraAzimuthDeg = 0;
+    let restoredSave: ReturnType<typeof loadWorldPlayerState> = null;
 
     if (this.initialInspectCave) {
       const lm = this.world.getSubterraneanLandmarks();
@@ -1397,76 +1417,32 @@ export class WorldEngine {
         spawnZ = surfSpawn.z;
       }
     } else if (this.initialInspectCity) {
-      const burgh =
-        this.world.getCivilizations().getSettlementById('set_pedralva_burgh') ??
-        this.world.getCivilizations().getSettlements()[0];
-      const layout = burgh?.physicalLayout;
-      if (burgh && layout) {
-        const target = this.initialInspectCity;
-        const gateBp = layout.buildings.find((b) => b.role === 'gatehouse');
-        const civicBp = layout.buildings.find((b) => b.role === 'civic_hall');
-        if ((target === 'gate' || target === 'castle') && gateBp) {
-          // Stand on the southern arrival road looking straight through the open barbican gatehouse
-          const cos = Math.cos(gateBp.yaw);
-          const sin = Math.sin(gateBp.yaw);
-          const lx = 0;
-          const lz = 11.5;
-          spawnX = gateBp.centerX + (lx * cos + lz * sin);
-          spawnZ = gateBp.centerZ + (-lx * sin + lz * cos);
-          const dx = gateBp.centerX - spawnX;
-          const dz = gateBp.centerZ - spawnZ;
-          initialYaw = Math.atan2(dx, dz);
-          cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(-dx, -dz));
-        } else if (target === 'civic' && civicBp) {
-          spawnX = civicBp.centerX + 14.5;
-          spawnZ = civicBp.centerZ + 4.4;
-          const lx = civicBp.centerX - spawnX;
-          const lz = civicBp.centerZ - spawnZ;
-          initialYaw = Math.atan2(lx, lz);
-          cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(-lx, -lz));
-        } else if (
-          target === 'oldcore' ||
-          target === 'craft' ||
-          target === 'residential' ||
-          target === 'market'
-        ) {
-          const distMap: Record<string, string> = {
-            oldcore: 'dist_old_core',
-            craft: 'dist_craft',
-            residential: 'dist_residential',
-            market: 'dist_market',
-          };
-          const dist = layout.districts?.find((d) => d.id === distMap[target]);
-          const anchorX = dist?.x ?? layout.plazaX;
-          const anchorZ = dist?.z ?? layout.plazaZ;
-          const offX = target === 'oldcore' ? 8.5 : target === 'craft' ? -9.5 : -7.5;
-          const offZ = target === 'market' ? 9.5 : 8.5;
-          spawnX = anchorX + offX;
-          spawnZ = anchorZ + offZ;
-          const dx = anchorX - spawnX;
-          const dz = anchorZ - spawnZ;
-          initialYaw = Math.atan2(dx, dz);
-          cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(-dx, -dz));
-        } else {
-          // Overview / default: open cobblestone street vantage at Largo da Balança looking NW across burgh toward Paço ridge
-          const focusX = civicBp?.centerX ?? layout.plazaX;
-          const focusZ = civicBp?.centerZ ?? layout.plazaZ;
-          spawnX = layout.plazaX + 9.5;
-          spawnZ = layout.plazaZ + 22.5;
-          const dx = focusX - spawnX;
-          const dz = focusZ - spawnZ;
-          initialYaw = Math.atan2(dx, dz);
-          cameraAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(-dx, -dz));
-        }
-      } else {
-        const surfSpawn = this.world.findCharacterSpawnPoint();
-        spawnX = surfSpawn.x;
-        spawnZ = surfSpawn.z;
-      }
+      const pose = resolveSettlementCharacterSpawn(
+        this.world,
+        'set_pedralva_burgh',
+        this.initialInspectCity,
+      );
+      spawnX = pose.x;
+      spawnY = pose.y;
+      spawnZ = pose.z;
+      initialYaw = pose.yaw;
+      cameraAzimuthDeg = pose.cameraAzimuthDeg;
     } else {
-      const surfSpawn = this.world.findCharacterSpawnPoint();
-      spawnX = surfSpawn.x;
-      spawnZ = surfSpawn.z;
+      restoredSave = !ignoreSavedState ? loadWorldPlayerState(this.world.getSeed()) : null;
+      if (restoredSave) {
+        spawnX = restoredSave.x;
+        spawnY = restoredSave.y;
+        spawnZ = restoredSave.z;
+        initialYaw = restoredSave.yaw;
+        cameraAzimuthDeg = restoredSave.cameraAzimuthDeg;
+      } else {
+        const burghPose = resolveSettlementCharacterSpawn(this.world, 'set_pedralva_burgh');
+        spawnX = burghPose.x;
+        spawnY = burghPose.y;
+        spawnZ = burghPose.z;
+        initialYaw = burghPose.yaw;
+        cameraAzimuthDeg = burghPose.cameraAzimuthDeg;
+      }
     }
 
     this.vegetationStreamer.setSpawnExclusion({ x: spawnX, z: spawnZ, radius: 4.2 });
@@ -1493,6 +1469,16 @@ export class WorldEngine {
       this.chunkStreamer,
       spawnY,
     );
+    if (restoredSave) {
+      if (
+        restoredSave.hotbarIndex >= 0 &&
+        restoredSave.hotbarIndex < this.player.inventory.hotbarStacks.length
+      ) {
+        selectHotbarSlot(this.player.inventory, restoredSave.hotbarIndex);
+        syncPlayerEquipmentStats(this.player);
+      }
+      this.player.hp = clamp(restoredSave.hp, 1, this.player.maxHp);
+    }
     this.quadTerrain.refineAroundSync(this.player.movement.x, this.player.movement.z, 44);
     this.simAccumulator = 0;
     this.hitstopTimer = 0;
@@ -1503,7 +1489,7 @@ export class WorldEngine {
     this.hadActiveCooldown = false;
     this.hadRainZones = false;
     this.lastHudDirtyKey = '';
-    this.lastCombatSlotIndex = 0;
+    this.lastCombatSlotIndex = this.player.inventory.selectedSlotIndex;
     this.specialChargeMidPlayed = false;
     this.bowChargeMidPlayed = false;
     this.activeDamagePopups = [];
@@ -1531,7 +1517,19 @@ export class WorldEngine {
       y: this.player.movement.y,
       z: this.player.movement.z,
     });
-    if (this.initialInspectCave || this.initialInspectCity) {
+    if (!this.initialInspectCave && !this.initialInspectCity) {
+      const isoPos = this.isoCamera.camera.position;
+      this.preservedAerialPose = {
+        x: isoPos.x,
+        y: Math.max(this.player.movement.y + 1.4, isoPos.y),
+        z: isoPos.z,
+        yawDeg: this.isoCamera.getAzimuthDeg(),
+        pitchDeg: -8,
+      };
+      if (!restoredSave) {
+        this.saveWorldPlayerPersistence(true);
+      }
+    } else {
       const isoPos = this.isoCamera.camera.position;
       this.preservedAerialPose = {
         x: isoPos.x,
@@ -1560,8 +1558,9 @@ export class WorldEngine {
     this.exitRangedAimMode(false);
     this.settlementStreamer.unloadAll();
     this.buildingManager.resetAll();
+    clearWorldPlayerState(this.world.getSeed());
     this.characterSpawned = false;
-    this.spawnCharacterOnValidGround();
+    this.spawnCharacterOnValidGround(true);
     this.heroRig.root.visible = true;
     this.exploreMode = 'character';
     this.modeBlend = 1;
@@ -1578,6 +1577,7 @@ export class WorldEngine {
     const clean = newSeed.trim() || DEFAULT_WORLD_SEED;
     if (clean === this.world.getSeed()) return;
 
+    this.saveWorldPlayerPersistence(true);
     this.mapSystem.flushPersistence();
     this.world.getCivilizations().flushPersistence();
     this.flushTerraformingPersistence();
@@ -4229,6 +4229,16 @@ export class WorldEngine {
       if (cooldownJustFinished || nowPostRender - this.lastHudPushTime >= pushIntervalMs) {
         this.emitHud(cooldownJustFinished);
       }
+      if (
+        this.characterSpawned &&
+        this.player.alive &&
+        this.phase === 'playing' &&
+        !this.initialInspectCave &&
+        !this.initialInspectCity &&
+        nowPostRender - this.lastPlayerSaveTime >= 1200
+      ) {
+        this.saveWorldPlayerPersistence();
+      }
     }
 
     if (this.useSoftwareThrottle) {
@@ -5268,6 +5278,24 @@ export class WorldEngine {
     });
   }
 
+  private saveWorldPlayerPersistence(force = false): void {
+    if (!this.characterSpawned || !this.player.alive) return;
+    if (this.initialInspectCave || this.initialInspectCity) return;
+    const now = performance.now();
+    if (!force && now - this.lastPlayerSaveTime < 1000) return;
+    this.lastPlayerSaveTime = now;
+    saveWorldPlayerState(this.world.getSeed(), {
+      x: this.player.movement.x,
+      y: this.player.movement.y,
+      z: this.player.movement.z,
+      yaw: this.player.movement.yaw,
+      cameraAzimuthDeg: this.isoCamera.getAzimuthDeg(),
+      hp: this.player.hp,
+      maxHp: this.player.maxHp,
+      hotbarIndex: this.player.inventory.selectedSlotIndex,
+    });
+  }
+
   private hydrateWorldPersistence(): void {
     const saved = this.world.modifications.loadFromStorage(this.world.getSeed());
     if (saved?.removedVegetationIds && saved.removedVegetationIds.length > 0) {
@@ -5849,6 +5877,7 @@ export class WorldEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.saveWorldPlayerPersistence(true);
     this.mapSystem.flushPersistence();
     this.world.getCivilizations().flushPersistence();
     this.flushTerraformingPersistence();

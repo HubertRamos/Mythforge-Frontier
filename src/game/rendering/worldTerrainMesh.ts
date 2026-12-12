@@ -16,6 +16,8 @@ import {
   evaluateSurfaceMaterialBlend,
   WORLD_MATERIAL_PROFILES,
 } from '../world/worldMaterialSystem';
+import { BURGH_STREET_BOUND_RADIUS } from '../civilization/burghRoadNetwork';
+import { evaluateBurghStreetAt } from '../civilization/burghStreetSurface';
 import { WorldOceanMaterialHandle } from './worldOceanMaterial';
 import {
   createWorldTerrainMaterial,
@@ -177,6 +179,14 @@ function buildTileGeometries(
   }
 
   // Compute smooth analytical/central-difference normals across tile including boundary samples
+  const burghAnchor = world.getBurghStreetAnchor();
+  const checkBurghStreets =
+    burghAnchor !== null &&
+    x0 + size >= burghAnchor.x - BURGH_STREET_BOUND_RADIUS &&
+    x0 <= burghAnchor.x + BURGH_STREET_BOUND_RADIUS &&
+    z0 + size >= burghAnchor.z - BURGH_STREET_BOUND_RADIUS &&
+    z0 <= burghAnchor.z + BURGH_STREET_BOUND_RADIUS;
+
   for (let iz = 0; iz <= N; iz++) {
     const wz = z0 + iz * step;
     for (let ix = 0; ix <= N; ix++) {
@@ -208,12 +218,17 @@ function buildTileGeometries(
         size <= 256 || sample.isOcean || sample.hydrologyPotential > 0.16
           ? world.sampleWaterAt(wx, wz, 0, sample.elevation)
           : null;
+      const streetOverlay =
+        checkBurghStreets && burghAnchor
+          ? evaluateBurghStreetAt(wx, wz, burghAnchor.x, burghAnchor.z, world.tectonics.seedNum)
+          : null;
       const blendInfo = evaluateSurfaceMaterialBlend(
         sample,
         eco,
         steepness,
         water,
         world.tectonics.seedNum,
+        streetOverlay,
       );
 
       colors[idx * 3] = blendInfo.tintRgb[0];

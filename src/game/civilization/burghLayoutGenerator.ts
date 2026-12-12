@@ -28,6 +28,11 @@ import { hashSeed, mulberry32 } from '../world/prng';
 import { SEA_LEVEL, WORLD_HALF_SIZE } from '../world/worldConfig';
 import type { WorldGeographicModel } from '../world/worldData';
 import {
+  BURGH_POCKET_REGIONS,
+  BURGH_ROAD_SPECS,
+  BurghRoadTier,
+} from './burghRoadNetwork';
+import {
   CivilizationRecord,
   SettlementArchitecturalProp,
   SettlementBuildingBlueprint,
@@ -297,27 +302,28 @@ export function generateBurghPhysicalLayout(
     return bp;
   };
 
-  // Helper: trace a bent / organic cobblestone street polyline with automatic stairs/ramps & walkable surfaces
+  // Helper: trace a bent / organic cobblestone street polyline (rendered flush in voxel terrain).
+  // Emits vegetation exclusions, warm street lanterns, smooth walkable ramp planes across 1m voxel steps,
+  // and `city_stair_stone` ONLY on genuinely steep hill climbs where terrain drops require stairs.
   const tracePolylineStreet = (opts: {
     idPrefix: string;
+    tier: BurghRoadTier;
+    halfWidth: number;
     waypoints: ReadonlyArray<{ x: number; z: number }>;
     lanternStride?: number;
-    widthScale?: number;
-    excludeRadius?: number;
     skipIfNear?: ReadonlyArray<{ x: number; z: number; r: number }>;
-    flatYAtPoints?: ReadonlyArray<{ x: number; z: number; radius: number; y: number }>;
+    allowTerrainStairs?: boolean;
   }): Array<{ x: number; y: number; z: number; yaw: number }> => {
     const {
       idPrefix,
+      halfWidth,
       waypoints,
-      lanternStride = 5,
-      excludeRadius = 3.0,
+      lanternStride = 0,
       skipIfNear = [],
-      flatYAtPoints = [],
+      allowTerrainStairs = false,
     } = opts;
     if (waypoints.length < 2) return [];
 
-    // Fillet sharp interior corners gently so streets curve organically without sharp curb corners
     const smoothedWaypoints: Array<{ x: number; z: number }> = [waypoints[0]];
     for (let w = 1; w < waypoints.length - 1; w++) {
       const pPrev = waypoints[w - 1];
@@ -325,8 +331,8 @@ export function generateBurghPhysicalLayout(
       const pNext = waypoints[w + 1];
       const d1 = Math.hypot(pCurr.x - pPrev.x, pCurr.z - pPrev.z);
       const d2 = Math.hypot(pNext.x - pCurr.x, pNext.z - pCurr.z);
-      const t1 = d1 > 0.5 ? Math.min(0.28, 2.4 / d1) : 0.2;
-      const t2 = d2 > 0.5 ? Math.min(0.28, 2.4 / d2) : 0.2;
+      const t1 = d1 > 0.5 ? Math.min(0.28, 2.2 / d1) : 0.2;
+      const t2 = d2 > 0.5 ? Math.min(0.28, 2.2 / d2) : 0.2;
       smoothedWaypoints.push({
         x: pCurr.x - (pCurr.x - pPrev.x) * t1,
         z: pCurr.z - (pCurr.z - pPrev.z) * t1,
@@ -338,13 +344,12 @@ export function generateBurghPhysicalLayout(
     }
     smoothedWaypoints.push(waypoints[waypoints.length - 1]);
 
-    // Sample uniform ~2.98m spacing along smoothed polyline
     const denseXZ: Array<{ x: number; z: number }> = [];
     for (let w = 0; w < smoothedWaypoints.length - 1; w++) {
       const a = smoothedWaypoints[w];
       const b = smoothedWaypoints[w + 1];
       const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-      const count = Math.max(1, Math.round(segLen / 2.98));
+      const count = Math.max(1, Math.round(segLen / 2.6));
       for (let k = w === 0 ? 0 : 1; k <= count; k++) {
         const t = k / count;
         denseXZ.push({
@@ -358,9 +363,7 @@ export function generateBurghPhysicalLayout(
       x: number;
       z: number;
       rawY: number;
-      forcedY: number | null;
       isWater: boolean;
-      waterBaseY: number;
     }> = [];
 
     for (let i = 0; i < denseXZ.length; i++) {
@@ -369,46 +372,20 @@ export function generateBurghPhysicalLayout(
       const g = world.sampleAt(p.x, p.z);
       if (g.isOcean || g.elevation < SEA_LEVEL + 0.1) continue;
       const w = world.sampleWaterAt(p.x, p.z, 0, g.elevation);
-      let forcedY: number | null = null;
-      for (const f of flatYAtPoints) {
-        if (Math.hypot(p.x - f.x, p.z - f.z) <= f.radius) {
-          forcedY = f.y;
-          break;
-        }
-      }
       samples.push({
         x: p.x,
         z: p.z,
         rawY: sampleVoxelSurfaceTop(world, p.x, p.z),
-        forcedY,
         isWater: Boolean(w.hasWater && w.depth > 0.08 && !w.isWaterfall),
-        waterBaseY: w.baseSurfaceY,
       });
     }
 
     if (samples.length < 2) return [];
 
-    const smoothedY = samples.map((s) =>
-      s.forcedY !== null
-        ? s.forcedY
-        : s.isWater
-          ? round2(s.waterBaseY + 0.48)
-          : s.rawY,
-    );
-    for (let pass = 0; pass < 3; pass++) {
-      for (let i = 1; i < smoothedY.length; i++) {
-        if (samples[i].forcedY !== null) continue;
-        const diff = smoothedY[i] - smoothedY[i - 1];
-        if (Math.abs(diff) > 0.85) {
-          smoothedY[i] = round2(smoothedY[i - 1] + Math.sign(diff) * 0.82);
-        }
-        if (!samples[i].isWater && smoothedY[i] < samples[i].rawY - 0.12) {
-          smoothedY[i] = round2(samples[i].rawY);
-        }
-      }
-    }
-
     const outPts: Array<{ x: number; y: number; z: number; yaw: number }> = [];
+    const excludeR = round2(halfWidth + 1.0);
+    let lastStairIdx = -99;
+
     for (let i = 0; i < samples.length; i++) {
       const cur = samples[i];
       const next = samples[Math.min(samples.length - 1, i + 1)];
@@ -419,140 +396,90 @@ export function generateBurghPhysicalLayout(
       const fX = segDx / segLen;
       const fZ = segDz / segLen;
       const fwdYaw = round2(Math.atan2(fX, fZ));
-      const sy = smoothedY[i];
-      const prevY = i > 0 ? smoothedY[i - 1] : sy;
+      const sy = cur.rawY;
+      const prevY = i > 0 ? samples[i - 1].rawY : sy;
       const deltaY = sy - prevY;
 
       outPts.push({ x: round2(cur.x), y: sy, z: round2(cur.z), yaw: fwdYaw });
       vegetationExclusions.push({
         x: round2(cur.x),
         z: round2(cur.z),
-        radius: excludeRadius,
+        radius: excludeR,
         excludeGroundcover: true,
       });
 
-      if (!cur.isWater && Math.abs(deltaY) >= 0.48) {
+      // Across any 1m voxel terrain step along a street, locate exact edge and register smooth walkable plane;
+      // render physical `city_stair_stone` ONLY on steep exterior/crest climbs (`allowTerrainStairs`), never as floating curbs.
+      if (!cur.isWater && Math.abs(deltaY) >= 0.9 && i > 0) {
         const dirSign = deltaY > 0 ? 1 : -1;
         const stairYaw = round2(Math.atan2(-fX * dirSign, -fZ * dirSign));
         const lowY = Math.min(prevY, sy);
         const highY = Math.max(prevY, sy);
-        // Find exact voxel step edge between prev & cur so lower stair treads rest over lowY, never inside highY voxel
-        let stepX = cur.x;
-        let stepZ = cur.z;
-        if (i > 0) {
-          let edgeX = (prev.x + cur.x) * 0.5;
-          let edgeZ = (prev.z + cur.z) * 0.5;
-          const prevRaw = prev.rawY;
-          for (let sub = 1; sub <= 10; sub++) {
-            const st = sub / 10;
-            const tx = prev.x + (cur.x - prev.x) * st;
-            const tz = prev.z + (cur.z - prev.z) * st;
-            if (sampleVoxelSurfaceTop(world, tx, tz) !== prevRaw) {
-              edgeX = tx;
-              edgeZ = tz;
-              break;
-            }
+
+        let edgeX = (prev.x + cur.x) * 0.5;
+        let edgeZ = (prev.z + cur.z) * 0.5;
+        for (let sub = 1; sub <= 10; sub++) {
+          const st = sub / 10;
+          const tx = prev.x + (cur.x - prev.x) * st;
+          const tz = prev.z + (cur.z - prev.z) * st;
+          if (sampleVoxelSurfaceTop(world, tx, tz) !== prevY) {
+            edgeX = tx;
+            edgeZ = tz;
+            break;
           }
-          // Shift stair center 1.15m toward the lower terrace side of the voxel cliff so top treads clear the cliff cleanly
-          stepX = clampCoord(edgeX - fX * dirSign * 1.15);
-          stepZ = clampCoord(edgeZ - fZ * dirSign * 1.15);
         }
-        roads.push({
-          id: `${settlement.id}_${idPrefix}_st_${i}`,
-          kind: 'city_stair_stone',
-          materialTier: tier,
-          x: round2(stepX),
-          y: round2(lowY + 0.06),
-          z: round2(stepZ),
-          yaw: stairYaw,
-          accentHex,
-        });
-        walkableSurfaces.push({
-          id: `${settlement.id}_${idPrefix}_sts_${i}`,
-          x: round2(stepX),
-          z: round2(stepZ),
-          yaw: stairYaw,
-          halfWidth: 1.54,
-          halfDepth: 1.72,
-          yStart: round2(lowY + 0.16),
-          yEnd: round2(Math.max(lowY + 1.08, highY + 0.08)),
-          surfaceKind: 'stair',
-        });
-      } else if (!cur.isWater && Math.abs(deltaY) >= 0.18) {
-        const dirSign = deltaY > 0 ? 1 : -1;
-        const rampYaw = round2(Math.atan2(-fX * dirSign, -fZ * dirSign));
-        const lowY = Math.min(prevY, sy);
-        const highY = Math.max(prevY, sy);
-        let rampX = cur.x;
-        let rampZ = cur.z;
-        if (i > 0) {
-          let edgeX = (prev.x + cur.x) * 0.5;
-          let edgeZ = (prev.z + cur.z) * 0.5;
-          const prevRaw = prev.rawY;
-          for (let sub = 1; sub <= 10; sub++) {
-            const st = sub / 10;
-            const tx = prev.x + (cur.x - prev.x) * st;
-            const tz = prev.z + (cur.z - prev.z) * st;
-            if (sampleVoxelSurfaceTop(world, tx, tz) !== prevRaw) {
-              edgeX = tx;
-              edgeZ = tz;
-              break;
-            }
-          }
-          rampX = clampCoord(edgeX - fX * dirSign * 0.85);
-          rampZ = clampCoord(edgeZ - fZ * dirSign * 0.85);
+        const stepX = clampCoord(edgeX - fX * dirSign * 1.15);
+        const stepZ = clampCoord(edgeZ - fZ * dirSign * 1.15);
+
+        const outsideSouthGate = stepZ > anchorZ + 62.5;
+        if (allowTerrainStairs && outsideSouthGate && i - lastStairIdx >= 2) {
+          lastStairIdx = i;
+          roads.push({
+            id: `${settlement.id}_${idPrefix}_st_${i}`,
+            kind: 'city_stair_stone',
+            materialTier: tier,
+            x: round2(stepX),
+            y: round2(lowY - 0.08),
+            z: round2(stepZ),
+            yaw: stairYaw,
+            accentHex,
+          });
+          walkableSurfaces.push({
+            id: `${settlement.id}_${idPrefix}_sts_${i}`,
+            x: round2(stepX),
+            z: round2(stepZ),
+            yaw: stairYaw,
+            halfWidth: Math.max(1.45, halfWidth * 0.72),
+            halfDepth: 1.72,
+            yStart: round2(lowY + 0.04),
+            yEnd: round2(highY + 0.02),
+            surfaceKind: 'stair',
+          });
+        } else {
+          walkableSurfaces.push({
+            id: `${settlement.id}_${idPrefix}_rmps_${i}`,
+            x: round2(stepX),
+            z: round2(stepZ),
+            yaw: stairYaw,
+            halfWidth: Math.max(1.35, halfWidth * 0.85),
+            halfDepth: 1.45,
+            yStart: round2(lowY + 0.02),
+            yEnd: round2(highY + 0.02),
+            surfaceKind: 'ramp',
+          });
         }
-        roads.push({
-          id: `${settlement.id}_${idPrefix}_rmp_${i}`,
-          kind: 'city_ramp_stone',
-          materialTier: tier,
-          x: round2(rampX),
-          y: round2(lowY + 0.04),
-          z: round2(rampZ),
-          yaw: rampYaw,
-          accentHex,
-        });
-        walkableSurfaces.push({
-          id: `${settlement.id}_${idPrefix}_rmps_${i}`,
-          x: round2(rampX),
-          z: round2(rampZ),
-          yaw: rampYaw,
-          halfWidth: 1.52,
-          halfDepth: 1.72,
-          yStart: round2(lowY + 0.14),
-          yEnd: round2(Math.max(lowY + 0.88, highY + 0.08)),
-          surfaceKind: 'ramp',
-        });
-      } else {
-        roads.push({
-          id: `${settlement.id}_${idPrefix}_cob_${i}`,
-          kind: 'road_cobble',
-          materialTier: tier,
-          x: round2(cur.x),
-          y: sy,
-          z: round2(cur.z),
-          yaw: fwdYaw,
-          accentHex,
-        });
-        walkableSurfaces.push({
-          id: `${settlement.id}_${idPrefix}_cobs_${i}`,
-          x: round2(cur.x),
-          z: round2(cur.z),
-          yaw: fwdYaw,
-          halfWidth: 1.55,
-          halfDepth: 1.72,
-          yStart: round2(sy + 0.08),
-          yEnd: round2(sy + 0.08),
-          surfaceKind: 'plaza',
-        });
       }
 
       if (lanternStride > 0 && i > 1 && i < samples.length - 1 && i % lanternStride === 0) {
         const sideSign = (i / lanternStride) % 2 === 0 ? 1 : -1;
-        const lx = clampCoord(cur.x - fZ * 2.25 * sideSign);
-        const lz = clampCoord(cur.z + fX * 2.25 * sideSign);
-        // Never place a street lamp across the narrow gatehouse passage threshold
-        if (Math.hypot(lx - (anchorX + 0), lz - (anchorZ + 60)) > 6.8) {
+        const offsetDist = halfWidth + 0.45;
+        const lx = clampCoord(cur.x - fZ * offsetDist * sideSign);
+        const lz = clampCoord(cur.z + fX * offsetDist * sideSign);
+        // Never place a street lamp across gatehouse thresholds or inside pocket centers
+        if (
+          Math.hypot(lx - anchorX, lz - (anchorZ + 60)) > 7.2 &&
+          Math.hypot(lx - (anchorX + 46), lz - (anchorZ - 6)) > 5.5
+        ) {
           lanterns.push({
             id: `${settlement.id}_${idPrefix}_lamp_${i}`,
             kind: 'lantern_post',
@@ -573,202 +500,43 @@ export function generateBurghPhysicalLayout(
     return outPts;
   };
 
-  // Helper: pave an irregular asymmetrical cobblestone pocket with curb-free cobble_tile pavers
-  const paveAsymmetricCobblePocket = (
-    idPrefix: string,
-    center: { x: number; z: number },
-    tiles: ReadonlyArray<readonly [number, number]>,
-    yaw: number,
-  ): number => {
-    const baseY = sampleVoxelSurfaceTop(world, center.x, center.z);
-    for (let i = 0; i < tiles.length; i++) {
-      const off = rotateLocalXZ(tiles[i][0], tiles[i][1], yaw);
-      const tx = round2(center.x + off.x);
-      const tz = round2(center.z + off.z);
-      const ty = Math.max(baseY, sampleVoxelSurfaceTop(world, tx, tz));
-      roads.push({
-        id: `${settlement.id}_${idPrefix}_tile_${i}`,
-        kind: 'cobble_tile',
-        materialTier: tier,
-        x: tx,
-        y: ty,
-        z: tz,
-        yaw,
-        accentHex,
-      });
-      walkableSurfaces.push({
-        id: `${settlement.id}_${idPrefix}_surf_${i}`,
-        x: tx,
-        z: tz,
-        yaw,
-        halfWidth: 1.62,
-        halfDepth: 1.62,
-        yStart: round2(ty + 0.08),
-        yEnd: round2(ty + 0.08),
-        surfaceKind: 'plaza',
-      });
-      vegetationExclusions.push({ x: tx, z: tz, radius: 2.6, excludeGroundcover: true });
-    }
-    return baseY;
-  };
-
   // =========================================================================
-  // 1. HIERARCHICAL BENT STREET NETWORK & TRADING POCKETS (Terrain-first)
+  // 1. HIERARCHICAL VOXEL-INTEGRATED STREET NETWORK & TRADING POCKETS
   // =========================================================================
   const southGatePt = pt(0, 60);
   const southGateY = sampleVoxelSurfaceTop(world, southGatePt.x, southGatePt.z);
 
-  const gateCourtyardPt = pt(-2, 44);
   const pocketBalancaPt = pt(12, 24);
   const pocketMercadoresPt = pt(6, -6);
-  const civicFootPt = pt(-12, -18);
-  const civicForecourtPt = pt(-18, -21.6);
-  const cliffPosternPt = pt(4, -46);
   const eastPosternPt = pt(46, -6);
 
-  // Road A: Continuous External Arrival Road climbing from southern plain right through Porta Sul!
-  tracePolylineStreet({
-    idPrefix: 'arr_south',
-    waypoints: [
-      pt(12, 128),
-      pt(7, 108),
-      pt(3, 88),
-      pt(0, 72),
-      southGatePt,
-      pt(0, 52),
-      gateCourtyardPt,
-    ],
-    lanternStride: 4,
-    excludeRadius: 4.2,
-    flatYAtPoints: [{ x: southGatePt.x, z: southGatePt.z, radius: 4.4, y: southGateY }],
-  });
+  for (const spec of BURGH_ROAD_SPECS) {
+    tracePolylineStreet({
+      idPrefix: spec.id,
+      tier: spec.tier,
+      halfWidth: spec.halfWidth,
+      waypoints: spec.points.map(([dx, dz]) => pt(dx, dz)),
+      lanternStride: spec.lanternStride,
+      skipIfNear: spec.skipNear?.map(([dx, dz, r]) => {
+        const wpt = pt(dx, dz);
+        return { x: wpt.x, z: wpt.z, r };
+      }),
+      // Render stone hillside stairs on the exterior southern arrival hill climb (`arr_south`)
+      allowTerrainStairs: spec.id === 'arr_south',
+    });
+  }
 
-  // Road B: Bent Mercantile Spine inside walls (Porta Courtyard -> Largo da Balança -> Pátio dos Mercadores -> North Terrace)
-  tracePolylineStreet({
-    idPrefix: 'merc_spine',
-    waypoints: [
-      gateCourtyardPt,
-      pt(4, 34),
-      pocketBalancaPt,
-      pt(11, 10),
-      pocketMercadoresPt,
-      pt(10, -22),
-      pt(7, -36),
-      cliffPosternPt,
-    ],
-    lanternStride: 4,
-    excludeRadius: 3.1,
-    skipIfNear: [
-      { x: gateCourtyardPt.x, z: gateCourtyardPt.z, r: 2.2 },
-      { x: pocketBalancaPt.x, z: pocketBalancaPt.z, r: 4.4 },
-      { x: pocketMercadoresPt.x, z: pocketMercadoresPt.z, r: 4.4 },
-    ],
-  });
-
-  // Road C: Diagonal Crest Climb from Pátio dos Mercadores to Paço do Burgo ceremonial steps
-  tracePolylineStreet({
-    idPrefix: 'civic_climb',
-    waypoints: [pocketMercadoresPt, pt(-4, -12), civicFootPt, civicForecourtPt],
-    lanternStride: 3,
-    excludeRadius: 2.9,
-    skipIfNear: [
-      { x: pocketMercadoresPt.x, z: pocketMercadoresPt.z, r: 4.4 },
-      { x: civicForecourtPt.x, z: civicForecourtPt.z, r: 2.05 },
-    ],
-  });
-
-  // Road D: Stepped Old Core Alley ("Ladeira do Núcleo Antigo") climbing West Rise
-  tracePolylineStreet({
-    idPrefix: 'old_core_lane',
-    waypoints: [
-      gateCourtyardPt,
-      pt(-12, 36),
-      pt(-21, 24),
-      pt(-26, 12),
-      pt(-28, -2),
-      pt(-25, -14),
-    ],
-    lanternStride: 3,
-    excludeRadius: 2.9,
-    skipIfNear: [{ x: gateCourtyardPt.x, z: gateCourtyardPt.z, r: 2.2 }],
-  });
-
-  // Road E: Eastern Craft Lane exiting cleanly through Postigo Leste into open exterior expansion meadow!
-  tracePolylineStreet({
-    idPrefix: 'craft_east',
-    waypoints: [
-      pocketBalancaPt,
-      pt(24, 16),
-      pt(28, 4),
-      pt(34, -5),
-      eastPosternPt,
-      pt(60, -8),
-      pt(72, -10),
-    ],
-    lanternStride: 4,
-    excludeRadius: 2.9,
-    skipIfNear: [{ x: pocketBalancaPt.x, z: pocketBalancaPt.z, r: 4.4 }],
-  });
-
-  // Road F: Residential Cross-Lanes & Exterior Arrabalde Spur
-  tracePolylineStreet({
-    idPrefix: 'res_lanes',
-    waypoints: [pt(4, 34), pt(-8, 42), pt(-20, 44)],
-    lanternStride: 0,
-    excludeRadius: 2.5,
-    skipIfNear: [{ x: anchorX + 4, z: anchorZ + 34, r: 2.2 }],
-  });
-  tracePolylineStreet({
-    idPrefix: 'arrabalde_spur',
-    waypoints: [pt(3, 88), pt(10, 86), pt(17, 86)],
-    lanternStride: 0,
-    excludeRadius: 2.8,
-    skipIfNear: [{ x: anchorX + 3, z: anchorZ + 88, r: 2.2 }],
-  });
-
-  // Asymmetric Cobblestone Widening at the Two Trading Pockets (NO central circle, NO fountain!)
-  const pocket1Y = paveAsymmetricCobblePocket(
-    'pocket_balanca',
-    pocketBalancaPt,
-    [
-      [-3, -3],
-      [0, -3],
-      [3, -3],
-      [-3, 0],
-      [0, 0],
-      [3, 0],
-      [0, 3],
-      [3, 3],
-    ],
-    0.18,
-  );
-  const pocket2Y = paveAsymmetricCobblePocket(
-    'pocket_mercadores',
-    pocketMercadoresPt,
-    [
-      [-3, -3],
-      [0, -3],
-      [3, -3],
-      [-3, 0],
-      [0, 0],
-      [3, 0],
-      [-3, 3],
-      [0, 3],
-    ],
-    -0.22,
-  );
-  // Paço do Burgo forecourt landing aligned cleanly with civicYaw
-  paveAsymmetricCobblePocket(
-    'civic_forecourt',
-    civicForecourtPt,
-    [
-      [-1.5, -1.5],
-      [1.5, -1.5],
-      [-1.5, 1.5],
-      [1.5, 1.5],
-    ],
-    round2(Math.atan2(-10, -3)),
-  );
+  for (const pocket of BURGH_POCKET_REGIONS) {
+    const pCenter = pt(pocket.center[0], pocket.center[1]);
+    vegetationExclusions.push({
+      x: pCenter.x,
+      z: pCenter.z,
+      radius: Math.max(pocket.rx, pocket.rz) + 1.5,
+      excludeGroundcover: true,
+    });
+  }
+  const pocket1Y = sampleVoxelSurfaceTop(world, pocketBalancaPt.x, pocketBalancaPt.z);
+  const pocket2Y = sampleVoxelSurfaceTop(world, pocketMercadoresPt.x, pocketMercadoresPt.z);
 
   // =========================================================================
   // 2. ZONA DEFENSIVA — BARBACÃ SUL, TORRES E MURALHA POLIGONAL DE TERRENO
@@ -1118,7 +886,7 @@ export function generateBurghPhysicalLayout(
     );
   }
 
-  // Strategic Polygon Corner & Ridge Towers (responding to West Mountain Crag, NE Sea Bluff, SE Lower Corner)
+  const cliffPosternPt = pt(4, -46);
   const vSW = pt(-34, 50);
   const vWestCrag = pt(-46, 14);
   const vNW = pt(-42, -34);
@@ -1696,9 +1464,9 @@ export function generateBurghPhysicalLayout(
           id: `${id}_lamp`,
           kind: 'lantern_post',
           materialTier: 'metal',
-          x: round2(p.x - 4.4),
-          y: pocket1Y,
-          z: round2(p.z - 2.2),
+          x: round2(p.x - 4.2),
+          y: sampleVoxelSurfaceTop(world, p.x - 4.2, p.z - 4.2),
+          z: round2(p.z - 4.2),
           yaw: 0,
           accentHex,
           solidRadius: 0.3,
@@ -1846,9 +1614,9 @@ export function generateBurghPhysicalLayout(
       id: `${settlement.id}_lamp_merc_pocket2`,
       kind: 'lantern_post',
       materialTier: 'metal',
-      x: round2(pocketMercadoresPt.x - 4.2),
-      y: pocket2Y,
-      z: round2(pocketMercadoresPt.z - 3.6),
+      x: round2(pocketMercadoresPt.x + 4.4),
+      y: sampleVoxelSurfaceTop(world, pocketMercadoresPt.x + 4.4, pocketMercadoresPt.z - 3.8),
+      z: round2(pocketMercadoresPt.z - 3.8),
       yaw: 0,
       accentHex,
       solidRadius: 0.32,
@@ -2414,6 +2182,335 @@ export function generateBurghPhysicalLayout(
     });
   }
 
+  // Casa 8 (Núcleo Antigo junto à Capela): Casa da Escadaria da Capela (3m x 6m 2 pisos em pedra + reboco e galeria)
+  {
+    const id = allocId('dwelling');
+    const p = pt(-18, -3);
+    const yaw = round2(Math.PI * 0.5 - 0.25); // Front (-Z) faces WSW toward Old Core lane & Capela
+    const baseY = resolvePlotFoundationBaseY(world, p.x, p.z, yaw, [[0, -HALF], [0, HALF]]);
+    const accent = pickRoofHex(3); // #4d6b53 Cobre musgo
+    const c = new PieceCollector(settlement.id, id, p.x, baseY, p.z, yaw, 'wood', accent);
+
+    c.add('foundation_stone', 0, 0, -HALF, 0, { tier: 'stone' });
+    c.add('foundation_stone', 0, 0, HALF, 0, { tier: 'stone' });
+    c.add('stair_stone', 0, 0, -CELL - 0.75, 0, { tier: 'stone' });
+
+    c.add('doorframe', 0, F_H, -CELL, 0, { tier: 'stone' });
+    c.add('door_ornate', 0, F_H, -CELL, 0, { isOpen: false });
+    c.add('window_wall', -HALF, F_H, -HALF, Math.PI * 0.5, { tier: 'stone' });
+    c.add('window_arched', -HALF, F_H + 0.9, -HALF, Math.PI * 0.5, { tier: 'stone' });
+    c.add('wall_stone', -HALF, F_H, HALF, Math.PI * 0.5, { tier: 'stone' });
+    c.add('wall_stone', HALF, F_H, -HALF, -Math.PI * 0.5, { tier: 'stone' });
+    c.add('wall_stone', HALF, F_H, HALF, -Math.PI * 0.5, { tier: 'stone' });
+    c.add('wall_stone', 0, F_H, CELL, Math.PI, { tier: 'stone' });
+
+    c.add('floor', 0, F_H + H, -HALF, 0);
+    c.add('floor', 0, F_H + H, HALF, 0);
+    const y2 = F_H + H + FL_H;
+    c.add('gallery_overhang', 0, F_H + H, -CELL - 0.65, 0);
+    c.add('window_wall', 0, y2, -CELL, 0);
+    c.add('window_shuttered', 0, y2 + 0.9, -CELL, 0);
+    c.add('wall_plaster', -HALF, y2, -HALF, Math.PI * 0.5);
+    c.add('wall_plaster', -HALF, y2, HALF, Math.PI * 0.5);
+    c.add('wall_plaster', HALF, y2, -HALF, -Math.PI * 0.5);
+    c.add('wall_plaster', HALF, y2, HALF, -Math.PI * 0.5);
+    c.add('wall_plaster', 0, y2, CELL, Math.PI);
+
+    const rY = y2 + H;
+    c.add('wall_gable', 0, rY, -CELL, 0);
+    c.add('wall_gable', 0, rY, CELL, Math.PI);
+    c.add('roof_gable', 0, rY, -HALF, 0, { accent });
+    c.add('roof_gable', 0, rY, HALF, 0, { accent });
+    c.add('chimney', -HALF + 0.35, rY + 0.25, HALF, 0, { tier: 'stone' });
+
+    finalizeModularBlueprint({
+      id,
+      role: 'dwelling',
+      label: 'Casa da Escadaria da Capela',
+      districtId: 'dist_old_core',
+      origin: 'initial',
+      state: 'active',
+      centerX: p.x,
+      centerY: baseY,
+      centerZ: p.z,
+      yaw,
+      footprintRadius: 3.6,
+      structuralPieces: c.pieces,
+      architecturalProps: [],
+    });
+  }
+
+  // Casa 9 (Pátio Interno SW): Casa das Vigas Enxaimel (3m x 6m sobrado alto em enxaimel e balcão de pedra)
+  {
+    const id = allocId('dwelling');
+    const p = pt(-9, 22);
+    const yaw = round2(Math.PI * 0.5 + 0.12); // Front (-Z) faces WNW onto inner_sw_alley
+    const baseY = resolvePlotFoundationBaseY(world, p.x, p.z, yaw, [[0, -HALF], [0, HALF]]);
+    const accent = pickRoofHex(1); // #475c7a Ardósia azulada
+    const c = new PieceCollector(settlement.id, id, p.x, baseY, p.z, yaw, 'wood', accent);
+
+    c.add('foundation_stone', 0, 0, -HALF, 0, { tier: 'stone' });
+    c.add('foundation_stone', 0, 0, HALF, 0, { tier: 'stone' });
+    c.add('stair_stone', 0, 0, -CELL - 0.75, 0, { tier: 'stone' });
+
+    c.add('doorframe', 0, F_H, -CELL, 0, { tier: 'stone' });
+    c.add('door', 0, F_H, -CELL, 0, { isOpen: false });
+    c.add('window_wall_wide', -HALF, F_H, -HALF, Math.PI * 0.5, { tier: 'stone' });
+    c.add('window_large', -HALF, F_H + 0.85, -HALF, Math.PI * 0.5);
+    c.add('wall_stone', -HALF, F_H, HALF, Math.PI * 0.5, { tier: 'stone' });
+    c.add('wall_stone', HALF, F_H, -HALF, -Math.PI * 0.5, { tier: 'stone' });
+    c.add('wall_stone', HALF, F_H, HALF, -Math.PI * 0.5, { tier: 'stone' });
+    c.add('wall_stone', 0, F_H, CELL, Math.PI, { tier: 'stone' });
+
+    c.add('floor', 0, F_H + H, -HALF, 0);
+    c.add('floor', 0, F_H + H, HALF, 0);
+    const y2 = F_H + H + FL_H;
+    c.add('balcony_stone', 0, F_H + H, -CELL - 0.75, 0, { tier: 'stone' });
+    c.add('window_wall_tall', 0, y2, -CELL, 0);
+    c.add('window_shuttered', 0, y2 + 1.05, -CELL, 0);
+    c.add('wall_tall_timber', -HALF, y2, -HALF, Math.PI * 0.5);
+    c.add('wall_tall_timber', -HALF, y2, HALF, Math.PI * 0.5);
+    c.add('wall_tall_timber', HALF, y2, -HALF, -Math.PI * 0.5);
+    c.add('wall_tall_timber', HALF, y2, HALF, -Math.PI * 0.5);
+    c.add('wall_tall_timber', 0, y2, CELL, Math.PI);
+
+    const rY = y2 + TH;
+    c.add('wall_gable', 0, rY, -CELL, 0);
+    c.add('wall_gable', 0, rY, CELL, Math.PI);
+    c.add('roof_gable', 0, rY, -HALF, 0, { accent });
+    c.add('roof_gable', 0, rY, HALF, 0, { accent });
+    c.add('roof_ridge', 0, rY + R_H, -HALF, Math.PI * 0.5);
+    c.add('roof_ridge', 0, rY + R_H, HALF, Math.PI * 0.5);
+    c.add('roof_dormer', -HALF - 0.1, rY + 0.35, -HALF, Math.PI * 0.5);
+    c.add('chimney', HALF - 0.35, rY + 0.3, HALF - 0.35, 0, { tier: 'stone' });
+
+    finalizeModularBlueprint({
+      id,
+      role: 'dwelling',
+      label: 'Casa das Vigas Enxaimel',
+      districtId: 'dist_residential',
+      origin: 'initial',
+      state: 'active',
+      centerX: p.x,
+      centerY: baseY,
+      centerZ: p.z,
+      yaw,
+      footprintRadius: 3.6,
+      structuralPieces: c.pieces,
+      architecturalProps: [],
+    });
+  }
+
+  // Casa 10 (Setor Residencial SE): Morada do Alpendre Sul (6m x 3m com pórtico lateral em arco e cobertura mista)
+  {
+    const id = allocId('dwelling');
+    const p = pt(12, 39);
+    const yaw = 0.14; // Front (-Z) faces North directly onto res_se_lane
+    const baseY = resolvePlotFoundationBaseY(world, p.x, p.z, yaw, [[-HALF, 0], [HALF, 0]]);
+    const accent = pickRoofHex(5); // #9c6b3b Cedro dourado
+    const c = new PieceCollector(settlement.id, id, p.x, baseY, p.z, yaw, 'wood', accent);
+
+    c.add('foundation_stone', -HALF, 0, 0, 0, { tier: 'stone' });
+    c.add('foundation_stone', HALF, 0, 0, 0, { tier: 'stone' });
+    c.add('stair_stone', HALF, 0, -HALF - 0.75, 0, { tier: 'stone' });
+
+    // Left open vaulted veranda (-HALF), right enclosed plaster+stone residence (+HALF)
+    c.add('arch', -HALF, F_H, -HALF, 0, { tier: 'stone' });
+    c.add('arch', -CELL, F_H, 0, Math.PI * 0.5, { tier: 'stone' });
+    c.add('arch', -HALF, F_H, HALF, Math.PI, { tier: 'stone' });
+    c.add('doorframe', 0, F_H, 0, Math.PI * 0.5, { tier: 'stone' });
+    c.add('door', 0, F_H, 0, Math.PI * 0.5, { isOpen: false });
+    c.add('window_wall_wide', HALF, F_H, -HALF, 0);
+    c.add('window_large', HALF, F_H + 0.85, -HALF, 0);
+    c.add('wall_plaster', CELL, F_H, 0, -Math.PI * 0.5);
+    c.add('wall_stone', HALF, F_H, HALF, Math.PI, { tier: 'stone' });
+    c.add('hearth_fireplace', HALF, F_H, HALF - 0.55, Math.PI, { tier: 'stone' });
+
+    const rY = F_H + H;
+    c.add('roof_pyramid', -HALF, rY, 0, 0, { accent });
+    c.add('roof_gable', HALF, rY, 0, 0, { accent });
+    c.add('wall_gable', HALF, rY, -HALF, 0);
+    c.add('wall_gable', HALF, rY, HALF, Math.PI);
+    c.add('chimney', HALF + 0.3, rY + 0.3, HALF - 0.3, 0, { tier: 'stone' });
+
+    finalizeModularBlueprint({
+      id,
+      role: 'dwelling',
+      label: 'Morada do Alpendre Sul',
+      districtId: 'dist_residential',
+      origin: 'initial',
+      state: 'active',
+      centerX: p.x,
+      centerY: baseY,
+      centerZ: p.z,
+      yaw,
+      footprintRadius: 3.9,
+      structuralPieces: c.pieces,
+      architecturalProps: [],
+    });
+  }
+
+  // Casa 11 (Terraço Norte-Centro): Sobrado do Pátio dos Mercadores (3m x 6m pedra e reboco, toldo comercial + águas-furtadas)
+  {
+    const id = allocId('dwelling');
+    const p = pt(2, -20);
+    const yaw = round2(-Math.PI * 0.5 + 0.15); // Front (-Z) faces East toward merc_spine
+    const baseY = resolvePlotFoundationBaseY(world, p.x, p.z, yaw, [[0, -HALF], [0, HALF]]);
+    const accent = pickRoofHex(4); // #7c4352 Vinho antigo
+    const c = new PieceCollector(settlement.id, id, p.x, baseY, p.z, yaw, 'wood', accent);
+
+    c.add('foundation_stone', 0, 0, -HALF, 0, { tier: 'stone' });
+    c.add('foundation_stone', 0, 0, HALF, 0, { tier: 'stone' });
+    c.add('stair_stone', 0, 0, -CELL - 0.75, 0, { tier: 'stone' });
+
+    c.add('doorframe', 0, F_H, -CELL, 0, { tier: 'stone' });
+    c.add('door_ornate', 0, F_H, -CELL, 0, { isOpen: false });
+    c.add('shop_awning', 0, F_H + 1.55, -CELL - 0.28, 0, { accent });
+    c.add('wall_stone', -HALF, F_H, -HALF, Math.PI * 0.5, { tier: 'stone' });
+    c.add('wall_stone', -HALF, F_H, HALF, Math.PI * 0.5, { tier: 'stone' });
+    c.add('window_wall', HALF, F_H, -HALF, -Math.PI * 0.5, { tier: 'stone' });
+    c.add('window_arched', HALF, F_H + 0.9, -HALF, -Math.PI * 0.5, { tier: 'stone' });
+    c.add('wall_stone', HALF, F_H, HALF, -Math.PI * 0.5, { tier: 'stone' });
+    c.add('wall_stone', 0, F_H, CELL, Math.PI, { tier: 'stone' });
+
+    c.add('floor', 0, F_H + H, -HALF, 0);
+    c.add('floor', 0, F_H + H, HALF, 0);
+    const y2 = F_H + H + FL_H;
+    c.add('gallery_overhang', 0, F_H + H, -CELL - 0.65, 0);
+    c.add('window_wall', 0, y2, -CELL, 0);
+    c.add('window_shuttered', 0, y2 + 0.9, -CELL, 0);
+    c.add('wall_timber_tudor', -HALF, y2, -HALF, Math.PI * 0.5);
+    c.add('wall_timber_tudor', -HALF, y2, HALF, Math.PI * 0.5);
+    c.add('wall_timber_tudor', HALF, y2, -HALF, -Math.PI * 0.5);
+    c.add('wall_timber_tudor', HALF, y2, HALF, -Math.PI * 0.5);
+    c.add('wall_timber_tudor', 0, y2, CELL, Math.PI);
+
+    const rY = y2 + H;
+    c.add('wall_gable', 0, rY, -CELL, 0);
+    c.add('wall_gable', 0, rY, CELL, Math.PI);
+    c.add('roof_gable', 0, rY, -HALF, 0, { accent });
+    c.add('roof_gable', 0, rY, HALF, 0, { accent });
+    c.add('roof_dormer', HALF + 0.1, rY + 0.35, -HALF, -Math.PI * 0.5);
+    c.add('chimney', -HALF + 0.35, rY + 0.25, HALF - 0.3, 0, { tier: 'stone' });
+
+    finalizeModularBlueprint({
+      id,
+      role: 'dwelling',
+      label: 'Sobrado do Pátio dos Mercadores',
+      districtId: 'dist_residential',
+      origin: 'initial',
+      state: 'active',
+      centerX: p.x,
+      centerY: baseY,
+      centerZ: p.z,
+      yaw,
+      footprintRadius: 3.6,
+      structuralPieces: c.pieces,
+      architecturalProps: [],
+    });
+  }
+
+  // Casa 12 (Arrabalde Exterior Poente): Casa da Tecelã do Arrabalde (6m x 3m oficina rural e moradia fora da Porta Sul)
+  {
+    const id = allocId('dwelling');
+    const p = pt(-12, 80);
+    const yaw = round2(-Math.PI * 0.5 - 0.18); // Front (-Z) faces East toward arrabalde_west_spur
+    const baseY = resolvePlotFoundationBaseY(world, p.x, p.z, yaw, [[-HALF, 0], [HALF, 0]]);
+    const accent = pickRoofHex(0); // #b4533c Terracota
+    const c = new PieceCollector(settlement.id, id, p.x, baseY, p.z, yaw, 'wood', accent);
+
+    c.add('foundation_stone', -HALF, 0, 0, 0, { tier: 'stone' });
+    c.add('foundation_stone', HALF, 0, 0, 0, { tier: 'stone' });
+    c.add('stair_stone', -HALF, 0, -HALF - 0.75, 0, { tier: 'stone' });
+
+    c.add('doorframe', -HALF, F_H, -HALF, 0, { tier: 'stone' });
+    c.add('door', -HALF, F_H, -HALF, 0, { isOpen: false });
+    c.add('shop_awning', -HALF, F_H + 1.55, -HALF - 0.28, 0, { accent });
+    c.add('window_wall_wide', HALF, F_H, -HALF, 0);
+    c.add('window_large', HALF, F_H + 0.85, -HALF, 0);
+    c.add('wall_stone', -CELL, F_H, 0, Math.PI * 0.5, { tier: 'stone' });
+    c.add('wall_plaster', CELL, F_H, 0, -Math.PI * 0.5);
+    c.add('wall_stone', -HALF, F_H, HALF, Math.PI, { tier: 'stone' });
+    c.add('wall_plaster', HALF, F_H, HALF, Math.PI);
+    c.add('hearth_fireplace', HALF, F_H, HALF - 0.55, Math.PI, { tier: 'stone' });
+
+    const rY = F_H + H;
+    c.add('wall_gable_wide', 0, rY, -HALF, 0);
+    c.add('wall_gable_wide', 0, rY, HALF, Math.PI);
+    c.add('roof_gable_wide', 0, rY, 0, 0, { accent });
+    c.add('roof_ridge', 0, rY + WR_H, 0, Math.PI * 0.5);
+    c.add('chimney', HALF - 0.25, rY + 0.45, HALF - 0.25, 0, { tier: 'stone' });
+
+    finalizeModularBlueprint({
+      id,
+      role: 'dwelling',
+      label: 'Casa da Tecelã do Arrabalde',
+      districtId: 'dist_residential',
+      origin: 'initial',
+      state: 'active',
+      centerX: p.x,
+      centerY: baseY,
+      centerZ: p.z,
+      yaw,
+      footprintRadius: 3.9,
+      structuralPieces: c.pieces,
+      architecturalProps: [
+        {
+          id: `${id}_lamp`,
+          kind: 'lantern_post',
+          materialTier: 'metal',
+          x: round2(p.x + 3.2),
+          y: sampleVoxelSurfaceTop(world, p.x + 3.2, p.z - 2.6),
+          z: round2(p.z - 2.6),
+          yaw: 0,
+          accentHex,
+          solidRadius: 0.3,
+          solidHeight: 2.8,
+          hasWarmLight: true,
+        },
+        {
+          id: `${id}_crates`,
+          kind: 'storage_crates',
+          materialTier: 'wood',
+          x: round2(p.x + 2.4),
+          y: sampleVoxelSurfaceTop(world, p.x + 2.4, p.z + 2.9),
+          z: round2(p.z + 2.9),
+          yaw: 0.35,
+          accentHex,
+          solidRadius: 1.05,
+          solidHeight: 1.35,
+        },
+      ],
+    });
+  }
+
+  // Remove any street-traced lantern that lands too close to a building piece or market prop
+  const filteredLanterns = lanterns.filter((lamp) => {
+    for (let bi = 0; bi < buildings.length; bi++) {
+      const bp = buildings[bi];
+      for (let pi = 0; pi < bp.architecturalProps.length; pi++) {
+        const prop = bp.architecturalProps[pi];
+        if (prop.kind === 'lantern_post') continue;
+        const minClear = (prop.solidRadius ?? 1.0) + 1.35;
+        if (Math.hypot(lamp.x - prop.x, lamp.z - prop.z) < minClear) {
+          return false;
+        }
+      }
+      for (let si = 0; si < bp.structuralPieces.length; si++) {
+        const sp = bp.structuralPieces[si];
+        if (
+          Math.abs(lamp.y - sp.position.y) < 3.0 &&
+          Math.hypot(lamp.x - sp.position.x, lamp.z - sp.position.z) < 2.05
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  });
+  lanterns.length = 0;
+  lanterns.push(...filteredLanterns);
+
   // Silence unused PRNG linter warning while keeping deterministic revision hook available
   void rng();
 
@@ -2469,7 +2566,7 @@ export function generateBurghPhysicalLayout(
   ];
 
   return {
-    version: 4,
+    version: 5,
     revision,
     materialTier: tier,
     accentHex,
@@ -2477,7 +2574,7 @@ export function generateBurghPhysicalLayout(
     plazaY: centerY,
     plazaZ: anchorZ,
     plazaRadius: 9.5,
-    footprintRadius: 110,
+    footprintRadius: 112,
     districts,
     buildings,
     roads,

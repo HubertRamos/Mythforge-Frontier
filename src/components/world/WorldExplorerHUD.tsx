@@ -105,16 +105,16 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
       data-testid="world-explorer-hud"
       className="fixed inset-0 z-10 pointer-events-none select-none"
     >
-      {/* Top Controls: Top-Right compact bar in Character Mode (keeps HUDRoot top-left clear), Top-Left in Aerial Mode */}
+      {/* Top Controls: Top-Right compact bar in Character Mode (stacks below zone badge on <640px), Top-Left in Aerial Mode */}
       <div
-        className={`fixed top-3 flex flex-wrap items-center gap-2 pointer-events-auto ${
-          isCharacterMode ? 'right-3' : 'left-3'
+        className={`fixed flex flex-wrap items-center gap-1.5 sm:gap-2 pointer-events-auto max-w-[calc(100vw-16px)] ${
+          isCharacterMode ? 'top-10 right-2 sm:top-3 sm:right-3 justify-end' : 'top-2 left-2 sm:top-3 sm:left-3'
         }`}
       >
         {!isCharacterMode && (
           <div
             data-testid="world-region-badge"
-            className="px-3 py-1.5 bg-[#0b1119]/92 border border-[#3a4a5e] text-xs font-semibold text-[#f1f5f9] shadow-lg"
+            className="px-2.5 py-1 sm:px-3 sm:py-1.5 bg-[#0b1119]/92 border border-[#3a4a5e] text-[11px] sm:text-xs font-semibold text-[#f1f5f9] shadow-lg"
           >
             <span className="text-[#d4a054] font-bold">{regionLabel}</span>
             <span className="mx-2 text-[#475569]">|</span>
@@ -137,7 +137,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
           data-testid="world-mode-toggle"
           onMouseDown={(e) => e.stopPropagation()}
           onClick={onToggleExploreMode}
-          className={`px-3 py-1.5 border text-xs font-bold cursor-pointer ${
+          className={`px-2 py-1 sm:px-3 sm:py-1.5 border text-[11px] sm:text-xs font-bold cursor-pointer ${
             isCharacterMode
               ? 'bg-[#0e3a52]/95 hover:bg-[#134e6f] border-[#38bdf8] text-[#e0f2fe]'
               : 'bg-[#2a2112]/95 hover:bg-[#3d2f18] border-[#d4a054] text-[#fde68a]'
@@ -151,7 +151,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
           data-testid="world-map-toggle"
           onMouseDown={(e) => e.stopPropagation()}
           onClick={onToggleMap}
-          className={`px-2.5 py-1.5 border text-xs font-bold cursor-pointer ${
+          className={`px-2 py-1 sm:px-2.5 sm:py-1.5 border text-[11px] sm:text-xs font-bold cursor-pointer ${
             snapshot.mapOpen
               ? 'bg-[#c79248] border-[#f4d799] text-[#0c1118]'
               : 'bg-[#111822]/92 hover:bg-[#1a2433] border-[#c79248]/60 text-[#f4d799]'
@@ -170,7 +170,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
               ? `Fallback automático: ${snapshot.recoveryFallbackReason}`
               : 'Alternar renderização segura sem HDR/pós-processamento'
           }
-          className={`px-2.5 py-1.5 border text-xs font-bold cursor-pointer ${
+          className={`px-2 py-1 sm:px-2.5 sm:py-1.5 border text-[11px] sm:text-xs font-bold cursor-pointer ${
             snapshot.recoveryMode
               ? 'bg-[#78350f]/95 hover:bg-[#92400e] border-[#f59e0b] text-[#fef3c7]'
               : 'bg-[#111822]/92 hover:bg-[#1a2433] border-[#3a4a5e] text-[#cbd5e1]'
@@ -185,7 +185,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
           onMouseDown={(e) => e.stopPropagation()}
           onClick={onToggleDiagnostics}
           title="Alternar painel de desempenho e perfis gráficos [F3]"
-          className={`px-2.5 py-1.5 border text-xs font-bold cursor-pointer ${
+          className={`px-2 py-1 sm:px-2.5 sm:py-1.5 border text-[11px] sm:text-xs font-bold cursor-pointer ${
             snapshot.diagnosticsVisible
               ? 'bg-[#0e3a52]/95 hover:bg-[#134e6f] border-[#38bdf8] text-[#e0f2fe]'
               : 'bg-[#111822]/92 hover:bg-[#1a2433] border-[#3a4a5e] text-[#cbd5e1]'
@@ -199,7 +199,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
           data-testid="world-to-arena-btn"
           onMouseDown={(e) => e.stopPropagation()}
           onClick={onEnterArena}
-          className="px-2.5 py-1.5 bg-[#151e2a]/92 hover:bg-[#1e2b3c] border border-[#c79248]/75 text-xs font-bold text-[#f4d799] cursor-pointer"
+          className="px-2 py-1 sm:px-2.5 sm:py-1.5 bg-[#151e2a]/92 hover:bg-[#1e2b3c] border border-[#c79248]/75 text-[11px] sm:text-xs font-bold text-[#f4d799] cursor-pointer"
         >
           Arena de Testes
         </button>
@@ -208,7 +208,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
           type="button"
           onMouseDown={(e) => e.stopPropagation()}
           onClick={onReturnTitle}
-          className="px-2.5 py-1.5 bg-[#111822]/92 hover:bg-[#1a2433] border border-[#3a4a5e] text-xs font-semibold text-[#cbd5e1] cursor-pointer"
+          className="px-2 py-1 sm:px-2.5 sm:py-1.5 bg-[#111822]/92 hover:bg-[#1a2433] border border-[#3a4a5e] text-[11px] sm:text-xs font-semibold text-[#cbd5e1] cursor-pointer"
         >
           Menu
         </button>

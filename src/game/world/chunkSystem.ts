@@ -30,6 +30,8 @@ import {
   WorldTerrainAtmosphereState,
   WorldTerrainMaterialHandle,
 } from '../rendering/worldTerrainMaterial';
+import { BURGH_STREET_BOUND_RADIUS } from '../civilization/burghRoadNetwork';
+import { evaluateBurghStreetAt } from '../civilization/burghStreetSurface';
 import { ConservativeVisibilitySystem } from './visibilityOcclusion';
 
 const SECTION_VOXEL_COUNT = CHUNK_SIZE_X * SECTION_SIZE * CHUNK_SIZE_Z; // 4096
@@ -158,6 +160,15 @@ function evaluateUnloadedVoxelPoint(
     water.hasWater,
     preFeatures,
   );
+  if (evalRes.solid && iy === sy && !water.hasWater) {
+    const anchor = world.getBurghStreetAnchor();
+    if (anchor) {
+      const street = evaluateBurghStreetAt(wx, wz, anchor.x, anchor.z, world.tectonics.seedNum);
+      if (street?.isCorePaving) {
+        return { solid: true, material: street.primaryMaterial };
+      }
+    }
+  }
   return { solid: evalRes.solid, material: evalRes.material };
 }
 
@@ -470,6 +481,14 @@ export function generateVoxelChunkData(
     }
   }
 
+  const burghAnchor = world.getBurghStreetAnchor();
+  const checkBurghStreets =
+    burghAnchor !== null &&
+    worldX0 + CHUNK_SIZE_X >= burghAnchor.x - BURGH_STREET_BOUND_RADIUS &&
+    worldX0 <= burghAnchor.x + BURGH_STREET_BOUND_RADIUS &&
+    worldZ0 + CHUNK_SIZE_Z >= burghAnchor.z - BURGH_STREET_BOUND_RADIUS &&
+    worldZ0 <= burghAnchor.z + BURGH_STREET_BOUND_RADIUS;
+
   for (let lz = 0; lz < CHUNK_SIZE_Z; lz++) {
     const fz = (lz + 0.5) / 4;
     const iz0 = Math.min(3, Math.floor(fz));
@@ -529,12 +548,18 @@ export function generateVoxelChunkData(
         ? Math.floor(Math.max(world.config.seaLevel, water.baseSurfaceY))
         : world.config.seaLevel;
 
+      const streetOverlay =
+        checkBurghStreets && burghAnchor
+          ? evaluateBurghStreetAt(wx, wz, burghAnchor.x, burghAnchor.z, seedNum)
+          : null;
+
       const blendInfo = evaluateSurfaceMaterialBlend(
         sample,
         _ecoForBlendScratch,
         slopeSteepness,
         water,
         seedNum,
+        streetOverlay,
       );
 
       surfaceMaterials[idx] = blendInfo.primary;

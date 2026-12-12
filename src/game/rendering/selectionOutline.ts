@@ -1,91 +1,77 @@
 import * as THREE from 'three';
 
+interface SavedEmissive {
+  material: THREE.MeshStandardMaterial;
+  emissiveHex: number;
+  emissiveIntensity: number;
+}
+
 /**
- * Renders a crisp 3D edge-contour outline strictly on the currently selected
- * interactive object (door, gate, or shrine). Clears immediately when target is null.
+ * Lightweight highlight controller that tints the currently targeted interactive
+ * prop (door or runic waystone) via emissive glow and restores original material state cleanly.
  */
 export class SelectionOutlineController {
-  private readonly edgesCache = new WeakMap<THREE.BufferGeometry, THREE.EdgesGeometry>();
-  private readonly lineMaterial: THREE.LineBasicMaterial;
-  private readonly activeLines: THREE.LineSegments[] = [];
-  private activeTargetId: string | null = null;
-  private activeRoot: THREE.Object3D | null = null;
+  private colorHex: number;
+  private activeId: string | null = null;
+  private activeObject: THREE.Object3D | null = null;
+  private savedEmissives: SavedEmissive[] = [];
 
-  constructor(colorHex = 0x7dd3fc) {
-    this.lineMaterial = new THREE.LineBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.95,
-      depthTest: true,
-      depthWrite: false,
-    });
+  constructor(initialColorHex = 0x7dd3fc) {
+    this.colorHex = initialColorHex;
   }
 
-  public getActiveTargetId(): string | null {
-    return this.activeTargetId;
+  public setColor(hex: number): void {
+    if (this.colorHex === hex) return;
+    this.colorHex = hex;
+    for (let i = 0; i < this.savedEmissives.length; i++) {
+      this.savedEmissives[i].material.emissive.setHex(this.colorHex);
+    }
   }
 
-  public setColor(colorHex: number): void {
-    this.lineMaterial.color.setHex(colorHex);
-  }
-
-  public setTarget(targetId: string | null, rootObject: THREE.Object3D | null): void {
-    if (this.activeTargetId === targetId && this.activeRoot === rootObject) {
+  public setTarget(id: string | null, object: THREE.Object3D | null): void {
+    if (id === this.activeId && object === this.activeObject) {
       return;
     }
-
     this.clear();
+    if (!id || !object) return;
 
-    if (!targetId || !rootObject) {
-      return;
-    }
+    this.activeId = id;
+    this.activeObject = object;
+    const seen = new Set<THREE.Material>();
 
-    this.activeTargetId = targetId;
-    this.activeRoot = rootObject;
-
-    rootObject.traverse((child) => {
+    object.traverse((child) => {
       const mesh = child as THREE.Mesh;
-      if (!mesh.isMesh || !mesh.visible) return;
-      if (mesh.userData?.isSelectionOutline || mesh.userData?.targetKind === 'interactable') {
-        return;
+      if (!mesh.isMesh || !mesh.material) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (let i = 0; i < mats.length; i++) {
+        const mat = mats[i];
+        if (seen.has(mat)) continue;
+        seen.add(mat);
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          this.savedEmissives.push({
+            material: mat,
+            emissiveHex: mat.emissive.getHex(),
+            emissiveIntensity: mat.emissiveIntensity,
+          });
+          mat.emissive.setHex(this.colorHex);
+          mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.38);
+        }
       }
-      const mat = mesh.material as THREE.Material | THREE.Material[];
-      if (Array.isArray(mat)) {
-        if (mat.every((m) => !m || m.visible === false)) return;
-      } else if (mat && mat.visible === false) {
-        return;
-      }
-
-      let edgesGeo = this.edgesCache.get(mesh.geometry);
-      if (!edgesGeo) {
-        edgesGeo = new THREE.EdgesGeometry(mesh.geometry, 24);
-        this.edgesCache.set(mesh.geometry, edgesGeo);
-      }
-
-      const line = new THREE.LineSegments(edgesGeo, this.lineMaterial);
-      line.renderOrder = 6;
-      line.scale.setScalar(1.006);
-      line.raycast = () => {};
-      line.userData.isSelectionOutline = true;
-      line.userData.cameraIgnore = true;
-      line.userData.cameraEnvIgnore = true;
-      mesh.add(line);
-      this.activeLines.push(line);
     });
   }
 
   public clear(): void {
-    for (let i = 0; i < this.activeLines.length; i++) {
-      const line = this.activeLines[i];
-      line.parent?.remove(line);
+    for (let i = 0; i < this.savedEmissives.length; i++) {
+      const entry = this.savedEmissives[i];
+      entry.material.emissive.setHex(entry.emissiveHex);
+      entry.material.emissiveIntensity = entry.emissiveIntensity;
     }
-    this.activeLines.length = 0;
-    this.activeTargetId = null;
-    this.activeRoot = null;
+    this.savedEmissives = [];
+    this.activeId = null;
+    this.activeObject = null;
   }
 
   public dispose(): void {
     this.clear();
-    this.lineMaterial.dispose();
   }
 }

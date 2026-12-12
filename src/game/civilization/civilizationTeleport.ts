@@ -259,3 +259,233 @@ export function computeSafeFlightTeleportPose(
     pitchDeg,
   };
 }
+
+export interface SettlementCharacterSpawnPose {
+  x: number;
+  y?: number;
+  z: number;
+  yaw: number;
+  cameraAzimuthDeg: number;
+  settlementId: string | null;
+}
+
+/**
+ * Resolves a collision-free character spawn pose inside a settlement (defaulting to
+ * Burgo de Pedralva's cobblestone Largo da Balança when available).
+ */
+export function resolveSettlementCharacterSpawn(
+  world: WorldGeographicModel,
+  settlementId = 'set_pedralva_burgh',
+  focusTarget?: string | null,
+): SettlementCharacterSpawnPose {
+  const civs = world.getCivilizations();
+  const targetSettlement =
+    civs.getSettlementById(settlementId) ??
+    civs.getSettlementById('set_pedralva_burgh') ??
+    civs.getSettlementById('set_reference_city') ??
+    civs.getSettlements()[0];
+  const layout = targetSettlement?.physicalLayout;
+
+  if (!targetSettlement || !layout) {
+    const fallback = world.findCharacterSpawnPoint();
+    return {
+      x: fallback.x,
+      z: fallback.z,
+      yaw: 0,
+      cameraAzimuthDeg: 0,
+      settlementId: null,
+    };
+  }
+
+  const target = focusTarget ?? '';
+
+  if (targetSettlement.id === 'set_pedralva_burgh') {
+    const gateBp = layout.buildings.find((b) => b.role === 'gatehouse');
+    const civicBp = layout.buildings.find((b) => b.role === 'civic_hall');
+
+    if ((target === 'gate' || target === 'castle') && gateBp) {
+      const cos = Math.cos(gateBp.yaw);
+      const sin = Math.sin(gateBp.yaw);
+      const lx = 0;
+      const lz = 11.5;
+      const spawnX = gateBp.centerX + (lx * cos + lz * sin);
+      const spawnZ = gateBp.centerZ + (-lx * sin + lz * cos);
+      const dx = gateBp.centerX - spawnX;
+      const dz = gateBp.centerZ - spawnZ;
+      return {
+        x: Number(spawnX.toFixed(2)),
+        z: Number(spawnZ.toFixed(2)),
+        yaw: Math.atan2(dx, dz),
+        cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+        settlementId: targetSettlement.id,
+      };
+    }
+
+    if (target === 'civic' && civicBp) {
+      const spawnX = civicBp.centerX + 14.5;
+      const spawnZ = civicBp.centerZ + 4.4;
+      const lx = civicBp.centerX - spawnX;
+      const lz = civicBp.centerZ - spawnZ;
+      return {
+        x: Number(spawnX.toFixed(2)),
+        z: Number(spawnZ.toFixed(2)),
+        yaw: Math.atan2(lx, lz),
+        cameraAzimuthDeg: (Math.atan2(-lx, -lz) * 180) / Math.PI,
+        settlementId: targetSettlement.id,
+      };
+    }
+
+    if (
+      target === 'oldcore' ||
+      target === 'craft' ||
+      target === 'residential' ||
+      target === 'market'
+    ) {
+      const distMap: Record<string, string> = {
+        oldcore: 'dist_old_core',
+        craft: 'dist_craft',
+        residential: 'dist_residential',
+        market: 'dist_market',
+      };
+      const dist = layout.districts?.find((d) => d.id === distMap[target]);
+      const anchorX = dist?.x ?? layout.plazaX;
+      const anchorZ = dist?.z ?? layout.plazaZ;
+      const offX = target === 'oldcore' ? 8.5 : target === 'craft' ? -9.5 : -7.5;
+      const offZ = target === 'market' ? 9.5 : 8.5;
+      const spawnX = anchorX + offX;
+      const spawnZ = anchorZ + offZ;
+      const dx = anchorX - spawnX;
+      const dz = anchorZ - spawnZ;
+      return {
+        x: Number(spawnX.toFixed(2)),
+        z: Number(spawnZ.toFixed(2)),
+        yaw: Math.atan2(dx, dz),
+        cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+        settlementId: targetSettlement.id,
+      };
+    }
+
+    // Default Burgo de Pedralva spawn: open cobblestone Largo da Balança entrance looking NNW down Eixo Mercantil
+    const focusX = layout.plazaX + 6.5;
+    const focusZ = layout.plazaZ - 16.0;
+    const spawnX = layout.plazaX + 8.5;
+    const spawnZ = layout.plazaZ + 25.8;
+    const dx = focusX - spawnX;
+    const dz = focusZ - spawnZ;
+    return {
+      x: Number(spawnX.toFixed(2)),
+      z: Number(spawnZ.toFixed(2)),
+      yaw: Math.atan2(dx, dz),
+      cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+      settlementId: targetSettlement.id,
+    };
+  }
+
+  if (targetSettlement.id === 'set_reference_city') {
+    const gateBp = layout.buildings.find((b) => b.role === 'gatehouse');
+    const mirBp = layout.buildings.find((b) => b.role === 'castle_overlook');
+    const keepBp = layout.buildings.find((b) => b.role === 'castle_keep');
+
+    if (target === 'castle' && gateBp) {
+      const cos = Math.cos(gateBp.yaw);
+      const sin = Math.sin(gateBp.yaw);
+      const lx = 0;
+      const lz = 9.2;
+      const spawnX = gateBp.centerX + (lx * cos + lz * sin);
+      const spawnZ = gateBp.centerZ + (-lx * sin + lz * cos);
+      const dx = gateBp.centerX - spawnX;
+      const dz = gateBp.centerZ - spawnZ;
+      return {
+        x: spawnX,
+        z: spawnZ,
+        yaw: Math.atan2(dx, dz),
+        cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+        settlementId: targetSettlement.id,
+      };
+    }
+
+    if (target === 'mirante' && mirBp) {
+      const sin = Math.sin(mirBp.yaw);
+      const cos = Math.cos(mirBp.yaw);
+      const spawnX = mirBp.centerX + 0.8 * sin;
+      const spawnZ = mirBp.centerZ + 0.8 * cos;
+      const outX = -sin;
+      const outZ = -cos;
+      return {
+        x: spawnX,
+        y: mirBp.centerY + 0.24,
+        z: spawnZ,
+        yaw: Math.atan2(outX, outZ),
+        cameraAzimuthDeg: (Math.atan2(-outX, -outZ) * 180) / Math.PI,
+        settlementId: targetSettlement.id,
+      };
+    }
+
+    if (target === 'artisans' || target === 'archive') {
+      const distId = target === 'artisans' ? 'dist_artisans' : 'dist_archive';
+      const dist = layout.districts?.find((d) => d.id === distId);
+      const anchorX = dist?.x ?? layout.plazaX;
+      const anchorZ = dist?.z ?? layout.plazaZ;
+      const dx = layout.plazaX - anchorX;
+      const dz = layout.plazaZ - anchorZ;
+      const len = Math.max(1, Math.hypot(dx, dz));
+      return {
+        x: anchorX + (dx / len) * 6.0,
+        z: anchorZ + (dz / len) * 6.0,
+        yaw: Math.atan2(-dx, -dz),
+        cameraAzimuthDeg: (Math.atan2(dx, dz) * 180) / Math.PI,
+        settlementId: targetSettlement.id,
+      };
+    }
+
+    // Default Reference City spawn: Market Plaza cobblestone edge facing fountain & Castelo beyond
+    const focusX = keepBp?.centerX ?? layout.plazaX;
+    const focusZ = keepBp?.centerZ ?? layout.plazaZ - 40;
+    const dx = focusX - layout.plazaX;
+    const dz = focusZ - layout.plazaZ;
+    const len = Math.max(1, Math.hypot(dx, dz));
+    return {
+      x: layout.plazaX - (dx / len) * 4.8,
+      z: layout.plazaZ - (dz / len) * 4.8,
+      yaw: Math.atan2(dx, dz),
+      cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+      settlementId: targetSettlement.id,
+    };
+  }
+
+  // Rural village or general settlement spawn: open plaza ring / arrival path looking toward well & tavern/inn
+  const innBp =
+    layout.buildings.find((b) => b.role === 'tavern_guild') ??
+    layout.buildings.find((b) => b.role === 'civic_hall') ??
+    layout.buildings.find((b) => b.role === 'dwelling');
+  const arrivalAnchor = layout.districts?.find((d) => d.id === 'dist_village_arrival');
+  if (arrivalAnchor) {
+    const dx = layout.plazaX - arrivalAnchor.x;
+    const dz = layout.plazaZ - arrivalAnchor.z;
+    const len = Math.max(1, Math.hypot(dx, dz));
+    const isArrivalFocus = target === 'arrival';
+    const spawnX = isArrivalFocus ? arrivalAnchor.x : layout.plazaX - (dx / len) * 4.2;
+    const spawnZ = isArrivalFocus ? arrivalAnchor.z : layout.plazaZ - (dz / len) * 4.2;
+    return {
+      x: Number(spawnX.toFixed(2)),
+      z: Number(spawnZ.toFixed(2)),
+      yaw: Math.atan2(dx, dz),
+      cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+      settlementId: targetSettlement.id,
+    };
+  }
+
+  const targetX = innBp?.centerX ?? layout.plazaX;
+  const targetZ = innBp?.centerZ ?? layout.plazaZ - 14;
+  const dx = targetX - layout.plazaX;
+  const dz = targetZ - layout.plazaZ;
+  const len = Math.max(1, Math.hypot(dx, dz));
+  return {
+    x: Number((layout.plazaX - (dx / len) * 3.8).toFixed(2)),
+    z: Number((layout.plazaZ - (dz / len) * 3.8).toFixed(2)),
+    yaw: Math.atan2(dx, dz),
+    cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+    settlementId: targetSettlement.id,
+  };
+}
+

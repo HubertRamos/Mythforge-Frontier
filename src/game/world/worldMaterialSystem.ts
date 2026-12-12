@@ -1,3 +1,4 @@
+import type { BurghStreetSample } from '../civilization/burghStreetSurface';
 import { EcosystemSample, evaluateEcosystem } from './ecosystemGenerator';
 import { GeoSample } from './geologyGenerator';
 import { WaterVolumeSample } from './hydrologyGenerator';
@@ -308,6 +309,7 @@ export function evaluateSurfaceMaterialBlend(
   slopeSteepness: number, // 0 = flat, 1 = vertical cliff
   water: WaterVolumeSample | null,
   seedNum: number,
+  burghStreetOverlay?: BurghStreetSample | null,
 ): SurfaceMaterialBlend {
   const wx = geo.worldX;
   const wz = geo.worldZ;
@@ -511,13 +513,48 @@ export function evaluateSurfaceMaterialBlend(
     clamp((lerp(pRgb[2], sRgb[2], blend) + noiseMicro * 0.025) * wetDarken, 0.04, 0.96),
   ];
 
+  const basePrimaryAtlas = getAtlasIndexForMaterial(primary);
+  const baseSecondaryAtlas = getAtlasIndexForMaterial(secondary);
+
+  if (burghStreetOverlay && burghStreetOverlay.pavingStrength > 0.04 && slopeSteepness < 0.36) {
+    const pStr = clamp(burghStreetOverlay.pavingStrength * (1 - smoothstep(0.24, 0.36, slopeSteepness)), 0, 1);
+    if (pStr > 0.04) {
+      const sTint = burghStreetOverlay.tintRgb;
+      const mixedTint: [number, number, number] = [
+        clamp(lerp(tintRgb[0], sTint[0], pStr), 0.04, 0.96),
+        clamp(lerp(tintRgb[1], sTint[1], pStr), 0.04, 0.96),
+        clamp(lerp(tintRgb[2], sTint[2], pStr), 0.04, 0.96),
+      ];
+      if (burghStreetOverlay.isCorePaving) {
+        return {
+          primary: burghStreetOverlay.primaryMaterial,
+          secondary: primary,
+          blend: burghStreetOverlay.atlasBlend,
+          wetness: Math.max(wetness * 0.35, 0.04),
+          primaryAtlas: burghStreetOverlay.primaryAtlas,
+          secondaryAtlas: burghStreetOverlay.secondaryAtlas,
+          tintRgb: mixedTint,
+        };
+      }
+      return {
+        primary: pStr > 0.48 ? burghStreetOverlay.primaryMaterial : primary,
+        secondary: pStr > 0.48 ? primary : burghStreetOverlay.primaryMaterial,
+        blend: clamp(lerp(blend, burghStreetOverlay.primaryAtlas === 15 ? 0.55 : 0.45, pStr), 0, 0.95),
+        wetness: Math.max(wetness * 0.5, 0.03),
+        primaryAtlas: pStr > 0.46 ? burghStreetOverlay.primaryAtlas : basePrimaryAtlas,
+        secondaryAtlas: pStr > 0.46 ? basePrimaryAtlas : burghStreetOverlay.primaryAtlas,
+        tintRgb: mixedTint,
+      };
+    }
+  }
+
   return {
     primary,
     secondary,
     blend,
     wetness,
-    primaryAtlas: getAtlasIndexForMaterial(primary),
-    secondaryAtlas: getAtlasIndexForMaterial(secondary),
+    primaryAtlas: basePrimaryAtlas,
+    secondaryAtlas: baseSecondaryAtlas,
     tintRgb,
   };
 }

@@ -297,14 +297,44 @@ function evaluateTileSample(
       };
     }
     default: {
-      // Tile 15: Universal natural rock grain
-      const h = f1 * 0.6 + f2 * 0.4;
+      // Tile 15: Medieval irregular dressed cobblestone setts & mortar joints
+      let minD1 = 99;
+      let minD2 = 99;
+      let bestTone = 0.5;
+      const grid = 9;
+      const gx = u * grid;
+      const gy = v * grid;
+      const ix = Math.floor(gx);
+      const iy = Math.floor(gy);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const rowShift = ((iy + dy) & 1) * 0.42;
+          const cx = ix + dx + 0.16 + rowShift * 0.25 + tileHash2(ix + dx, iy + dy, grid, 31) * 0.56;
+          const cy = iy + dy + 0.16 + tileHash2(ix + dx, iy + dy, grid, 79) * 0.58;
+          // Slightly anisotropic Manhattan/Euclidean blend gives squarish medieval stone setts
+          const adx = Math.abs(gx - cx);
+          const ady = Math.abs(gy - cy);
+          const d = Math.hypot(adx, ady) * 0.72 + Math.max(adx, ady) * 0.32;
+          if (d < minD1) {
+            minD2 = minD1;
+            minD1 = d;
+            bestTone = tileHash2(ix + dx, iy + dy, grid, 149);
+          } else if (d < minD2) {
+            minD2 = d;
+          }
+        }
+      }
+      const joint = clamp01((minD2 - minD1) * 4.2);
+      const crown = clamp01(1 - minD1 * 1.15);
+      const h = joint * (0.48 + crown * 0.42) + f2 * 0.1;
+      const warmShift = (bestTone - 0.5) * 28;
+      const mortarDark = 0.62 + 0.38 * joint;
       return {
-        r: 176 + h * 54,
-        g: 176 + h * 54,
-        b: 176 + h * 54,
+        r: (182 + h * 46 + warmShift) * mortarDark,
+        g: (174 + h * 44 + warmShift * 0.65) * mortarDark,
+        b: (162 + h * 40 - warmShift * 0.45) * mortarDark,
         height: h,
-        roughness: 0.85 - h * 0.08,
+        roughness: 0.88 - joint * 0.12 - f1 * 0.04,
       };
     }
   }
@@ -351,7 +381,7 @@ export function createTerrainAtlasTexturePair(maxAnisotropy = 1): {
     }
 
     // Pass 2: compute seamless wrapped finite-difference normals for RG channels
-    const slopeGain = tileIdx === 4 ? 3.4 : tileIdx === 11 ? 2.8 : 2.35;
+    const slopeGain = tileIdx === 4 ? 3.4 : tileIdx === 15 ? 3.2 : tileIdx === 11 ? 2.8 : 2.35;
     for (let y = 0; y < tile; y++) {
       const ym = (y - 1 + tile) % tile;
       const yp = (y + 1) % tile;

@@ -20,7 +20,7 @@ export const PlayerStatus: React.FC<PlayerStatusProps> = React.memo(({ hp, maxHp
     <div
       data-testid="player-status"
       aria-label="Player Status"
-      className="shrink-0 w-[116px] sm:w-[178px] md:w-[208px] h-[38px] sm:h-[58px] md:h-[62px] flex flex-col justify-center px-2 sm:px-3 py-1 sm:py-2 bg-[#0d1219]/84 border border-[#455365]/85 shadow-[0_10px_28px_rgba(5,9,15,0.58)]"
+      className="shrink-0 w-[98px] sm:w-[178px] md:w-[208px] h-[36px] sm:h-[58px] md:h-[62px] flex flex-col justify-center px-1.5 sm:px-3 py-1 sm:py-2 bg-[#0d1219]/84 border border-[#455365]/85 shadow-[0_10px_28px_rgba(5,9,15,0.58)]"
     >
       <div className="flex items-baseline justify-between gap-1 sm:gap-2 mb-1 sm:mb-1.5">
         <LevelDisplay level={level} />

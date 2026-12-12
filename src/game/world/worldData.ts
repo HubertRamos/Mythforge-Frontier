@@ -23,6 +23,7 @@ import {
   CivilizationStorageAdapter,
   CivilizationWorldManager,
 } from '../civilization/civilizationSimulation';
+import { PEDRALVA_DEFAULT_ANCHOR } from '../civilization/burghRoadNetwork';
 import {
   CHUNK_SIZE_X,
   CHUNK_SIZE_Z,
@@ -269,10 +270,22 @@ export class WorldGeographicModel {
   public readonly modifications = new WorldModificationStore();
   public readonly vegetationModifications = new VegetationModificationStore();
   private _civilizations: CivilizationWorldManager | null = null;
+  private _burghStreetAnchor: { x: number; z: number } | null = null;
 
   constructor(seed: string = DEFAULT_WORLD_SEED) {
     this.config = createWorldConfig(seed);
     this.tectonics = buildMacroTectonicModel(this.config.seed);
+    if (this.config.seed === DEFAULT_WORLD_SEED) {
+      this._burghStreetAnchor = { x: PEDRALVA_DEFAULT_ANCHOR.x, z: PEDRALVA_DEFAULT_ANCHOR.z };
+    }
+  }
+
+  public setBurghStreetAnchor(x: number, z: number): void {
+    this._burghStreetAnchor = { x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 };
+  }
+
+  public getBurghStreetAnchor(): { x: number; z: number } | null {
+    return this._burghStreetAnchor;
   }
 
   public getCivilizations(

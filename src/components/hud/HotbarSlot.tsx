@@ -36,7 +36,7 @@ export const HotbarSlot: React.FC<HotbarSlotProps> = React.memo(({ slot, selecte
       onClick={() => onSelect?.(slot.slotIndex)}
       title={slot.itemName ? `${slot.itemName} [${slot.slotIndex + 1}]` : `Espaço ${slot.slotIndex + 1}`}
       aria-label={slot.itemName ? `${slot.itemName}, Slot ${slot.slotIndex + 1}` : `Empty Slot ${slot.slotIndex + 1}`}
-      className={`relative w-[28px] h-[28px] sm:w-10 sm:h-10 md:w-11 md:h-11 flex items-center justify-center transition-colors duration-150 pointer-events-auto cursor-pointer ${
+      className={`relative w-[26px] h-[26px] sm:w-10 sm:h-10 md:w-11 md:h-11 flex items-center justify-center transition-colors duration-150 pointer-events-auto cursor-pointer ${
         selected
           ? 'bg-[#1c2635]/92 border-2 border-[#e0b266] shadow-[inset_0_0_8px_rgba(224,178,102,0.16),0_0_10px_rgba(224,178,102,0.18)]'
           : isEmpty

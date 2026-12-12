@@ -613,6 +613,8 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
       candidates[0]?.site ?? evaluateGeographicSite(world, spawnFallback.x, spawnFallback.z);
   }
 
+  world.setBurghStreetAnchor(chosenSite.x, chosenSite.z);
+
   const socId = 'soc_pedralva_burgh';
   const terId = 'ter_pedralva_burgh';
   const setId = 'set_pedralva_burgh';
@@ -738,6 +740,13 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
     lastSimulatedTick: 0,
   };
 
+  const allSocieties = [society];
+  const allTerritories = [territory];
+  const allSettlements = [citySettlement];
+
+  buildTerritoryContestedLinks(allTerritories);
+  buildInitialRelations(allSocieties, allTerritories, rng);
+
   const historicalEvents: WorldHistoricalEvent[] = [
     {
       id: 'evt_pedralva_founding',
@@ -758,8 +767,6 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
   void chooseOrganizationForSite;
   void resolveSecondaryScale;
   void findSatelliteSettlementSite;
-  void buildTerritoryContestedLinks;
-  void buildInitialRelations;
   void synthesizeWord;
 
   return {
@@ -769,11 +776,11 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
       seed,
       worldYear: 1,
       simulationTick: 0,
-      societies: [society],
-      territories: [territory],
-      settlements: [citySettlement],
+      societies: allSocieties,
+      territories: allTerritories,
+      settlements: allSettlements,
       historicalEvents,
     },
-    nextIdSeq: 100,
+    nextIdSeq: 120,
   };
 }

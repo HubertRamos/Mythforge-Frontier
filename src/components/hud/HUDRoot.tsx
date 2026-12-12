@@ -74,11 +74,11 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
     >
       {/* Top-left discreet Zone & Inventory quick access */}
       {hud.phase === 'playing' && !hud.inventoryOpen && (
-        <div className="fixed top-3 left-3 flex items-center gap-2 pointer-events-auto">
+        <div className="fixed top-2 left-2 sm:top-3 sm:left-3 max-w-[calc(100vw-16px)] flex flex-wrap items-center gap-1.5 sm:gap-2 pointer-events-auto">
           {hud.activeZoneLabel && (
             <div
               data-testid="arena-zone-badge"
-              className="px-2.5 py-1 bg-[#0b1017]/84 border border-[#364457]/90 text-[11px] font-semibold text-[#e2e8f0]"
+              className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-[#0b1017]/84 border border-[#364457]/90 text-[10px] sm:text-[11px] font-semibold text-[#e2e8f0] truncate max-w-[230px] sm:max-w-none"
             >
               {hud.activeZoneLabel}
             </div>
@@ -88,7 +88,7 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
             data-testid="hud-inventory-button"
             onMouseDown={(e) => e.stopPropagation()}
             onClick={onToggleInventory}
-            className="px-2.5 py-1 bg-[#141c27]/90 hover:bg-[#1e2938] border border-[#c79248]/75 text-[11px] font-bold text-[#f4d799] cursor-pointer"
+            className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-[#141c27]/90 hover:bg-[#1e2938] border border-[#c79248]/75 text-[10px] sm:text-[11px] font-bold text-[#f4d799] cursor-pointer"
           >
             [E] Inventário
           </button>
@@ -372,7 +372,7 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
       {/* Unified Bottom-Center Composition: [PlayerStatus] | [Contextual Bar + 7-Slot Hotbar] */}
       <div
         data-testid="hud-bottom-dock"
-        className="fixed bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 flex items-end justify-center gap-1.5 sm:gap-2.5 md:gap-3"
+        className="fixed bottom-2 sm:bottom-5 left-1/2 -translate-x-1/2 max-w-[calc(100vw-12px)] flex items-end justify-center gap-1 sm:gap-2.5 md:gap-3"
       >
         <PlayerStatus
           hp={hud.playerHp}

@@ -3177,7 +3177,8 @@ export function createBuildingModelLibrary(
       addMesh(root, getBox(0.95, 0.85, 0.14), p.emberMat, 1.25, 1.45, 2.35, false);
     } else if (kind === 'market_stall_awning') {
       // Colorful striped merchant pavilion with counter, crates & hanging lantern
-      addMesh(root, getBox(3.6, 1.2, 2.3), p.stoneMat, 0, -0.5, 0, false);
+      addMesh(root, getBox(3.6, 1.2, 2.3), p.stoneMat, 0, -0.46, 0, false);
+      addMesh(root, getBox(3.45, 0.16, 2.16), p.timberMat, 0, 0.1, 0, false);
       addMesh(root, getBox(3.2, 0.85, 0.88), p.plankMat, 0, 0.45, 0.35, false);
       for (const sx of [-1.52, 1.52]) {
         for (const sz of [-0.95, 0.95]) {

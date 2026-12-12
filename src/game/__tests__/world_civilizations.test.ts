@@ -390,7 +390,11 @@ test('Initial settlements generate physical non-voxel modular 3D layouts grounde
   for (const st of settlements) {
     assert.ok(st.physicalLayout, `Settlement ${st.name} must carry a physicalLayout from creation`);
     assert.ok(st.physicalLayout.buildings.length >= 16, `Settlement ${st.name} must have rich physical buildings`);
-    assert.ok(st.physicalLayout.roads.length >= 12, `Settlement ${st.name} must generate circulation streets`);
+    const circulationCount =
+      st.id === 'set_pedralva_burgh'
+        ? st.physicalLayout.roads.length + (st.physicalLayout.walkableSurfaces?.length ?? 0)
+        : st.physicalLayout.roads.length;
+    assert.ok(circulationCount >= 12, `Settlement ${st.name} must generate circulation streets`);
     assert.ok(st.physicalLayout.vegetationExclusions.length >= 5);
 
     const roles = new Set(st.physicalLayout.buildings.map((b) => b.role));
