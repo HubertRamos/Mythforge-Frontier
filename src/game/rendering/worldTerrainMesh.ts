@@ -215,7 +215,7 @@ function buildTileGeometries(
       const slopeGrad = Math.sqrt(Math.max(0, 1 - normY * normY)) / Math.max(0.15, normY);
       const eco = evaluateEcosystem(wx, wz, world.tectonics, sample, slopeGrad);
       const water =
-        size <= 256 || sample.isOcean || sample.hydrologyPotential > 0.16
+        size <= 512 || sample.isOcean || sample.hydrologyPotential > 0.08
           ? world.sampleWaterAt(wx, wz, 0, sample.elevation)
           : null;
       const streetOverlay =

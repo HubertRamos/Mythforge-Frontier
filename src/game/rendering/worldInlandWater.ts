@@ -996,7 +996,11 @@ export class WorldInlandWaterRenderer {
           float streak2 = cos(scroll * 1.45 - vEdge * 4.5);
           float currentWave = streak1 * 0.5 + streak2 * 0.5;
 
-          vec3 clearRiver = mix(vec3(0.11, 0.58, 0.63), vec3(0.02, 0.30, 0.47), vEdge);
+          float arcticWater = smoothstep(650.0, 1450.0, vWorldPos.x) * smoothstep(-320.0, -960.0, vWorldPos.z);
+          float volcWater = smoothstep(1600.0, 2400.0, vWorldPos.x) * smoothstep(500.0, 1100.0, vWorldPos.z);
+          vec3 clearRiver = mix(vec3(0.11, 0.60, 0.65), vec3(0.02, 0.31, 0.48), vEdge);
+          clearRiver = mix(clearRiver, mix(vec3(0.20, 0.68, 0.82), vec3(0.05, 0.34, 0.56), vEdge), arcticWater);
+          clearRiver = mix(clearRiver, mix(vec3(0.14, 0.42, 0.44), vec3(0.04, 0.18, 0.24), vEdge), volcWater);
           vec3 siltyRiver = mix(vec3(0.21, 0.45, 0.34), vec3(0.09, 0.27, 0.24), vEdge);
           vec3 col = mix(clearRiver, siltyRiver, vTurbidity);
 
@@ -1126,8 +1130,12 @@ export class WorldInlandWaterRenderer {
           vec3 camToLake = vWorldPos - uCamPos;
           float lakeCamDist = length(camToLake);
           float dT = smoothstep(0.4, 9.0, vDepth);
-          vec3 lakeShallow = vec3(0.11, 0.61, 0.66);
-          vec3 lakeDeep    = vec3(0.02, 0.23, 0.44);
+          float arcticWater = smoothstep(650.0, 1450.0, vWorldPos.x) * smoothstep(-320.0, -960.0, vWorldPos.z);
+          float volcWater = smoothstep(1600.0, 2400.0, vWorldPos.x) * smoothstep(500.0, 1100.0, vWorldPos.z);
+          vec3 lakeShallow = mix(vec3(0.11, 0.62, 0.66), vec3(0.20, 0.68, 0.82), arcticWater);
+          lakeShallow = mix(lakeShallow, vec3(0.15, 0.45, 0.46), volcWater);
+          vec3 lakeDeep    = mix(vec3(0.02, 0.24, 0.44), vec3(0.04, 0.28, 0.50), arcticWater);
+          lakeDeep = mix(lakeDeep, vec3(0.04, 0.16, 0.22), volcWater);
           vec3 marshShallow = vec3(0.17, 0.39, 0.22);
           vec3 marshDeep    = vec3(0.06, 0.20, 0.14);
 

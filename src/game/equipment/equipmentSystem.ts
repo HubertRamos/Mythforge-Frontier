@@ -260,7 +260,11 @@ function syncMainHandFromActiveHotbar(inventory: EquipmentInventoryState): void 
 export function createInitialInventory(
   environment?: Pick<
     GameEnvironmentConfig,
-    'freeEquipmentTesting' | 'infiniteBuildingResources' | 'starterTerraformingKit' | 'freeBuildMode'
+    | 'mode'
+    | 'freeEquipmentTesting'
+    | 'infiniteBuildingResources'
+    | 'starterTerraformingKit'
+    | 'freeBuildMode'
   >,
 ): EquipmentInventoryState {
   const slots: (EquipmentItemDef | null)[] = new Array<EquipmentItemDef | null>(
@@ -308,9 +312,11 @@ export function createInitialInventory(
     const shovelDef = getItemDefinition('camp_shovel');
     const pickDef = getItemDefinition('iron_pickaxe');
     const levelerDef = getItemDefinition('terrain_leveler');
+    const axeDef = getItemDefinition('woodcutter_axe');
     const shovelMax = shovelDef?.maxDurability ?? 140;
     const pickMax = pickDef?.maxDurability ?? 160;
     const levelerMax = levelerDef?.maxDurability ?? 240;
+    const axeMax = axeDef?.maxDurability ?? 200;
 
     slots[2] = createEquipmentItemDefFromId('camp_shovel');
     hotbarStacks[2] = {
@@ -333,9 +339,14 @@ export function createInitialInventory(
       durability: levelerMax,
       maxDurability: levelerMax,
     };
-    if (environment?.freeBuildMode) {
-      const axeDef = getItemDefinition('woodcutter_axe');
-      const axeMax = axeDef?.maxDurability ?? 200;
+
+    const isSandboxOrFreeBuild =
+      Boolean(environment?.freeBuildMode) ||
+      environment?.mode === 'test_sandbox' ||
+      Boolean(environment?.freeEquipmentTesting);
+
+    if (environment?.freeBuildMode || !isSandboxOrFreeBuild) {
+      // Both Free Build and Campaign Exploration start with woodcutter_axe for tree & log gathering
       slots[5] = createEquipmentItemDefFromId('woodcutter_axe');
       hotbarStacks[5] = {
         itemId: 'woodcutter_axe',
@@ -343,7 +354,6 @@ export function createInitialInventory(
         durability: axeMax,
         maxDurability: axeMax,
       };
-      backpackSlots[19] = { itemId: 'blasting_charge', quantity: 4 };
     } else {
       slots[5] = createEquipmentItemDefFromId('blasting_charge');
       hotbarStacks[5] = {
@@ -352,21 +362,26 @@ export function createInitialInventory(
       };
     }
 
-    backpackSlots[14] = { itemId: 'earth_soil', quantity: 24 };
-    backpackSlots[15] = { itemId: 'coastal_sand', quantity: 16 };
-    backpackSlots[16] = { itemId: 'river_gravel', quantity: 16 };
-    backpackSlots[17] = {
-      itemId: 'reinforced_shovel',
-      quantity: 1,
-      durability: 260,
-      maxDurability: 260,
-    };
-    backpackSlots[18] = {
-      itemId: 'runesteel_pickaxe',
-      quantity: 1,
-      durability: 320,
-      maxDurability: 320,
-    };
+    if (isSandboxOrFreeBuild) {
+      backpackSlots[14] = { itemId: 'earth_soil', quantity: 24 };
+      backpackSlots[15] = { itemId: 'coastal_sand', quantity: 16 };
+      backpackSlots[16] = { itemId: 'river_gravel', quantity: 16 };
+      backpackSlots[17] = {
+        itemId: 'reinforced_shovel',
+        quantity: 1,
+        durability: 260,
+        maxDurability: 260,
+      };
+      backpackSlots[18] = {
+        itemId: 'runesteel_pickaxe',
+        quantity: 1,
+        durability: 320,
+        maxDurability: 320,
+      };
+      if (environment?.freeBuildMode) {
+        backpackSlots[19] = { itemId: 'blasting_charge', quantity: 4 };
+      }
+    }
   }
 
   slots[BUILDING_BENCH_SLOT_INDEX] = BUILDING_BENCH_ITEM;

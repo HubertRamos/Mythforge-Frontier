@@ -205,6 +205,121 @@ export function sampleOceanWaveSurfaceY(
   return SEA_LEVEL + tideOffset + (w1 * 0.65 + w2 * 0.35) * waveAmp;
 }
 
+const PEDRALVA_EXCLUSION_X = -1260;
+const PEDRALVA_EXCLUSION_Z = -194;
+const PEDRALVA_LAKE_EXCLUSION_R = 265;
+const PEDRALVA_RIVER_EXCLUSION_R = 225;
+
+function isNearPedralva(x: number, z: number, radius: number): boolean {
+  const dx = x - PEDRALVA_EXCLUSION_X;
+  const dz = z - PEDRALVA_EXCLUSION_Z;
+  return dx * dx + dz * dz < radius * radius;
+}
+
+function getRegionalMarinePalette(
+  worldX: number,
+  worldZ: number,
+  model: MacroTectonicModel,
+): {
+  shallowColor: [number, number, number];
+  deepColor: [number, number, number];
+  fogColor: [number, number, number];
+} {
+  const skarnhal = model.continents[4];
+  const ignis = model.continents[3];
+  const orodun = model.continents[2];
+
+  const distSkarn = skarnhal
+    ? Math.hypot(worldX - skarnhal.centerX, worldZ - skarnhal.centerZ)
+    : Infinity;
+  const distIgnis = ignis
+    ? Math.hypot(worldX - ignis.centerX, worldZ - ignis.centerZ)
+    : Infinity;
+  const distOrodun = orodun
+    ? Math.hypot(worldX - orodun.centerX, worldZ - orodun.centerZ)
+    : Infinity;
+
+  // Arctic seas around Skarnhal & northern boreal waters
+  if (distSkarn < 1550 || (worldZ < -1080 && worldX > 400)) {
+    const t = clamp(1 - (distSkarn - 850) / 700, 0, 1);
+    return {
+      shallowColor: [0.16 + t * 0.08, 0.56 + t * 0.06, 0.72 + t * 0.06],
+      deepColor: [0.02, 0.13, 0.29],
+      fogColor: [0.03, 0.16, 0.30],
+    };
+  }
+
+  // Dark mineral volcanic waters around Ignis Bastion & Arquipélago das Cinzas
+  if (distIgnis < 1280 || (worldX > 1550 && worldZ > 720)) {
+    return {
+      shallowColor: [0.12, 0.42, 0.46],
+      deepColor: [0.02, 0.10, 0.18],
+      fogColor: [0.03, 0.12, 0.19],
+    };
+  }
+
+  // Warm turquoise shelves around Valdris, Kaelthar, Eryndor, Coroa Partida, and Orodun bays
+  if (distOrodun < 1350) {
+    return {
+      shallowColor: [0.13, 0.63, 0.65],
+      deepColor: [0.02, 0.15, 0.32],
+      fogColor: [0.03, 0.18, 0.31],
+    };
+  }
+
+  return {
+    shallowColor: [0.12, 0.70, 0.72],
+    deepColor: [0.02, 0.15, 0.33],
+    fogColor: [0.03, 0.19, 0.33],
+  };
+}
+
+function getRegionalLakePalette(
+  continentIndex: number,
+  isMarsh: boolean,
+): {
+  shallowColor: [number, number, number];
+  deepColor: [number, number, number];
+  fogColor: [number, number, number];
+} {
+  if (isMarsh) {
+    return {
+      shallowColor: [0.16, 0.44, 0.27],
+      deepColor: [0.06, 0.21, 0.15],
+      fogColor: [0.07, 0.20, 0.14],
+    };
+  }
+  if (continentIndex === 4) {
+    // Skarnhal glacial lake: crisp icy sapphire-cyan
+    return {
+      shallowColor: [0.22, 0.68, 0.80],
+      deepColor: [0.04, 0.27, 0.46],
+      fogColor: [0.05, 0.26, 0.41],
+    };
+  }
+  if (continentIndex === 3) {
+    // Ignis geothermal basin lake: darker mineral slate-teal
+    return {
+      shallowColor: [0.16, 0.46, 0.46],
+      deepColor: [0.04, 0.18, 0.23],
+      fogColor: [0.05, 0.18, 0.21],
+    };
+  }
+  if (continentIndex === 2) {
+    // Orodun desert oasis: vibrant clear oasis turquoise
+    return {
+      shallowColor: [0.14, 0.72, 0.66],
+      deepColor: [0.04, 0.33, 0.40],
+      fogColor: [0.05, 0.30, 0.36],
+    };
+  }
+  return {
+    shallowColor: [0.14, 0.64, 0.62],
+    deepColor: [0.04, 0.28, 0.38],
+    fogColor: [0.05, 0.26, 0.34],
+  };
+}
+
 /**
  * Generates deterministic lakes, marshes, sinuous downhill rivers, and dramatic waterfalls
  * across all 5 continents using the pre-carved base geological relief.
@@ -225,28 +340,46 @@ export function getOrBuildWorldHydrology(
   for (let ci = 0; ci < model.continents.length; ci++) {
     const cont = model.continents[ci];
 
-    // 1. Place 1-2 natural upland/plateau lakes per continent at elevated basins
+    // 1. Place 1-2 natural upland/plateau/oasis/glacial lakes per continent
     const lakeCandidates: { x: number; z: number; baseY: number }[] = [];
     for (let step = 0; step < 36; step++) {
       const ang = (step / 36) * Math.PI * 2 + rng() * 0.12;
       const rad = cont.boundingRadius * (0.12 + (step % 4) * 0.14);
       const lx = cont.centerX + Math.cos(ang) * rad;
       const lz = cont.centerZ + Math.sin(ang) * rad;
+      if (isNearPedralva(lx, lz, PEDRALVA_LAKE_EXCLUSION_R)) continue;
       const elev = sampleBaseElev(lx, lz, model);
-      if (elev >= 8 && elev <= 58) {
+      const maxLakeElev = ci === 2 ? 42 : 58;
+      if (elev >= 8 && elev <= maxLakeElev) {
         lakeCandidates.push({ x: lx, z: lz, baseY: elev });
       }
     }
 
-    // Also probe plateau & valley midpoints
-    const plElev = sampleBaseElev(cont.plateauCenter.x, cont.plateauCenter.z, model);
-    if (plElev >= 14 && plElev <= 74) {
-      lakeCandidates.unshift({ x: cont.plateauCenter.x, z: cont.plateauCenter.z, baseY: plElev });
+    // For Orodun (ci=2), prioritize sheltered rift oasis basins over high arid plateaus;
+    // for other continents, also probe plateau/basin midpoints.
+    if (ci === 2 && cont.riftValleys[0]?.points.length) {
+      const riftPts = cont.riftValleys[0].points;
+      const oasisPt = riftPts[Math.min(riftPts.length - 1, 2)];
+      const oasisElev = sampleBaseElev(oasisPt.x, oasisPt.z, model);
+      if (oasisElev >= 6 && oasisElev <= 42) {
+        lakeCandidates.unshift({ x: oasisPt.x, z: oasisPt.z, baseY: oasisElev });
+      }
+    } else {
+      const plElev = sampleBaseElev(cont.plateauCenter.x, cont.plateauCenter.z, model);
+      if (
+        plElev >= 14 &&
+        plElev <= 74 &&
+        !isNearPedralva(cont.plateauCenter.x, cont.plateauCenter.z, PEDRALVA_LAKE_EXCLUSION_R)
+      ) {
+        lakeCandidates.unshift({ x: cont.plateauCenter.x, z: cont.plateauCenter.z, baseY: plElev });
+      }
     }
 
+    const maxLakesForContinent = ci === 2 || ci === 3 ? 1 : 2;
     const continentLakes: HydrologyLake[] = [];
-    for (let lIdx = 0; lIdx < Math.min(2, lakeCandidates.length); lIdx++) {
+    for (let lIdx = 0; lIdx < Math.min(maxLakesForContinent, lakeCandidates.length); lIdx++) {
       const cand = lakeCandidates[lIdx === 0 ? 0 : Math.floor(lakeCandidates.length * 0.55)];
+      if (isNearPedralva(cand.x, cand.z, PEDRALVA_LAKE_EXCLUSION_R)) continue;
       // Avoid overlapping previous lake
       if (
         continentLakes.some(
@@ -256,8 +389,8 @@ export function getOrBuildWorldHydrology(
         continue;
       }
 
-      const radiusX = 36 + rng() * 28;
-      const radiusZ = 28 + rng() * 24;
+      const radiusX = (ci === 2 ? 28 : 36) + rng() * (ci === 2 ? 16 : 28);
+      const radiusZ = (ci === 2 ? 24 : 28) + rng() * (ci === 2 ? 14 : 24);
       const rot = rng() * Math.PI;
       const maxProbeR = Math.max(radiusX, radiusZ) * 1.15;
 
@@ -275,10 +408,11 @@ export function getOrBuildWorldHydrology(
       const surfaceY = clamp(minRimY - 0.85, SEA_LEVEL + 2.2, 66);
       const maxDepth = 4.8 + rng() * 4.5;
       const pad = 26;
+      const allowMarshLake = (ci === 0 || ci === 1) && lIdx === 1 && surfaceY < 14;
       const lake: HydrologyLake = {
         id: `lake-${ci}-${lIdx}`,
         continentIndex: ci,
-        waterType: lIdx === 1 && surfaceY < 14 ? 'marsh' : 'lake',
+        waterType: allowMarshLake ? 'marsh' : 'lake',
         centerX: cand.x,
         centerZ: cand.z,
         radiusX,
@@ -288,7 +422,15 @@ export function getOrBuildWorldHydrology(
         surfaceY,
         bedY: surfaceY - maxDepth,
         maxDepth,
-        turbidity: lIdx === 1 && surfaceY < 14 ? 0.52 : 0.14 + rng() * 0.12,
+        turbidity: allowMarshLake
+          ? 0.52
+          : ci === 4
+            ? 0.08
+            : ci === 3
+              ? 0.26
+              : ci === 2
+                ? 0.11
+                : 0.14 + rng() * 0.12,
         salinity: 0,
         minX: cand.x - maxProbeR - pad,
         maxX: cand.x + maxProbeR + pad,
@@ -302,37 +444,59 @@ export function getOrBuildWorldHydrology(
       });
     }
 
-    // 2. Route 2 downhill rivers per continent (primary from lake/highland + secondary from opposite spine/rift)
+    // 2. Route continental rivers (sparse on arid Orodun & volcanic Ignis, rich on Valdris, Kaelthar & Skarnhal)
     const riverStarts: { x: number; z: number; startY: number; preferredDirAngle: number; widthBase: number }[] = [];
-    if (continentLakes.length > 0) {
+    if (continentLakes.length > 0 && ci !== 3) {
       const l0 = continentLakes[0];
-      // Aim toward closest sea sector away from continent center
       const outAng = Math.atan2(l0.centerZ - cont.centerZ, l0.centerX - cont.centerX);
-      riverStarts.push({
-        x: l0.centerX + Math.cos(outAng) * (l0.radiusX * 0.72),
-        z: l0.centerZ + Math.sin(outAng) * (l0.radiusZ * 0.72),
-        startY: l0.surfaceY,
-        preferredDirAngle: outAng,
-        widthBase: 9.5 + rng() * 4.5,
-      });
+      const rx = l0.centerX + Math.cos(outAng) * (l0.radiusX * 0.72);
+      const rz = l0.centerZ + Math.sin(outAng) * (l0.radiusZ * 0.72);
+      if (!isNearPedralva(rx, rz, PEDRALVA_RIVER_EXCLUSION_R)) {
+        riverStarts.push({
+          x: rx,
+          z: rz,
+          startY: l0.surfaceY,
+          preferredDirAngle: outAng,
+          widthBase: (ci === 2 ? 6.8 : 9.5) + rng() * (ci === 2 ? 2.4 : 4.5),
+        });
+      }
     }
 
     // Secondary river starting near spine/valley flowing out on an alternate bearing
     const spine = cont.mountainSpines[0];
-    if (spine && spine.points.length >= 2) {
+    if (spine && spine.points.length >= 2 && (ci !== 2 || riverStarts.length === 0)) {
       const midPt = spine.points[Math.floor(spine.points.length * 0.35)];
       const altAng =
         Math.atan2(midPt.z - cont.centerZ, midPt.x - cont.centerX) + (ci % 2 === 0 ? 1.15 : -1.15);
       const sx = midPt.x + Math.cos(altAng) * 75;
       const sz = midPt.z + Math.sin(altAng) * 75;
       const sy = sampleBaseElev(sx, sz, model);
-      if (sy > SEA_LEVEL + 6) {
+      if (sy > SEA_LEVEL + 6 && !isNearPedralva(sx, sz, PEDRALVA_RIVER_EXCLUSION_R)) {
         riverStarts.push({
           x: sx,
           z: sz,
           startY: clamp(sy - 0.8, SEA_LEVEL + 4, 58),
           preferredDirAngle: altAng,
           widthBase: 7.5 + rng() * 3.5,
+        });
+      }
+    }
+
+    // Kaelthar (ci=1) receives a 3rd river feeding the Vast Gulf / Pântanos Velkar delta basin
+    if (ci === 1 && cont.riftValleys[0]?.points.length >= 2) {
+      const rPt = cont.riftValleys[0].points[1];
+      const deltaAng = Math.atan2(
+        cont.riftValleys[0].points[cont.riftValleys[0].points.length - 1].z - rPt.z,
+        cont.riftValleys[0].points[cont.riftValleys[0].points.length - 1].x - rPt.x,
+      );
+      const sy = sampleBaseElev(rPt.x, rPt.z, model);
+      if (sy > SEA_LEVEL + 4) {
+        riverStarts.push({
+          x: rPt.x,
+          z: rPt.z,
+          startY: clamp(sy - 0.8, SEA_LEVEL + 3.5, 48),
+          preferredDirAngle: deltaAng,
+          widthBase: 8.8 + rng() * 3.2,
         });
       }
     }
@@ -362,7 +526,7 @@ export function getOrBuildWorldHydrology(
           break;
         }
 
-        // Steer downhill toward coast with gentle sinuous meandering
+        // Steer downhill toward coast with gentle sinuous meandering while strictly avoiding Pedralva
         let bestAngle = curDir;
         let bestScore = Infinity;
         for (let k = -4; k <= 4; k++) {
@@ -374,7 +538,8 @@ export function getOrBuildWorldHydrology(
           const turnPenalty = Math.abs(k) * 1.35;
           const outwardBias =
             Math.cos(candAng - st.preferredDirAngle) < 0.15 ? 24 : 0;
-          const score = py + turnPenalty + outwardBias;
+          const pedralvaPenalty = isNearPedralva(px, pz, PEDRALVA_RIVER_EXCLUSION_R) ? 2500 : 0;
+          const score = py + turnPenalty + outwardBias + pedralvaPenalty;
           if (score < bestScore) {
             bestScore = score;
             bestAngle = candAng;
@@ -383,8 +548,13 @@ export function getOrBuildWorldHydrology(
 
         const meander = Math.sin(s * 0.42 + rIdx * 1.9 + ci) * 0.14;
         curDir = curDir * 0.45 + (bestAngle + meander) * 0.55;
-        curX += Math.cos(curDir) * stepLen;
-        curZ += Math.sin(curDir) * stepLen;
+        const nextX = curX + Math.cos(curDir) * stepLen;
+        const nextZ = curZ + Math.sin(curDir) * stepLen;
+        if (isNearPedralva(nextX, nextZ, PEDRALVA_RIVER_EXCLUSION_R - 15)) {
+          break;
+        }
+        curX = nextX;
+        curZ = nextZ;
       }
 
       if (pathPts.length < 4) continue;
@@ -442,7 +612,7 @@ export function getOrBuildWorldHydrology(
         const sy0 = surfHeights[i];
         const sy1 = surfHeights[i + 1];
         const drop = sy0 - sy1;
-        const isWaterfall = i === waterfallSegIdx && drop >= 4.5;
+        const isWaterfall = waterfallSegIdx > 0 && i === waterfallSegIdx - 1 && drop >= 4.5;
 
         const progress = i / Math.max(1, pathPts.length - 1);
         const w0 = st.widthBase * (0.72 + progress * 0.78);
@@ -515,12 +685,20 @@ export function getOrBuildWorldHydrology(
         }
       }
 
-      // Add a coastal marsh / delta near river mouth if mouth sits near low coast
+      // Add a coastal marsh / delta near river mouth on temperate/delta continents (Valdris & Kaelthar),
+      // while keeping arid Orodun, volcanic Ignis, and arctic Skarnhal free of lush swamp mouths.
       const lastPt = pathPts[pathPts.length - 1];
-      if (lastPt.rawY >= -1.5 && lastPt.rawY <= 4.5 && rIdx === 0) {
-        const mRadius = 26 + rng() * 16;
+      const supportsDeltaMarsh = ci === 0 || ci === 1;
+      if (
+        supportsDeltaMarsh &&
+        lastPt.rawY >= -1.5 &&
+        lastPt.rawY <= 4.5 &&
+        (rIdx === 0 || (ci === 1 && rIdx === 2)) &&
+        !isNearPedralva(lastPt.x, lastPt.z, PEDRALVA_LAKE_EXCLUSION_R)
+      ) {
+        const mRadius = (ci === 1 ? 32 : 26) + rng() * 16;
         const marsh: HydrologyLake = {
-          id: `marsh-${ci}`,
+          id: `marsh-${ci}-${rIdx}`,
           continentIndex: ci,
           waterType: 'marsh',
           centerX: lastPt.x,
@@ -882,6 +1060,8 @@ export function sampleWaterVolumeAt(
         const shoreDistance = Math.max(0, (1 - normR) * Math.min(lake.radiusX, lake.radiusZ));
         const isMarsh = lake.waterType === 'marsh';
 
+      const lakePalette = getRegionalLakePalette(lake.continentIndex, isMarsh);
+
         return {
           hasWater: true,
           waterType: lake.waterType,
@@ -901,9 +1081,9 @@ export function sampleWaterVolumeAt(
           isWaterfall: false,
           waterfallDropHeight: 0,
           shoreDistance,
-          shallowColor: isMarsh ? [0.18, 0.42, 0.28] : [0.15, 0.62, 0.58],
-          deepColor: isMarsh ? [0.08, 0.22, 0.15] : [0.04, 0.28, 0.36],
-          fogColor: isMarsh ? [0.08, 0.21, 0.14] : [0.05, 0.26, 0.33],
+          shallowColor: lakePalette.shallowColor,
+          deepColor: lakePalette.deepColor,
+          fogColor: lakePalette.fogColor,
         };
       }
     }
@@ -923,6 +1103,7 @@ export function sampleWaterVolumeAt(
     const baseCur = isCoastalSea ? 0.35 + clamp(depth / 28, 0, 1) * 0.45 : 0.85;
     const shoreDist = isCoastalSea ? depth * 2.2 : 80;
     const turbidity = isCoastalSea ? 0.12 : 0.08;
+    const marinePalette = getRegionalMarinePalette(worldX, worldZ, model);
 
     return {
       hasWater: true,
@@ -943,9 +1124,9 @@ export function sampleWaterVolumeAt(
       isWaterfall: false,
       waterfallDropHeight: 0,
       shoreDistance: shoreDist,
-      shallowColor: [0.14, 0.64, 0.68],
-      deepColor: [0.02, 0.14, 0.31],
-      fogColor: [0.03, 0.18, 0.31],
+      shallowColor: marinePalette.shallowColor,
+      deepColor: marinePalette.deepColor,
+      fogColor: marinePalette.fogColor,
     };
   }
 

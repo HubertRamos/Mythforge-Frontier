@@ -559,7 +559,9 @@ export function evaluateAtmosphereFrame(
     input.ecosystem === 'coastal_dunes';
   const isVolcanic = input.ecosystem === 'volcanic_barren';
   const isColdBiome =
-    input.ecosystem === 'alpine_tundra' || input.ecosystem === 'boreal_taiga';
+    input.ecosystem === 'alpine_tundra' ||
+    input.ecosystem === 'boreal_taiga' ||
+    input.temperature < 0.22;
 
   // --- Strong Shader-Style Direct Sunlight & Crisp Moonlight ---
   const sunStrength = smoothstep(-0.06, 0.22, elev) * (1 - eclipse * 0.84);
@@ -595,15 +597,15 @@ export function evaluateAtmosphereFrame(
     .lerp(twilightColorHemi, twilightFactor)
     .lerp(_cDayHemiSky, effectiveDayFactor);
   if (isColdBiome) {
-    _cBiomeGroundTint.setHex(0x526778);
+    _cBiomeGroundTint.setHex(0x5b768e);
   } else if (isAridBiome) {
-    _cBiomeGroundTint.setHex(0x745838);
+    _cBiomeGroundTint.setHex(0x825738);
   } else if (isVolcanic) {
-    _cBiomeGroundTint.setHex(0x452d2a);
+    _cBiomeGroundTint.setHex(0x522e26);
   } else if (isWetBiome) {
-    _cBiomeGroundTint.setHex(0x365540);
+    _cBiomeGroundTint.setHex(0x365942);
   } else {
-    _cBiomeGroundTint.setHex(0x445e36);
+    _cBiomeGroundTint.setHex(0x466337);
   }
   out.hemiGroundColor
     .copy(_cNightHemiGround)
@@ -611,7 +613,7 @@ export function evaluateAtmosphereFrame(
     .lerp(_cBiomeGroundTint, effectiveDayFactor * 0.92);
 
   const hemiNightBase = DEFAULT_DAY_NIGHT_CONFIG.minNightAmbientFactor * 1.05; // ~0.36 readable night fill
-  const hemiDayLevel = (isColdBiome ? 0.64 : isVolcanic ? 0.54 : 0.60) * quality.indirectFillScale;
+  const hemiDayLevel = (isColdBiome ? 0.66 : isVolcanic ? 0.55 : 0.60) * quality.indirectFillScale;
   out.hemiIntensity = lerp(hemiNightBase, hemiDayLevel, effectiveDayFactor) + twilightFactor * 0.07;
 
   out.rimColor
@@ -640,17 +642,17 @@ export function evaluateAtmosphereFrame(
   }
 
   if (isVolcanic) {
-    _cBiomeSkyTint.setHex(0x524548);
-    out.horizonColor.lerp(_cBiomeSkyTint, 0.22 * (1 - orbitT * 0.8));
+    _cBiomeSkyTint.setHex(0x5d4442);
+    out.horizonColor.lerp(_cBiomeSkyTint, 0.24 * (1 - orbitT * 0.8));
   } else if (isAridBiome) {
-    _cBiomeSkyTint.setHex(0xdfb882);
-    out.horizonColor.lerp(_cBiomeSkyTint, 0.16 * effectiveDayFactor * (1 - orbitT * 0.85));
+    _cBiomeSkyTint.setHex(0xe4ba80);
+    out.horizonColor.lerp(_cBiomeSkyTint, 0.18 * effectiveDayFactor * (1 - orbitT * 0.85));
   } else if (isWetBiome) {
     _cBiomeSkyTint.setHex(0x88bac8);
     out.horizonColor.lerp(_cBiomeSkyTint, 0.16 * effectiveDayFactor * (1 - orbitT * 0.85));
   } else if (isColdBiome) {
-    _cBiomeSkyTint.setHex(0xbad6ec);
-    out.horizonColor.lerp(_cBiomeSkyTint, 0.14 * effectiveDayFactor * (1 - orbitT * 0.85));
+    _cBiomeSkyTint.setHex(0xc4dff4);
+    out.horizonColor.lerp(_cBiomeSkyTint, 0.18 * effectiveDayFactor * (1 - orbitT * 0.85));
   }
 
   if (celestial.tintStrength > 0.001) {
@@ -789,8 +791,11 @@ export function evaluateAtmosphereFrame(
     .lerp(twilightColorMist, twilightFactor)
     .lerp(_cMistDay, effectiveDayFactor);
   if (isVolcanic) {
-    _cBiomeSkyTint.setHex(0x6d5854);
-    out.groundMistColor.lerp(_cBiomeSkyTint, 0.35);
+    _cBiomeSkyTint.setHex(0x6d524c);
+    out.groundMistColor.lerp(_cBiomeSkyTint, 0.36);
+  } else if (isColdBiome) {
+    _cBiomeSkyTint.setHex(0xd6eaf8);
+    out.groundMistColor.lerp(_cBiomeSkyTint, 0.30);
   }
 
   // --- Subterranean Depth Atmosphere (smoothly transitions sunlight/mist to deep cavern lighting) ---

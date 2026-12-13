@@ -109,14 +109,24 @@ export function createWorldOceanMaterial(): WorldOceanMaterialHandle {
         float oceanCamDist = length(camToSurf);
         float d = max(0.0, vDepth);
         float lagoonShift = sin(vWorldPos.x * 0.0018 + vWorldPos.z * 0.0014) * 0.5 + 0.5;
-        vec3 cShallow = mix(vec3(0.08, 0.74, 0.68), vec3(0.12, 0.80, 0.80), lagoonShift);
-        vec3 cShelf   = vec3(0.02, 0.45, 0.72);
-        vec3 cDeep    = vec3(0.012, 0.17, 0.40);
-        vec3 cTrench  = vec3(0.005, 0.04, 0.15);
+        float arcticMask = smoothstep(550.0, 1450.0, vWorldPos.x) * smoothstep(-320.0, -980.0, vWorldPos.z);
+        float volcanicSeaMask = smoothstep(1450.0, 2250.0, vWorldPos.x) * smoothstep(380.0, 980.0, vWorldPos.z);
+
+        vec3 cShallowBase = mix(vec3(0.08, 0.74, 0.70), vec3(0.12, 0.82, 0.82), lagoonShift);
+        vec3 cShallowArctic = vec3(0.16, 0.60, 0.78);
+        vec3 cShallowVolc = vec3(0.10, 0.42, 0.45);
+        vec3 cShallow = mix(cShallowBase, cShallowArctic, arcticMask);
+        cShallow = mix(cShallow, cShallowVolc, volcanicSeaMask);
+
+        vec3 cShelf   = mix(vec3(0.02, 0.46, 0.72), vec3(0.04, 0.38, 0.62), arcticMask);
+        cShelf        = mix(cShelf, vec3(0.03, 0.25, 0.34), volcanicSeaMask);
+        vec3 cDeep    = mix(vec3(0.012, 0.17, 0.40), vec3(0.014, 0.14, 0.32), arcticMask);
+        cDeep         = mix(cDeep, vec3(0.012, 0.10, 0.20), volcanicSeaMask);
+        vec3 cTrench  = vec3(0.008, 0.075, 0.23);
 
         float tShelf  = smoothstep(0.0, 20.0, d);
         float tDeep   = smoothstep(20.0, 78.0, d);
-        float tTrench = smoothstep(78.0, 160.0, d);
+        float tTrench = smoothstep(95.0, 185.0, d);
 
         vec3 waterCol = mix(cShallow, cShelf, tShelf);
         waterCol = mix(waterCol, cDeep, tDeep);
@@ -142,7 +152,7 @@ export function createWorldOceanMaterial(): WorldOceanMaterialHandle {
         diffuseColor.rgb = waterCol;
 
         // Depth-dependent transparency so continental shelves & submarine ridges stay visible
-        float baseAlpha = mix(0.42, 0.95, smoothstep(0.0, 92.0, d));
+        float baseAlpha = mix(0.42, 0.96, smoothstep(0.0, 62.0, d));
         baseAlpha = max(baseAlpha, foam * 0.84);
         if (uUnderwater > 0.5) {
           baseAlpha = mix(0.26, 0.52, smoothstep(0.0, 60.0, d));

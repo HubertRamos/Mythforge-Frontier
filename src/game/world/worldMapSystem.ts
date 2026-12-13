@@ -754,17 +754,30 @@ export class WorldMapSystem {
 
         if (water.hasWater && (water.waterType === 'ocean' || water.waterType === 'sea' || geo.isOcean)) {
           const depth = Math.max(0, SEA_LEVEL - elev);
-          if (depth < 14) {
-            // Shallow continental shelf & coral coast
-            const t = depth / 14;
-            r = 38 + (1 - t) * 28;
-            g = 118 + (1 - t) * 38;
-            b = 152 + (1 - t) * 24;
+          const sc = water.shallowColor;
+          const dc = water.deepColor;
+          if (depth < 16) {
+            const t = depth / 16;
+            const shallowR = sc[0] * 220;
+            const shallowG = sc[1] * 238;
+            const shallowB = sc[2] * 244;
+            const midR = sc[0] * 140 + 6;
+            const midG = sc[1] * 170 + 18;
+            const midB = sc[2] * 205 + 24;
+            r = shallowR * (1 - t) + midR * t;
+            g = shallowG * (1 - t) + midG * t;
+            b = shallowB * (1 - t) + midB * t;
           } else {
-            const t = clamp((depth - 14) / 110, 0, 1);
-            r = 16 + (1 - t) * 20;
-            g = 52 + (1 - t) * 52;
-            b = 98 + (1 - t) * 46;
+            const t = clamp((depth - 16) / 115, 0, 1);
+            const midR = sc[0] * 140 + 6;
+            const midG = sc[1] * 170 + 18;
+            const midB = sc[2] * 205 + 24;
+            const deepR = dc[0] * 480;
+            const deepG = dc[1] * 410;
+            const deepB = dc[2] * 355;
+            r = midR * (1 - t) + deepR * t;
+            g = midG * (1 - t) + deepG * t;
+            b = midB * (1 - t) + deepB * t;
           }
           // Subtle submarine relief shading for trenches & ridges
           const subShade = clamp(0.95 + (-gx - gz) * 0.35, 0.8, 1.12);
@@ -772,35 +785,66 @@ export class WorldMapSystem {
           g *= subShade;
           b *= subShade;
         } else if (water.hasWater && water.waterType !== 'marsh') {
-          // Inland river, lake, or waterfall
-          r = water.waterType === 'waterfall' ? 120 : 48;
-          g = water.waterType === 'waterfall' ? 210 : 138;
-          b = water.waterType === 'waterfall' ? 242 : 204;
+          // Inland river, lake, or waterfall using regional water palette
+          r = water.waterType === 'waterfall' ? 132 : water.shallowColor[0] * 240 + 18;
+          g = water.waterType === 'waterfall' ? 216 : water.shallowColor[1] * 215 + 18;
+          b = water.waterType === 'waterfall' ? 245 : water.shallowColor[2] * 235 + 32;
         } else {
           const eco = this.world.sampleEcosystemAt(wx, wz);
           const gt = eco.groundTint;
           // Lift stylized eco ground tint into readable cartographic relief palette
-          r = (gt[0] * 175 + 42) * shade;
-          g = (gt[1] * 175 + 42) * shade;
-          b = (gt[2] * 175 + 38) * shade;
+          r = (gt[0] * 180 + 36) * shade;
+          g = (gt[1] * 180 + 36) * shade;
+          b = (gt[2] * 180 + 32) * shade;
 
           if (water.hasWater && water.waterType === 'marsh') {
             r = r * 0.55 + 46 * 0.45;
-            g = g * 0.55 + 98 * 0.45;
-            b = b * 0.55 + 92 * 0.45;
-          } else if (geo.landform === 'coastline' && elev < 4.5) {
-            r = 212 * shade;
-            g = 192 * shade;
-            b = 142 * shade;
-          } else if (elev > 145) {
-            const snowT = clamp((elev - 145) / 55, 0, 1);
-            r = r * (1 - snowT) + 228 * snowT * shade;
-            g = g * (1 - snowT) + 235 * snowT * shade;
-            b = b * (1 - snowT) + 244 * snowT * shade;
-          } else if (geo.landform === 'volcanic_region') {
-            r = r * 0.6 + 108 * 0.4 * shade;
-            g = g * 0.6 + 72 * 0.4 * shade;
-            b = b * 0.6 + 68 * 0.4 * shade;
+            g = g * 0.55 + 106 * 0.45;
+            b = b * 0.55 + 88 * 0.45;
+          } else if (geo.surfaceMaterial === 9 || geo.isHydrothermal) {
+            // Discrete dark volcanic crater fissures / subtle hydrothermal mineral vents (no giant orange block)
+            r = (geo.isHydrothermal ? 132 : 112) * shade;
+            g = (geo.isHydrothermal ? 96 : 68) * shade;
+            b = (geo.isHydrothermal ? 64 : 52) * shade;
+          } else if (geo.landform === 'coastline' && elev < 4.5 && geo.continentIndex !== 4) {
+            r = 216 * shade;
+            g = 194 * shade;
+            b = 140 * shade;
+          } else if (geo.continentIndex === 4) {
+            // Skarnhal Fiordes: crisp snowfields, dark exposed granite ridges/cliffs & sheltered boreal pockets
+            const slopeMag = Math.hypot(gx, gz);
+            if (slopeMag > 0.34 || (elev < 4.2 && elev >= 0.4)) {
+              r = 92 * shade;
+              g = 104 * shade;
+              b = 122 * shade;
+            } else if (elev > 9.5 || eco.primary === 'alpine_tundra') {
+              const snowT = clamp((elev - 7) / 22, 0.72, 1);
+              r = r * (1 - snowT) + 238 * snowT * shade;
+              g = g * (1 - snowT) + 245 * snowT * shade;
+              b = b * (1 - snowT) + 252 * snowT * shade;
+            } else {
+              // Deep boreal taiga evergreen pockets
+              r = 54 * shade;
+              g = 104 * shade;
+              b = 70 * shade;
+            }
+          } else if (elev > (eco.temperature < 0.25 ? 105 : 142)) {
+            const snowStart = eco.temperature < 0.25 ? 105 : 142;
+            const snowT = clamp((elev - snowStart) / 48, 0.35, 1);
+            r = r * (1 - snowT) + 232 * snowT * shade;
+            g = g * (1 - snowT) + 240 * snowT * shade;
+            b = b * (1 - snowT) + 249 * snowT * shade;
+          } else if (geo.continentIndex === 2 && (elev > 38 || eco.primary === 'arid_scrub')) {
+            // Orodun terracotta plateau & arid escarpments
+            r = r * 0.5 + 198 * 0.5 * shade;
+            g = g * 0.5 + 122 * 0.5 * shade;
+            b = b * 0.5 + 68 * 0.5 * shade;
+          } else if (geo.volcanicActivity > 0.28) {
+            // Cooled basalt / volcanic ash cones & dark crags
+            const vMix = clamp((geo.volcanicActivity - 0.24) * 1.4, 0.35, 0.85);
+            r = r * (1 - vMix) + 66 * vMix * shade;
+            g = g * (1 - vMix) + 56 * vMix * shade;
+            b = b * (1 - vMix) + 60 * vMix * shade;
           }
         }
 

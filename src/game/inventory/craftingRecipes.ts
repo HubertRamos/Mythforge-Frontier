@@ -104,6 +104,15 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
     ],
   },
   {
+    id: 'craft_oak_longbow',
+    outputItemId: 'oak_longbow',
+    outputQuantity: 1,
+    categoryLabel: 'Armas',
+    ingredients: [
+      { itemId: 'wood_timber', quantity: 4 },
+    ],
+  },
+  {
     id: 'craft_ashwood_bow',
     outputItemId: 'ashwood_bow',
     outputQuantity: 1,
@@ -174,6 +183,16 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
       { itemId: 'wood_timber', quantity: 2 },
       { itemId: 'raw_iron', quantity: 4 },
       { itemId: 'arcane_shard', quantity: 2 },
+    ],
+  },
+  {
+    id: 'craft_woodcutter_axe',
+    outputItemId: 'woodcutter_axe',
+    outputQuantity: 1,
+    categoryLabel: 'Ferramentas',
+    ingredients: [
+      { itemId: 'wood_timber', quantity: 2 },
+      { itemId: 'raw_iron', quantity: 2 },
     ],
   },
   {

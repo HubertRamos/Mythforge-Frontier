@@ -457,7 +457,7 @@ export const ITEM_REGISTRY: Record<string, InventoryItemDefinition> = {
     rarity: 'incomum',
     maxStack: CATEGORY_DEFAULT_MAX_STACK.tool,
     iconId: 'woodcutter_axe',
-    description: 'Machado de aço forjado para derrubar árvores individuais no Modo de Construção Livre sem danificar a vegetação vizinha.',
+    description: 'Machado de aço forjado para derrubar árvores e troncos caídos, coletando madeira sem danificar a vegetação vizinha.',
     compatibleSlots: [],
     stats: {},
     hotbarKind: 'axe',

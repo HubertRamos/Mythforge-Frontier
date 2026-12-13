@@ -200,39 +200,40 @@ function evaluateTileSample(
       };
     }
     case 7: {
-      // Alpine snow & wind-packed ice
+      // Crisp white alpine snow & clean wind-packed glacial drift
       const drift = Math.sin((u * 3 - v * 2 + f1 * 0.8) * Math.PI * 2) * 0.5 + 0.5;
-      const h = drift * 0.45 + f1 * 0.35 + f2 * 0.2;
+      const glacial = tileFbm(u + 0.25, v + 0.45, 10, 179, 2);
+      const h = drift * 0.42 + f1 * 0.35 + f2 * 0.23;
       return {
-        r: 226 + h * 26,
-        g: 234 + h * 20,
-        b: 244 + h * 11,
+        r: 234 + h * 18 - glacial * 5,
+        g: 241 + h * 12,
+        b: 250 + h * 5,
         height: h,
-        roughness: 0.54 - drift * 0.1,
+        roughness: 0.44 - drift * 0.08,
       };
     }
     case 8: {
-      // Volcanic basalt / scorched crust
-      const crack = clamp01(1 - Math.abs(f1 - 0.5) * 7.5);
-      const h = (1 - crack * 0.55) * (0.45 + f2 * 0.55);
+      // Dark volcanic basalt / fractured cooled igneous stone (subtle mineral cracks, no fake orange fill)
+      const crack = clamp01(1 - Math.abs(f1 - 0.5) * 8.4);
+      const h = (1 - crack * 0.62) * (0.45 + f2 * 0.55);
       return {
-        r: 132 + h * 54 + crack * 44,
-        g: 122 + h * 48 + crack * 12,
-        b: 138 + h * 52,
+        r: 122 + h * 48 + crack * 16,
+        g: 118 + h * 46 + crack * 8,
+        b: 128 + h * 50 + crack * 6,
         height: h,
-        roughness: 0.82 - h * 0.12,
+        roughness: 0.82 - h * 0.10,
       };
     }
     case 9: {
-      // Arid terracotta clay
-      const strata = Math.sin((u * 4 + f1 * 1.4) * Math.PI * 2) * 0.5 + 0.5;
-      const h = strata * 0.42 + f1 * 0.38 + f2 * 0.2;
+      // Arid terracotta sandstone strata
+      const strata = Math.sin((v * 5 + u * 1.2 + f1 * 1.2) * Math.PI * 2) * 0.5 + 0.5;
+      const h = strata * 0.48 + f1 * 0.34 + f2 * 0.18;
       return {
-        r: 204 + h * 42,
-        g: 162 + h * 38,
-        b: 132 + h * 30,
+        r: 208 + h * 40,
+        g: 158 + h * 36,
+        b: 124 + h * 28,
         height: h,
-        roughness: 0.9 - h * 0.06,
+        roughness: 0.89 - h * 0.06,
       };
     }
     case 10: {
@@ -634,6 +635,8 @@ function buildTerrainMaterialVariant(
       float wetness = extraData <= 1.0 ? clamp(extraData, 0.0, 1.0) : 0.0;
       float emissiveAmp = extraData > 1.0 ? max(0.0, extraData - 1.0) : 0.0;
 
+      // Convert perceptual sRGB vertex biome tints to linear RGB so stylized biome saturation survives ACES tone mapping
+      diffuseColor.rgb = pow(max(diffuseColor.rgb, vec3(0.001)), vec3(1.85));
       // Preserve crisp stylized vertex tint while layering high-frequency geological grain
       vec3 grainMod = mix(vec3(1.0), atlasAlb * 1.24, 0.64 * detailFade + 0.20);
       diffuseColor.rgb *= grainMod;
@@ -664,8 +667,12 @@ function buildTerrainMaterialVariant(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         if (emissiveAmp > 0.01) {
-          float pulse = 0.85 + 0.15 * sin(uTime * 2.4 + vWorldPos.x * 0.3 + vWorldPos.z * 0.3);
-          totalEmissiveRadiance += diffuseColor.rgb * emissiveAmp * 1.35 * pulse;
+          float pulse = 0.86 + 0.14 * sin(uTime * 2.1 + vWorldPos.x * 0.25 + vWorldPos.z * 0.25);
+          float warmMask = smoothstep(1.05, 1.45, diffuseColor.r / max(0.03, diffuseColor.b));
+          float fissureCrack = smoothstep(0.68, 0.36, atlasDat.a);
+          vec3 lavaGlow = vec3(0.58, 0.19, 0.05) * (emissiveAmp * 0.95 * pulse * fissureCrack);
+          vec3 crystalGlow = diffuseColor.rgb * (emissiveAmp * 1.35 * pulse);
+          totalEmissiveRadiance += mix(crystalGlow, lavaGlow, warmMask);
         }
         float hemiUp = clamp(vWorldNorm.y * 0.5 + 0.5, 0.0, 1.0);
         vec3 hemiBounce = mix(uIndirectGroundColor, uIndirectSkyColor, hemiUp);

@@ -132,7 +132,14 @@ export function createPlayerCharacter(
   yaw: number,
   radius: number,
   zones: readonly TerrainZone[],
-  environment?: Pick<GameEnvironmentConfig, 'freeEquipmentTesting' | 'infiniteBuildingResources'>,
+  environment?: Pick<
+    GameEnvironmentConfig,
+    | 'mode'
+    | 'freeEquipmentTesting'
+    | 'infiniteBuildingResources'
+    | 'starterTerraformingKit'
+    | 'freeBuildMode'
+  >,
   voxelCollider?: VoxelColliderQuery,
   spawnY?: number,
 ): PlayerCharacter {

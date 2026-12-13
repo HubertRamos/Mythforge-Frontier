@@ -57,12 +57,12 @@ export const CAMPAIGN_STANDARD_CONFIG: GameEnvironmentConfig = {
  * 3D Open-World exploration configuration reusing full combat, inventory, and building toolkit.
  */
 export const WORLD_EXPLORATION_CONFIG: GameEnvironmentConfig = {
-  mode: 'test_sandbox',
+  mode: 'campaign',
   label: 'Mundo 3D',
-  infiniteBuildingResources: true,
-  consumeBuildingMaterials: false,
-  unlockAllBuildingPieces: true,
-  freeEquipmentTesting: true,
+  infiniteBuildingResources: false,
+  consumeBuildingMaterials: true,
+  unlockAllBuildingPieces: false,
+  freeEquipmentTesting: false,
   allowSandboxEnemyTools: false,
   starterTerraformingKit: true,
   experimentalConnectableWalls: true,

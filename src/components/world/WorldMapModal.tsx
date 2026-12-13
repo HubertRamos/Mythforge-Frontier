@@ -59,10 +59,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     initialLayer ?? (telemetry.isUnderground ? 'subterranean' : 'surface'),
   );
   const [viewCenter, setViewCenter] = useState<{ x: number; z: number }>({
-    x: telemetry.x,
-    z: telemetry.z,
+    x: 0,
+    z: 0,
   });
-  const [zoom, setZoom] = useState<number>(3.2); // 1.0 = whole 8192m world fits height/width
+  const [zoom, setZoom] = useState<number>(1.0); // 1.0 = whole 8192m square world fits 1:1
+  const [canvasLayoutRev, setCanvasLayoutRev] = useState(0);
   const [hoverWorld, setHoverWorld] = useState<{ x: number; z: number } | null>(null);
   const [targetCoords, setTargetCoords] = useState<{ x: number; y: number; z: number }>({
     x: Math.round(telemetry.x),
@@ -96,15 +97,32 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     lastY: 0,
   });
 
-  // Sync default layer & center when modal transitions from closed -> open
+  // Keep canvas square backing resolution synced cleanly on window/layout resize
+  useEffect(() => {
+    if (!open) return;
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return;
+    const obs = new ResizeObserver(() => {
+      setCanvasLayoutRev((v) => v + 1);
+    });
+    obs.observe(canvas);
+    return () => obs.disconnect();
+  }, [open]);
+
+  // Sync default layer & 1:1 full-world framing when modal transitions from closed -> open
   const prevOpenRef = useRef(false);
   useEffect(() => {
     if (open && !prevOpenRef.current) {
       const nextLayer: MapLayerMode =
         initialLayer ?? (telemetry.isUnderground ? 'subterranean' : 'surface');
       setLayer(nextLayer);
-      setViewCenter({ x: telemetry.x, z: telemetry.z });
-      setZoom(nextLayer === 'subterranean' ? 6.5 : 3.4);
+      if (nextLayer === 'subterranean') {
+        setViewCenter({ x: telemetry.x, z: telemetry.z });
+        setZoom(4.5);
+      } else {
+        setViewCenter({ x: 0, z: 0 });
+        setZoom(1.0);
+      }
       setTargetCoords({
         x: Math.round(telemetry.x),
         y: Math.round(telemetry.y),
@@ -186,8 +204,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const cssW = Math.max(320, Math.round(rect.width));
-    const cssH = Math.max(240, Math.round(rect.height));
+    const side = Math.max(240, Math.round(Math.min(rect.width, rect.height)));
+    const cssW = side;
+    const cssH = side;
     if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
       canvas.width = Math.round(cssW * dpr);
       canvas.height = Math.round(cssH * dpr);
@@ -645,6 +664,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     discoveredCivs,
     getSurfaceCanvas,
     worldToScreen,
+    canvasLayoutRev,
   ]);
 
   if (!open) return null;
@@ -742,7 +762,13 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.stopPropagation();
     const factor = e.deltaY < 0 ? 1.24 : 0.8;
-    setZoom((prev) => Math.max(0.85, Math.min(20, Number((prev * factor).toFixed(2)))));
+    setZoom((prev) => {
+      const next = Math.max(1.0, Math.min(20, Number((prev * factor).toFixed(2))));
+      if (next <= 1.01) {
+        setViewCenter({ x: 0, z: 0 });
+      }
+      return next;
+    });
   };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
@@ -770,7 +796,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       onWheel={stopBubble}
       className="fixed inset-0 z-40 flex items-center justify-center bg-[#06090e]/85 p-3 pointer-events-auto select-none"
     >
-      <div className="w-[min(1180px,96vw)] h-[min(780px,92vh)] bg-[#0b1119] border-2 border-[#c79248]/80 shadow-[0_24px_64px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden text-[#e2e8f0]">
+      <div className="w-[min(1120px,96vw)] h-[min(780px,92vh)] bg-[#0b1119] border-2 border-[#c79248]/80 shadow-[0_24px_64px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden text-[#e2e8f0]">
         {/* Header Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#0e1622] border-b border-[#27364b]">
           <div className="flex items-center gap-3">
@@ -812,9 +838,22 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
             <button
               type="button"
+              data-testid="map-fit-world"
+              onClick={() => {
+                setViewCenter({ x: 0, z: 0 });
+                setZoom(1.0);
+              }}
+              className="px-2.5 py-1 bg-[#162232] hover:bg-[#22344b] border border-[#425975] text-xs font-semibold text-[#e2e8f0] cursor-pointer"
+            >
+              Mundo 1:1
+            </button>
+
+            <button
+              type="button"
               data-testid="map-center-player"
               onClick={() => {
                 setViewCenter({ x: telemetry.x, z: telemetry.z });
+                setZoom((z) => (z < 2.2 ? 3.0 : z));
                 setTargetCoords({
                   x: Math.round(telemetry.x),
                   y: Math.round(telemetry.y),
@@ -830,7 +869,15 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               <button
                 type="button"
                 data-testid="map-zoom-out"
-                onClick={() => setZoom((z) => Math.max(0.85, Number((z * 0.78).toFixed(2))))}
+                onClick={() =>
+                  setZoom((z) => {
+                    const next = Math.max(1.0, Number((z * 0.78).toFixed(2)));
+                    if (next <= 1.01) {
+                      setViewCenter({ x: 0, z: 0 });
+                    }
+                    return next;
+                  })
+                }
                 className="px-2.5 py-1 text-xs font-bold hover:bg-[#1d2b3d] cursor-pointer"
               >
                 −
@@ -861,21 +908,28 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
         {/* Main Split Body */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
-          {/* Interactive Map Canvas */}
-          <div className="relative flex-1 min-h-[300px] bg-[#06090f] flex flex-col">
-            <canvas
-              ref={canvasRef}
-              data-testid="world-map-canvas"
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerLeave={() => {
-                dragStateRef.current.active = false;
-                setHoverWorld(null);
-              }}
-              onWheel={handleWheel}
-              className="w-full h-full cursor-grab active:cursor-grabbing block"
-            />
+          {/* Interactive 1:1 Square Map Viewport */}
+          <div className="relative flex-1 min-w-0 min-h-[320px] bg-[#06090f] flex flex-col">
+            <div
+              data-testid="world-map-square-frame"
+              className="flex-1 min-w-0 min-h-0 flex items-center justify-center p-2.5 [container-type:size]"
+            >
+              <div className="relative aspect-square w-[min(100cqw,100cqh)] h-[min(100cqw,100cqh)] border border-[#2a3b52] bg-[#070b12] shadow-[0_0_32px_rgba(0,0,0,0.65)]">
+                <canvas
+                  ref={canvasRef}
+                  data-testid="world-map-canvas"
+                  onPointerDown={handlePointerDown}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={handlePointerUp}
+                  onPointerLeave={() => {
+                    dragStateRef.current.active = false;
+                    setHoverWorld(null);
+                  }}
+                  onWheel={handleWheel}
+                  className="w-full h-full cursor-grab active:cursor-grabbing block"
+                />
+              </div>
+            </div>
 
             {/* Bottom Canvas Legend & Cursor Coordinates */}
             <div className="px-3 py-1.5 bg-[#0a0f17]/95 border-t border-[#1e2c3e] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#94a3b8]">

@@ -794,8 +794,15 @@ function sampleGeographyCore(
   let tectonicStress = 0;
   let valleyFactor = 0;
   let plateauFactor = 0;
-  let volcanicActivity = mask.islandIsVolcanic ? 0.52 : 0;
+  let volcanicActivity = 0;
+  if (mask.islandIsVolcanic) {
+    // Vary volcanic activity across Arquipélago das Cinzas so active cones/craters contrast with cooled green aprons
+    const islandCoolNoise = fbm2D(worldX * 0.0044, worldZ * 0.0044, seed + 4711, 2) * 0.5 + 0.5;
+    const heightHeat = smoothstep(14, 38, elevation) * 0.34;
+    volcanicActivity = clamp(0.18 + islandCoolNoise * 0.32 + heightHeat, 0.14, 0.78);
+  }
   let isHydrothermal = false;
+  let isLocalizedVolcanicFissure = false;
   let isTrench = false;
   let isMidOceanRidge = false;
   let isSubmarineCanyon = false;
@@ -1055,55 +1062,68 @@ function sampleGeographyCore(
         elevation += rockW * 26;
         if (rockW > 0.32) isIsolatedPeak = true;
       }
+
+      // Stepped arid plateau terraces & sandstone canyon shelves along Orodun escarpments
+      if (plateauFactor > 0.08 && plateauFactor < 0.72) {
+        const terraceBand = Math.sin(elevation * 0.32) * 1.4;
+        elevation += terraceBand * (1 - plateauFactor * 0.85) * 0.55;
+      }
     } else if (mask.continentIndex === 3) {
       // -----------------------------------------------------------------------
       // IGNIS BASTION (SE): Real 3D Volcano + Crater/Caldera, Ignara, Vhar, Geothermal SE, Lagos Ember
       // -----------------------------------------------------------------------
-      // Planícies Ignara (NW volcanic apron plains)
+      // Planícies Ignara (NW cooled volcanic apron plains where hardy vegetation takes root)
       const ignara = evalEllipticalWeight(wx, wz, reg.ignisPlaniciesIgnara, featureWarp * 0.75);
       if (ignara.weight > 0.01) {
         const target = reg.ignisPlaniciesIgnara.targetHeight + regionalFbm * 3.0 + localHill * 1.5;
         elevation = elevation * (1 - ignara.weight) + target * ignara.weight;
+        volcanicActivity = Math.max(volcanicActivity, ignara.weight * 0.22);
       }
 
-      // Campos Vhar (NE rocky highland fields & volcanic ridges)
+      // Campos Vhar (NE rocky highland fields & dark basalt volcanic ridges)
       const vhar = evalEllipticalWeight(wx, wz, reg.ignisCamposVhar, featureWarp * 0.65);
       if (vhar.weight > 0.01) {
         plateauFactor = Math.max(plateauFactor, vhar.weight * 0.85);
-        const crag = ridgedLocal * 16 + regionalFbm * 4.5;
-        const target = reg.ignisCamposVhar.targetHeight + crag;
+        const crag = ridgedLocal * 20 + regionalFbm * 5.0;
+        const target = reg.ignisCamposVhar.targetHeight + 6 + crag;
         elevation = Math.max(elevation, elevation * (1 - vhar.weight) + target * vhar.weight);
-        volcanicActivity = Math.max(volcanicActivity, vhar.weight * 0.42);
+        volcanicActivity = Math.max(volcanicActivity, vhar.weight * 0.44);
       }
 
-      // Geothermal SE basin (low vents & hydrothermal flats)
+      // Geothermal SE basin (subtle vents, warm mineral flats, dark volcanic stone)
       const geoBasin = evalEllipticalWeight(wx, wz, reg.ignisGeothermalBasin, featureWarp * 0.7);
       if (geoBasin.weight > 0.01) {
-        const target = reg.ignisGeothermalBasin.targetHeight + localHill * 1.8;
+        const target = reg.ignisGeothermalBasin.targetHeight + 3.5 + localHill * 2.0;
         elevation = elevation * (1 - geoBasin.weight) + target * geoBasin.weight;
         valleyFactor = Math.max(valleyFactor, geoBasin.weight * 0.72);
         volcanicActivity = Math.max(volcanicActivity, geoBasin.weight * 0.56);
-        if (geoBasin.weight > 0.45 && gradientNoise2D(worldX * 0.032, worldZ * 0.032, seed + 4411) > 0.08) {
+        if (geoBasin.weight > 0.52 && gradientNoise2D(worldX * 0.046, worldZ * 0.046, seed + 4411) > 0.34) {
           isHydrothermal = true;
         }
       }
 
-      // Lagos Ember (distinct southern volcanic crater/depression basins)
+      // Lagos Ember (distinct southern volcanic crater/depression basins with cooled basalt rims)
       for (let eIdx = 0; eIdx < reg.ignisLagosEmber.length; eIdx++) {
         const ember = reg.ignisLagosEmber[eIdx];
         const ew = evalEllipticalWeight(wx, wz, ember, featureWarp * 0.55);
         if (ew.weight > 0.01) {
           const rimFactor =
             ew.normDist > 0.78 && ew.normDist < 1.05
-              ? (1 - Math.abs(ew.normDist - 0.92) / 0.14) * 12
+              ? (1 - Math.abs(ew.normDist - 0.92) / 0.14) * 14
               : 0;
-          const target = ember.targetHeight + localHill * 1.0 + Math.max(0, rimFactor);
+          const target = ember.targetHeight + localHill * 1.1 + Math.max(0, rimFactor);
           elevation = elevation * (1 - ew.weight) + target * ew.weight;
           if (ew.normDist < 0.72) {
             valleyFactor = Math.max(valleyFactor, ew.weight * 0.85);
+            volcanicActivity = Math.max(volcanicActivity, 0.52 * ew.weight);
           }
         }
       }
+
+      // Outer cooled basaltic plains baseline so Ignis mixes rugged dark basalt, ash ridges & pioneer flora
+      const outerAsh = smoothstep(-0.28, 0.42, regionalFbm + localHill * 0.4) * 0.28 + 0.18;
+      volcanicActivity = Math.max(volcanicActivity, outerAsh * landSupport * (1 - ignara.weight * 0.60));
+      elevation += landSupport * (1 - ignara.weight * 0.7) * (7.5 + ridgedMacro * 9.0);
     } else if (mask.continentIndex === 4) {
       // -----------------------------------------------------------------------
       // SKARNHAL FIORDES (NE): Northern Massifs, Altos Haldren, Broad Moderate Taiga Nyr, Glacial Valleys
@@ -1127,8 +1147,8 @@ function sampleGeographyCore(
         ridgedMacro,
         ridgedLocal,
         regionalFbm,
-        122,
-        24,
+        126,
+        25,
       );
       elevation += nMassif.boost;
       tectonicStress = Math.max(tectonicStress, nMassif.stress);
@@ -1141,23 +1161,25 @@ function sampleGeographyCore(
         ridgedMacro,
         ridgedLocal,
         regionalFbm,
-        112,
-        22,
+        116,
+        23,
       );
       elevation += haldren.boost;
       tectonicStress = Math.max(tectonicStress, haldren.stress);
 
-      // Deep glacial U-valleys & fjord-bordering troughs
+      // Deep glacial U-valleys & fjord-bordering troughs with distinct glacial shoulder walls
       for (let gIdx = 0; gIdx < reg.skarnhalGlacialValleys.length; gIdx++) {
         const gv = reg.skarnhalGlacialValleys[gIdx];
         if (wx < gv.minX || wx > gv.maxX || wz < gv.minZ || wz > gv.maxZ) continue;
         const { distSq } = distanceToPolylineSq(wx, wz, gv);
-        const maxR = gv.width * 1.25;
+        const maxR = gv.width * 1.32;
         if (distSq < maxR * maxR) {
-          const carve = (1 - smoothstep(0, maxR, Math.sqrt(distSq))) * gv.intensity * landSupport;
+          const dist = Math.sqrt(distSq);
+          const carve = (1 - smoothstep(0, gv.width * 1.15, dist)) * gv.intensity * landSupport;
+          const shoulder = Math.exp(-Math.pow((dist - gv.width * 1.05) / (gv.width * 0.24), 2)) * 9.5 * landSupport;
           valleyFactor = Math.max(valleyFactor, carve);
-          const uFloor = 7.5 + localHill * 1.6;
-          elevation = elevation * (1 - carve * 0.82) + uFloor * (carve * 0.82);
+          const uFloor = 6.8 + localHill * 1.4;
+          elevation = elevation * (1 - carve * 0.84) + uFloor * (carve * 0.84) + shoulder;
         }
       }
     }
@@ -1266,29 +1288,40 @@ function sampleGeographyCore(
       elevation = Math.max(elevation, -92 + volcShape + microDetail * 2.4);
       volcanicActivity = Math.max(volcanicActivity, cone);
     } else {
-      // Real 3D Ignis Stratovolcano: gently concave basalt apron -> steep flanks -> sharp rim -> deep caldera pit
+      // Proportional volcanic stratovolcanoes & secondary cones: dark basalt apron -> sculpted flanks -> crater rim -> caldera pit
+      const rimWidth = Math.max(7.5, hs.calderaRadius * 0.42);
       const apronT = 1 - smoothstep(hs.calderaRadius * 0.9, outerR, d);
       const coneT = 1 - smoothstep(hs.calderaRadius * 0.92, hs.radius, d);
-      const rimRing = Math.exp(-Math.pow((d - hs.calderaRadius * 1.05) / 18, 2));
+      const rimRing = Math.exp(-Math.pow((d - hs.calderaRadius * 1.05) / rimWidth, 2));
       const craterT = 1 - smoothstep(0, hs.calderaRadius * 0.95, d);
 
-      // Radial lava ribs & erosional gullies around the stratovolcano cone
+      // Radial basalt ribs & erosional gullies around the volcanic cone
       const ang = Math.atan2(dz, dx);
       const radialRib =
         Math.sin(ang * 9 + regionalFbm * 2.2) * 0.055 + ridgedLocal * 0.08;
       const coneProfile = Math.pow(coneT, 0.84) * (1 + radialRib * coneT);
+      const craterDepth = hs.peakHeight * 0.42;
+      const rimBoost = hs.peakHeight * 0.10;
 
       const targetVolcanoY =
         16 +
-        apronT * 22 +
-        coneProfile * (hs.peakHeight * 0.74) +
-        rimRing * 22 -
-        craterT * 96 +
+        apronT * 20 +
+        coneProfile * (hs.peakHeight * 0.75) +
+        rimRing * rimBoost -
+        craterT * craterDepth +
         microDetail * 1.6;
 
       const blendW = smoothstep(0.05, 0.42, apronT);
-      elevation = elevation * (1 - blendW) + Math.max(elevation * 0.35, targetVolcanoY) * blendW;
-      volcanicActivity = Math.max(volcanicActivity, clamp(coneT * 0.95 + apronT * 0.25, 0, 1));
+      elevation = elevation * (1 - blendW) + Math.max(elevation * 0.45, targetVolcanoY) * blendW;
+      // Subtle discrete geothermal/fissure seams confined strictly inside deep crater floors
+      const fissureNoise = Math.abs(fbm2D(worldX * 0.036, worldZ * 0.036, seed + 5113, 2));
+      if (craterT > 0.52 && fissureNoise < 0.055) {
+        isLocalizedVolcanicFissure = true;
+      }
+      if (craterT > 0.56 && fissureNoise < 0.10) {
+        isHydrothermal = true;
+      }
+      volcanicActivity = Math.max(volcanicActivity, clamp(coneT * 0.94 + apronT * 0.22, 0, 1));
     }
   }
 
@@ -1422,34 +1455,39 @@ function sampleGeographyCore(
       subsurfaceMaterial = 5;
     }
   } else {
-    if (volcanicActivity > 0.36) {
+    const isArcticContinent = mask.continentIndex === 4;
+    const isAridContinent = mask.continentIndex === 2;
+    const snowCapElev = isArcticContinent ? 22 : 164;
+
+    if (volcanicActivity > (mask.continentIndex === 3 ? 0.30 : 0.36)) {
       landform = 'volcanic_region';
-      surfaceMaterial = elevation > 120 ? 9 : 8;
+      // Volcanic cones, ridges & slopes are dark basalt (8); only rare localized crater floor fissures get 9 or 11
+      surfaceMaterial = isLocalizedVolcanicFissure ? 9 : isHydrothermal ? 11 : 8;
       subsurfaceMaterial = 8;
     } else if (elevation >= 165 || (tectonicStress > 0.34 && elevation >= 88)) {
       landform = 'mountain_range';
-      surfaceMaterial = elevation >= 166 ? 7 : 6;
+      surfaceMaterial = elevation >= snowCapElev ? 7 : 6;
       subsurfaceMaterial = 6;
     } else if (isIsolatedPeak && elevation >= 56) {
       landform = 'isolated_peak';
-      surfaceMaterial = elevation >= 158 ? 7 : 6;
-      subsurfaceMaterial = 6;
+      surfaceMaterial = elevation >= (isArcticContinent ? 20 : 158) ? 7 : isAridContinent ? 14 : 6;
+      subsurfaceMaterial = isAridContinent ? 5 : 6;
     } else if (plateauFactor > 0.38 && elevation >= 32) {
       landform = 'plateau';
-      surfaceMaterial = elevation >= 66 ? 5 : 2;
+      surfaceMaterial = isAridContinent ? 14 : elevation >= 66 ? 5 : 2;
       subsurfaceMaterial = 5;
     } else if (valleyFactor > 0.32) {
       landform = elevation < 10 ? 'depression' : 'valley';
-      surfaceMaterial = elevation < 3.2 ? 3 : 4;
-      subsurfaceMaterial = 4;
+      surfaceMaterial = isAridContinent ? (elevation < 8 ? 3 : 14) : isArcticContinent && elevation > 7.5 ? 7 : (elevation < 3.2 ? 3 : 4);
+      subsurfaceMaterial = isAridContinent ? 5 : 4;
     } else if (elevation < 3.8) {
       landform = 'coastline';
-      surfaceMaterial = 3;
+      surfaceMaterial = isArcticContinent && elevation > 1.4 ? 6 : 3;
       subsurfaceMaterial = 4;
     } else {
       landform = 'plains';
-      surfaceMaterial = 2;
-      subsurfaceMaterial = 4;
+      surfaceMaterial = isAridContinent ? 14 : isArcticContinent && elevation > 10.5 ? 7 : 2;
+      subsurfaceMaterial = isAridContinent ? 5 : 4;
     }
   }
 

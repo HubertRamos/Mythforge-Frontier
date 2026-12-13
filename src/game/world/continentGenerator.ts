@@ -679,10 +679,10 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
       outlineUV: IGNIS_OUTLINE_UV,
       carveUVs: [],
       hasVolcano: {
-        uv: [0.862, 0.772],
-        radius: 265,
-        calderaRadius: 44,
-        peakHeight: 220,
+        uv: [0.876, 0.778],
+        radius: 136,
+        calderaRadius: 21,
+        peakHeight: 234,
       },
     },
     {
@@ -812,6 +812,24 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
         peakHeight: sp.hasVolcano.peakHeight,
         isSubmarine: false,
       });
+
+      // Distributed smaller secondary volcanic cones & craters across Ignis Bastion
+      const secondaryCones: { uv: UVPoint; radius: number; calderaRadius: number; peakHeight: number }[] = [
+        { uv: [0.844, 0.790], radius: 92, calderaRadius: 15, peakHeight: 112 },
+        { uv: [0.910, 0.748], radius: 88, calderaRadius: 14, peakHeight: 106 },
+        { uv: [0.860, 0.834], radius: 84, calderaRadius: 14, peakHeight: 98 },
+      ];
+      for (const sc of secondaryCones) {
+        const spPt = mapPt(sc.uv);
+        volcanicHotspots.push({
+          x: spPt.x,
+          z: spPt.z,
+          radius: sc.radius,
+          calderaRadius: sc.calderaRadius,
+          peakHeight: sc.peakHeight,
+          isSubmarine: false,
+        });
+      }
     }
 
     const midSpine = spinePts[Math.floor(spinePts.length / 2)];

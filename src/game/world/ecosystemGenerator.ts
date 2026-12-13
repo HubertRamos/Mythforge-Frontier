@@ -96,19 +96,19 @@ export function estimateTerrainSlope(
 }
 
 const ECOSYSTEM_GROUND_RGB: Record<EcosystemType, readonly [number, number, number]> = {
-  dense_forest: [0.15, 0.43, 0.14],
-  temperate_forest: [0.23, 0.54, 0.19],
-  tropical_forest: [0.12, 0.53, 0.18],
-  woodland: [0.33, 0.59, 0.21],
-  grassland: [0.43, 0.65, 0.21],
-  savanna: [0.69, 0.56, 0.21],
-  arid_scrub: [0.76, 0.51, 0.28],
-  wetland: [0.17, 0.42, 0.21],
-  montane_forest: [0.21, 0.45, 0.23],
-  alpine_tundra: [0.41, 0.49, 0.42],
-  boreal_taiga: [0.17, 0.42, 0.30],
-  volcanic_barren: [0.25, 0.19, 0.20],
-  coastal_dunes: [0.85, 0.75, 0.47],
+  dense_forest: [0.13, 0.44, 0.14],
+  temperate_forest: [0.22, 0.56, 0.19],
+  tropical_forest: [0.10, 0.54, 0.19],
+  woodland: [0.34, 0.62, 0.21],
+  grassland: [0.46, 0.68, 0.22],
+  savanna: [0.72, 0.57, 0.22],
+  arid_scrub: [0.80, 0.50, 0.26],
+  wetland: [0.16, 0.45, 0.22],
+  montane_forest: [0.18, 0.44, 0.22],
+  alpine_tundra: [0.78, 0.85, 0.91],
+  boreal_taiga: [0.15, 0.35, 0.21],
+  volcanic_barren: [0.19, 0.17, 0.19],
+  coastal_dunes: [0.87, 0.77, 0.49],
 };
 
 function computeEcosystemWeights(
@@ -118,6 +118,7 @@ function computeEcosystemWeights(
   geo: GeoSample,
   slope: number,
   riparian: number,
+  archetype: EcosystemSample['continentArchetype'],
 ): Record<EcosystemType, number> {
   const elev = geo.elevation;
   const w: Record<EcosystemType, number> = {
@@ -141,9 +142,12 @@ function computeEcosystemWeights(
     return w;
   }
 
-  // Volcanic calderas & fresh ash cones
-  if (geo.volcanicActivity > 0.46) {
-    w.volcanic_barren = smoothstep(0.42, 0.72, geo.volcanicActivity) * 2.2;
+  // Volcanic calderas, basalt cones & ash fields (Kaelthar remains strictly non-volcanic)
+  const volcanicThreshold = archetype === 'volcanic_bastion' ? 0.26 : archetype === 'archipelago' ? 0.25 : 0.44;
+  if (archetype !== 'crescent_arc' && geo.volcanicActivity > volcanicThreshold) {
+    w.volcanic_barren =
+      smoothstep(volcanicThreshold - 0.02, volcanicThreshold + 0.28, geo.volcanicActivity) *
+      (archetype === 'volcanic_bastion' ? 3.1 : 2.5);
   }
 
   // Coastal shoreline band
@@ -152,18 +156,27 @@ function computeEcosystemWeights(
     w.coastal_dunes += coastFactor * 1.65;
   }
 
-  // Wetlands in low-lying moist basins, depressions & coastal deltas
+  // Wetlands in low-lying moist basins, depressions & coastal deltas (suppressed on arid desert flats)
   if (elev >= 0.4 && elev < 14 && slope < 0.28) {
     const wetElev = 1 - smoothstep(2.5, 14, elev);
-    const wetScore = wetElev * smoothstep(0.56, 0.85, moisture + riparian * 0.32) * smoothstep(0.15, 0.8, temp + 0.15);
-    w.wetland += wetScore * 2.4;
+    const wetScore =
+      wetElev *
+      smoothstep(0.56, 0.84, moisture + riparian * 0.32) *
+      smoothstep(0.18, 0.8, temp + 0.12);
+    w.wetland += wetScore * 2.5;
   }
 
-  // High altitude alpine tundra & montane forest belts
-  const montaneGate = smoothstep(48, 86, elev) * (1 - smoothstep(125, 168, elev));
-  const alpineGate = smoothstep(106, 148, elev);
-  w.montane_forest += montaneGate * smoothstep(0.28, 0.65, moisture + 0.15) * 1.45;
-  w.alpine_tundra += alpineGate * 1.9;
+  // High altitude alpine tundra & montane forest belts (active volcanic cones do not accumulate alpine snow)
+  const arcticColdShift = clamp((0.28 - temp) * 75, 0, 26);
+  const montaneGate =
+    smoothstep(48 - arcticColdShift * 0.5, 84 - arcticColdShift * 0.5, elev) *
+    (1 - smoothstep(125 - arcticColdShift, 168 - arcticColdShift, elev));
+  const alpineGate = smoothstep(106 - arcticColdShift * 2.4, 148 - arcticColdShift * 2.2, elev);
+  const coldTundraPlains = smoothstep(0.16, 0.01, temp) * smoothstep(14, 34, elev);
+  const activeVolcanoSupp =
+    archetype === 'volcanic_bastion' || geo.volcanicActivity > 0.22 ? 0 : 1;
+  w.montane_forest += montaneGate * smoothstep(0.28, 0.65, moisture + 0.15) * 1.45 * activeVolcanoSupp;
+  w.alpine_tundra += Math.max(alpineGate * 1.95, coldTundraPlains * 1.55) * activeVolcanoSupp;
 
   // Low-to-midland climatic formations (modulated down at extreme alpine altitudes)
   const lowlandWeight = 1 - smoothstep(82, 138, elev);
@@ -171,15 +184,15 @@ function computeEcosystemWeights(
   // Boreal Taiga: cold & moderate-to-high moisture
   w.boreal_taiga +=
     lowlandWeight *
-    (1 - smoothstep(0.22, 0.46, temp)) *
-    smoothstep(0.32, 0.74, moisture) *
-    1.75;
+    (1 - smoothstep(0.20, 0.44, temp)) *
+    smoothstep(0.30, 0.72, moisture) *
+    1.85;
 
   // Tropical Forest: warm & humid
   w.tropical_forest +=
     lowlandWeight *
     smoothstep(0.64, 0.88, temp) *
-    smoothstep(0.56, 0.84, moisture) *
+    smoothstep(0.58, 0.84, moisture) *
     smoothstep(0.25, 0.75, fertility) *
     1.85;
 
@@ -188,59 +201,65 @@ function computeEcosystemWeights(
     lowlandWeight *
     smoothstep(0.28, 0.5, temp) *
     (1 - smoothstep(0.76, 0.96, temp)) *
-    smoothstep(0.64, 0.88, moisture) *
-    smoothstep(0.32, 0.8, fertility) *
-    1.7;
+    smoothstep(0.62, 0.86, moisture) *
+    smoothstep(0.30, 0.78, fertility) *
+    1.75;
 
   // Temperate Forest: mild climate, balanced moisture
   w.temperate_forest +=
     lowlandWeight *
     smoothstep(0.26, 0.46, temp) *
-    (1 - smoothstep(0.66, 0.86, temp)) *
-    smoothstep(0.42, 0.72, moisture) *
-    1.45;
+    (1 - smoothstep(0.68, 0.88, temp)) *
+    smoothstep(0.42, 0.70, moisture) *
+    1.48;
 
   // Open Woodland (Bosque): transition moisture between forest and prairie/savanna
   w.woodland +=
     lowlandWeight *
     smoothstep(0.24, 0.42, temp) *
-    smoothstep(0.3, 0.5, moisture) *
-    (1 - smoothstep(0.58, 0.78, moisture)) *
-    1.25;
+    smoothstep(0.28, 0.48, moisture) *
+    (1 - smoothstep(0.58, 0.76, moisture)) *
+    1.28;
 
-  // Grassland / Prairie: moderate temperature, moderate-low moisture, gentle slope
+  // Grassland / Prairie: broad sunlit plains on gentle slopes across temperate/warm zones
+  const prairieMoistCeil = archetype === 'crescent_arc' ? 0.74 : 0.70;
+  const prairieMoistFade = archetype === 'crescent_arc' ? 0.56 : 0.52;
   w.grassland +=
     lowlandWeight *
-    smoothstep(0.18, 0.36, temp) *
-    (1 - smoothstep(0.62, 0.84, temp)) *
-    smoothstep(0.22, 0.4, moisture) *
-    (1 - smoothstep(0.48, 0.7, moisture)) *
-    (1 - smoothstep(0.25, 0.55, slope)) *
-    1.45;
+    smoothstep(0.20, 0.36, temp) *
+    (1 - smoothstep(0.68, 0.88, temp)) *
+    smoothstep(0.24, 0.40, moisture) *
+    (1 - smoothstep(prairieMoistFade, prairieMoistCeil, moisture)) *
+    (1 - smoothstep(0.24, 0.52, slope)) *
+    (archetype === 'crescent_arc' ? 2.15 : 1.72);
 
-  // Savanna: warm & seasonal dry-to-moderate moisture
+  // Savanna: warm & seasonal dry-to-moderate moisture (suppressed on volcanic ashlands)
   w.savanna +=
     lowlandWeight *
     smoothstep(0.56, 0.8, temp) *
-    smoothstep(0.24, 0.42, moisture) *
-    (1 - smoothstep(0.5, 0.7, moisture)) *
-    1.55;
+    smoothstep(0.22, 0.40, moisture) *
+    (1 - smoothstep(0.50, 0.68, moisture)) *
+    (archetype === 'volcanic_bastion' ? 0.32 : 1.55);
 
-  // Arid Scrub: low moisture (hot deserts OR cold rain-shadow steppes)
+  // Arid Scrub: low moisture (hot deserts, volcanic ash margins, OR cold rain-shadow steppes)
   w.arid_scrub +=
     lowlandWeight *
-    (1 - smoothstep(0.16, 0.42, moisture)) *
+    (1 - smoothstep(0.16, 0.40, moisture)) *
     smoothstep(0.25, 0.65, temp + 0.15) *
-    1.85;
+    (archetype === 'volcanic_bastion' ? 2.15 : 1.95);
 
-  // Steep cliffs bias toward alpine/montane rock or scrub rather than lush forest
+  // Steep cliffs bias toward alpine/montane rock or volcanic basalt rather than lush forest
   if (slope > 0.52) {
     const cliffFactor = smoothstep(0.52, 0.95, slope);
     w.dense_forest *= 1 - cliffFactor * 0.85;
     w.temperate_forest *= 1 - cliffFactor * 0.75;
     w.tropical_forest *= 1 - cliffFactor * 0.8;
     w.grassland *= 1 - cliffFactor * 0.85;
-    w.alpine_tundra += cliffFactor * 0.7;
+    if (archetype !== 'crescent_arc' && (archetype === 'volcanic_bastion' || geo.volcanicActivity > 0.22)) {
+      w.volcanic_barren += cliffFactor * 0.85;
+    } else {
+      w.alpine_tundra += cliffFactor * 0.7;
+    }
   }
 
   return w;
@@ -280,31 +299,90 @@ export function evaluateEcosystem(
   const localPatch = fbm2D(worldX * 0.0068, worldZ * 0.0068, seed + 6553, 3);
   const microDetail = gradientNoise2D(worldX * 0.024, worldZ * 0.024, seed + 6679);
 
-  // Archetype climate baselines give each continent a strong ecological identity
-  // while still supporting rich internal micro-biomes!
+  // Archetype climate baselines give each continent, secondary landmass & archipelago
+  // a strong ecological identity while supporting rich internal micro-biomes.
   let baseTemp = 0.52;
   let baseMoisture = 0.54;
+  let regionalTempBias = 0;
+  let regionalMoistBias = 0;
+  let coastalBoostScale = 1.0;
 
   if (archetype === 'heartland') {
-    baseTemp = 0.51;
-    baseMoisture = 0.62;
+    // Valdris Magna: lush temperate emerald forests, golden-green meadows, and snowy northern peaks
+    baseTemp = 0.47;
+    baseMoisture = 0.60;
+    if (worldZ < -1050) {
+      regionalTempBias -= smoothstep(-1050, -1650, worldZ) * 0.18;
+    }
+    if (worldZ > -760 && worldX > -1650 && regionalMoist < 0.08) {
+      // Bacia Auren & Campos Edras sunlit meadow corridors
+      regionalMoistBias -= 0.12;
+    }
   } else if (archetype === 'crescent_arc') {
-    baseTemp = 0.81;
-    baseMoisture = 0.71;
+    // Kaelthar Arco: broad sunlit prairies + dense/temperate forests + Vast Gulf deltas + humid Selvas Orun coast
+    baseTemp = 0.61;
+    baseMoisture = 0.50;
+    if (worldZ > 980 || worldX > 1550) {
+      const southEastWarm = Math.max(
+        smoothstep(980, 1520, worldZ),
+        smoothstep(1550, 2150, worldX),
+      );
+      regionalTempBias += southEastWarm * 0.16;
+      regionalMoistBias += southEastWarm * 0.24;
+    }
+    if (worldX < 880 && worldZ > 450 && geo.elevation < 15) {
+      // Pântanos Velkar & delta distributaries
+      regionalMoistBias += 0.24;
+    }
   } else if (archetype === 'highland_rift') {
-    baseTemp = 0.68;
-    baseMoisture = 0.32;
+    // Orodun Platô: arid desert plateau & canyon cliffs with lush green oasis pockets near drainage basins
+    baseTemp = 0.75;
+    baseMoisture = 0.19;
+    coastalBoostScale = 0.28;
   } else if (archetype === 'volcanic_bastion') {
-    baseTemp = 0.72;
-    baseMoisture = 0.41;
+    // Ignis Bastion: hot volcanic core + cooled basalt plains supporting hardy pioneer scrub/woodland
+    baseTemp = 0.76;
+    baseMoisture = 0.34;
+    coastalBoostScale = 0.45;
   } else if (archetype === 'boreal_fjord') {
-    baseTemp = 0.21;
-    baseMoisture = 0.58;
+    // Skarnhal Fiordes: arctic/glacial peaks, snow-clad plateaus, and sheltered boreal taiga
+    baseTemp = 0.13;
+    baseMoisture = 0.56;
   } else {
-    // Archipelagos vary smoothly by Z latitude
-    const latWarmth = clamp(0.5 - (worldZ / WORLD_HALF_SIZE) * 0.28, 0.25, 0.88);
-    baseTemp = latWarmth + 0.14;
-    baseMoisture = 0.68;
+    // Secondary landmasses & archipelagos: classify Eryndor, Veyr, Cinzas, and Coroa Partida cleanly
+    const eryndor = model.secondaryLandmasses[0];
+    const veyr = model.secondaryLandmasses[1];
+    const cinzas = model.archipelagos[1];
+    const isEryndor =
+      eryndor &&
+      Math.hypot(worldX - eryndor.centerX, worldZ - eryndor.centerZ) <= eryndor.boundingRadius;
+    const isVeyr =
+      veyr &&
+      Math.hypot(worldX - veyr.centerX, worldZ - veyr.centerZ) <= veyr.boundingRadius;
+    const isCinzas =
+      (cinzas &&
+        Math.hypot(worldX - cinzas.centerX, worldZ - cinzas.centerZ) <= cinzas.boundingRadius) ||
+      (worldX > 1520 && worldZ > 720);
+
+    if (isEryndor) {
+      // Eryndor: verdant misty maritime woodland & temperate island
+      baseTemp = 0.46;
+      baseMoisture = 0.72;
+    } else if (isVeyr) {
+      // Veyr: cool rugged boreal-temperate maritime highland
+      baseTemp = 0.30;
+      baseMoisture = 0.62;
+    } else if (isCinzas) {
+      // Arquipélago das Cinzas: active volcanic cones grading into cooled green/scrub aprons
+      baseTemp = 0.72;
+      baseMoisture = 0.44;
+      coastalBoostScale = 0.65;
+    } else {
+      // Coroa Partida & oceanic islets vary smoothly by Z latitude
+      const latWarmth = clamp(0.5 - (worldZ / WORLD_HALF_SIZE) * 0.28, 0.25, 0.88);
+      baseTemp = latWarmth + 0.14;
+      baseMoisture = 0.68;
+    }
   }
 
   // Global Z-latitude subtle gradient + elevation lapse rate
@@ -312,27 +390,38 @@ export function evaluateEcosystem(
   const altitudeCooling = Math.max(0, geo.elevation - 18) * 0.0038;
   const geothermalWarmth = geo.volcanicActivity * 0.26;
   const temperature = clamp(
-    baseTemp + latitudeDelta + macroClimate * 0.17 + localPatch * 0.06 - altitudeCooling + geothermalWarmth,
+    baseTemp +
+      regionalTempBias +
+      latitudeDelta +
+      macroClimate * 0.17 +
+      localPatch * 0.06 -
+      altitudeCooling +
+      geothermalWarmth,
     -0.25,
     1.15,
   );
 
   // Coastal proximity boosts air humidity; high tectonic rain shadows dry inland slopes
-  const coastalHumidity = (1 - smoothstep(0.05, 0.45, Math.max(0, geo.continentalness))) * 0.16;
+  const coastalHumidity =
+    (1 - smoothstep(0.05, 0.45, Math.max(0, geo.continentalness))) * 0.16 * coastalBoostScale;
   const riparianFactor = clamp(
     geo.hydrologyPotential * 0.82 + (geo.landform === 'valley' || geo.landform === 'depression' ? 0.26 : 0),
     0,
     1,
   );
+  // Desert oases in Orodun (riparianFactor > 0.22) receive strong localized oasis humidity
+  const oasisBoost = archetype === 'highland_rift' ? smoothstep(0.18, 0.55, riparianFactor) * 0.36 : 0;
   const rainShadow = geo.tectonicStress * 0.14 * Math.max(0, -macroClimate);
   const moisture = clamp(
     baseMoisture +
+      regionalMoistBias +
       regionalMoist * 0.24 +
       localPatch * 0.11 +
       coastalHumidity +
-      riparianFactor * 0.28 -
+      riparianFactor * 0.28 +
+      oasisBoost -
       rainShadow -
-      geo.volcanicActivity * 0.22,
+      geo.volcanicActivity * 0.20,
     0.04,
     0.98,
   );
@@ -341,13 +430,21 @@ export function evaluateEcosystem(
     moisture * 0.55 +
       riparianFactor * 0.3 +
       (1 - smoothstep(0.28, 0.85, slope)) * 0.25 -
-      geo.volcanicActivity * 0.48 -
+      geo.volcanicActivity * 0.38 -
       smoothstep(105, 185, geo.elevation) * 0.45,
     0,
     1,
   );
 
-  const weights = computeEcosystemWeights(temperature, moisture, fertility, geo, slope, riparianFactor);
+  const weights = computeEcosystemWeights(
+    temperature,
+    moisture,
+    fertility,
+    geo,
+    slope,
+    riparianFactor,
+    archetype,
+  );
 
   let primary: EcosystemType = 'temperate_forest';
   let secondary: EcosystemType = 'woodland';
@@ -465,23 +562,23 @@ export function evaluateEcosystem(
   let archG = 0;
   let archB = 0;
   if (archetype === 'heartland') {
-    archG = 0.025;
+    archG = 0.028;
   } else if (archetype === 'crescent_arc') {
-    archR = -0.015;
-    archG = 0.032;
-    archB = 0.012;
+    archR = 0.012;
+    archG = 0.036;
+    archB = -0.008;
   } else if (archetype === 'highland_rift') {
-    archR = 0.042;
-    archG = 0.014;
-    archB = -0.02;
+    archR = 0.056;
+    archG = 0.012;
+    archB = -0.028;
   } else if (archetype === 'volcanic_bastion') {
-    archR = 0.028;
-    archG = -0.018;
-    archB = -0.01;
+    archR = 0.008;
+    archG = -0.006;
+    archB = -0.004;
   } else if (archetype === 'boreal_fjord') {
-    archR = -0.024;
-    archG = 0.01;
-    archB = 0.036;
+    archR = 0.006;
+    archG = 0.010;
+    archB = 0.018;
   }
 
   const baseR = lerp(rgbA[0], rgbB[0], ecotoneBlend);

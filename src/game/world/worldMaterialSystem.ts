@@ -80,7 +80,7 @@ export const WORLD_MATERIAL_PROFILES: Record<number, MaterialVisualProfile> = {
     id: 6,
     name: 'Granito Alpino',
     atlasIndex: 6,
-    baseRgb: [0.41, 0.47, 0.55],
+    baseRgb: [0.31, 0.36, 0.44],
     roughness: 0.84,
     metalness: 0.06,
     emissiveStrength: 0,
@@ -92,9 +92,9 @@ export const WORLD_MATERIAL_PROFILES: Record<number, MaterialVisualProfile> = {
     id: 7,
     name: 'Neve e Gelo Alpino',
     atlasIndex: 7,
-    baseRgb: [0.93, 0.97, 1.00],
-    roughness: 0.56,
-    metalness: 0.04,
+    baseRgb: [0.96, 0.98, 1.00],
+    roughness: 0.46,
+    metalness: 0.03,
     emissiveStrength: 0,
     isRockStrata: false,
     isSubterranean: false,
@@ -104,8 +104,8 @@ export const WORLD_MATERIAL_PROFILES: Record<number, MaterialVisualProfile> = {
     id: 8,
     name: 'Basalto Vulcânico',
     atlasIndex: 8,
-    baseRgb: [0.19, 0.17, 0.23],
-    roughness: 0.85,
+    baseRgb: [0.16, 0.15, 0.19],
+    roughness: 0.86,
     metalness: 0.08,
     emissiveStrength: 0,
     isRockStrata: true,
@@ -116,10 +116,10 @@ export const WORLD_MATERIAL_PROFILES: Record<number, MaterialVisualProfile> = {
     id: 9,
     name: 'Obsidiana / Crosta Ígnea',
     atlasIndex: 8,
-    baseRgb: [0.20, 0.10, 0.12],
-    roughness: 0.62,
-    metalness: 0.16,
-    emissiveStrength: 0.22,
+    baseRgb: [0.18, 0.12, 0.13],
+    roughness: 0.64,
+    metalness: 0.14,
+    emissiveStrength: 0.08,
     isRockStrata: true,
     isSubterranean: true,
     isSubaquatic: false,
@@ -140,10 +140,10 @@ export const WORLD_MATERIAL_PROFILES: Record<number, MaterialVisualProfile> = {
     id: 11,
     name: 'Crosta Hidrotermal',
     atlasIndex: 13,
-    baseRgb: [0.78, 0.52, 0.18],
+    baseRgb: [0.54, 0.42, 0.24],
     roughness: 0.78,
-    metalness: 0.14,
-    emissiveStrength: 0.28,
+    metalness: 0.12,
+    emissiveStrength: 0.09,
     isRockStrata: true,
     isSubterranean: false,
     isSubaquatic: true,
@@ -389,13 +389,28 @@ export function evaluateSurfaceMaterialBlend(
     };
   }
 
-  // === 2. TERRESTRIAL VOLCANIC ZONES ===
-  if (geo.volcanicActivity > 0.5) {
-    const volcT = smoothstep(0.5, 0.88, geo.volcanicActivity);
-    primary = volcT > 0.55 && elev > 105 ? 9 : 8;
-    secondary = volcT > 0.55 ? 8 : 6;
-    blend = clamp((1 - volcT) * 0.55 + slopeSteepness * 0.35 + noisePatch * 0.15, 0, 0.85);
-    const pRgb = profileTint(primary);
+  // === 2. TERRESTRIAL VOLCANIC & HYDROTHERMAL ZONES ===
+  if (geo.isHydrothermal || geo.volcanicActivity > 0.46 || geo.surfaceMaterial === 9) {
+    const volcT = smoothstep(0.42, 0.88, geo.volcanicActivity);
+    const isLavaSeam = geo.surfaceMaterial === 9;
+    if (geo.isHydrothermal) {
+      primary = 11;
+      secondary = 8;
+      blend = clamp(0.28 + noisePatch * 0.25, 0.12, 0.68);
+    } else if (isLavaSeam) {
+      primary = 9;
+      secondary = 8;
+      blend = clamp(0.32 + slopeSteepness * 0.28 + noisePatch * 0.14, 0.15, 0.65);
+    } else {
+      // Cones, slopes & crater rims remain dark volcanic basalt (8) + ash slate (15) / granite (6)
+      primary = 8;
+      secondary = slopeSteepness > 0.34 ? 6 : 15;
+      blend = clamp((1 - volcT) * 0.45 + slopeSteepness * 0.36 + (noisePatch * 0.5 + 0.5) * 0.22, 0, 0.78);
+    }
+    const pRgb =
+      primary === 9
+        ? ([0.24, 0.13, 0.11] as const)
+        : profileTint(primary);
     const sRgb = profileTint(secondary);
     return {
       primary,
@@ -405,9 +420,9 @@ export function evaluateSurfaceMaterialBlend(
       primaryAtlas: getAtlasIndexForMaterial(primary),
       secondaryAtlas: getAtlasIndexForMaterial(secondary),
       tintRgb: [
-        clamp(lerp(pRgb[0], sRgb[0], blend) + noiseMicro * 0.03, 0.05, 0.95),
-        clamp(lerp(pRgb[1], sRgb[1], blend) + noiseMicro * 0.025, 0.05, 0.95),
-        clamp(lerp(pRgb[2], sRgb[2], blend) + noiseMicro * 0.025, 0.05, 0.95),
+        clamp(lerp(pRgb[0], sRgb[0], blend) + noiseMicro * 0.025, 0.05, 0.95),
+        clamp(lerp(pRgb[1], sRgb[1], blend) + noiseMicro * 0.02, 0.05, 0.95),
+        clamp(lerp(pRgb[2], sRgb[2], blend) + noiseMicro * 0.02, 0.05, 0.95),
       ],
     };
   }
@@ -423,15 +438,44 @@ export function evaluateSurfaceMaterialBlend(
     1,
   );
 
-  // Determine base soil/turf pair by biome & moisture
-  if (eco.primary === 'arid_scrub') {
-    primary = noisePatch > 0.1 ? 3 : 14;
-    secondary = noisePatch > 0.1 ? 14 : 5;
-    blend = clamp(0.25 + (noisePatch * 0.5 + 0.5) * 0.5, 0, 0.85);
+  const isAridRegion = eco.continentArchetype === 'highland_rift';
+  const isArcticRegion = eco.continentArchetype === 'boreal_fjord' || eco.temperature < 0.17;
+  const isCooledVolcanic =
+    (eco.continentArchetype === 'volcanic_bastion' || geo.volcanicActivity > 0.22) &&
+    geo.volcanicActivity <= 0.48;
+
+  // Determine base soil/turf pair by biome, geology & moisture
+  if (isCooledVolcanic && (geo.volcanicActivity > 0.22 || eco.primary === 'volcanic_barren')) {
+    // Cooled basalt & dark ash aprons grading gradually into sparse pioneer moss/soil
+    primary = 8;
+    secondary = eco.moisture > 0.48 && geo.volcanicActivity < 0.28 ? 2 : 15;
+    blend = clamp(smoothstep(0.46, 0.20, geo.volcanicActivity) * 0.65 + noisePatch * 0.15, 0.08, 0.75);
+  } else if (eco.continentArchetype === 'volcanic_bastion' && eco.primary === 'arid_scrub') {
+    primary = 8;
+    secondary = 4;
+    blend = clamp(0.25 + (noisePatch * 0.5 + 0.5) * 0.42, 0.1, 0.72);
+  } else if (eco.primary === 'arid_scrub' || (isAridRegion && eco.primary === 'savanna')) {
+    primary = noisePatch > 0.15 ? 3 : 14;
+    secondary = noisePatch > 0.15 ? 14 : 5;
+    blend = clamp(0.28 + (noisePatch * 0.5 + 0.5) * 0.52, 0, 0.85);
   } else if (eco.primary === 'coastal_dunes' || elev < 2.8) {
     const grassInvasion = smoothstep(1.1, 4.2, elev) * (1 - slopeSteepness * 0.7);
-    primary = 3;
-    secondary = eco.moisture > 0.58 ? 4 : 2;
+    primary =
+      eco.continentArchetype === 'volcanic_bastion'
+        ? 8
+        : isArcticRegion && elev > 1.8
+          ? 6
+          : 3;
+    secondary =
+      eco.continentArchetype === 'volcanic_bastion'
+        ? 15
+        : isArcticRegion
+          ? 7
+          : isAridRegion
+            ? 14
+            : eco.moisture > 0.58
+              ? 4
+              : 2;
     blend = clamp(grassInvasion * 0.75 + noiseMicro * 0.1, 0, 0.85);
   } else if (eco.primary === 'wetland') {
     primary = wetness > 0.55 ? 12 : 4;
@@ -442,55 +486,93 @@ export function evaluateSurfaceMaterialBlend(
     secondary = 14;
     blend = clamp(0.24 + (1 - eco.moisture) * 0.45 + noisePatch * 0.2, 0, 0.75);
   } else if (eco.primary === 'alpine_tundra' && elev < 146) {
-    primary = 6;
-    secondary = 2;
-    blend = clamp((1 - slopeSteepness) * 0.55 + noisePatch * 0.2, 0, 0.8);
+    const snowAllow = isArcticRegion
+      ? smoothstep(6.5, 16.0, elev) * (1 - smoothstep(0.24, 0.46, slopeSteepness))
+      : smoothstep(108, 138, elev) * (1 - slopeSteepness * 0.6);
+    if (snowAllow > 0.42) {
+      primary = 7;
+      secondary = 6;
+      blend = clamp((1 - snowAllow) * 0.45 + slopeSteepness * 0.35, 0, 0.34);
+    } else {
+      primary = 6;
+      secondary = isArcticRegion && elev > 10 ? 7 : 2;
+      blend = clamp(snowAllow * 0.6 + (noisePatch * 0.5 + 0.5) * 0.15, 0, 0.35);
+    }
+  } else if (isArcticRegion && eco.primary === 'boreal_taiga') {
+    // Crisp contrast between snow-draped clearings/ridges and deep dark boreal pine-moss pockets (no muddy aqua smear)
+    const snowBias = smoothstep(8.0, 26.0, elev) * 0.65 + (noisePatch * 0.5 + 0.5) * 0.48 - slopeSteepness * 0.45;
+    if (snowBias > 0.54) {
+      primary = 7;
+      secondary = slopeSteepness > 0.24 ? 6 : 2;
+      blend = clamp((0.68 - snowBias) * 0.65 + slopeSteepness * 0.3, 0, 0.24);
+    } else {
+      primary = 2;
+      secondary = snowBias > 0.42 ? 7 : 4;
+      blend = clamp(snowBias > 0.42 ? (snowBias - 0.36) * 1.1 : 0.18 + (noiseMicro * 0.5 + 0.5) * 0.16, 0.06, 0.30);
+    }
   } else {
     // Forests, woodlands, grasslands: lush grass transitioning naturally into moist soil/loam
     primary = 2;
-    secondary = eco.moisture > 0.7 && noisePatch > 0.15 ? 4 : 4;
-    const soilExpose = smoothstep(0.14, 0.36, slopeSteepness) * 0.65 +
+    secondary = 4;
+    const soilExpose =
+      smoothstep(0.14, 0.36, slopeSteepness) * 0.65 +
       (eco.primary === 'dense_forest' ? 0.18 : 0.08) +
       noisePatch * 0.16;
     blend = clamp(soilExpose, 0, 0.72);
   }
 
-  // Elevation rock & alpine snow strata
-  if (elev >= 146) {
-    const snowAllow = smoothstep(144, 174, elev) * (1 - smoothstep(0.22, 0.56, slopeSteepness));
-    if (snowAllow > 0.45) {
+  // Elevation rock & alpine/glacial snow strata (snowline sits low on arctic Skarnhal plateaus & peaks)
+  const snowBaseElev = isArcticRegion ? 24 : eco.temperature < 0.28 ? 114 : 144;
+  const rockBaseElev = isArcticRegion ? 16 : 88;
+  if (elev >= snowBaseElev + 2) {
+    const snowAllow =
+      smoothstep(snowBaseElev, snowBaseElev + 22, elev) *
+      (1 - smoothstep(0.24, 0.50, slopeSteepness));
+    if (snowAllow > 0.44) {
       primary = 7;
       secondary = 6;
-      blend = clamp(1 - snowAllow + slopeSteepness * 0.45, 0, 0.85);
+      blend = clamp((1 - snowAllow) * 0.45 + slopeSteepness * 0.45, 0, 0.36);
     } else {
       primary = 6;
       secondary = 7;
-      blend = clamp(snowAllow, 0, 0.65);
+      blend = clamp(snowAllow * 0.65, 0, 0.38);
     }
-  } else if (elev > 88) {
-    const rockClimb = smoothstep(88, 146, elev);
-    if (rockClimb > 0.45) {
+  } else if (elev > rockBaseElev) {
+    const rockClimb = smoothstep(rockBaseElev, snowBaseElev + 2, elev);
+    if (isArcticRegion && slopeSteepness < 0.24) {
+      // Flat/gentle mid-arctic terrain stays snowy rather than gray rock
+      primary = 7;
+      secondary = 6;
+      blend = clamp(slopeSteepness * 0.8 + (noisePatch * 0.5 + 0.5) * 0.12, 0, 0.28);
+    } else if (rockClimb > 0.45) {
       secondary = primary;
-      primary = 6;
+      primary = isAridRegion ? 14 : 6;
       blend = clamp(1 - rockClimb * 0.85, 0.08, 0.65);
     } else {
-      secondary = 6;
+      secondary = isAridRegion ? 14 : 6;
       blend = Math.max(blend, rockClimb * 0.75);
     }
   }
 
-  // Steep cliff faces always transition into exposed rock strata (limestone or granite)
+  // Steep cliff faces always transition into exposed rock strata (terracotta/sandstone on Orodun, basalt on Ignis, granite/limestone elsewhere)
   if (slopeSteepness > 0.24) {
-    const cliffRock: VoxelMaterialId =
-      elev > 82 ? 6 : geo.landform === 'volcanic_region' ? 8 : 5;
-    const cliffWeight = smoothstep(0.22, 0.52, slopeSteepness);
-    if (cliffWeight > 0.58) {
+    const cliffRock: VoxelMaterialId = isAridRegion
+      ? slopeSteepness > 0.46
+        ? 14
+        : 5
+      : geo.landform === 'volcanic_region' || isCooledVolcanic
+        ? 8
+        : elev > 82 || isArcticRegion
+          ? 6
+          : 5;
+    const cliffWeight = smoothstep(0.22, 0.50, slopeSteepness);
+    if (cliffWeight > 0.54) {
       secondary = primary;
       primary = cliffRock;
-      blend = clamp(1 - cliffWeight, 0.05, 0.45);
+      blend = clamp((1 - cliffWeight) * 0.65, 0.04, 0.34);
     } else {
       secondary = cliffRock;
-      blend = Math.max(blend, cliffWeight * 0.88);
+      blend = Math.max(blend, cliffWeight * 0.82);
     }
   }
 
@@ -500,11 +582,20 @@ export function evaluateSurfaceMaterialBlend(
     blend = Math.max(blend, (1 - shoreDist / 2.2) * 0.65);
   }
 
-  // Compute unified RPG stylized tint harmonizing ecosystem flora groundTint & rock/snow tones
+  // Compute unified RPG stylized tint harmonizing ecosystem flora groundTint & rock/snow/terracotta tones
   const useEcoP = primary === 2 || primary === 4;
   const useEcoS = secondary === 2 || secondary === 4;
-  const pRgb = useEcoP ? eco.groundTint : profileTint(primary);
-  const sRgb = useEcoS ? eco.groundTint : profileTint(secondary);
+  const aridLimestoneBoost: readonly [number, number, number] = [0.78, 0.52, 0.30];
+  const pRgb = useEcoP
+    ? eco.groundTint
+    : isAridRegion && primary === 5
+      ? aridLimestoneBoost
+      : profileTint(primary);
+  const sRgb = useEcoS
+    ? eco.groundTint
+    : isAridRegion && secondary === 5
+      ? aridLimestoneBoost
+      : profileTint(secondary);
 
   const wetDarken = 1 - wetness * 0.14;
   const tintRgb: [number, number, number] = [
