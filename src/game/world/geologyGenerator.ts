@@ -2,6 +2,7 @@ import {
   distanceToPolylineSq,
   evaluateContinentalMask,
   MacroTectonicModel,
+  PolylineCurve,
 } from './continentGenerator';
 import {
   evaluateHydrologyTerrainCarve,
@@ -12,6 +13,7 @@ import {
 } from './hydrologyGenerator';
 import { fbm2D, gradientNoise2D, ridgedFbm2D, smoothstep } from './prng';
 import {
+  DEFAULT_WORLD_SEED,
   LandformType,
   MAX_WORLD_Y,
   MIN_WORLD_Y,
@@ -37,8 +39,690 @@ export interface GeoSample {
   subsurfaceMaterial: VoxelMaterialId;
 }
 
+interface EllipticalFeature {
+  x: number;
+  z: number;
+  rx: number;
+  rz: number;
+  cosRot: number;
+  sinRot: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  innerT: number;
+  outerT: number;
+  targetHeight: number;
+  blendStrength: number;
+  undulationAmp: number;
+  isBasin: boolean;
+}
+
+interface GeologyRegionCache {
+  isDefaultSeed: boolean;
+  seedVarA: number;
+  seedVarB: number;
+  seedVarC: number;
+
+  // Continent 0: Valdris Magna
+  valdrisCordillera: PolylineCurve;
+  valdrisNorthRim: PolylineCurve;
+  valdrisBaciaAuren: EllipticalFeature;
+  valdrisCamposEdras: EllipticalFeature;
+  valdrisLythienHills: EllipticalFeature;
+
+  // Continent 1: Kaelthar Arco
+  kaeltharAltosKharumRidge: PolylineCurve;
+  kaeltharAltosKharumPlateau: EllipticalFeature;
+  kaeltharTerrasSairath: EllipticalFeature;
+  kaeltharBaciaNamar: EllipticalFeature;
+  kaeltharPantanosVelkar: EllipticalFeature;
+  kaeltharSelvasOrun: EllipticalFeature;
+
+  // Continent 2: Orodun Platô
+  orodunCordilleraOeste: PolylineCurve;
+  orodunPlanaltoOros: EllipticalFeature;
+  orodunSavanasTharum: EllipticalFeature;
+  orodunBaciaSular: EllipticalFeature;
+  orodunValeKord: PolylineCurve;
+  orodunEastKordRidge: PolylineCurve;
+
+  // Continent 3: Ignis Bastion
+  ignisPlaniciesIgnara: EllipticalFeature;
+  ignisCamposVhar: EllipticalFeature;
+  ignisGeothermalBasin: EllipticalFeature;
+  ignisLagosEmber: readonly EllipticalFeature[];
+
+  // Continent 4: Skarnhal Fiordes
+  skarnhalNorthMassif: PolylineCurve;
+  skarnhalAltosHaldren: PolylineCurve;
+  skarnhalTaigaNyr: EllipticalFeature;
+  skarnhalGlacialValleys: readonly PolylineCurve[];
+
+  // Secondary landmasses (continentIndex === -1)
+  eryndorCenter: { x: number; z: number; boundingRadius: number };
+  eryndorRidge: PolylineCurve;
+  eryndorValley: EllipticalFeature;
+
+  veyrCenter: { x: number; z: number; boundingRadius: number };
+  veyrPlateau: EllipticalFeature;
+  veyrNorthCrest: PolylineCurve;
+  veyrSouthCrest: PolylineCurve;
+  veyrBasin: EllipticalFeature;
+}
+
+const MAP_SPAN_X = 8480;
+const MAP_SPAN_Z = 4770;
+
+const CANONICAL_CORE_UV: readonly (readonly [number, number, number])[] = [
+  [0.300, 0.320, 1.32], // 0: Valdris Magna
+  [0.648, 0.680, 1.08], // 1: Kaelthar Arco
+  [0.200, 0.715, 0.88], // 2: Orodun Platô
+  [0.875, 0.775, 0.62], // 3: Ignis Bastion
+  [0.785, 0.245, 0.85], // 4: Skarnhal Fiordes
+];
+
+const CANONICAL_SECONDARY_UV: readonly (readonly [number, number])[] = [
+  [0.360, 0.628], // 0: Eryndor
+  [0.784, 0.476], // 1: Veyr
+];
+
+const GEOLOGY_REGION_CACHE = new WeakMap<MacroTectonicModel, GeologyRegionCache>();
+
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function uvRaw(u: number, v: number): { x: number; z: number } {
+  return {
+    x: (u - 0.5) * MAP_SPAN_X,
+    z: (v - 0.5) * MAP_SPAN_Z,
+  };
+}
+
+function makeContinentMapper(
+  model: MacroTectonicModel,
+  ci: number,
+  shiftX = 0,
+  shiftZ = 0,
+): (u: number, v: number) => { x: number; z: number } {
+  const cont = model.continents[ci];
+  const [cu, cv, baseScale] = CANONICAL_CORE_UV[ci];
+  const canon = uvRaw(cu, cv);
+  const relScale = cont ? cont.baseScale / baseScale : 1;
+  const cx = (cont?.centerX ?? canon.x) + shiftX;
+  const cz = (cont?.centerZ ?? canon.z) + shiftZ;
+  return (u: number, v: number) => {
+    const raw = uvRaw(u, v);
+    return {
+      x: cx + (raw.x - canon.x) * relScale,
+      z: cz + (raw.z - canon.z) * relScale,
+    };
+  };
+}
+
+function makeSecondaryMapper(
+  model: MacroTectonicModel,
+  si: number,
+): (u: number, v: number) => { x: number; z: number } {
+  const sec = model.secondaryLandmasses[si];
+  const [su, sv] = CANONICAL_SECONDARY_UV[si];
+  const canon = uvRaw(su, sv);
+  const cx = sec?.centerX ?? canon.x;
+  const cz = sec?.centerZ ?? canon.z;
+  return (u: number, v: number) => {
+    const raw = uvRaw(u, v);
+    return {
+      x: cx + (raw.x - canon.x),
+      z: cz + (raw.z - canon.z),
+    };
+  };
+}
+
+function makeCurve(
+  points: { x: number; z: number }[],
+  width: number,
+  intensity: number,
+): PolylineCurve {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  const pad = width * 1.65;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  return {
+    points,
+    minX: minX - pad,
+    maxX: maxX + pad,
+    minZ: minZ - pad,
+    maxZ: maxZ + pad,
+    width,
+    intensity,
+  };
+}
+
+function makeEllipse(
+  center: { x: number; z: number },
+  rx: number,
+  rz: number,
+  rotRad: number,
+  innerT: number,
+  outerT: number,
+  targetHeight: number,
+  blendStrength: number,
+  undulationAmp: number,
+  isBasin = false,
+): EllipticalFeature {
+  const maxR = Math.max(rx, rz) * outerT + 40;
+  return {
+    x: center.x,
+    z: center.z,
+    rx,
+    rz,
+    cosRot: Math.cos(rotRad),
+    sinRot: Math.sin(rotRad),
+    minX: center.x - maxR,
+    maxX: center.x + maxR,
+    minZ: center.z - maxR,
+    maxZ: center.z + maxR,
+    innerT,
+    outerT,
+    targetHeight,
+    blendStrength,
+    undulationAmp,
+    isBasin,
+  };
+}
+
+function evalEllipticalWeight(
+  wx: number,
+  wz: number,
+  f: EllipticalFeature,
+  warp = 0,
+): { weight: number; normDist: number } {
+  if (wx < f.minX || wx > f.maxX || wz < f.minZ || wz > f.maxZ) {
+    return { weight: 0, normDist: 99 };
+  }
+  const dx = wx - f.x;
+  const dz = wz - f.z;
+  const lx = dx * f.cosRot + dz * f.sinRot;
+  const lz = -dx * f.sinRot + dz * f.cosRot;
+  const normDist = Math.hypot(lx / f.rx, lz / f.rz) + warp;
+  if (normDist >= f.outerT) {
+    return { weight: 0, normDist };
+  }
+  const weight = (1 - smoothstep(f.innerT, f.outerT, normDist)) * f.blendStrength;
+  return { weight, normDist };
+}
+
+function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache {
+  const cached = GEOLOGY_REGION_CACHE.get(model);
+  if (cached) return cached;
+
+  const isDefaultSeed =
+    model.seedString.trim() === DEFAULT_WORLD_SEED || model.seedString.trim() === '';
+  const seed = model.seedNum;
+  const seedVarA = isDefaultSeed ? 0 : ((seed % 997) / 997 - 0.5) * 2;
+  const seedVarB = isDefaultSeed ? 0 : (((seed >> 5) % 991) / 991 - 0.5) * 2;
+  const seedVarC = isDefaultSeed ? 0 : (((seed >> 11) % 983) / 983 - 0.5) * 2;
+
+  const mValdris = makeContinentMapper(model, 0, seedVarA * 24, seedVarB * 18);
+  const mKaelthar = makeContinentMapper(model, 1, seedVarB * 24, seedVarC * 18);
+  const mOrodun = makeContinentMapper(model, 2, seedVarC * 22, seedVarA * 18);
+  const mIgnis = makeContinentMapper(model, 3, seedVarA * 14, seedVarC * 14);
+  const mSkarnhal = makeContinentMapper(model, 4, seedVarB * 22, seedVarA * 16);
+  const mEryndor = makeSecondaryMapper(model, 0);
+  const mVeyr = makeSecondaryMapper(model, 1);
+
+  // ---------------------------------------------------------------------------
+  // 1. VALDRIS MAGNA (NW)
+  // ---------------------------------------------------------------------------
+  const valdrisCordillera = makeCurve(
+    [
+      mValdris(0.194, 0.140),
+      mValdris(0.178, 0.212),
+      mValdris(0.184, 0.282),
+      mValdris(0.192, 0.358),
+      mValdris(0.174, 0.432),
+      mValdris(0.186, 0.492),
+    ],
+    215,
+    1.04,
+  );
+  const valdrisNorthRim = makeCurve(
+    [
+      mValdris(0.286, 0.160),
+      mValdris(0.324, 0.184),
+      mValdris(0.370, 0.168),
+      mValdris(0.394, 0.185),
+    ],
+    132,
+    0.64,
+  );
+  const valdrisBaciaAuren = makeEllipse(
+    mValdris(0.278, 0.210),
+    360,
+    245,
+    0.18,
+    0.34,
+    1.15,
+    7.5,
+    0.92,
+    2.4,
+    true,
+  );
+  const valdrisCamposEdras = makeEllipse(
+    mValdris(0.362, 0.320),
+    510,
+    350,
+    -0.08,
+    0.44,
+    1.20,
+    16.0 + seedVarA * 2.0,
+    0.92,
+    4.0,
+    false,
+  );
+  const valdrisLythienHills = makeEllipse(
+    mValdris(0.358, 0.445),
+    420,
+    255,
+    0.35,
+    0.26,
+    1.18,
+    28.5 + seedVarB * 3.0,
+    0.85,
+    8.5,
+    false,
+  );
+
+  // ---------------------------------------------------------------------------
+  // 2. KAELTHAR ARCO (Center-SE)
+  // ---------------------------------------------------------------------------
+  const kaeltharAltosKharumRidge = makeCurve(
+    [
+      mKaelthar(0.660, 0.565),
+      mKaelthar(0.695, 0.602),
+      mKaelthar(0.735, 0.642),
+      mKaelthar(0.752, 0.682),
+    ],
+    175,
+    0.94,
+  );
+  const kaeltharAltosKharumPlateau = makeEllipse(
+    mKaelthar(0.695, 0.620),
+    365,
+    235,
+    0.46,
+    0.42,
+    1.15,
+    66 + seedVarB * 4,
+    0.95,
+    4.5,
+    false,
+  );
+  const kaeltharTerrasSairath = makeEllipse(
+    mKaelthar(0.695, 0.775),
+    560,
+    295,
+    -0.25,
+    0.45,
+    1.25,
+    13.5 + seedVarC * 2.5,
+    0.92,
+    3.0,
+    false,
+  );
+  const kaeltharBaciaNamar = makeEllipse(
+    mKaelthar(0.630, 0.708),
+    310,
+    210,
+    -0.32,
+    0.28,
+    1.18,
+    9.0,
+    0.92,
+    2.6,
+    true,
+  );
+  const kaeltharPantanosVelkar = makeEllipse(
+    mKaelthar(0.555, 0.645),
+    365,
+    215,
+    0.24,
+    0.36,
+    1.18,
+    2.8,
+    0.96,
+    1.4,
+    true,
+  );
+  const kaeltharSelvasOrun = makeEllipse(
+    mKaelthar(0.495, 0.785),
+    460,
+    340,
+    -0.55,
+    0.32,
+    1.22,
+    25.5 + seedVarA * 3,
+    0.85,
+    9.0,
+    false,
+  );
+
+  // ---------------------------------------------------------------------------
+  // 3. ORODUN PLATÔ (SW)
+  // ---------------------------------------------------------------------------
+  const orodunCordilleraOeste = makeCurve(
+    [
+      mOrodun(0.140, 0.625),
+      mOrodun(0.136, 0.695),
+      mOrodun(0.146, 0.768),
+      mOrodun(0.172, 0.822),
+    ],
+    145,
+    0.95,
+  );
+  const orodunPlanaltoOros = makeEllipse(
+    mOrodun(0.194, 0.665),
+    350,
+    228,
+    -0.18,
+    0.68, // Sharp flat-topped mesa plateau core
+    1.03, // Crisp sloped escarpment drop between 0.68 and 1.03
+    76 + seedVarA * 4,
+    0.98,
+    3.4,
+    false,
+  );
+  const orodunSavanasTharum = makeEllipse(
+    mOrodun(0.258, 0.668),
+    265,
+    190,
+    0.22,
+    0.34,
+    1.18,
+    25.5 + seedVarB * 2.5,
+    0.88,
+    5.5,
+    false,
+  );
+  const orodunBaciaSular = makeEllipse(
+    mOrodun(0.242, 0.736),
+    255,
+    145,
+    0.1,
+    0.32,
+    1.12,
+    8.5,
+    0.94,
+    2.4,
+    true,
+  );
+  const orodunValeKord = makeCurve(
+    [
+      mOrodun(0.178, 0.790),
+      mOrodun(0.205, 0.825),
+      mOrodun(0.222, 0.875),
+    ],
+    130,
+    1.05,
+  );
+  const orodunEastKordRidge = makeCurve(
+    [
+      mOrodun(0.252, 0.778),
+      mOrodun(0.264, 0.818),
+      mOrodun(0.244, 0.854),
+    ],
+    125,
+    0.65,
+  );
+
+  // ---------------------------------------------------------------------------
+  // 4. IGNIS BASTION (SE)
+  // ---------------------------------------------------------------------------
+  const ignisPlaniciesIgnara = makeEllipse(
+    mIgnis(0.832, 0.725),
+    250,
+    185,
+    -0.3,
+    0.34,
+    1.16,
+    12.5 + seedVarC * 2,
+    0.90,
+    3.4,
+    false,
+  );
+  const ignisCamposVhar = makeEllipse(
+    mIgnis(0.912, 0.742),
+    245,
+    185,
+    0.28,
+    0.42,
+    1.12,
+    46 + seedVarB * 4,
+    0.92,
+    9.5,
+    false,
+  );
+  const ignisGeothermalBasin = makeEllipse(
+    mIgnis(0.912, 0.828),
+    210,
+    155,
+    -0.4,
+    0.32,
+    1.14,
+    7.0,
+    0.90,
+    2.5,
+    true,
+  );
+  const ignisLagosEmber: EllipticalFeature[] = [
+    makeEllipse(mIgnis(0.836, 0.852), 115, 88, 0.25, 0.28, 1.05, 2.2, 0.96, 1.2, true),
+    makeEllipse(mIgnis(0.868, 0.852), 105, 82, -0.35, 0.28, 1.05, 2.8, 0.96, 1.2, true),
+  ];
+
+  // ---------------------------------------------------------------------------
+  // 5. SKARNHAL FIORDES (NE)
+  // ---------------------------------------------------------------------------
+  const skarnhalNorthMassif = makeCurve(
+    [
+      mSkarnhal(0.692, 0.188),
+      mSkarnhal(0.746, 0.155),
+      mSkarnhal(0.816, 0.152),
+      mSkarnhal(0.878, 0.178),
+    ],
+    180,
+    1.02,
+  );
+  const skarnhalAltosHaldren = makeCurve(
+    [
+      mSkarnhal(0.888, 0.188),
+      mSkarnhal(0.908, 0.252),
+      mSkarnhal(0.918, 0.338),
+    ],
+    162,
+    0.96,
+  );
+  const skarnhalTaigaNyr = makeEllipse(
+    mSkarnhal(0.752, 0.268),
+    620,
+    260,
+    -0.08,
+    0.45,
+    1.22,
+    16.5 + seedVarA * 2.2,
+    0.90,
+    4.5,
+    false,
+  );
+  const skarnhalGlacialValleys: PolylineCurve[] = [
+    makeCurve(
+      [mSkarnhal(0.735, 0.205), mSkarnhal(0.708, 0.252), mSkarnhal(0.680, 0.295)],
+      115,
+      0.85,
+    ),
+    makeCurve(
+      [mSkarnhal(0.818, 0.215), mSkarnhal(0.805, 0.275), mSkarnhal(0.808, 0.325)],
+      115,
+      0.92,
+    ),
+  ];
+
+  // ---------------------------------------------------------------------------
+  // 6. SECONDARY LANDMASSES: ERYNDOR & VEYR (Independent from 5 main continents)
+  // ---------------------------------------------------------------------------
+  const erySec = model.secondaryLandmasses[0];
+  const eryndorCenter = {
+    x: erySec?.centerX ?? uvRaw(0.360, 0.628).x,
+    z: erySec?.centerZ ?? uvRaw(0.360, 0.628).z,
+    boundingRadius: erySec?.boundingRadius ?? 720,
+  };
+  const eryndorRidge = makeCurve(
+    [mEryndor(0.348, 0.598), mEryndor(0.344, 0.630), mEryndor(0.352, 0.658)],
+    115,
+    0.84,
+  );
+  const eryndorValley = makeEllipse(
+    mEryndor(0.372, 0.632),
+    155,
+    120,
+    0.35,
+    0.28,
+    1.15,
+    14.5,
+    0.84,
+    3.5,
+    true,
+  );
+
+  const veyrSec = model.secondaryLandmasses[1];
+  const veyrCenter = {
+    x: veyrSec?.centerX ?? uvRaw(0.784, 0.476).x,
+    z: veyrSec?.centerZ ?? uvRaw(0.784, 0.476).z,
+    boundingRadius: veyrSec?.boundingRadius ?? 720,
+  };
+  const veyrPlateau = makeEllipse(
+    mVeyr(0.786, 0.466),
+    245,
+    154,
+    -0.14,
+    0.58,
+    1.08,
+    42 + seedVarB * 3,
+    0.94,
+    4.0,
+    false,
+  );
+  const veyrNorthCrest = makeCurve(
+    [mVeyr(0.774, 0.432), mVeyr(0.802, 0.436), mVeyr(0.822, 0.456)],
+    98,
+    0.78,
+  );
+  const veyrSouthCrest = makeCurve(
+    [mVeyr(0.754, 0.468), mVeyr(0.764, 0.496)],
+    84,
+    0.64,
+  );
+  const veyrBasin = makeEllipse(
+    mVeyr(0.778, 0.504),
+    125,
+    88,
+    0.2,
+    0.30,
+    1.12,
+    9.5,
+    0.88,
+    2.2,
+    true,
+  );
+
+  const cache: GeologyRegionCache = {
+    isDefaultSeed,
+    seedVarA,
+    seedVarB,
+    seedVarC,
+    valdrisCordillera,
+    valdrisNorthRim,
+    valdrisBaciaAuren,
+    valdrisCamposEdras,
+    valdrisLythienHills,
+    kaeltharAltosKharumRidge,
+    kaeltharAltosKharumPlateau,
+    kaeltharTerrasSairath,
+    kaeltharBaciaNamar,
+    kaeltharPantanosVelkar,
+    kaeltharSelvasOrun,
+    orodunCordilleraOeste,
+    orodunPlanaltoOros,
+    orodunSavanasTharum,
+    orodunBaciaSular,
+    orodunValeKord,
+    orodunEastKordRidge,
+    ignisPlaniciesIgnara,
+    ignisCamposVhar,
+    ignisGeothermalBasin,
+    ignisLagosEmber,
+    skarnhalNorthMassif,
+    skarnhalAltosHaldren,
+    skarnhalTaigaNyr,
+    skarnhalGlacialValleys,
+    eryndorCenter,
+    eryndorRidge,
+    eryndorValley,
+    veyrCenter,
+    veyrPlateau,
+    veyrNorthCrest,
+    veyrSouthCrest,
+    veyrBasin,
+  };
+  GEOLOGY_REGION_CACHE.set(model, cache);
+  return cache;
+}
+
+function evalCordilleraBoost(
+  wx: number,
+  wz: number,
+  curve: PolylineCurve,
+  landSupport: number,
+  ridgedMacro: number,
+  ridgedLocal: number,
+  regionalFbm: number,
+  peakAmp: number,
+  foothillAmp: number,
+): { boost: number; stress: number; foothill: number } {
+  if (wx < curve.minX || wx > curve.maxX || wz < curve.minZ || wz > curve.maxZ) {
+    return { boost: 0, stress: 0, foothill: 0 };
+  }
+  const { distSq, t } = distanceToPolylineSq(wx, wz, curve);
+  const foothillR = curve.width * 1.55;
+  if (distSq >= foothillR * foothillR) {
+    return { boost: 0, stress: 0, foothill: 0 };
+  }
+  const d = Math.sqrt(distSq);
+  // Natural passes & saddles along the mountain spine strike
+  const strikeMod = 0.72 + 0.28 * Math.sin(t * Math.PI * 3.4 + regionalFbm * 1.8);
+  const coreR = curve.width * 0.78;
+  const coreProx = d < coreR ? 1 - smoothstep(0, coreR, d) : 0;
+  const foothillProx = 1 - smoothstep(0, foothillR, d);
+  const coreShape = coreProx * coreProx * (0.62 + ridgedMacro * 0.56 + ridgedLocal * 0.22);
+  const foothillShape = foothillProx * (0.48 + (regionalFbm * 0.5 + 0.5) * 0.52);
+
+  const boost =
+    landSupport *
+    curve.intensity *
+    (coreShape * peakAmp * strikeMod + foothillShape * foothillAmp);
+  return {
+    boost,
+    stress: coreProx * curve.intensity,
+    foothill: foothillProx * curve.intensity,
+  };
 }
 
 /**
@@ -51,137 +735,570 @@ function sampleGeographyCore(
   applyHydrologyCarve: boolean,
 ): GeoSample {
   const seed = model.seedNum;
+  const reg = getOrBuildGeologyRegions(model);
   const mask = evaluateContinentalMask(worldX, worldZ, model);
   const cont = mask.continentalness;
   const wx = mask.warpedX;
   const wz = mask.warpedZ;
 
-  // Regional & local fractal noise layers
-  const regionalFbm = fbm2D(worldX * 0.0018, worldZ * 0.0018, seed + 1103, 4);
-  const localHill = fbm2D(worldX * 0.0075, worldZ * 0.0075, seed + 1307, 3);
-  const microDetail = gradientNoise2D(worldX * 0.028, worldZ * 0.028, seed + 1609);
-  const ridgedMacro = ridgedFbm2D(wx * 0.0024, wz * 0.0024, seed + 1901, 4);
-  const ridgedLocal = ridgedFbm2D(worldX * 0.0085, worldZ * 0.0085, seed + 2203, 3);
+  // Multi-scale coherent geological noise
+  const regionalFbm = fbm2D(worldX * 0.0017, worldZ * 0.0017, seed + 1103, 4);
+  const localHill = fbm2D(worldX * 0.0068, worldZ * 0.0068, seed + 1307, 3);
+  const microDetail = gradientNoise2D(worldX * 0.026, worldZ * 0.026, seed + 1609);
+  const ridgedMacro = ridgedFbm2D(wx * 0.0025, wz * 0.0025, seed + 1901, 4);
+  const ridgedLocal = ridgedFbm2D(worldX * 0.0082, worldZ * 0.0082, seed + 2203, 3);
+  const featureWarp = regionalFbm * 0.095 + localHill * 0.04;
 
-  // 1. Base Continental Shelf -> Slope -> Abyssal Plain curve
+  // Deep Ocean vs Central Ocean differentiation (North/South/Outer edges sink deeper)
+  const uNorm = worldX / MAP_SPAN_X + 0.5;
+  const vNorm = worldZ / MAP_SPAN_Z + 0.5;
+  const outerNS = smoothstep(0.24, 0.04, vNorm) + smoothstep(0.76, 0.96, vNorm);
+  const outerEW = smoothstep(0.14, 0.02, uNorm) + smoothstep(0.87, 0.98, uNorm);
+  const outerSEBasin =
+    smoothstep(0.74, 0.90, vNorm) * smoothstep(0.45, 0.74, uNorm) * 0.92;
+  const deepOceanFactor = clamp(Math.max(outerNS, outerEW, outerSEBasin), 0, 1);
+
+  // 1. Base Continental Shelf -> Slope -> Central / Deep Abyssal Plain curve
   let elevation: number;
   if (cont >= 0) {
-    // Land elevation baseline: coastal plains rising smoothly inland
-    const inland = smoothstep(0.0, 0.55, cont);
-    elevation = 1.5 + inland * 24 + regionalFbm * 7.5 + localHill * 3.8 + microDetail * 1.1;
-  } else if (cont > -0.22) {
-    // Continental Shelf (0m down to -24m)
-    const shelfT = smoothstep(0.0, -0.22, cont);
-    elevation = -1.2 - shelfT * 22.5 + localHill * 2.5 + microDetail * 0.8;
+    // Clean, habitable coastal rise: smooth shore (0.4..4m) -> gentle inland baseline (9..26m)
+    const coastRise = smoothstep(0.0, 0.08, cont);
+    const inland = smoothstep(0.06, 0.56, cont);
+    const rawLand =
+      0.45 +
+      coastRise * 4.5 +
+      inland * 17.5 +
+      regionalFbm * (2.2 + inland * 3.4) +
+      localHill * (1.2 + inland * 2.2) +
+      microDetail * 0.7;
+    // Keep Stage-1 coastlines intact above sea level
+    elevation = Math.max(cont > 0.015 ? 0.35 : 0.08, rawLand);
+  } else if (cont > -0.105) {
+    // Continental Shelf (0m down to -21m hugging continents & islands)
+    const shelfT = smoothstep(0.0, -0.105, cont);
+    const shelfBar = localHill * 1.6 + microDetail * 0.5;
+    elevation = -1.0 - shelfT * (19.5 + deepOceanFactor * 3.5) + shelfBar * smoothstep(0.0, 0.35, shelfT);
   } else {
-    // Continental Slope (-24m to -76m) -> Abyssal Plain (-76m to -104m)
-    const slopeT = smoothstep(-0.22, -0.58, cont);
-    const abyssNoise = regionalFbm * 11.0 + localHill * 4.0 + microDetail * 1.2;
-    elevation = -23.7 - slopeT * 58.0 + abyssNoise;
+    // Continental Slope (-21m to -68m) -> Central Abyssal Plain (-62..-88m) vs Deep Ocean (-96..-134m)
+    const slopeT = smoothstep(-0.105, -0.245, cont);
+    const abyssTarget = -64 - deepOceanFactor * 42;
+    const abyssNoise = regionalFbm * (8.0 + deepOceanFactor * 5.0) + localHill * 3.2 + microDetail * 1.1;
+    elevation = -20.5 + slopeT * (abyssTarget + 20.5) + abyssNoise;
   }
 
-  // Apply archipelago island boost
+  // Apply archipelago island boost (Coroa Partida, Arquipélago das Cinzas, oceanic islets)
   if (mask.islandElevationBoost > 0) {
-    elevation = Math.max(elevation, mask.islandElevationBoost - 4.0 + localHill * 3.5);
+    elevation = Math.max(elevation, mask.islandElevationBoost - 3.5 + localHill * 2.8);
   }
 
   let tectonicStress = 0;
   let valleyFactor = 0;
   let plateauFactor = 0;
-  let volcanicActivity = mask.islandIsVolcanic ? 0.55 : 0;
+  let volcanicActivity = mask.islandIsVolcanic ? 0.52 : 0;
   let isHydrothermal = false;
   let isTrench = false;
   let isMidOceanRidge = false;
   let isSubmarineCanyon = false;
   let isIsolatedPeak = false;
 
-  // 2. Continental Tectonics: Mountain Cordilleras, Plateaus, Rift Valleys & Isolated Peaks
-  if (mask.continentIndex >= 0 && cont > -0.14) {
+  // ===========================================================================
+  // 2. REGIONAL CONTINENTAL GEOLOGY (Stage 2 Contrasting Relief)
+  // ===========================================================================
+  if (mask.continentIndex >= 0 && cont > -0.10) {
     const continent = model.continents[mask.continentIndex];
-    const landSupport = smoothstep(-0.08, 0.14, cont);
+    const landSupport = smoothstep(-0.04, 0.10, cont);
 
-    // Primary & secondary cordilleras anchored to tectonic spines
-    for (let s = 0; s < continent.mountainSpines.length; s++) {
-      const spine = continent.mountainSpines[s];
-      if (wx < spine.minX || wx > spine.maxX || wz < spine.minZ || wz > spine.maxZ) continue;
-      const { distSq } = distanceToPolylineSq(wx, wz, spine);
-      const maxR = spine.width * 1.45;
-      if (distSq < maxR * maxR) {
-        const d = Math.sqrt(distSq);
-        const prox = 1 - smoothstep(0, maxR, d);
-        const spineBoost =
-          prox *
-          spine.intensity *
+    if (mask.continentIndex === 0) {
+      // -----------------------------------------------------------------------
+      // VALDRIS MAGNA (NW): Cordillera Oeste, Campos Edras, Bacia Auren, Florestas Lythien
+      // -----------------------------------------------------------------------
+      // Campos Edras: wide flat-to-gently-rolling habitable center/east plains
+      const edras = evalEllipticalWeight(wx, wz, reg.valdrisCamposEdras, featureWarp * 0.8);
+      if (edras.weight > 0.01) {
+        const target =
+          reg.valdrisCamposEdras.targetHeight +
+          regionalFbm * reg.valdrisCamposEdras.undulationAmp +
+          localHill * 2.2;
+        elevation = elevation * (1 - edras.weight) + target * edras.weight;
+      }
+      if (edras.weight < 0.99) {
+        // Natural rolling foothills bridging Cordilheira Oeste and Campos Edras
+        const rollSlope = fbm2D(worldX * 0.016, worldZ * 0.016, seed + 1451, 3);
+        const foothillRidge = ridgedLocal * 7.5 + Math.max(0, rollSlope + 0.25) * 11.5;
+        elevation += foothillRidge * landSupport * (1 - edras.weight);
+      }
+
+      // Bacia Auren: northern basin framed by highlands
+      const auren = evalEllipticalWeight(wx, wz, reg.valdrisBaciaAuren, featureWarp * 0.7);
+      if (auren.weight > 0.01) {
+        const target =
+          reg.valdrisBaciaAuren.targetHeight + regionalFbm * 2.2 + localHill * 1.1;
+        elevation = elevation * (1 - auren.weight) + target * auren.weight;
+        valleyFactor = Math.max(valleyFactor, auren.weight * 0.72);
+      }
+
+      // Florestas Lythien (SE): moderate rolling forested hills & sheltered valleys
+      const lythien = evalEllipticalWeight(wx, wz, reg.valdrisLythienHills, featureWarp);
+      if (lythien.weight > 0.01) {
+        const hillWave = (localHill * 0.5 + 0.5) * 14 + (regionalFbm * 0.5 + 0.5) * 11;
+        const target = reg.valdrisLythienHills.targetHeight + hillWave - 8;
+        elevation = elevation * (1 - lythien.weight * 0.75) + target * (lythien.weight * 0.75);
+      }
+
+      // Cordilheira Oeste de Valdris + Foothills
+      const cord = evalCordilleraBoost(
+        wx,
+        wz,
+        reg.valdrisCordillera,
+        landSupport,
+        ridgedMacro,
+        ridgedLocal,
+        regionalFbm,
+        142,
+        34,
+      );
+      elevation += cord.boost;
+      tectonicStress = Math.max(tectonicStress, cord.stress);
+
+      // Moderate highlands framing the north of Bacia Auren
+      const nRim = evalCordilleraBoost(
+        wx,
+        wz,
+        reg.valdrisNorthRim,
+        landSupport,
+        ridgedMacro,
+        ridgedLocal,
+        regionalFbm,
+        46,
+        16,
+      );
+      elevation += nRim.boost;
+      tectonicStress = Math.max(tectonicStress, nRim.stress * 0.75);
+
+      // SE rift valley shaping Lythien drainage without sinking below coast
+      const rv = continent.riftValleys[0];
+      if (rv && wx >= rv.minX && wx <= rv.maxX && wz >= rv.minZ && wz <= rv.maxZ) {
+        const { distSq } = distanceToPolylineSq(wx, wz, rv);
+        const maxR = rv.width * 1.15;
+        if (distSq < maxR * maxR) {
+          const carve = (1 - smoothstep(0, maxR, Math.sqrt(distSq))) * 0.65 * landSupport;
+          valleyFactor = Math.max(valleyFactor, carve);
+          elevation -= carve * (7.5 + Math.max(0, elevation - 6) * 0.25);
+        }
+      }
+    } else if (mask.continentIndex === 1) {
+      // -----------------------------------------------------------------------
+      // KAELTHAR ARCO (Center-SE): Altos Kharum, Bacia Namar, Pântanos Velkar, Selvas Orun, Terras Sairath
+      // -----------------------------------------------------------------------
+      // Terras Sairath: extensive gently rolling plains
+      const sairath = evalEllipticalWeight(wx, wz, reg.kaeltharTerrasSairath, featureWarp * 0.8);
+      if (sairath.weight > 0.01) {
+        const target =
+          reg.kaeltharTerrasSairath.targetHeight +
+          regionalFbm * reg.kaeltharTerrasSairath.undulationAmp +
+          localHill * 1.5;
+        elevation = elevation * (1 - sairath.weight) + target * sairath.weight;
+      }
+
+      // Selvas Orun (NW & SW crescent): lush hills & valleys without high alpine walls
+      const orun = evalEllipticalWeight(wx, wz, reg.kaeltharSelvasOrun, featureWarp);
+      if (orun.weight > 0.01) {
+        const hills = (localHill * 0.5 + 0.5) * 16 + ridgedLocal * 10;
+        const target = 14 + hills;
+        elevation = elevation * (1 - orun.weight * 0.82) + target * (orun.weight * 0.82);
+      }
+
+      // Bacia Namar (central depression)
+      const namar = evalEllipticalWeight(wx, wz, reg.kaeltharBaciaNamar, featureWarp * 0.7);
+      if (namar.weight > 0.01) {
+        const target = reg.kaeltharBaciaNamar.targetHeight + regionalFbm * 2.2 + localHill * 1.1;
+        elevation = elevation * (1 - namar.weight) + target * namar.weight;
+        valleyFactor = Math.max(valleyFactor, namar.weight * 0.85);
+      }
+
+      // Pântanos Velkar (low flood-prone apron along Vast Gulf shore)
+      const velkar = evalEllipticalWeight(wx, wz, reg.kaeltharPantanosVelkar, featureWarp * 0.65);
+      if (velkar.weight > 0.01 && cont > 0.01) {
+        const target = clamp(1.1 + (localHill * 0.5 + 0.5) * 2.8, 0.5, 5.2);
+        elevation = elevation * (1 - velkar.weight) + target * velkar.weight;
+        valleyFactor = Math.max(valleyFactor, velkar.weight * 0.68);
+      }
+
+      // Altos Kharum (NE plateau + ridge massif tapering gradually SW)
+      const kharumPlat = evalEllipticalWeight(
+        wx,
+        wz,
+        reg.kaeltharAltosKharumPlateau,
+        featureWarp * 0.65,
+      );
+      if (kharumPlat.weight > 0.01) {
+        plateauFactor = Math.max(plateauFactor, kharumPlat.weight);
+        const flatTop =
+          reg.kaeltharAltosKharumPlateau.targetHeight +
+          regionalFbm * 4.2 +
+          localHill * 2.2;
+        elevation = Math.max(
+          elevation,
+          elevation * (1 - kharumPlat.weight) + flatTop * kharumPlat.weight,
+        );
+      }
+      const kharumRidge = evalCordilleraBoost(
+        wx,
+        wz,
+        reg.kaeltharAltosKharumRidge,
+        landSupport,
+        ridgedMacro,
+        ridgedLocal,
+        regionalFbm,
+        92,
+        24,
+      );
+      elevation += kharumRidge.boost;
+      tectonicStress = Math.max(tectonicStress, kharumRidge.stress);
+
+      // Central-west valley channel feeding Vast Gulf / Bacia Namar
+      const rv = continent.riftValleys[0];
+      if (rv && wx >= rv.minX && wx <= rv.maxX && wz >= rv.minZ && wz <= rv.maxZ) {
+        const { distSq } = distanceToPolylineSq(wx, wz, rv);
+        const maxR = rv.width * 1.15;
+        if (distSq < maxR * maxR) {
+          const carve = (1 - smoothstep(0, maxR, Math.sqrt(distSq))) * 0.72 * landSupport;
+          valleyFactor = Math.max(valleyFactor, carve);
+          elevation -= carve * (9 + Math.max(0, elevation - 5) * 0.28);
+        }
+      }
+    } else if (mask.continentIndex === 2) {
+      // -----------------------------------------------------------------------
+      // ORODUN PLATÔ (SW): Planalto Oros, Savanas Tharum, Bacia Sular, Vale Kord, Cordilheira Oeste
+      // -----------------------------------------------------------------------
+      // Savanas Tharum (rolling hills east of Planalto)
+      const tharum = evalEllipticalWeight(wx, wz, reg.orodunSavanasTharum, featureWarp * 0.85);
+      if (tharum.weight > 0.01) {
+        const target =
+          reg.orodunSavanasTharum.targetHeight + regionalFbm * 4.8 + localHill * 2.8;
+        elevation = elevation * (1 - tharum.weight) + target * tharum.weight;
+      }
+
+      // Planalto Oros: unmistakable flat-topped highland plateau with crisp escarpment walls
+      const oros = evalEllipticalWeight(wx, wz, reg.orodunPlanaltoOros, featureWarp * 0.55);
+      if (oros.weight > 0.01) {
+        plateauFactor = Math.max(plateauFactor, oros.weight);
+        // Subtle mesa crown undulation + crisp rocky rim detail along the escarpment edge
+        const mesaSurface =
+          reg.orodunPlanaltoOros.targetHeight + regionalFbm * 2.8 + localHill * 1.4;
+        const blended = elevation * (1 - oros.weight) + mesaSurface * oros.weight;
+        elevation = Math.max(elevation, blended);
+      }
+
+      // Bacia Sular (well-defined deep interior depression)
+      const sular = evalEllipticalWeight(wx, wz, reg.orodunBaciaSular, featureWarp * 0.65);
+      if (sular.weight > 0.01) {
+        const target = reg.orodunBaciaSular.targetHeight + regionalFbm * 2.0 + localHill * 1.2;
+        elevation = elevation * (1 - sular.weight) + target * sular.weight;
+        valleyFactor = Math.max(valleyFactor, sular.weight * 0.88);
+      }
+
+      // Cordilheira Oeste continuation + southern flanking ridge beside Vale Kord
+      const cordW = evalCordilleraBoost(
+        wx,
+        wz,
+        reg.orodunCordilleraOeste,
+        landSupport,
+        ridgedMacro,
+        ridgedLocal,
+        regionalFbm,
+        106,
+        24,
+      );
+      elevation += cordW.boost;
+      tectonicStress = Math.max(tectonicStress, cordW.stress);
+
+      const eastKord = evalCordilleraBoost(
+        wx,
+        wz,
+        reg.orodunEastKordRidge,
+        landSupport,
+        ridgedMacro,
+        ridgedLocal,
+        regionalFbm,
+        58,
+        18,
+      );
+      elevation += eastKord.boost;
+      tectonicStress = Math.max(tectonicStress, eastKord.stress * 0.72);
+
+      // Vale Kord: deep dramatic valley carved between western/southern highlands
+      if (
+        wx >= reg.orodunValeKord.minX &&
+        wx <= reg.orodunValeKord.maxX &&
+        wz >= reg.orodunValeKord.minZ &&
+        wz <= reg.orodunValeKord.maxZ
+      ) {
+        const { distSq } = distanceToPolylineSq(wx, wz, reg.orodunValeKord);
+        const maxR = reg.orodunValeKord.width * 1.25;
+        if (distSq < maxR * maxR) {
+          const carve = (1 - smoothstep(0, maxR, Math.sqrt(distSq))) * landSupport;
+          valleyFactor = Math.max(valleyFactor, carve);
+          const floorTarget = 11.5 + localHill * 2.2;
+          elevation = elevation * (1 - carve * 0.88) + floorTarget * (carve * 0.88);
+        }
+      }
+
+      // Localized rocky mesa/outcrop formations in western Orodun (smooth rounded sandstone tors)
+      const mesaSignal = fbm2D(worldX * 0.0052, worldZ * 0.0052, seed + 2909, 2);
+      if (mesaSignal > 0.42 && cont > 0.14) {
+        const rockW =
+          smoothstep(0.42, 0.74, mesaSignal) *
           landSupport *
-          (68 + ridgedMacro * 125 + ridgedLocal * 48);
-        tectonicStress = Math.max(tectonicStress, prox * spine.intensity);
-        elevation += spineBoost;
+          (1 - smoothstep(0.10, 0.35, plateauFactor)) *
+          (1 - smoothstep(0.10, 0.35, valleyFactor));
+        elevation += rockW * 26;
+        if (rockW > 0.32) isIsolatedPeak = true;
+      }
+    } else if (mask.continentIndex === 3) {
+      // -----------------------------------------------------------------------
+      // IGNIS BASTION (SE): Real 3D Volcano + Crater/Caldera, Ignara, Vhar, Geothermal SE, Lagos Ember
+      // -----------------------------------------------------------------------
+      // Planícies Ignara (NW volcanic apron plains)
+      const ignara = evalEllipticalWeight(wx, wz, reg.ignisPlaniciesIgnara, featureWarp * 0.75);
+      if (ignara.weight > 0.01) {
+        const target = reg.ignisPlaniciesIgnara.targetHeight + regionalFbm * 3.0 + localHill * 1.5;
+        elevation = elevation * (1 - ignara.weight) + target * ignara.weight;
+      }
+
+      // Campos Vhar (NE rocky highland fields & volcanic ridges)
+      const vhar = evalEllipticalWeight(wx, wz, reg.ignisCamposVhar, featureWarp * 0.65);
+      if (vhar.weight > 0.01) {
+        plateauFactor = Math.max(plateauFactor, vhar.weight * 0.85);
+        const crag = ridgedLocal * 16 + regionalFbm * 4.5;
+        const target = reg.ignisCamposVhar.targetHeight + crag;
+        elevation = Math.max(elevation, elevation * (1 - vhar.weight) + target * vhar.weight);
+        volcanicActivity = Math.max(volcanicActivity, vhar.weight * 0.42);
+      }
+
+      // Geothermal SE basin (low vents & hydrothermal flats)
+      const geoBasin = evalEllipticalWeight(wx, wz, reg.ignisGeothermalBasin, featureWarp * 0.7);
+      if (geoBasin.weight > 0.01) {
+        const target = reg.ignisGeothermalBasin.targetHeight + localHill * 1.8;
+        elevation = elevation * (1 - geoBasin.weight) + target * geoBasin.weight;
+        valleyFactor = Math.max(valleyFactor, geoBasin.weight * 0.72);
+        volcanicActivity = Math.max(volcanicActivity, geoBasin.weight * 0.56);
+        if (geoBasin.weight > 0.45 && gradientNoise2D(worldX * 0.032, worldZ * 0.032, seed + 4411) > 0.08) {
+          isHydrothermal = true;
+        }
+      }
+
+      // Lagos Ember (distinct southern volcanic crater/depression basins)
+      for (let eIdx = 0; eIdx < reg.ignisLagosEmber.length; eIdx++) {
+        const ember = reg.ignisLagosEmber[eIdx];
+        const ew = evalEllipticalWeight(wx, wz, ember, featureWarp * 0.55);
+        if (ew.weight > 0.01) {
+          const rimFactor =
+            ew.normDist > 0.78 && ew.normDist < 1.05
+              ? (1 - Math.abs(ew.normDist - 0.92) / 0.14) * 12
+              : 0;
+          const target = ember.targetHeight + localHill * 1.0 + Math.max(0, rimFactor);
+          elevation = elevation * (1 - ew.weight) + target * ew.weight;
+          if (ew.normDist < 0.72) {
+            valleyFactor = Math.max(valleyFactor, ew.weight * 0.85);
+          }
+        }
+      }
+    } else if (mask.continentIndex === 4) {
+      // -----------------------------------------------------------------------
+      // SKARNHAL FIORDES (NE): Northern Massifs, Altos Haldren, Broad Moderate Taiga Nyr, Glacial Valleys
+      // -----------------------------------------------------------------------
+      // Taiga Nyr: broad moderate/flat boreal plains & gentle moraines in interior/west
+      const taiga = evalEllipticalWeight(wx, wz, reg.skarnhalTaigaNyr, featureWarp * 0.8);
+      if (taiga.weight > 0.01) {
+        const target =
+          reg.skarnhalTaigaNyr.targetHeight +
+          regionalFbm * reg.skarnhalTaigaNyr.undulationAmp +
+          localHill * 1.8;
+        elevation = elevation * (1 - taiga.weight) + target * taiga.weight;
+      }
+
+      // Northern Massifs & Altos Haldren (East)
+      const nMassif = evalCordilleraBoost(
+        wx,
+        wz,
+        reg.skarnhalNorthMassif,
+        landSupport,
+        ridgedMacro,
+        ridgedLocal,
+        regionalFbm,
+        122,
+        24,
+      );
+      elevation += nMassif.boost;
+      tectonicStress = Math.max(tectonicStress, nMassif.stress);
+
+      const haldren = evalCordilleraBoost(
+        wx,
+        wz,
+        reg.skarnhalAltosHaldren,
+        landSupport,
+        ridgedMacro,
+        ridgedLocal,
+        regionalFbm,
+        112,
+        22,
+      );
+      elevation += haldren.boost;
+      tectonicStress = Math.max(tectonicStress, haldren.stress);
+
+      // Deep glacial U-valleys & fjord-bordering troughs
+      for (let gIdx = 0; gIdx < reg.skarnhalGlacialValleys.length; gIdx++) {
+        const gv = reg.skarnhalGlacialValleys[gIdx];
+        if (wx < gv.minX || wx > gv.maxX || wz < gv.minZ || wz > gv.maxZ) continue;
+        const { distSq } = distanceToPolylineSq(wx, wz, gv);
+        const maxR = gv.width * 1.25;
+        if (distSq < maxR * maxR) {
+          const carve = (1 - smoothstep(0, maxR, Math.sqrt(distSq))) * gv.intensity * landSupport;
+          valleyFactor = Math.max(valleyFactor, carve);
+          const uFloor = 7.5 + localHill * 1.6;
+          elevation = elevation * (1 - carve * 0.82) + uFloor * (carve * 0.82);
+        }
       }
     }
 
-    // Elevated Continental Plateaus (Planaltos) with terraced escarpment transition
-    const pl = continent.plateauCenter;
-    const pdx = (wx - pl.x) / pl.rx;
-    const pdz = (wz - pl.z) / pl.rz;
-    const pRSq = pdx * pdx + pdz * pdz;
-    if (pRSq < 1.35) {
-      const plateauMask = (1 - smoothstep(0.45, 1.25, pRSq)) * landSupport * pl.strength;
-      if (plateauMask > 0.02) {
-        plateauFactor = Math.max(plateauFactor, plateauMask);
-        const targetPlateauHeight = 48 + Math.round((regionalFbm * 0.5 + 0.5) * 3) * 8 + localHill * 2.5;
-        elevation = Math.max(elevation, elevation * (1 - plateauMask) + targetPlateauHeight * plateauMask);
+    // Occasional rounded inselberg crag outside plateaus/valleys (smooth slopes, no vertical spikes)
+    if (mask.continentIndex === 0 || mask.continentIndex === 1) {
+      const isoSignal = fbm2D(worldX * 0.0038, worldZ * 0.0038, seed + 2909, 2);
+      if (isoSignal > 0.48 && cont > 0.16) {
+        const peakWeight =
+          smoothstep(0.48, 0.78, isoSignal) *
+          landSupport *
+          (1 - smoothstep(0.08, 0.26, tectonicStress)) *
+          (1 - smoothstep(0.08, 0.26, valleyFactor));
+        elevation += peakWeight * 24;
+        if (peakWeight > 0.34) isIsolatedPeak = true;
       }
     }
+  } else if (mask.continentIndex === -1 && cont > -0.06 && mask.islandElevationBoost === 0) {
+    // =========================================================================
+    // 2B. SECONDARY LANDMASSES: ERYNDOR & VEYR (Independent Regional Relief!)
+    // =========================================================================
+    const landSupport = smoothstep(-0.02, 0.10, cont);
+    const dVeyr = Math.hypot(wx - reg.veyrCenter.x, wz - reg.veyrCenter.z);
+    const dEry = Math.hypot(wx - reg.eryndorCenter.x, wz - reg.eryndorCenter.z);
 
-    // Tectonic Rift Valleys & Pre-Hydrographic Drainage Channels
-    for (let v = 0; v < continent.riftValleys.length; v++) {
-      const rv = continent.riftValleys[v];
-      if (wx < rv.minX || wx > rv.maxX || wz < rv.minZ || wz > rv.maxZ) continue;
-      const { distSq } = distanceToPolylineSq(wx, wz, rv);
-      const maxR = rv.width * 1.3;
-      if (distSq < maxR * maxR) {
-        const d = Math.sqrt(distSq);
-        const carve = (1 - smoothstep(0, maxR, d)) * rv.intensity * landSupport;
-        valleyFactor = Math.max(valleyFactor, carve);
-        elevation -= carve * (24 + Math.max(0, elevation) * 0.35);
+    if (dVeyr < reg.veyrCenter.boundingRadius) {
+      // Veyr: independent boreal island with central plateau, hills, localized crests & low coastal benches
+      const vPlat = evalEllipticalWeight(wx, wz, reg.veyrPlateau, featureWarp * 0.65);
+      if (vPlat.weight > 0.01) {
+        plateauFactor = Math.max(plateauFactor, vPlat.weight);
+        const target = reg.veyrPlateau.targetHeight + regionalFbm * 3.5 + localHill * 2.0;
+        elevation = elevation * (1 - vPlat.weight) + target * vPlat.weight;
       }
-    }
+      const nCrest = evalCordilleraBoost(
+        wx,
+        wz,
+        reg.veyrNorthCrest,
+        landSupport,
+        ridgedMacro,
+        ridgedLocal,
+        regionalFbm,
+        42,
+        10,
+      );
+      const sCrest = evalCordilleraBoost(
+        wx,
+        wz,
+        reg.veyrSouthCrest,
+        landSupport,
+        ridgedMacro,
+        ridgedLocal,
+        regionalFbm,
+        34,
+        8,
+      );
+      elevation += nCrest.boost + sCrest.boost;
+      tectonicStress = Math.max(tectonicStress, nCrest.stress * 0.72, sCrest.stress * 0.62);
 
-    // Isolated craton monadnocks / lone mountains rising from plains
-    const isoSignal = ridgedFbm2D(worldX * 0.0031, worldZ * 0.0031, seed + 2909, 3);
-    if (isoSignal > 0.78 && tectonicStress < 0.25 && cont > 0.16) {
-      const peakWeight = smoothstep(0.78, 0.94, isoSignal) * landSupport;
-      elevation += peakWeight * 78;
-      if (peakWeight > 0.32) {
-        isIsolatedPeak = true;
+      const vBasin = evalEllipticalWeight(wx, wz, reg.veyrBasin, featureWarp * 0.6);
+      if (vBasin.weight > 0.01) {
+        const target = reg.veyrBasin.targetHeight + localHill * 1.4;
+        elevation = elevation * (1 - vBasin.weight) + target * vBasin.weight;
+        valleyFactor = Math.max(valleyFactor, vBasin.weight * 0.78);
+      }
+    } else if (dEry < reg.eryndorCenter.boundingRadius) {
+      // Eryndor: independent W-Center island with western ridge, central-east valley, gentle coasts
+      const eRidge = evalCordilleraBoost(
+        wx,
+        wz,
+        reg.eryndorRidge,
+        landSupport,
+        ridgedMacro,
+        ridgedLocal,
+        regionalFbm,
+        48,
+        12,
+      );
+      elevation += eRidge.boost;
+      tectonicStress = Math.max(tectonicStress, eRidge.stress * 0.75);
+
+      const eVal = evalEllipticalWeight(wx, wz, reg.eryndorValley, featureWarp * 0.65);
+      if (eVal.weight > 0.01) {
+        const target = reg.eryndorValley.targetHeight + localHill * 1.6;
+        elevation = elevation * (1 - eVal.weight) + target * eVal.weight;
+        valleyFactor = Math.max(valleyFactor, eVal.weight * 0.75);
       }
     }
   }
 
-  // 3. Volcanic Hotspots (Continental Stratovolcanoes & Submarine Seamounts with Calderas)
+  // ===========================================================================
+  // 3. VOLCANIC HOTSPOTS (Ignis 3D Stratovolcano + Caldera & Submarine Seamounts)
+  // ===========================================================================
   for (let h = 0; h < model.volcanicHotspots.length; h++) {
     const hs = model.volcanicHotspots[h];
     const dx = worldX - hs.x;
     const dz = worldZ - hs.z;
     const rSq = dx * dx + dz * dz;
-    if (rSq > hs.radius * hs.radius * 1.35) continue;
+    const outerR = hs.radius * 1.32;
+    if (rSq > outerR * outerR) continue;
     const d = Math.sqrt(rSq);
-    const cone = 1 - smoothstep(hs.calderaRadius * 0.65, hs.radius, d);
-    const crater = 1 - smoothstep(0, hs.calderaRadius, d);
-    const volcShape = cone * hs.peakHeight - crater * (hs.peakHeight * 0.28);
+
     if (hs.isSubmarine) {
-      elevation = Math.max(elevation, -92 + volcShape + microDetail * 2.5);
+      const cone = 1 - smoothstep(hs.calderaRadius * 0.65, hs.radius, d);
+      const crater = 1 - smoothstep(0, hs.calderaRadius, d);
+      const volcShape = cone * hs.peakHeight - crater * (hs.peakHeight * 0.30);
+      elevation = Math.max(elevation, -92 + volcShape + microDetail * 2.4);
+      volcanicActivity = Math.max(volcanicActivity, cone);
     } else {
-      elevation += Math.max(0, volcShape * 0.62);
+      // Real 3D Ignis Stratovolcano: gently concave basalt apron -> steep flanks -> sharp rim -> deep caldera pit
+      const apronT = 1 - smoothstep(hs.calderaRadius * 0.9, outerR, d);
+      const coneT = 1 - smoothstep(hs.calderaRadius * 0.92, hs.radius, d);
+      const rimRing = Math.exp(-Math.pow((d - hs.calderaRadius * 1.05) / 18, 2));
+      const craterT = 1 - smoothstep(0, hs.calderaRadius * 0.95, d);
+
+      // Radial lava ribs & erosional gullies around the stratovolcano cone
+      const ang = Math.atan2(dz, dx);
+      const radialRib =
+        Math.sin(ang * 9 + regionalFbm * 2.2) * 0.055 + ridgedLocal * 0.08;
+      const coneProfile = Math.pow(coneT, 0.84) * (1 + radialRib * coneT);
+
+      const targetVolcanoY =
+        16 +
+        apronT * 22 +
+        coneProfile * (hs.peakHeight * 0.74) +
+        rimRing * 22 -
+        craterT * 96 +
+        microDetail * 1.6;
+
+      const blendW = smoothstep(0.05, 0.42, apronT);
+      elevation = elevation * (1 - blendW) + Math.max(elevation * 0.35, targetVolcanoY) * blendW;
+      volcanicActivity = Math.max(volcanicActivity, clamp(coneT * 0.95 + apronT * 0.25, 0, 1));
     }
-    volcanicActivity = Math.max(volcanicActivity, cone);
   }
 
-  // 4. Submarine Relief: Oceanic Trenches, Mid-Ocean Ridges & Submarine Canyons
+  // ===========================================================================
+  // 4. SUBMARINE RELIEF: Oceanic Trenches, Mid-Ocean Ridges, Canyons & Volcanic Aprons
+  // ===========================================================================
   if (cont < 0.08) {
-    const oceanWeight = smoothstep(0.06, -0.18, cont);
+    const oceanWeight = smoothstep(0.05, -0.16, cont);
 
-    // Deep Oceanic Trenches (-140m to -195m)
+    // Deep Oceanic Trenches (-145m to -196m)
     for (let t = 0; t < model.oceanTrenches.length; t++) {
       const tr = model.oceanTrenches[t];
       if (wx < tr.minX || wx > tr.maxX || wz < tr.minZ || wz > tr.maxZ) continue;
@@ -190,11 +1307,11 @@ function sampleGeographyCore(
         const d = Math.sqrt(distSq);
         const trenchDepth = (1 - smoothstep(0, tr.width, d)) * oceanWeight;
         if (trenchDepth > 0.12) isTrench = true;
-        elevation -= trenchDepth * (86 + ridgedLocal * 24);
+        elevation -= trenchDepth * (88 + ridgedLocal * 22);
       }
     }
 
-    // Mid-Ocean Ridges (-25m to -52m) with central rift & hydrothermal fields
+    // Mid-Ocean Ridges (-22m to -54m) with clear axial rift valley & hydrothermal fields
     for (let r = 0; r < model.midOceanRidges.length; r++) {
       const mr = model.midOceanRidges[r];
       if (wx < mr.minX || wx > mr.maxX || wz < mr.minZ || wz > mr.maxZ) continue;
@@ -202,10 +1319,13 @@ function sampleGeographyCore(
       if (distSq < mr.width * mr.width) {
         const d = Math.sqrt(distSq);
         const ridgeSlope = 1 - smoothstep(0, mr.width, d);
-        const axialRift = 1 - smoothstep(0, mr.width * 0.16, d);
-        const ridgeLift = ridgeSlope * (48 + ridgedLocal * 22) - axialRift * 16;
+        const axialRift = 1 - smoothstep(0, mr.width * 0.26, d);
+        const ridgeLift = ridgeSlope * (44 + ridgedLocal * 14) - axialRift * 24;
         if (ridgeSlope > 0.2) isMidOceanRidge = true;
-        if (axialRift > 0.48 && gradientNoise2D(worldX * 0.025, worldZ * 0.025, seed + 4409) > 0.15) {
+        if (
+          axialRift > 0.44 &&
+          gradientNoise2D(worldX * 0.025, worldZ * 0.025, seed + 4409) > 0.12
+        ) {
           isHydrothermal = true;
         }
         elevation += ridgeLift * oceanWeight;
@@ -220,10 +1340,16 @@ function sampleGeographyCore(
       if (distSq < sc.width * sc.width) {
         const d = Math.sqrt(distSq);
         const canyonFactor = (1 - smoothstep(0, sc.width, d)) * oceanWeight;
-        if (canyonFactor > 0.25 && cont < -0.05) isSubmarineCanyon = true;
-        elevation -= canyonFactor * 26;
+        if (canyonFactor > 0.22 && cont < -0.04) isSubmarineCanyon = true;
+        elevation -= canyonFactor * 34;
       }
     }
+  }
+
+  // Guard Stage-1 coastlines & Pedralva submerged channel: never let submerged channel points
+  // drift above SEA_LEVEL due to inland uplift spill, and keep inland points cleanly dry
+  if (cont < -0.03 && mask.islandElevationBoost === 0 && elevation >= -0.35) {
+    elevation = -0.45 - Math.abs(localHill) * 0.8;
   }
 
   let hydroCarvedChannel = false;
@@ -270,7 +1396,7 @@ function sampleGeographyCore(
       landform = 'hydrothermal_field';
       surfaceMaterial = 11;
       subsurfaceMaterial = 8;
-    } else if (isTrench || elevation < -118) {
+    } else if (isTrench || elevation < -124) {
       landform = 'ocean_trench';
       surfaceMaterial = 10;
       subsurfaceMaterial = 8;
@@ -296,24 +1422,24 @@ function sampleGeographyCore(
       subsurfaceMaterial = 5;
     }
   } else {
-    if (volcanicActivity > 0.42) {
+    if (volcanicActivity > 0.36) {
       landform = 'volcanic_region';
       surfaceMaterial = elevation > 120 ? 9 : 8;
       subsurfaceMaterial = 8;
-    } else if (elevation >= 165 || (tectonicStress > 0.36 && elevation >= 92)) {
+    } else if (elevation >= 165 || (tectonicStress > 0.34 && elevation >= 88)) {
       landform = 'mountain_range';
-      surfaceMaterial = elevation >= 168 ? 7 : 6;
+      surfaceMaterial = elevation >= 166 ? 7 : 6;
       subsurfaceMaterial = 6;
-    } else if (isIsolatedPeak && elevation >= 65) {
+    } else if (isIsolatedPeak && elevation >= 56) {
       landform = 'isolated_peak';
       surfaceMaterial = elevation >= 158 ? 7 : 6;
       subsurfaceMaterial = 6;
-    } else if (plateauFactor > 0.38 && elevation >= 34) {
+    } else if (plateauFactor > 0.38 && elevation >= 32) {
       landform = 'plateau';
-      surfaceMaterial = elevation >= 72 ? 5 : 2;
+      surfaceMaterial = elevation >= 66 ? 5 : 2;
       subsurfaceMaterial = 5;
     } else if (valleyFactor > 0.32) {
-      landform = elevation < 7 ? 'depression' : 'valley';
+      landform = elevation < 10 ? 'depression' : 'valley';
       surfaceMaterial = elevation < 3.2 ? 3 : 4;
       subsurfaceMaterial = 4;
     } else if (elevation < 3.8) {
