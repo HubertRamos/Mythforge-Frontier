@@ -24,8 +24,8 @@ export interface BurghPocketRegionSpec {
 }
 
 export const PEDRALVA_DEFAULT_ANCHOR = {
-  x: 2056,
-  z: -432,
+  x: -1260,
+  z: -194,
 } as const;
 
 export const BURGH_STREET_BOUND_RADIUS = 152;

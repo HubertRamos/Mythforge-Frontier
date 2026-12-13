@@ -292,8 +292,16 @@ export function generateBurghPhysicalLayout(
         // Fallback: gently anchor any boundary piece only if steep local drop exceeded tolerance
         for (const badId of check.unsupportedIds) {
           const piece = bp.structuralPieces.find((p) => p.id === badId);
-          if (piece && isFoundationPiece(piece.pieceId)) {
-            piece.position.y = terrainCheckAt(piece.position.x, piece.position.z);
+          if (!piece) continue;
+          const terrainY = terrainCheckAt(piece.position.x, piece.position.z);
+          if (isFoundationPiece(piece.pieceId)) {
+            piece.position.y = terrainY;
+          } else if (
+            piece.pieceId === 'stair_stone' &&
+            piece.position.y <= bp.centerY + 0.25 &&
+            Math.abs(terrainY - piece.position.y) <= 1.6
+          ) {
+            piece.position.y = terrainY;
           }
         }
         recomputeStructuralIntegrity(bp.structuralPieces, [], terrainCheckAt);

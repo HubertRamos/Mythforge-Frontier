@@ -1,4 +1,4 @@
-import { CHUNK_SIZE_X, CHUNK_SIZE_Z, WORLD_HALF_SIZE } from '../world/worldConfig';
+import { CHUNK_SIZE_X, CHUNK_SIZE_Z, SEA_LEVEL, WORLD_HALF_SIZE } from '../world/worldConfig';
 import type { WorldGeographicModel } from '../world/worldData';
 import { hashSeed, mulberry32 } from '../world/prng';
 import { getOrganizationArchetype } from './civilizationConfigs';
@@ -148,6 +148,14 @@ export class CivilizationWorldManager {
     }
 
     this.rebuildIndices();
+    if (this.worldProfile === 'exploration') {
+      const pedralva = this.getSettlementById('set_pedralva_burgh');
+      if (pedralva) {
+        this.world.setBurghStreetAnchor(pedralva.x, pedralva.z);
+      } else {
+        this.world.clearBurghStreetAnchor();
+      }
+    }
     if (shouldPersistInitial) {
       this.saveToStorage();
     }
@@ -1239,16 +1247,33 @@ export class CivilizationWorldManager {
         parsed.generatorVersion !== CIVILIZATION_GENERATOR_VERSION ||
         parsed.seed !== this.world.getSeed() ||
         !Array.isArray(parsed.societies) ||
-        !Array.isArray(parsed.settlements) ||
-        parsed.settlements.some(
-          (s) =>
-            !s.physicalLayout ||
-            typeof s.physicalLayout.version !== 'number' ||
-            s.physicalLayout.version > SETTLEMENT_LAYOUT_VERSION ||
-            !Array.isArray(s.physicalLayout.buildings),
-        )
+        !Array.isArray(parsed.settlements)
       ) {
         return null;
+      }
+      const seenSettlementIds = new Set<string>();
+      for (const s of parsed.settlements) {
+        if (!s || typeof s.id !== 'string' || seenSettlementIds.has(s.id)) {
+          return null;
+        }
+        seenSettlementIds.add(s.id);
+        if (
+          typeof s.x !== 'number' ||
+          !Number.isFinite(s.x) ||
+          typeof s.z !== 'number' ||
+          !Number.isFinite(s.z) ||
+          !s.physicalLayout ||
+          typeof s.physicalLayout.version !== 'number' ||
+          s.physicalLayout.version > SETTLEMENT_LAYOUT_VERSION ||
+          !Array.isArray(s.physicalLayout.buildings)
+        ) {
+          return null;
+        }
+        const geo = this.world.sampleAt(s.x, s.z);
+        const water = this.world.sampleWaterAt(s.x, s.z, 0, geo.elevation);
+        if (geo.isOcean || water.hasWater || geo.elevation < SEA_LEVEL + 0.5) {
+          return null;
+        }
       }
       let migrated = false;
       parsed.settlements = parsed.settlements.map((s) => {

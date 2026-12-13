@@ -282,7 +282,16 @@ export class WorldGeographicModel {
     this.config = createWorldConfig(seed);
     this.tectonics = buildMacroTectonicModel(this.config.seed);
     if (this.config.seed === DEFAULT_WORLD_SEED && worldProfile === 'exploration') {
-      this._burghStreetAnchor = { x: PEDRALVA_DEFAULT_ANCHOR.x, z: PEDRALVA_DEFAULT_ANCHOR.z };
+      const anchorGeo = this.sampleAt(PEDRALVA_DEFAULT_ANCHOR.x, PEDRALVA_DEFAULT_ANCHOR.z);
+      const anchorWater = this.sampleWaterAt(
+        PEDRALVA_DEFAULT_ANCHOR.x,
+        PEDRALVA_DEFAULT_ANCHOR.z,
+        0,
+        anchorGeo.elevation,
+      );
+      if (!anchorGeo.isOcean && !anchorWater.hasWater && anchorGeo.elevation >= 1.5) {
+        this._burghStreetAnchor = { x: PEDRALVA_DEFAULT_ANCHOR.x, z: PEDRALVA_DEFAULT_ANCHOR.z };
+      }
     }
   }
 

@@ -18,8 +18,11 @@ import { CivilizationStorageAdapter } from '../civilization/civilizationSimulati
 import {
   buildCivilizationTeleportDestinations,
   computeSafeFlightTeleportPose,
+  resolveSettlementCharacterSpawn,
 } from '../civilization/civilizationTeleport';
+import { BURGH_PERIMETER_WALLS_ENABLED } from '../civilization/burghLayoutGenerator';
 import { BUILDING_PIECE_LIST } from '../building/buildingCatalog';
+import { recomputeStructuralIntegrity } from '../building/structuralIntegrity';
 import { DEFAULT_WORLD_SEED, SEA_LEVEL } from '../world/worldConfig';
 import { generateChunkVegetationData } from '../world/vegetationPlacement';
 import { WorldGeographicModel } from '../world/worldData';
@@ -401,7 +404,11 @@ test('Initial settlements generate physical non-voxel modular 3D layouts grounde
     assert.equal(roles.has('plaza_hearth'), false, 'Burgo de Pedralva must NOT have a central circular plaza_hearth');
     assert.ok(roles.has('dwelling'), `${st.name} must have physical dwellings`);
     assert.ok(roles.has('gatehouse'), `${st.name} must have fortified gatehouse`);
-    assert.ok(roles.has('wall_segment'), `${st.name} must have terrain-following curtain walls`);
+    if (BURGH_PERIMETER_WALLS_ENABLED) {
+      assert.ok(roles.has('wall_segment'), `${st.name} must have terrain-following curtain walls`);
+    } else {
+      assert.ok(roles.has('watchtower'), `${st.name} must have defensive watchtowers`);
+    }
     assert.ok(roles.has('civic_hall'), `${st.name} must have Paço do Burgo civic hall`);
 
     if (roles.has('civic_hall') && roles.has('gatehouse')) {
@@ -577,4 +584,95 @@ test('Settlement door toggles, piece removals, player additions, and dynamic evo
     'Dynamically evolved building must persist across reload',
   );
 });
+
+test('Marco 0: Burgo de Pedralva places cleanly on dry land with full structural integrity across multiple seeds and syncs street anchor', () => {
+  for (const seed of [DEFAULT_WORLD_SEED, 'TEST-SEED-42', 'VOLCANIC-ATLAS-99']) {
+    const storage = createMemoryStorage();
+    const world = new WorldGeographicModel(seed);
+    const civs = world.getCivilizations(storage);
+    const settlements = civs.getSettlements();
+
+    assert.equal(settlements.length, 1, `Expected single Pedralva burgh for ${seed}`);
+    assert.equal(new Set(settlements.map((s) => s.id)).size, settlements.length);
+
+    const burgh = settlements[0];
+    assert.equal(burgh.id, 'set_pedralva_burgh');
+    const geo = world.sampleAt(burgh.x, burgh.z);
+    const water = world.sampleWaterAt(burgh.x, burgh.z, 0, geo.elevation);
+    assert.equal(geo.isOcean, false, `Pedralva anchor for ${seed} must not be ocean`);
+    assert.equal(water.hasWater, false, `Pedralva anchor for ${seed} must not be submerged`);
+    assert.ok(geo.elevation >= SEA_LEVEL + 2, `Pedralva elevation for ${seed} must clear sea level`);
+
+    const streetAnchor = world.getBurghStreetAnchor();
+    assert.ok(streetAnchor, `Street anchor must be set for ${seed}`);
+    assert.equal(Math.round(streetAnchor.x), burgh.x);
+    assert.equal(Math.round(streetAnchor.z), burgh.z);
+
+    for (const bp of burgh.physicalLayout.buildings) {
+      if (bp.structuralPieces.length === 0) continue;
+      for (const p of bp.structuralPieces) {
+        assert.ok(
+          p.position.y >= SEA_LEVEL + 0.5,
+          `Piece ${p.id} in ${bp.label} (${seed}) must not sit underwater`,
+        );
+      }
+      const res = recomputeStructuralIntegrity(
+        bp.structuralPieces,
+        [],
+        (x, z) => Math.round(world.getElevationAt(x, z)) + 1,
+      );
+      assert.equal(
+        res.unsupportedIds.length,
+        0,
+        `Building ${bp.label} (${seed}) has unsupported pieces: ${res.unsupportedIds.join(', ')}`,
+      );
+    }
+
+    const spawn = resolveSettlementCharacterSpawn(world, 'set_pedralva_burgh');
+    const spawnGeo = world.sampleAt(spawn.x, spawn.z);
+    const spawnWater = world.sampleWaterAt(spawn.x, spawn.z, 0, spawnGeo.elevation);
+    assert.equal(spawnGeo.isOcean, false, `Spawn for ${seed} must not be in ocean`);
+    assert.equal(spawnWater.hasWater, false, `Spawn for ${seed} must not be in water`);
+
+    // Reload from storage must keep _burghStreetAnchor synced for non-default seeds too
+    const reloadedWorld = new WorldGeographicModel(seed);
+    reloadedWorld.getCivilizations(storage);
+    const reloadedAnchor = reloadedWorld.getBurghStreetAnchor();
+    assert.ok(reloadedAnchor, `Reloaded street anchor must stay synced for ${seed}`);
+    assert.equal(Math.round(reloadedAnchor.x), burgh.x);
+    assert.equal(Math.round(reloadedAnchor.z), burgh.z);
+  }
+});
+
+test('Marco 0: Stale ocean settlement saves are invalidated and invalid spawn anchors fall back safely to dry land', () => {
+  const storage = createMemoryStorage();
+  const world1 = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const civs1 = world1.getCivilizations(storage);
+  const broken = civs1.exportSerializedState();
+
+  // Simulate legacy save anchored in open ocean at old (2056, -432)
+  broken.settlements[0].x = 2056;
+  broken.settlements[0].z = -432;
+  broken.settlements[0].physicalLayout.plazaX = 2068;
+  broken.settlements[0].physicalLayout.plazaZ = -408;
+  storage.setItem(civs1.getStorageKey(), JSON.stringify(broken));
+
+  const world2 = new WorldGeographicModel(DEFAULT_WORLD_SEED);
+  const civs2 = world2.getCivilizations(storage);
+  const regenerated = civs2.getSettlementById('set_pedralva_burgh')!;
+  const geo = world2.sampleAt(regenerated.x, regenerated.z);
+  assert.equal(geo.isOcean, false, 'Stale ocean save must regenerate Pedralva on dry continental land');
+
+  // If a settlement anchor were invalid at runtime, resolveSettlementCharacterSpawn must fall back safely
+  regenerated.x = 2056;
+  regenerated.z = -432;
+  const fallbackPose = resolveSettlementCharacterSpawn(world2, 'set_pedralva_burgh');
+  const fallbackGeo = world2.sampleAt(fallbackPose.x, fallbackPose.z);
+  const fallbackWater = world2.sampleWaterAt(fallbackPose.x, fallbackPose.z, 0, fallbackGeo.elevation);
+  assert.equal(fallbackPose.settlementId, null);
+  assert.equal(fallbackGeo.isOcean, false);
+  assert.equal(fallbackWater.hasWater, false);
+  assert.ok(fallbackGeo.elevation >= SEA_LEVEL + 0.5);
+});
+
 

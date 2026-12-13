@@ -299,17 +299,26 @@ test('Stage-2 Relief Continuity, Voxel Chunk Alignment, and Alternate Seed Adapt
   );
 });
 
-test('Stage-2 Preservation Contract: Burgo de Pedralva submerged village stays untouched at (2056, -432) below sea level', () => {
+test('Stage-2 + Marco 0 Contract: Burgo de Pedralva preserves all 34 buildings on dry continental land while old (2056, -432) remains ocean relief', () => {
   const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
   const { state } = generateWorldCivilizations(world);
   const pedralva = state.settlements.find((s) => s.id === 'set_pedralva_burgh');
 
   assert.ok(pedralva, 'set_pedralva_burgh must remain registered in civilization registry');
-  assert.equal(pedralva.x, 2056);
-  assert.equal(pedralva.z, -432);
   assert.equal(pedralva.physicalLayout.buildings.length, 34, 'All 34 Pedralva buildings must remain intact');
 
   const anchorGeo = world.sampleAt(pedralva.x, pedralva.z);
-  assert.ok(anchorGeo.isOcean && anchorGeo.elevation < SEA_LEVEL - 4,
-    `Pedralva anchor (2056, -432) must stay submerged below SEA_LEVEL, got ${anchorGeo.elevation.toFixed(2)}m`);
+  const anchorWater = world.sampleWaterAt(pedralva.x, pedralva.z, 0, anchorGeo.elevation);
+  assert.equal(anchorGeo.isOcean, false, 'Pedralva anchor must sit on continental land');
+  assert.equal(anchorWater.hasWater, false, 'Pedralva anchor must not be submerged in water');
+  assert.ok(
+    anchorGeo.elevation >= SEA_LEVEL + 2,
+    `Pedralva anchor must clear SEA_LEVEL, got ${anchorGeo.elevation.toFixed(2)}m`,
+  );
+
+  const legacyOceanGeo = world.sampleAt(2056, -432);
+  assert.ok(
+    legacyOceanGeo.isOcean && legacyOceanGeo.elevation < SEA_LEVEL - 4,
+    `Stage-2 ocean relief at (2056, -432) must remain untouched, got ${legacyOceanGeo.elevation.toFixed(2)}m`,
+  );
 });

@@ -1777,7 +1777,19 @@ export class WorldEngine {
         cameraAzimuthDeg = this.cameraController.getYawDeg();
       }
     } else {
-      restoredSave = !ignoreSavedState ? loadWorldPlayerState(this.world.getSeed()) : null;
+      const candidateSave = !ignoreSavedState ? loadWorldPlayerState(this.world.getSeed()) : null;
+      const savedGeo = candidateSave ? this.world.sampleAt(candidateSave.x, candidateSave.z) : null;
+      const savedWater =
+        candidateSave && savedGeo
+          ? this.world.sampleWaterAt(candidateSave.x, candidateSave.z, 0, savedGeo.elevation)
+          : null;
+      const isStaleOceanSave =
+        Boolean(candidateSave && savedGeo && savedWater) &&
+        savedGeo!.isOcean &&
+        savedWater!.hasWater &&
+        savedGeo!.elevation < SEA_LEVEL - 4;
+      restoredSave = isStaleOceanSave ? null : candidateSave;
+
       if (restoredSave) {
         spawnX = restoredSave.x;
         spawnY = restoredSave.y;
@@ -1786,11 +1798,27 @@ export class WorldEngine {
         cameraAzimuthDeg = restoredSave.cameraAzimuthDeg;
       } else {
         const burghPose = resolveSettlementCharacterSpawn(this.world, 'set_pedralva_burgh');
-        spawnX = burghPose.x;
-        spawnY = burghPose.y;
-        spawnZ = burghPose.z;
-        initialYaw = burghPose.yaw;
-        cameraAzimuthDeg = burghPose.cameraAzimuthDeg;
+        const spawnGeo = this.world.sampleAt(burghPose.x, burghPose.z);
+        const spawnWater = this.world.sampleWaterAt(
+          burghPose.x,
+          burghPose.z,
+          0,
+          spawnGeo.elevation,
+        );
+        if (spawnGeo.isOcean || spawnWater.hasWater || spawnGeo.elevation < SEA_LEVEL + 0.5) {
+          const safeSpawn = this.world.findCharacterSpawnPoint();
+          spawnX = safeSpawn.x;
+          spawnY = safeSpawn.y;
+          spawnZ = safeSpawn.z;
+          initialYaw = 0;
+          cameraAzimuthDeg = 0;
+        } else {
+          spawnX = burghPose.x;
+          spawnY = burghPose.y;
+          spawnZ = burghPose.z;
+          initialYaw = burghPose.yaw;
+          cameraAzimuthDeg = burghPose.cameraAzimuthDeg;
+        }
       }
     }
 

@@ -269,9 +269,50 @@ export interface SettlementCharacterSpawnPose {
   settlementId: string | null;
 }
 
+function isWalkableDryGround(world: WorldGeographicModel, x: number, z: number): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
+  const geo = world.sampleAt(x, z);
+  const water = world.sampleWaterAt(x, z, 0, geo.elevation);
+  if (geo.isOcean || water.hasWater || geo.elevation < SEA_LEVEL + 0.5) return false;
+  if (world.isNearCaveOpening(x, z, 4)) return false;
+  return true;
+}
+
+function finalizeSettlementSpawnPose(
+  world: WorldGeographicModel,
+  pose: SettlementCharacterSpawnPose,
+  fallbackX?: number,
+  fallbackZ?: number,
+): SettlementCharacterSpawnPose {
+  if (isWalkableDryGround(world, pose.x, pose.z)) {
+    return pose;
+  }
+  if (
+    fallbackX !== undefined &&
+    fallbackZ !== undefined &&
+    isWalkableDryGround(world, fallbackX, fallbackZ)
+  ) {
+    return {
+      ...pose,
+      x: Number(fallbackX.toFixed(2)),
+      z: Number(fallbackZ.toFixed(2)),
+    };
+  }
+  const safe = world.findCharacterSpawnPoint();
+  return {
+    x: safe.x,
+    y: safe.y,
+    z: safe.z,
+    yaw: 0,
+    cameraAzimuthDeg: 0,
+    settlementId: null,
+  };
+}
+
 /**
  * Resolves a collision-free character spawn pose inside a settlement (defaulting to
- * Burgo de Pedralva's cobblestone Largo da Balança when available).
+ * Burgo de Pedralva's cobblestone Largo da Balança when available), falling back safely
+ * to `world.findCharacterSpawnPoint()` if the settlement or spawn tile is not dry land.
  */
 export function resolveSettlementCharacterSpawn(
   world: WorldGeographicModel,
@@ -286,10 +327,11 @@ export function resolveSettlementCharacterSpawn(
     civs.getSettlements()[0];
   const layout = targetSettlement?.physicalLayout;
 
-  if (!targetSettlement || !layout) {
+  if (!targetSettlement || !layout || !isWalkableDryGround(world, targetSettlement.x, targetSettlement.z)) {
     const fallback = world.findCharacterSpawnPoint();
     return {
       x: fallback.x,
+      y: fallback.y,
       z: fallback.z,
       yaw: 0,
       cameraAzimuthDeg: 0,
@@ -312,13 +354,18 @@ export function resolveSettlementCharacterSpawn(
       const spawnZ = gateBp.centerZ + (-lx * sin + lz * cos);
       const dx = gateBp.centerX - spawnX;
       const dz = gateBp.centerZ - spawnZ;
-      return {
-        x: Number(spawnX.toFixed(2)),
-        z: Number(spawnZ.toFixed(2)),
-        yaw: Math.atan2(dx, dz),
-        cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
-        settlementId: targetSettlement.id,
-      };
+      return finalizeSettlementSpawnPose(
+        world,
+        {
+          x: Number(spawnX.toFixed(2)),
+          z: Number(spawnZ.toFixed(2)),
+          yaw: Math.atan2(dx, dz),
+          cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+          settlementId: targetSettlement.id,
+        },
+        targetSettlement.x,
+        targetSettlement.z,
+      );
     }
 
     if (target === 'civic' && civicBp) {
@@ -326,13 +373,18 @@ export function resolveSettlementCharacterSpawn(
       const spawnZ = civicBp.centerZ + 4.4;
       const lx = civicBp.centerX - spawnX;
       const lz = civicBp.centerZ - spawnZ;
-      return {
-        x: Number(spawnX.toFixed(2)),
-        z: Number(spawnZ.toFixed(2)),
-        yaw: Math.atan2(lx, lz),
-        cameraAzimuthDeg: (Math.atan2(-lx, -lz) * 180) / Math.PI,
-        settlementId: targetSettlement.id,
-      };
+      return finalizeSettlementSpawnPose(
+        world,
+        {
+          x: Number(spawnX.toFixed(2)),
+          z: Number(spawnZ.toFixed(2)),
+          yaw: Math.atan2(lx, lz),
+          cameraAzimuthDeg: (Math.atan2(-lx, -lz) * 180) / Math.PI,
+          settlementId: targetSettlement.id,
+        },
+        targetSettlement.x,
+        targetSettlement.z,
+      );
     }
 
     if (
@@ -356,13 +408,18 @@ export function resolveSettlementCharacterSpawn(
       const spawnZ = anchorZ + offZ;
       const dx = anchorX - spawnX;
       const dz = anchorZ - spawnZ;
-      return {
-        x: Number(spawnX.toFixed(2)),
-        z: Number(spawnZ.toFixed(2)),
-        yaw: Math.atan2(dx, dz),
-        cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
-        settlementId: targetSettlement.id,
-      };
+      return finalizeSettlementSpawnPose(
+        world,
+        {
+          x: Number(spawnX.toFixed(2)),
+          z: Number(spawnZ.toFixed(2)),
+          yaw: Math.atan2(dx, dz),
+          cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+          settlementId: targetSettlement.id,
+        },
+        targetSettlement.x,
+        targetSettlement.z,
+      );
     }
 
     // Default Burgo de Pedralva spawn: open cobblestone Largo da Balança entrance looking NNW down Eixo Mercantil
@@ -372,13 +429,18 @@ export function resolveSettlementCharacterSpawn(
     const spawnZ = layout.plazaZ + 25.8;
     const dx = focusX - spawnX;
     const dz = focusZ - spawnZ;
-    return {
-      x: Number(spawnX.toFixed(2)),
-      z: Number(spawnZ.toFixed(2)),
-      yaw: Math.atan2(dx, dz),
-      cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
-      settlementId: targetSettlement.id,
-    };
+    return finalizeSettlementSpawnPose(
+      world,
+      {
+        x: Number(spawnX.toFixed(2)),
+        z: Number(spawnZ.toFixed(2)),
+        yaw: Math.atan2(dx, dz),
+        cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+        settlementId: targetSettlement.id,
+      },
+      targetSettlement.x,
+      targetSettlement.z,
+    );
   }
 
   if (targetSettlement.id === 'set_reference_city') {
@@ -395,13 +457,18 @@ export function resolveSettlementCharacterSpawn(
       const spawnZ = gateBp.centerZ + (-lx * sin + lz * cos);
       const dx = gateBp.centerX - spawnX;
       const dz = gateBp.centerZ - spawnZ;
-      return {
-        x: spawnX,
-        z: spawnZ,
-        yaw: Math.atan2(dx, dz),
-        cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
-        settlementId: targetSettlement.id,
-      };
+      return finalizeSettlementSpawnPose(
+        world,
+        {
+          x: spawnX,
+          z: spawnZ,
+          yaw: Math.atan2(dx, dz),
+          cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+          settlementId: targetSettlement.id,
+        },
+        targetSettlement.x,
+        targetSettlement.z,
+      );
     }
 
     if (target === 'mirante' && mirBp) {
@@ -411,14 +478,19 @@ export function resolveSettlementCharacterSpawn(
       const spawnZ = mirBp.centerZ + 0.8 * cos;
       const outX = -sin;
       const outZ = -cos;
-      return {
-        x: spawnX,
-        y: mirBp.centerY + 0.24,
-        z: spawnZ,
-        yaw: Math.atan2(outX, outZ),
-        cameraAzimuthDeg: (Math.atan2(-outX, -outZ) * 180) / Math.PI,
-        settlementId: targetSettlement.id,
-      };
+      return finalizeSettlementSpawnPose(
+        world,
+        {
+          x: spawnX,
+          y: mirBp.centerY + 0.24,
+          z: spawnZ,
+          yaw: Math.atan2(outX, outZ),
+          cameraAzimuthDeg: (Math.atan2(-outX, -outZ) * 180) / Math.PI,
+          settlementId: targetSettlement.id,
+        },
+        targetSettlement.x,
+        targetSettlement.z,
+      );
     }
 
     if (target === 'artisans' || target === 'archive') {
@@ -429,13 +501,18 @@ export function resolveSettlementCharacterSpawn(
       const dx = layout.plazaX - anchorX;
       const dz = layout.plazaZ - anchorZ;
       const len = Math.max(1, Math.hypot(dx, dz));
-      return {
-        x: anchorX + (dx / len) * 6.0,
-        z: anchorZ + (dz / len) * 6.0,
-        yaw: Math.atan2(-dx, -dz),
-        cameraAzimuthDeg: (Math.atan2(dx, dz) * 180) / Math.PI,
-        settlementId: targetSettlement.id,
-      };
+      return finalizeSettlementSpawnPose(
+        world,
+        {
+          x: anchorX + (dx / len) * 6.0,
+          z: anchorZ + (dz / len) * 6.0,
+          yaw: Math.atan2(-dx, -dz),
+          cameraAzimuthDeg: (Math.atan2(dx, dz) * 180) / Math.PI,
+          settlementId: targetSettlement.id,
+        },
+        targetSettlement.x,
+        targetSettlement.z,
+      );
     }
 
     // Default Reference City spawn: Market Plaza cobblestone edge facing fountain & Castelo beyond
@@ -444,13 +521,18 @@ export function resolveSettlementCharacterSpawn(
     const dx = focusX - layout.plazaX;
     const dz = focusZ - layout.plazaZ;
     const len = Math.max(1, Math.hypot(dx, dz));
-    return {
-      x: layout.plazaX - (dx / len) * 4.8,
-      z: layout.plazaZ - (dz / len) * 4.8,
-      yaw: Math.atan2(dx, dz),
-      cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
-      settlementId: targetSettlement.id,
-    };
+    return finalizeSettlementSpawnPose(
+      world,
+      {
+        x: layout.plazaX - (dx / len) * 4.8,
+        z: layout.plazaZ - (dz / len) * 4.8,
+        yaw: Math.atan2(dx, dz),
+        cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+        settlementId: targetSettlement.id,
+      },
+      targetSettlement.x,
+      targetSettlement.z,
+    );
   }
 
   // Rural village or general settlement spawn: open plaza ring / arrival path looking toward well & tavern/inn
@@ -466,13 +548,18 @@ export function resolveSettlementCharacterSpawn(
     const isArrivalFocus = target === 'arrival';
     const spawnX = isArrivalFocus ? arrivalAnchor.x : layout.plazaX - (dx / len) * 4.2;
     const spawnZ = isArrivalFocus ? arrivalAnchor.z : layout.plazaZ - (dz / len) * 4.2;
-    return {
-      x: Number(spawnX.toFixed(2)),
-      z: Number(spawnZ.toFixed(2)),
-      yaw: Math.atan2(dx, dz),
-      cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
-      settlementId: targetSettlement.id,
-    };
+    return finalizeSettlementSpawnPose(
+      world,
+      {
+        x: Number(spawnX.toFixed(2)),
+        z: Number(spawnZ.toFixed(2)),
+        yaw: Math.atan2(dx, dz),
+        cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+        settlementId: targetSettlement.id,
+      },
+      targetSettlement.x,
+      targetSettlement.z,
+    );
   }
 
   const targetX = innBp?.centerX ?? layout.plazaX;
@@ -480,12 +567,17 @@ export function resolveSettlementCharacterSpawn(
   const dx = targetX - layout.plazaX;
   const dz = targetZ - layout.plazaZ;
   const len = Math.max(1, Math.hypot(dx, dz));
-  return {
-    x: Number((layout.plazaX - (dx / len) * 3.8).toFixed(2)),
-    z: Number((layout.plazaZ - (dz / len) * 3.8).toFixed(2)),
-    yaw: Math.atan2(dx, dz),
-    cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
-    settlementId: targetSettlement.id,
-  };
+  return finalizeSettlementSpawnPose(
+    world,
+    {
+      x: Number((layout.plazaX - (dx / len) * 3.8).toFixed(2)),
+      z: Number((layout.plazaZ - (dz / len) * 3.8).toFixed(2)),
+      yaw: Math.atan2(dx, dz),
+      cameraAzimuthDeg: (Math.atan2(-dx, -dz) * 180) / Math.PI,
+      settlementId: targetSettlement.id,
+    },
+    targetSettlement.x,
+    targetSettlement.z,
+  );
 }
 

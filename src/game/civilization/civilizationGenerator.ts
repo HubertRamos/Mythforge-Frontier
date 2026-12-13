@@ -39,6 +39,8 @@ import {
   TerritoryZone,
   WorldHistoricalEvent,
 } from './civilizationTypes';
+import { recomputeStructuralIntegrity } from '../building/structuralIntegrity';
+import { PEDRALVA_DEFAULT_ANCHOR } from './burghRoadNetwork';
 import { generateSettlementPhysicalLayout } from './settlementLayoutGenerator';
 
 export const CIVILIZATION_GENERATOR_VERSION = 4;
@@ -542,6 +544,85 @@ function buildInitialRelations(
   }
 }
 
+const PEDRALVA_FOOTPRINT_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [-44, 0],
+  [-36, 38],
+  [0, 60],
+  [12, 92],
+  [0, -48],
+  [36, -42],
+  [46, -6],
+  [65, -8],
+  [26, 22],
+  [-22, -24],
+  [-24, 24],
+];
+
+function isValidPedralvaBurghSite(
+  world: WorldGeographicModel,
+  wx: number,
+  wz: number,
+): boolean {
+  const x = Math.round(clampWorldCoord(wx));
+  const z = Math.round(clampWorldCoord(wz));
+  const centerGeo = world.sampleAt(x, z);
+  const centerWater = world.sampleWaterAt(x, z, 0, centerGeo.elevation);
+  if (
+    centerGeo.isOcean ||
+    centerWater.hasWater ||
+    centerGeo.elevation < SEA_LEVEL + 2.0 ||
+    centerGeo.elevation > 85 ||
+    centerGeo.volcanicActivity >= 0.45 ||
+    world.isNearCaveOpening(x, z, 52)
+  ) {
+    return false;
+  }
+
+  // Gatehouse multi-anchor piers require level voxel footing at both Porta Sul and Postigo Leste
+  const voxTop = (px: number, pz: number) => Math.round(world.getElevationAt(px, pz)) + 1;
+  if (voxTop(x - 1.5, z + 60) !== voxTop(x + 1.5, z + 60)) return false;
+  if (voxTop(x + 46, z - 7.5) !== voxTop(x + 46, z - 4.5)) return false;
+
+  let minE = centerGeo.elevation;
+  let maxE = centerGeo.elevation;
+  for (let i = 0; i < PEDRALVA_FOOTPRINT_OFFSETS.length; i++) {
+    const [dx, dz] = PEDRALVA_FOOTPRINT_OFFSETS[i];
+    const px = clampWorldCoord(x + dx);
+    const pz = clampWorldCoord(z + dz);
+    const g = world.sampleAt(px, pz);
+    const w = world.sampleWaterAt(px, pz, 0, g.elevation);
+    if (
+      g.isOcean ||
+      w.hasWater ||
+      g.elevation < SEA_LEVEL + 1.0 ||
+      world.isNearCaveOpening(px, pz, 10)
+    ) {
+      return false;
+    }
+    if (g.elevation < minE) minE = g.elevation;
+    if (g.elevation > maxE) maxE = g.elevation;
+  }
+
+  return maxE - minE <= 26;
+}
+
+function isSettlementPhysicallyValid(
+  world: WorldGeographicModel,
+  settlement: SettlementRecord,
+): boolean {
+  const terrainAt = (px: number, pz: number) => Math.round(world.getElevationAt(px, pz)) + 1;
+  for (const bp of settlement.physicalLayout.buildings) {
+    if (bp.structuralPieces.length === 0) continue;
+    for (const p of bp.structuralPieces) {
+      if (p.position.y < SEA_LEVEL + 0.5) return false;
+    }
+    const res = recomputeStructuralIntegrity(bp.structuralPieces, [], terrainAt);
+    if (res.unsupportedIds.length > 0) return false;
+  }
+  return true;
+}
+
 /**
  * Deterministically selects the strongest habitable continental promontory site and establishes
  * the single fortified medieval burgh ("Burgo de Pedralva") on Valdris Magna for the default seed.
@@ -554,13 +635,24 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
   const seedHash = hashSeed(`${seed}::civ_v${CIVILIZATION_GENERATOR_VERSION}`);
   const rng = mulberry32(seedHash);
 
-  let chosenSite: GeographicSiteEvaluation;
-  if (seed === DEFAULT_WORLD_SEED) {
-    chosenSite = evaluateGeographicSite(world, 2056, -432);
-  } else {
+  const rankedSites: Array<{ site: GeographicSiteEvaluation; score: number }> = [];
+  if (
+    seed === DEFAULT_WORLD_SEED &&
+    isValidPedralvaBurghSite(world, PEDRALVA_DEFAULT_ANCHOR.x, PEDRALVA_DEFAULT_ANCHOR.z)
+  ) {
+    const defaultSite = evaluateGeographicSite(
+      world,
+      PEDRALVA_DEFAULT_ANCHOR.x,
+      PEDRALVA_DEFAULT_ANCHOR.z,
+    );
+    if (!defaultSite.geo.isOcean && !defaultSite.water.hasWater) {
+      rankedSites.push({ site: defaultSite, score: 10 });
+    }
+  }
+
+  if (rankedSites.length === 0) {
     const continents = world.getContinents();
     const hydro = world.getHydrology();
-    const candidates: Array<{ site: GeographicSiteEvaluation; score: number }> = [];
 
     for (let ci = 0; ci < continents.length; ci++) {
       const cont = continents[ci];
@@ -580,9 +672,9 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
           z: lake.centerZ + 22,
         });
       }
-      for (let r = 130; r <= cont.boundingRadius * 0.85; r += 220) {
-        for (let k = 0; k < 12; k++) {
-          const ang = (k / 12) * Math.PI * 2 + ci * 0.43;
+      for (let r = 130; r <= cont.boundingRadius * 0.85; r += 170) {
+        for (let k = 0; k < 16; k++) {
+          const ang = (k / 16) * Math.PI * 2 + ci * 0.43;
           probePoints.push({
             x: clampWorldCoord(cont.centerX + Math.cos(ang) * r),
             z: clampWorldCoord(cont.centerZ + Math.sin(ang) * r),
@@ -592,28 +684,26 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
 
       for (let p = 0; p < probePoints.length; p++) {
         const pt = probePoints[p];
+        if (!isValidPedralvaBurghSite(world, pt.x, pt.z)) continue;
         const site = evaluateGeographicSite(world, pt.x, pt.z);
-        if (site.geo.isOcean || site.water.hasWater || site.livabilityScore < 0.34) continue;
-        if (site.geo.elevation < SEA_LEVEL + 2.5 || site.geo.elevation > 76) continue;
+        if (site.geo.isOcean || site.water.hasWater || site.livabilityScore < 0.28) continue;
 
         const scenicBonus =
           (site.freshWaterDistance <= 140 ? 0.14 : 0) +
-          (site.coastDistance <= 180 ? 0.16 : 0) +
+          (site.coastDistance <= 180 ? 0.18 : 0) +
           (site.geo.landform === 'plateau' || site.geo.landform === 'valley' ? 0.12 : 0);
-        candidates.push({
+        rankedSites.push({
           site,
           score: site.livabilityScore * 0.65 + site.defensibilityScore * 0.35 + scenicBonus,
         });
       }
     }
 
-    candidates.sort((a, b) => b.score - a.score);
-    const spawnFallback = world.findCharacterSpawnPoint();
-    chosenSite =
-      candidates[0]?.site ?? evaluateGeographicSite(world, spawnFallback.x, spawnFallback.z);
+    rankedSites.sort((a, b) => b.score - a.score);
   }
 
-  world.setBurghStreetAnchor(chosenSite.x, chosenSite.z);
+  const spawnFallback = world.findCharacterSpawnPoint();
+  const fallbackSite = evaluateGeographicSite(world, spawnFallback.x, spawnFallback.z);
 
   const socId = 'soc_pedralva_burgh';
   const terId = 'ter_pedralva_burgh';
@@ -621,18 +711,61 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
   const culId = 'cul_pedralva_burgh';
   const socName = 'Conselho de Pedralva';
   const cityName = 'Burgo de Pedralva';
+  const orgArch = getOrganizationArchetype('city_state');
+  const arcaneKnowledge = [ARCANE_KNOWLEDGE_POOL[0]];
 
-  const baseCulture = buildCulturalIdentity(chosenSite, culId, rng);
-  const culture: CulturalIdentity = {
-    ...baseCulture,
-    name: 'Tradição Lítica de Pedralva',
-    architecturalStyle: 'Cantaria defensiva de encosta, enxaimel medieval e telhados de barro e ardósia',
-    environmentRelation: chosenSite.coastDistance <= 180 ? 'stewardship' : baseCulture.environmentRelation,
-    mapColorHex: '#b4533c',
+  const buildPedralvaForSite = (site: GeographicSiteEvaluation) => {
+    const baseCulture = buildCulturalIdentity(site, culId, rng);
+    const culture: CulturalIdentity = {
+      ...baseCulture,
+      name: 'Tradição Lítica de Pedralva',
+      architecturalStyle: 'Cantaria defensiva de encosta, enxaimel medieval e telhados de barro e ardósia',
+      environmentRelation: site.coastDistance <= 180 ? 'stewardship' : baseCulture.environmentRelation,
+      mapColorHex: '#b4533c',
+    };
+    const ancestryComposition = buildAncestryComposition(site, rng);
+    const population = Math.max(1250, estimateSettlementPopulation('city', site.livabilityScore, rng));
+    const societyContextForLayout = {
+      id: socId,
+      organizationType: orgArch.id,
+      culturalIdentity: culture,
+      arcaneKnowledge,
+    };
+    const settlement = createSettlementRecord({
+      world,
+      id: setId,
+      societyId: socId,
+      territoryId: terId,
+      name: cityName,
+      scale: 'city',
+      isCapital: true,
+      site,
+      population,
+      foundedTick: 0,
+      society: societyContextForLayout,
+    });
+    return { site, culture, ancestryComposition, population, settlement };
   };
 
-  const ancestryComposition = buildAncestryComposition(chosenSite, rng);
-  const orgArch = getOrganizationArchetype('city_state');
+  let chosen = buildPedralvaForSite(rankedSites[0]?.site ?? fallbackSite);
+  if (rankedSites.length > 0 && !isSettlementPhysicallyValid(world, chosen.settlement)) {
+    const maxAttempts = Math.min(18, rankedSites.length);
+    for (let i = 1; i < maxAttempts; i++) {
+      const candidate = buildPedralvaForSite(rankedSites[i].site);
+      if (isSettlementPhysicallyValid(world, candidate.settlement)) {
+        chosen = candidate;
+        break;
+      }
+    }
+  }
+
+  const chosenSite = chosen.site;
+  const culture = chosen.culture;
+  const ancestryComposition = chosen.ancestryComposition;
+  const population = chosen.population;
+  const citySettlement = chosen.settlement;
+
+  world.setBurghStreetAnchor(chosenSite.x, chosenSite.z);
 
   const coreRadius = 210;
   const coreSectors = buildOrganicSectorRadii(
@@ -643,31 +776,6 @@ export function generateWorldCivilizations(world: WorldGeographicModel): {
     chosenSite.coastDistance <= 180,
   );
   const coreMaxR = Math.max(...coreSectors);
-
-  const arcaneKnowledge = [ARCANE_KNOWLEDGE_POOL[0]];
-
-  const population = Math.max(1250, estimateSettlementPopulation('city', chosenSite.livabilityScore, rng));
-
-  const societyContextForLayout = {
-    id: socId,
-    organizationType: orgArch.id,
-    culturalIdentity: culture,
-    arcaneKnowledge,
-  };
-
-  const citySettlement = createSettlementRecord({
-    world,
-    id: setId,
-    societyId: socId,
-    territoryId: terId,
-    name: cityName,
-    scale: 'city',
-    isCapital: true,
-    site: chosenSite,
-    population,
-    foundedTick: 0,
-    society: societyContextForLayout,
-  });
 
   const territory: TerritoryZone = {
     id: terId,
