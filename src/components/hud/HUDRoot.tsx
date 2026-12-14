@@ -27,7 +27,12 @@ interface HUDRootProps {
   onUseOrEquipInventorySlot: (loc: InventorySlotLocation) => void;
   onCraftInventoryRecipe: (recipeId: string) => void;
   onOpenBuildingFromInventory: () => void;
-  onWorkbenchPickSupply?: (itemId: string) => void;
+  onWorkbenchHotbarSlotClick?: (slotIndex: number) => void;
+  onWorkbenchWithdrawHotbar?: () => void;
+  onWorkbenchClearGrid?: () => void;
+  onWorkbenchToggleRecipeBook?: () => void;
+  onWorkbenchTurnBookPage?: (dir: -1 | 1) => void;
+  onWorkbenchSelectBookGuide?: () => void;
   onWorkbenchExecute?: () => void;
   onWorkbenchCollect?: () => void;
   onWorkbenchExit?: () => void;
@@ -57,7 +62,12 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
   onUseOrEquipInventorySlot,
   onCraftInventoryRecipe,
   onOpenBuildingFromInventory,
-  onWorkbenchPickSupply,
+  onWorkbenchHotbarSlotClick,
+  onWorkbenchWithdrawHotbar,
+  onWorkbenchClearGrid,
+  onWorkbenchToggleRecipeBook,
+  onWorkbenchTurnBookPage,
+  onWorkbenchSelectBookGuide,
   onWorkbenchExecute,
   onWorkbenchCollect,
   onWorkbenchExit,
@@ -242,17 +252,6 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
         </div>
       )}
 
-      {/* Discrete Physical 3D Workbench HUD Strip */}
-      {hud.phase === 'playing' && !anyModalOpen && hud.workbench?.active && (
-        <WorkbenchHudStrip
-          workbench={hud.workbench}
-          onPickSupply={(itemId) => onWorkbenchPickSupply?.(itemId)}
-          onExecute={() => onWorkbenchExecute?.()}
-          onCollect={() => onWorkbenchCollect?.()}
-          onExit={() => onWorkbenchExit?.()}
-        />
-      )}
-
       {/* Building Catalog Modal (Tab when Mesa de Construção is equipped) */}
       {hud.phase === 'playing' && inBuildMode && hud.building.catalogOpen && (
         <BuildingCatalogModal
@@ -377,12 +376,11 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
         </div>
       )}
 
-      {/* Unified Bottom-Center Composition: [PlayerStatus] | [Contextual Bar + 7-Slot Hotbar] (hidden during physical workbench mode) */}
-      {!inWorkbenchMode && (
-        <div
-          data-testid="hud-bottom-dock"
-          className="fixed bottom-2 sm:bottom-5 left-1/2 -translate-x-1/2 max-w-[calc(100vw-12px)] flex items-end justify-center gap-1 sm:gap-2.5 md:gap-3"
-        >
+      {/* Unified Bottom-Center Composition: [PlayerStatus] | [Contextual Bar + Original 7-Slot Hotbar] */}
+      <div
+        data-testid="hud-bottom-dock"
+        className="fixed bottom-2 sm:bottom-5 left-1/2 -translate-x-1/2 max-w-[calc(100vw-12px)] flex items-end justify-center gap-1 sm:gap-2.5 md:gap-3"
+      >
         <PlayerStatus
           hp={hud.playerHp}
           maxHp={hud.playerMaxHp}
@@ -393,7 +391,19 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
           data-testid="hud-equipment-dock"
           className="flex flex-col items-center"
         >
-          {inBuildMode ? (
+          {inWorkbenchMode && hud.phase === 'playing' && !anyModalOpen && hud.workbench ? (
+            <WorkbenchHudStrip
+              workbench={hud.workbench}
+              onWithdrawHotbar={() => onWorkbenchWithdrawHotbar?.()}
+              onClearGrid={() => onWorkbenchClearGrid?.()}
+              onToggleRecipeBook={() => onWorkbenchToggleRecipeBook?.()}
+              onTurnBookPage={(dir) => onWorkbenchTurnBookPage?.(dir)}
+              onSelectBookGuide={() => onWorkbenchSelectBookGuide?.()}
+              onExecute={() => onWorkbenchExecute?.()}
+              onCollect={() => onWorkbenchCollect?.()}
+              onExit={() => onWorkbenchExit?.()}
+            />
+          ) : inBuildMode ? (
             <>
               {!anyModalOpen && hud.phase === 'playing' && hud.building.targetBuilding && (
                 <div
@@ -465,11 +475,14 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
           <Hotbar
             slots={hud.hotbarSlots}
             selectedIndex={hud.selectedHotbarIndex}
-            onSelectSlot={onSelectHotbarSlot}
+            onSelectSlot={
+              inWorkbenchMode && onWorkbenchHotbarSlotClick
+                ? onWorkbenchHotbarSlotClick
+                : onSelectHotbarSlot
+            }
           />
         </div>
       </div>
-      )}
     </div>
   );
 };

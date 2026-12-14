@@ -211,10 +211,19 @@ export function createEquipmentItemDefFromId(itemId: string): EquipmentItemDef |
       specialAbilities: [],
     };
   }
+  if (reg.category === 'material') {
+    return {
+      id: reg.id,
+      name: reg.name,
+      kind: 'material',
+      iconId: reg.iconId,
+      specialAbilities: [],
+    };
+  }
   return {
     id: reg.id,
     name: reg.name,
-    kind: reg.hotbarKind ?? 'consumable',
+    kind: reg.hotbarKind ?? 'material',
     iconId: reg.iconId,
     specialAbilities: [],
   };
@@ -318,6 +327,14 @@ export function createInitialInventory(
     const levelerMax = levelerDef?.maxDurability ?? 240;
     const axeMax = axeDef?.maxDurability ?? 200;
 
+    const isSandboxOrFreeBuild =
+      Boolean(environment?.freeBuildMode) ||
+      environment?.mode === 'test_sandbox' ||
+      Boolean(environment?.freeEquipmentTesting);
+
+    // In Normal World (Espaço 1: Espada, Espaço 2: Picareta, Espaço 7: Mesa de Construção)
+    const pickaxeSlotIndex = !environment?.freeEquipmentTesting ? 1 : 3;
+
     slots[2] = createEquipmentItemDefFromId('camp_shovel');
     hotbarStacks[2] = {
       itemId: 'camp_shovel',
@@ -325,8 +342,8 @@ export function createInitialInventory(
       durability: shovelMax,
       maxDurability: shovelMax,
     };
-    slots[3] = createEquipmentItemDefFromId('iron_pickaxe');
-    hotbarStacks[3] = {
+    slots[pickaxeSlotIndex] = createEquipmentItemDefFromId('iron_pickaxe');
+    hotbarStacks[pickaxeSlotIndex] = {
       itemId: 'iron_pickaxe',
       quantity: 1,
       durability: pickMax,
@@ -339,11 +356,6 @@ export function createInitialInventory(
       durability: levelerMax,
       maxDurability: levelerMax,
     };
-
-    const isSandboxOrFreeBuild =
-      Boolean(environment?.freeBuildMode) ||
-      environment?.mode === 'test_sandbox' ||
-      Boolean(environment?.freeEquipmentTesting);
 
     if (environment?.freeBuildMode || !isSandboxOrFreeBuild) {
       // Both Free Build and Campaign Exploration start with woodcutter_axe for tree & log gathering
@@ -458,6 +470,117 @@ export function consumeSelectedHotbarItem(
   }
   inventory.version++;
   return true;
+}
+
+/**
+ * Withdraws 1 unit of a crafting material from a specific hotbar slot (0..5) without duplication.
+ * Rejects empty slots, slot 7 (Mesa de Construção), and non-material items (weapons, tools, consumables).
+ */
+export function withdrawOneFromHotbarSlot(
+  inventory: EquipmentInventoryState,
+  slotIndex: number,
+  infiniteResources = false,
+): {
+  ok: boolean;
+  itemId?: string;
+  itemName?: string;
+  sourceHotbarIndex?: number;
+  reason?: string;
+} {
+  if (slotIndex < 0 || slotIndex >= VISIBLE_HOTBAR_SLOT_COUNT) {
+    return { ok: false, reason: 'Espaço da hotbar inválido.' };
+  }
+  if (slotIndex === BUILDING_BENCH_SLOT_INDEX) {
+    return { ok: false, reason: 'O espaço 7 é reservado à Mesa de Construção.' };
+  }
+  const stack = inventory.hotbarStacks[slotIndex];
+  const fallbackId = inventory.slots[slotIndex]?.id ?? null;
+  const itemId = stack?.itemId ?? fallbackId;
+  if (!itemId || (stack && stack.quantity <= 0)) {
+    return { ok: false, reason: 'Espaço selecionado na barra rápida está vazio.' };
+  }
+  const def = getItemDefinition(itemId);
+  if (!def || def.category !== 'material') {
+    return {
+      ok: false,
+      reason: `${def?.name ?? 'Este item'} não é um material de fabricação na bancada.`,
+    };
+  }
+  if (!infiniteResources && stack) {
+    stack.quantity -= 1;
+    if (stack.quantity <= 0) {
+      inventory.hotbarStacks[slotIndex] = null;
+      inventory.slots[slotIndex] = null;
+    }
+    inventory.version++;
+  }
+  return {
+    ok: true,
+    itemId: def.id,
+    itemName: def.name,
+    sourceHotbarIndex: slotIndex,
+  };
+}
+
+/**
+ * Returns 1 unit of an item cleanly back into the preferred original hotbar slot (0..5),
+ * any compatible/empty hotbar storage slot, or the backpack if the hotbar was filled.
+ */
+export function returnOneItemToInventoryPreferHotbar(
+  inventory: EquipmentInventoryState,
+  itemId: string,
+  preferredHotbarIndex?: number | null,
+): boolean {
+  const def = getItemDefinition(itemId);
+  if (!def) return false;
+  const maxStack = getMaxStackForItem(itemId);
+
+  const tryHotbarSlot = (idx: number): boolean => {
+    if (!isHotbarIndexValidForStorage(idx)) return false;
+    const existing = inventory.hotbarStacks[idx];
+    if (!existing) {
+      inventory.hotbarStacks[idx] = { itemId, quantity: 1 };
+      syncHotbarMirrorFromStack(inventory, idx);
+      syncMainHandFromActiveHotbar(inventory);
+      inventory.version++;
+      return true;
+    }
+    if (existing.itemId === itemId && maxStack > 1 && existing.quantity < maxStack) {
+      existing.quantity += 1;
+      syncHotbarMirrorFromStack(inventory, idx);
+      inventory.version++;
+      return true;
+    }
+    return false;
+  };
+
+  if (
+    preferredHotbarIndex !== undefined &&
+    preferredHotbarIndex !== null &&
+    tryHotbarSlot(preferredHotbarIndex)
+  ) {
+    return true;
+  }
+
+  if (maxStack > 1) {
+    for (let i = 0; i < VISIBLE_HOTBAR_SLOT_COUNT; i++) {
+      if (i === BUILDING_BENCH_SLOT_INDEX) continue;
+      const existing = inventory.hotbarStacks[i];
+      if (existing && existing.itemId === itemId && existing.quantity < maxStack) {
+        if (tryHotbarSlot(i)) return true;
+      }
+    }
+  }
+
+  for (let i = 0; i < VISIBLE_HOTBAR_SLOT_COUNT; i++) {
+    if (i === BUILDING_BENCH_SLOT_INDEX) continue;
+    if (!inventory.hotbarStacks[i] && !inventory.slots[i]) {
+      if (tryHotbarSlot(i)) return true;
+    }
+  }
+
+  const bpRes = addItemToBackpack(inventory, itemId, 1);
+  return bpRes.added > 0;
 }
 
 export function getEquippedItem(inventory: EquipmentInventoryState): EquipmentItemDef | null {

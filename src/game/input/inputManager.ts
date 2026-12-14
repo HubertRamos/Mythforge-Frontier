@@ -42,6 +42,10 @@ export interface InputCallbacks {
   onWorkbenchRightClick?: () => void;
   onWorkbenchExit?: () => void;
   onWorkbenchQuickAction?: () => void;
+  onWorkbenchWithdrawHotbar?: () => void;
+  onWorkbenchRecipeBookToggle?: () => void;
+  onWorkbenchBookTurn?: (dir: -1 | 1) => void;
+  onWorkbenchBookSelectGuide?: () => void;
 }
 
 const MAX_MOUSE_DELTA_PX = 140;
@@ -665,8 +669,14 @@ export class InputManager {
   }
 
   private handleWheel(e: WheelEvent): void {
-    if (!this.gameActive || this.isUiModalOpen() || this.workbenchActive) return;
+    if (!this.gameActive || this.isUiModalOpen()) return;
     e.preventDefault();
+    if (this.workbenchActive) {
+      if (Math.abs(e.deltaY) >= 4) {
+        this.callbacks.onWorkbenchBookTurn?.(e.deltaY > 0 ? 1 : -1);
+      }
+      return;
+    }
     if (this.buildingActive && !this.placementCancelled && !e.ctrlKey) {
       this.callbacks.onBuildHeightWheel?.(e.deltaY);
       return;
@@ -725,10 +735,38 @@ export class InputManager {
         this.callbacks.onWorkbenchExit?.();
         return;
       }
+      if (e.code === 'KeyL' && !e.repeat) {
+        e.preventDefault();
+        this.callbacks.onWorkbenchRecipeBookToggle?.();
+        return;
+      }
+      if ((e.code === 'KeyA' || e.code === 'ArrowLeft') && !e.repeat) {
+        e.preventDefault();
+        this.callbacks.onWorkbenchBookTurn?.(-1);
+        return;
+      }
+      if ((e.code === 'KeyD' || e.code === 'ArrowRight') && !e.repeat) {
+        e.preventDefault();
+        this.callbacks.onWorkbenchBookTurn?.(1);
+        return;
+      }
       if (e.code === 'KeyF' && !e.repeat) {
         e.preventDefault();
         this.callbacks.onWorkbenchQuickAction?.();
         return;
+      }
+      if (e.code === 'KeyG' && !e.repeat) {
+        e.preventDefault();
+        this.callbacks.onWorkbenchWithdrawHotbar?.();
+        return;
+      }
+      if (e.code.startsWith('Digit') && !e.repeat) {
+        const digit = Number(e.code.slice(5));
+        if (digit >= 1 && digit <= 7) {
+          e.preventDefault();
+          this.callbacks.onDigitPressed?.(digit - 1);
+          return;
+        }
       }
       if (e.code === 'Space') {
         e.preventDefault();

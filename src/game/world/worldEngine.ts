@@ -6,6 +6,13 @@ import { BuildingModelLibrary, createBuildingModelLibrary } from '../building/bu
 import { BUILDING_PIECES } from '../building/buildingCatalog';
 import { raycastBuildingAim } from '../building/buildingRaycast';
 import { BuildingInstance, BuildingPieceId } from '../building/buildingTypes';
+import {
+  BuildingInteriorEvaluation,
+  ContextualCameraPriorityState,
+  createContextualCameraPriorityState,
+  evaluateBuildingInteriorState,
+  stepContextualCameraPriority,
+} from '../building/interiorDetection';
 import { SceneCameraEnvironment } from '../camera/cameraEnvironment';
 import {
   FreeCameraPose,
@@ -115,19 +122,42 @@ import {
   TerrainZone,
   WorkbenchHudSnapshot,
 } from '../core/types';
-import { CRAFTING_OPERATIONS } from '../crafting/craftingOperations';
+import { CRAFTING_OPERATIONS, getWorkbenchRecipeById } from '../crafting/craftingOperations';
+import {
+  CraftingStationType,
+  DEFAULT_WORKBENCH_STATION_TYPE,
+} from '../crafting/craftingStations';
+import {
+  createInitialRecipeDiscoveryState,
+  loadRecipeDiscoveryState,
+  RecipeDiscoveryState,
+  saveRecipeDiscoveryState,
+  unlockRecipesTriggeredByItem,
+} from '../crafting/recipeDiscovery';
+import {
+  buildStationRecipeBookSnapshot,
+  StationRecipeBookSnapshot,
+} from '../crafting/stationRecipeBook';
 import {
   buildStarterWorkbenchStation,
   cancelAndExitWorkbenchSession,
+  clearWorkbenchGridSlots,
   collectWorkbenchOutput,
   computeWorkbenchStandPose,
   createInitialWorkbenchSession,
   enterWorkbenchSession,
-  getAvailableWorkbenchSupply,
-  grabMaterialFromWorkbenchTray,
+  getSelectedHotbarCraftMaterial,
   interactWithWorkbenchWorkSlot,
+  jumpWorkbenchBookToPage,
+  returnGrabbedMaterialToInventory,
+  returnMaterialFromWorkbenchSlot,
+  selectWorkbenchBookGuideRecipe,
+  setWorkbenchRecipeBookOpen,
   startWorkbenchCraftingOperation,
   stepWorkbenchSession,
+  toggleWorkbenchRecipeBook,
+  turnWorkbenchBookPage,
+  withdrawMaterialFromHotbarSlot,
   WorkbenchSessionState,
   WorkbenchStationRecord,
 } from '../crafting/workbenchSession';
@@ -585,6 +615,17 @@ export class WorldEngine {
   private readonly removedStarterOutcropIds = new Set<string>();
   private workbenchStations: WorkbenchStationRecord[] = [];
   private readonly workbenchSession: WorkbenchSessionState = createInitialWorkbenchSession();
+  private recipeDiscoveryState: RecipeDiscoveryState = createInitialRecipeDiscoveryState('initial');
+  private readonly contextualCameraState: ContextualCameraPriorityState =
+    createContextualCameraPriorityState();
+  private lastInteriorEval: BuildingInteriorEvaluation = {
+    insideBuilding: false,
+    hasOverheadShelter: false,
+    enclosedDirections: 0,
+    enclosedCardinals: 0,
+    nearestCeilingY: null,
+    shelterPieceId: null,
+  };
   private readonly activeExplosives: ActiveExplosiveCharge[] = [];
   private nextExplosiveId = 1;
   private terraformingCooldown = 0;
@@ -1144,6 +1185,7 @@ export class WorldEngine {
       EMPTY_TERRAIN_ZONES,
       this.environmentConfig,
     );
+    this.syncBuildingMaterialPoolFromInventory();
 
     if (!this.isSoftwareGl) {
       this.cameraController.camera.updateMatrixWorld();
@@ -1239,8 +1281,16 @@ export class WorldEngine {
       onMapClose: () => this.closeMap(),
       onWorkbenchPrimaryClick: () => this.workbenchHandlePrimaryClick(),
       onWorkbenchRightClick: () => this.workbenchHandleRightClick(),
-      onWorkbenchExit: () => this.workbenchExit(),
+      onWorkbenchExit: () => this.workbenchExit(false),
       onWorkbenchQuickAction: () => this.workbenchQuickAction(),
+      onWorkbenchWithdrawHotbar: () => this.workbenchWithdrawFromHotbar(),
+      onWorkbenchRecipeBookToggle: () => this.workbenchToggleRecipeBook(),
+      onWorkbenchBookTurn: (dir) => {
+        if (this.workbenchSession.book.open) {
+          this.workbenchTurnBookPage(dir);
+        }
+      },
+      onWorkbenchBookSelectGuide: () => this.workbenchSelectBookGuide(),
     });
     this.input.setPhaseState(false, false);
 
@@ -1591,6 +1641,9 @@ export class WorldEngine {
     this.inventoryOpen = false;
     this.input.setInventoryOpen(false);
     if (orbit) {
+      if (this.workbenchSession.active) {
+        this.workbenchExit(true);
+      }
       this.saveWorldPlayerPersistence(true);
       this.flushFreeBuildPersistence();
       this.mapSystem.flushPersistence();
@@ -1702,6 +1755,9 @@ export class WorldEngine {
       this.exitRangedAimMode(false);
       this.inventoryOpen = false;
       this.input.setInventoryOpen(false);
+      if (this.workbenchSession.active || this.workbenchSession.phase !== 'idle') {
+        this.workbenchExit(true);
+      }
       if (this.buildingManager.catalogOpen) {
         this.buildingManager.toggleCatalog(false);
       }
@@ -1916,6 +1972,7 @@ export class WorldEngine {
     );
     cancelAndExitWorkbenchSession(this.workbenchSession, true);
     this.input.setWorkbenchActive(false);
+    this.syncBuildingMaterialPoolFromInventory();
     this.activeRockPropAim = null;
     this.activeOutcropAim = null;
     if (!this.isFreeBuildMode()) {
@@ -2069,6 +2126,9 @@ export class WorldEngine {
   public restartCharacter(): void {
     if (this.titleOrbitMode) return;
     this.sound.unlock();
+    if (this.workbenchSession.active) {
+      this.workbenchExit(true);
+    }
     this.inventoryOpen = false;
     this.input.setInventoryOpen(false);
     this.exitRangedAimMode(false);
@@ -2798,7 +2858,7 @@ export class WorldEngine {
     this.inventoryOpen = open;
     if (open) {
       if (this.workbenchSession.active) {
-        this.workbenchExit();
+        this.workbenchExit(true);
       }
       if (this.buildingManager.catalogOpen) {
         this.buildingManager.toggleCatalog(false);
@@ -2819,8 +2879,29 @@ export class WorldEngine {
     this.emitHud(true);
   }
 
+  private syncBuildingMaterialPoolFromInventory(): void {
+    if (this.environmentConfig.infiniteBuildingResources) return;
+    this.buildingManager.setMaterialStock(
+      'wood',
+      countItemInInventory(this.player.inventory, 'wood_timber'),
+    );
+    this.buildingManager.setMaterialStock(
+      'stone',
+      countItemInInventory(this.player.inventory, 'forged_stone'),
+    );
+    this.buildingManager.setMaterialStock(
+      'metal',
+      countItemInInventory(this.player.inventory, 'raw_iron'),
+    );
+    this.buildingManager.setMaterialStock(
+      'arcane',
+      countItemInInventory(this.player.inventory, 'arcane_shard'),
+    );
+  }
+
   private onInventoryChanged(syncWeaponsAndBuild: boolean): void {
     syncPlayerEquipmentStats(this.player);
+    this.syncBuildingMaterialPoolFromInventory();
     if (syncWeaponsAndBuild) {
       cancelActiveWeaponActions(this.player, false);
       commandSetDefending(this.player, false);
@@ -2959,6 +3040,16 @@ export class WorldEngine {
     if (slotIndex < 0 || slotIndex >= 7) return;
     this.sound.unlock();
 
+    if (this.workbenchSession.active) {
+      selectHotbarSlot(this.player.inventory, slotIndex);
+      this.buildingManager.exitBuildMode();
+      this.input.setChargingSpecialActive(false);
+      this.syncBuildingInputState();
+      this.syncBodyDataset();
+      this.emitHud(true);
+      return;
+    }
+
     if (slotIndex !== BUILDING_BENCH_SLOT_INDEX) {
       this.lastCombatSlotIndex = slotIndex;
     }
@@ -2978,6 +3069,20 @@ export class WorldEngine {
     this.syncBuildingInputState();
     this.syncBodyDataset();
     this.emitHud(true);
+  }
+
+  public workbenchHotbarSlotClicked(slotIndex: number): void {
+    if (this.exploreMode !== 'character' || this.phase !== 'playing') return;
+    if (slotIndex < 0 || slotIndex >= 7) return;
+    if (!this.workbenchSession.active) {
+      this.selectHotbarSlotIndex(slotIndex);
+      return;
+    }
+    if (slotIndex !== this.player.inventory.selectedSlotIndex) {
+      this.selectHotbarSlotIndex(slotIndex);
+      return;
+    }
+    this.workbenchWithdrawFromHotbar(slotIndex);
   }
 
   private canBuildNow(): boolean {
@@ -3101,6 +3206,24 @@ export class WorldEngine {
         this.syncUrbanAnalysis();
         this.scheduleFreeBuildPersistence();
       } else {
+        if (
+          this.environmentConfig.consumeBuildingMaterials &&
+          !this.environmentConfig.infiniteBuildingResources
+        ) {
+          const pieceDef = BUILDING_PIECES[res.instance.pieceId];
+          const tierToItemId: Record<'wood' | 'stone' | 'metal' | 'arcane', string> = {
+            wood: 'wood_timber',
+            stone: 'forged_stone',
+            metal: 'raw_iron',
+            arcane: 'arcane_shard',
+          };
+          consumeItemFromInventory(
+            this.player.inventory,
+            tierToItemId[pieceDef.materialTier],
+            1,
+          );
+          this.onInventoryChanged(false);
+        }
         const attachedSid = this.world
           .getCivilizations()
           .attachPlayerStructureToNearestSettlement(res.instance);
@@ -4062,7 +4185,19 @@ export class WorldEngine {
     }
   }
 
-  private syncHeroFirstPersonVisibility(fpBlend: number): void {
+  private syncHeroFirstPersonVisibility(fpBlend: number, keepArmsVisible = false): void {
+    if (keepArmsVisible) {
+      this.heroRig.bodyPivot.visible = true;
+      const showFullBody = fpBlend < 0.35;
+      for (let i = 0; i < this.heroRig.firstPersonBodyParts.length; i++) {
+        this.heroRig.firstPersonBodyParts[i].visible = showFullBody;
+      }
+      this.heroRig.contactShadow.visible = fpBlend < 0.72;
+      return;
+    }
+    for (let i = 0; i < this.heroRig.firstPersonBodyParts.length; i++) {
+      this.heroRig.firstPersonBodyParts[i].visible = true;
+    }
     this.heroRig.headGroup.visible = fpBlend < 0.32;
     this.heroRig.cloak.visible = fpBlend < 0.32;
     this.heroRig.bodyPivot.visible = fpBlend < 0.52;
@@ -4769,6 +4904,11 @@ export class WorldEngine {
               this._playerFocusPos,
               this.cameraEnv.state.effectiveTpDistance,
             );
+        this.lastInteriorEval = evaluateBuildingInteriorState(
+          this._playerProbePos,
+          this.buildingManager.structures,
+        );
+
         const adaptation = this.cameraEnv.update(
           this.scene,
           this._playerProbePos,
@@ -4779,9 +4919,30 @@ export class WorldEngine {
           dt,
           EMPTY_TERRAIN_ZONES,
           this.chunkStreamer,
+          this.lastInteriorEval.insideBuilding,
         );
 
-        this.syncHeroFirstPersonVisibility(this.workbenchSession.active ? 0 : adaptation.fpBlend);
+        const inCombat =
+          this.player.sword.isAttacking ||
+          this.player.bow.isAttacking ||
+          this.player.isDefending ||
+          this.player.special.isExecuting ||
+          isRangedAiming;
+        stepContextualCameraPriority(this.contextualCameraState, {
+          workbenchActive:
+            this.workbenchSession.active || this.workbenchSession.cameraBlend > 0.01,
+          insideBuilding: this.lastInteriorEval.insideBuilding,
+          caveConfined: adaptation.targetFirstPerson && !this.lastInteriorEval.insideBuilding,
+          inCombat,
+          dt,
+        });
+
+        const keepWorkbenchArmsVisible =
+          this.workbenchSession.active || this.workbenchSession.cameraBlend > 0.02;
+        this.syncHeroFirstPersonVisibility(
+          Math.max(adaptation.fpBlend, this.workbenchSession.cameraBlend),
+          keepWorkbenchArmsVisible,
+        );
         this.isoCamera.updateGameplay(
           dt,
           this._playerFocusPos,
@@ -4813,7 +4974,12 @@ export class WorldEngine {
           this.chunkStreamer,
         );
         if (this.workbenchSession.cameraBlend > 0.001 && this.workbenchSession.station) {
-          computeWorkbenchCameraPose(this.workbenchSession.station, this._wbCamPos, this._wbCamLook);
+          computeWorkbenchCameraPose(
+            this.workbenchSession.station,
+            this._wbCamPos,
+            this._wbCamLook,
+            this.workbenchSession.book.openBlend,
+          );
           const b = clamp(this.workbenchSession.cameraBlend, 0, 1);
           const smoothB = b * b * (3 - 2 * b);
           this._tpSavedCamPos.copy(this.isoCamera.camera.position);
@@ -4825,12 +4991,25 @@ export class WorldEngine {
           this.isoCamera.camera.position.lerpVectors(this._tpSavedCamPos, this._wbCamPos, smoothB);
           this._tpSavedLook.lerp(this._wbCamLook, smoothB);
           this.isoCamera.camera.lookAt(this._tpSavedLook);
+          this.isoCamera.applyLensBlend(Math.max(adaptation.fpBlend, smoothB));
           this.isoCamera.camera.updateMatrixWorld();
         }
         this.clampCameraOutsideSolidVegetation(this.isoCamera.camera, this._playerProbePos);
         this.clampCameraOutsideSolidVoxels(this.isoCamera.camera, this._playerProbePos);
+        if (
+          !this.workbenchSession.active &&
+          adaptation.fpBlend > 0.5 &&
+          this.lastInteriorEval.nearestCeilingY !== null
+        ) {
+          const ceilingLimitY = this.lastInteriorEval.nearestCeilingY - 0.16;
+          if (this.isoCamera.camera.position.y > ceilingLimitY) {
+            this.isoCamera.camera.position.y = ceilingLimitY;
+            this.isoCamera.camera.updateMatrixWorld();
+          }
+        }
         this.syncHeroFirstPersonVisibility(
-          this.workbenchSession.active ? 0 : adaptation.fpBlend * (1 - aimBlend),
+          Math.max(adaptation.fpBlend * (1 - aimBlend), this.workbenchSession.cameraBlend),
+          keepWorkbenchArmsVisible,
         );
 
         if (this.rangedAimCam.isActive()) {
@@ -5162,14 +5341,9 @@ export class WorldEngine {
     this.setBodyDatasetKey('buildingPlaced', String(this.buildingManager.structures.length));
     this.setBodyDatasetKey(
       'cameraMode',
-      this.workbenchSession.active
-        ? 'workbench_3p'
-        : this.rangedAimCam.isActive()
-          ? 'bow_aim'
-          : this.isoCamera.isFirstPerson()
-            ? '1p'
-            : '3p',
+      this.rangedAimCam.isActive() ? 'bow_aim' : this.contextualCameraState.mode,
     );
+    this.setBodyDatasetKey('insideBuilding', String(this.lastInteriorEval.insideBuilding));
     this.setBodyDatasetKey('cameraFpBlend', this.isoCamera.getFpBlend().toFixed(2));
     this.setBodyDatasetKey('cameraOccluded', String(this.cameraEnv.fader.getActiveFadedCount()));
     this.setBodyDatasetKey('rangedAim', String(this.rangedAimCam.isActive()));
@@ -5254,7 +5428,7 @@ export class WorldEngine {
       `${buildingSnap.statusBanner ?? ''},${buildingSnap.rotationDeg},${buildingSnap.heightOffset}|` +
       `${this.activeContextualInteractable ? `${this.activeContextualInteractable.id}:${this.activeContextualInteractable.actionLabel}` : 'ctx_none'}|` +
       `${terraformingSnap ? `${terraformingSnap.toolKind},${terraformingSnap.targetMaterialLabel ?? ''},${terraformingSnap.targetDamageRatio.toFixed(2)},${terraformingSnap.levelTargetY ?? ''},${terraformingSnap.carriedFillCount},${terraformingSnap.statusMessage ?? ''}` : 'none'}|` +
-      `${workbenchSnap ? `${workbenchSnap.active},${workbenchSnap.phase},${workbenchSnap.grabbedItemId ?? ''},${workbenchSnap.operationProgress.toFixed(2)},${workbenchSnap.matchedRecipe?.id ?? ''},${workbenchSnap.outputPending?.itemId ?? ''},${workbenchSnap.hoveredTargetLabel ?? ''},${workbenchSnap.statusMessage ?? ''}` : 'wb_none'}|` +
+      `${workbenchSnap ? `${workbenchSnap.active},${workbenchSnap.phase},${workbenchSnap.recipeBookOpen},${workbenchSnap.bookPageIndex},${workbenchSnap.bookSelectedGuideRecipeId ?? ''},${workbenchSnap.recipeBook?.discoveredCount ?? 0},${workbenchSnap.grabbedItemId ?? ''},${workbenchSnap.operationProgress.toFixed(2)},${workbenchSnap.matchedRecipe?.id ?? ''},${workbenchSnap.outputPending?.itemId ?? ''},${workbenchSnap.hoveredTargetLabel ?? ''},${workbenchSnap.statusMessage ?? ''},${workbenchSnap.workSlots.map((s) => (s ? `${s.itemId}x${s.quantity}` : '_')).join(',')}` : 'wb_none'}|` +
       `${waterSt.inWater},${waterSt.isSwimming},${waterSt.isUnderwater},${waterSt.pressureHazard},` +
       `${roundedOxygen},${waterSt.waterType},${waterSt.submersionDepth.toFixed(1)}|` +
       `${roundedDealt}|${roundedTaken}|${roundedElapsed}|${this.activeDamagePopups.length}`;
@@ -6142,6 +6316,10 @@ export class WorldEngine {
       this.world.vegetationModifications.importRemovedIds(saved.removedVegetationIds);
     }
     this.levelTargetY = typeof saved?.levelTargetY === 'number' ? saved.levelTargetY : null;
+    this.recipeDiscoveryState = loadRecipeDiscoveryState(
+      this.world.getSeed(),
+      this.environmentConfig.infiniteBuildingResources ? 'all' : 'initial',
+    );
   }
 
   private scheduleTerraformingPersistence(): void {
@@ -6993,6 +7171,9 @@ export class WorldEngine {
       (itemId, quantity) => addItemToBackpack(this.player.inventory, itemId, quantity),
     );
     if (pickups.length > 0) {
+      for (let i = 0; i < pickups.length; i++) {
+        this.handleItemRecipeDiscovery(pickups[i].itemId);
+      }
       this.sound.playPickupDrop();
       this.onInventoryChanged(false);
     }
@@ -7283,7 +7464,7 @@ export class WorldEngine {
     commandSetMoveDirection(this.player, 0, 0);
     this.player.movement.isDodging = false;
     this.player.movement.isAirDodging = false;
-    this.player.movement.dodgeTimer = 0;
+    this.player.movement.dodgeElapsed = 0;
     this.player.movement.vx = 0;
     this.player.movement.vz = 0;
     this.player.movement.speed = 0;
@@ -7298,22 +7479,25 @@ export class WorldEngine {
     this.emitHud(true);
   }
 
-  public workbenchPickSupplyItem(itemId: string): void {
+  public workbenchWithdrawFromHotbar(
+    slotIndex = this.player.inventory.selectedSlotIndex,
+  ): void {
     if (!this.workbenchSession.active) return;
     this.sound.unlock();
-    const res = grabMaterialFromWorkbenchTray(
+    const res = withdrawMaterialFromHotbarSlot(
       this.workbenchSession,
-      itemId,
       this.player.inventory,
+      slotIndex,
       Boolean(this.environmentConfig.infiniteBuildingResources),
     );
     if (res.grabbed) {
       this.sound.playWorkbenchPlace();
+      this.onInventoryChanged(false);
     } else {
       this.sound.playBuildInvalid();
+      this.syncBodyDataset();
+      this.emitHud(true);
     }
-    this.syncBodyDataset();
-    this.emitHud(true);
   }
 
   public workbenchTriggerExecute(): void {
@@ -7338,6 +7522,9 @@ export class WorldEngine {
     this.sound.unlock();
     const res = collectWorkbenchOutput(this.workbenchSession, this.player.inventory);
     if (res.collected) {
+      if (res.itemId) {
+        this.handleItemRecipeDiscovery(res.itemId);
+      }
       this.sound.playPickupDrop();
       this.onInventoryChanged(false);
     } else {
@@ -7346,12 +7533,171 @@ export class WorldEngine {
     }
   }
 
-  public workbenchExit(): void {
+  public workbenchInteractSlot(slotIndex: number): void {
+    if (!this.workbenchSession.active) return;
+    this.sound.unlock();
+    const res = interactWithWorkbenchWorkSlot(
+      this.workbenchSession,
+      slotIndex,
+      this.player.inventory,
+      Boolean(this.environmentConfig.infiniteBuildingResources),
+    );
+    if (res.changed) {
+      this.sound.playWorkbenchPlace();
+    } else {
+      this.sound.playBuildInvalid();
+    }
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  public workbenchReturnSlotItem(slotIndex: number): void {
+    if (!this.workbenchSession.active) return;
+    this.sound.unlock();
+    const res = returnMaterialFromWorkbenchSlot(
+      this.workbenchSession,
+      slotIndex,
+      this.player.inventory,
+      Boolean(this.environmentConfig.infiniteBuildingResources),
+    );
+    if (res.changed) {
+      this.sound.playWorkbenchPlace();
+      this.onInventoryChanged(false);
+    } else {
+      this.syncBodyDataset();
+      this.emitHud(true);
+    }
+  }
+
+  public workbenchClearGrid(): void {
+    if (!this.workbenchSession.active) return;
+    this.sound.unlock();
+    const cleared = clearWorkbenchGridSlots(
+      this.workbenchSession,
+      this.player.inventory,
+      Boolean(this.environmentConfig.infiniteBuildingResources),
+    );
+    this.sound.playWorkbenchPlace();
+    if (cleared) {
+      this.onInventoryChanged(false);
+    } else {
+      this.syncBodyDataset();
+      this.emitHud(true);
+    }
+  }
+
+  private handleItemRecipeDiscovery(itemId: string): void {
+    if (this.environmentConfig.infiniteBuildingResources) return;
+    const unlockedIds = unlockRecipesTriggeredByItem(this.recipeDiscoveryState, itemId);
+    if (unlockedIds.length === 0) return;
+    saveRecipeDiscoveryState(this.world.getSeed(), this.recipeDiscoveryState);
+    const firstRecipe = getWorkbenchRecipeById(unlockedIds[0]);
+    const itemName = firstRecipe
+      ? (getItemDefinition(firstRecipe.outputItemId)?.name ?? firstRecipe.outputItemId)
+      : unlockedIds[0];
+    this.setTerraformingStatus(`Nova receita descoberta no Livro: ${itemName}!`, 3.4);
+  }
+
+  private getStationRecipeBookSnapshot(
+    stationType: CraftingStationType = this.workbenchSession.stationType ??
+      DEFAULT_WORKBENCH_STATION_TYPE,
+  ): StationRecipeBookSnapshot {
+    const infinite = Boolean(this.environmentConfig.infiniteBuildingResources);
+    return buildStationRecipeBookSnapshot(
+      stationType,
+      this.player.inventory,
+      infinite,
+      infinite ? undefined : this.recipeDiscoveryState.discoveredIds,
+    );
+  }
+
+  public workbenchToggleRecipeBook(): void {
+    if (!this.workbenchSession.active) return;
+    this.sound.unlock();
+    toggleWorkbenchRecipeBook(this.workbenchSession);
+    this.sound.playBuildSnap();
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  public workbenchTurnBookPage(dir: -1 | 1): void {
+    if (!this.workbenchSession.active) return;
+    const snap = this.getStationRecipeBookSnapshot();
+    const turned = turnWorkbenchBookPage(this.workbenchSession, dir, snap.entries.length);
+    this.sound.unlock();
+    if (turned) {
+      this.sound.playBuildSnap();
+    } else {
+      this.sound.playBuildInvalid();
+    }
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  public workbenchSelectBookGuide(): void {
+    if (!this.workbenchSession.active) return;
+    const snap = this.getStationRecipeBookSnapshot();
+    const idx = Math.max(
+      0,
+      Math.min(snap.entries.length - 1, this.workbenchSession.book.currentPageIndex),
+    );
+    const entry = snap.entries[idx] ?? null;
+    if (!entry) return;
+    this.sound.unlock();
+    const selected = selectWorkbenchBookGuideRecipe(
+      this.workbenchSession,
+      entry.recipeId,
+      entry.outputName,
+      entry.discovered,
+    );
+    if (selected) {
+      this.sound.playBuildSnap();
+    } else {
+      this.sound.playBuildInvalid();
+    }
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  public workbenchJumpBookToCategory(categoryLabel: string): void {
+    if (!this.workbenchSession.active) return;
+    const snap = this.getStationRecipeBookSnapshot();
+    let targetIdx = snap.entries.findIndex(
+      (e) => e.categoryLabel === categoryLabel && e.discovered,
+    );
+    if (targetIdx < 0) {
+      targetIdx = snap.entries.findIndex((e) => e.categoryLabel === categoryLabel);
+    }
+    if (targetIdx < 0) return;
+    this.sound.unlock();
+    const jumped = jumpWorkbenchBookToPage(
+      this.workbenchSession,
+      targetIdx,
+      snap.entries.length,
+    );
+    if (jumped) {
+      this.sound.playBuildSnap();
+    }
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  public workbenchExit(forceExit = false): void {
     if (!this.workbenchSession.active && this.workbenchSession.phase === 'idle') return;
+    if (!forceExit && this.workbenchSession.book.open) {
+      setWorkbenchRecipeBookOpen(this.workbenchSession, false);
+      this.sound.playBuildSnap();
+      this.syncBodyDataset();
+      this.emitHud(true);
+      return;
+    }
     if (this.workbenchSession.outputPending) {
       const pending = this.workbenchSession.outputPending;
       const collected = collectWorkbenchOutput(this.workbenchSession, this.player.inventory);
       if (collected.collected) {
+        if (collected.itemId) {
+          this.handleItemRecipeDiscovery(collected.itemId);
+        }
         this.sound.playPickupDrop();
         this.onInventoryChanged(false);
       } else if (this.workbenchSession.station) {
@@ -7366,22 +7712,37 @@ export class WorldEngine {
         );
       }
     }
-    cancelAndExitWorkbenchSession(this.workbenchSession, false);
+    const returnedAny = cancelAndExitWorkbenchSession(
+      this.workbenchSession,
+      false,
+      this.player.inventory,
+      Boolean(this.environmentConfig.infiniteBuildingResources),
+    );
     this.input.setWorkbenchActive(false);
     this.updateContextualInteractable();
-    this.syncBodyDataset();
-    this.emitHud(true);
+    if (returnedAny) {
+      this.onInventoryChanged(false);
+    } else {
+      this.syncBodyDataset();
+      this.emitHud(true);
+    }
   }
 
   private workbenchQuickAction(): void {
     if (!this.workbenchSession.active) return;
+    if (this.workbenchSession.book.open) {
+      this.workbenchSelectBookGuide();
+      return;
+    }
     if (this.workbenchSession.outputPending) {
       this.workbenchTriggerCollect();
       return;
     }
     if (this.workbenchSession.matchedRecipe && !this.workbenchSession.grabbedItemId) {
       this.workbenchTriggerExecute();
+      return;
     }
+    this.workbenchWithdrawFromHotbar();
   }
 
   private workbenchHandlePrimaryClick(): void {
@@ -7394,24 +7755,35 @@ export class WorldEngine {
     const hit = this.workbenchRenderer.raycastTarget(_raycaster);
     if (!hit) return;
 
-    if (hit.kind === 'supply') {
-      this.workbenchPickSupplyItem(hit.itemId);
+    if (hit.kind === 'recipe_book') {
+      this.workbenchToggleRecipeBook();
+      return;
+    }
+    if (hit.kind === 'book_prev_page') {
+      this.workbenchTurnBookPage(-1);
+      return;
+    }
+    if (hit.kind === 'book_next_page') {
+      this.workbenchTurnBookPage(1);
+      return;
+    }
+    if (hit.kind === 'book_select_recipe') {
+      this.workbenchSelectBookGuide();
+      return;
+    }
+    if (hit.kind === 'book_close') {
+      setWorkbenchRecipeBookOpen(this.workbenchSession, false);
+      this.sound.playBuildSnap();
+      this.syncBodyDataset();
+      this.emitHud(true);
+      return;
+    }
+    if (hit.kind === 'book_category_tab') {
+      this.workbenchJumpBookToCategory(hit.categoryLabel);
       return;
     }
     if (hit.kind === 'slot') {
-      const res = interactWithWorkbenchWorkSlot(
-        this.workbenchSession,
-        hit.slotIndex,
-        this.player.inventory,
-        Boolean(this.environmentConfig.infiniteBuildingResources),
-      );
-      if (res.changed) {
-        this.sound.playWorkbenchPlace();
-      } else {
-        this.sound.playBuildInvalid();
-      }
-      this.syncBodyDataset();
-      this.emitHud(true);
+      this.workbenchInteractSlot(hit.slotIndex);
       return;
     }
     if (hit.kind === 'execute') {
@@ -7426,14 +7798,26 @@ export class WorldEngine {
   private workbenchHandleRightClick(): void {
     if (!this.workbenchSession.active) return;
     this.sound.unlock();
-    if (this.workbenchSession.grabbedItemId) {
-      this.workbenchSession.grabbedItemId = null;
-      this.workbenchSession.handMotion.mode = 'rest';
-      this.workbenchSession.statusMessage = 'Material devolvido à bandeja.';
-      this.workbenchSession.statusTimer = 2.0;
-      this.sound.playWorkbenchPlace();
+    if (this.workbenchSession.book.open) {
+      setWorkbenchRecipeBookOpen(this.workbenchSession, false);
+      this.sound.playBuildSnap();
       this.syncBodyDataset();
       this.emitHud(true);
+      return;
+    }
+    if (this.workbenchSession.grabbedItemId) {
+      const returned = returnGrabbedMaterialToInventory(
+        this.workbenchSession,
+        this.player.inventory,
+        Boolean(this.environmentConfig.infiniteBuildingResources),
+      );
+      this.sound.playWorkbenchPlace();
+      if (returned) {
+        this.onInventoryChanged(false);
+      } else {
+        this.syncBodyDataset();
+        this.emitHud(true);
+      }
       return;
     }
     this.isoCamera.camera.updateMatrixWorld();
@@ -7442,17 +7826,7 @@ export class WorldEngine {
     _raycaster.setFromCamera(this._creativeNdcReuse, this.isoCamera.camera);
     const hit = this.workbenchRenderer.raycastTarget(_raycaster);
     if (hit?.kind === 'slot') {
-      const res = interactWithWorkbenchWorkSlot(
-        this.workbenchSession,
-        hit.slotIndex,
-        this.player.inventory,
-        Boolean(this.environmentConfig.infiniteBuildingResources),
-      );
-      if (res.changed) {
-        this.sound.playWorkbenchPlace();
-      }
-      this.syncBodyDataset();
-      this.emitHud(true);
+      this.workbenchReturnSlotItem(hit.slotIndex);
     }
   }
 
@@ -7508,19 +7882,42 @@ export class WorldEngine {
     if (!this.workbenchSession.active && this.workbenchSession.phase === 'idle') {
       return null;
     }
-    const infinite = Boolean(this.environmentConfig.infiniteBuildingResources);
-    const supply = getAvailableWorkbenchSupply(this.workbenchSession, this.player.inventory, infinite);
     const grabbedId = this.workbenchSession.grabbedItemId;
     const grabbedName = grabbedId ? getItemDefinition(grabbedId)?.name ?? grabbedId : null;
+    const selectedMat = getSelectedHotbarCraftMaterial(this.player.inventory);
     const matched = this.workbenchSession.matchedRecipe;
     const activeOp = this.workbenchSession.activeOperation;
+
+    const stationType = this.workbenchSession.stationType ?? DEFAULT_WORKBENCH_STATION_TYPE;
+    const bookSnapshot = this.getStationRecipeBookSnapshot(stationType);
+    const bookTotalPages = Math.max(1, bookSnapshot.entries.length);
+    const bookPageIndex = Math.max(
+      0,
+      Math.min(bookTotalPages - 1, this.workbenchSession.book.currentPageIndex),
+    );
+    const activeBookEntry = bookSnapshot.entries[bookPageIndex] ?? null;
 
     return {
       active: this.workbenchSession.active,
       phase: this.workbenchSession.phase,
+      stationType,
       stationName: this.workbenchSession.station?.name ?? null,
+      recipeBookOpen: this.workbenchSession.book.open,
+      bookPageIndex,
+      bookTotalPages,
+      bookSelectedGuideRecipeId: this.workbenchSession.book.selectedGuideRecipeId,
+      bookActiveRecipeDiscovered: Boolean(activeBookEntry?.discovered),
+      bookActiveRecipeName: activeBookEntry?.outputName ?? null,
+      bookActiveCategoryLabel: activeBookEntry?.categoryLabel ?? null,
+      recipeBook: bookSnapshot,
       grabbedItemId: grabbedId,
       grabbedItemName: grabbedName,
+      selectedHotbarMaterialName: selectedMat?.itemName ?? null,
+      canWithdrawSelectedSlot: Boolean(
+        selectedMat &&
+          !this.workbenchSession.outputPending &&
+          this.workbenchSession.phase !== 'executing_operation',
+      ),
       workSlots: this.workbenchSession.workSlots.map((sl) =>
         sl
           ? {
@@ -7530,7 +7927,6 @@ export class WorldEngine {
             }
           : null,
       ),
-      supplyItems: supply,
       matchedRecipe: matched
         ? {
             id: matched.id,
@@ -7572,21 +7968,20 @@ export class WorldEngine {
     const activeStation =
       this.workbenchSession.station ??
       (this.workbenchStations.length > 0 ? this.workbenchStations[0] : null);
-    const supply = activeStation
-      ? getAvailableWorkbenchSupply(
-          this.workbenchSession,
-          this.player.inventory,
-          Boolean(this.environmentConfig.infiniteBuildingResources),
-        )
-      : [];
     const playerNear = this.activeContextualInteractable?.kind === 'workbench';
+    const bookSnapshot =
+      this.workbenchSession.active || this.workbenchSession.book.openBlend > 0.01
+        ? this.getStationRecipeBookSnapshot(
+            activeStation?.stationType ?? this.workbenchSession.stationType,
+          )
+        : null;
     this.workbenchRenderer.sync(
       activeStation,
       this.workbenchSession,
-      supply,
       playerNear,
       this.heroRig,
       elapsed,
+      bookSnapshot,
     );
   }
 

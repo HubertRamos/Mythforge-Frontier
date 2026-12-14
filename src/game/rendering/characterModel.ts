@@ -42,6 +42,7 @@ export interface CharacterRig {
   offHandShieldGroup: THREE.Group;
   offHandQuiverGroup: THREE.Group;
   contactShadow: THREE.Mesh;
+  firstPersonBodyParts: THREE.Object3D[];
   hitFlashMaterials: THREE.MeshStandardMaterial[];
   baseEmissives: THREE.Color[];
   dispose: () => void;
@@ -943,6 +944,19 @@ export function buildCharacterRig(
     offHandShieldGroup,
     offHandQuiverGroup,
     contactShadow,
+    firstPersonBodyParts: [
+      pelvisMesh,
+      buckle,
+      torsoMesh,
+      chestArmorGroup,
+      leftArm.pauldron,
+      rightArm.pauldron,
+      leftLeg.hip,
+      rightLeg.hip,
+      cloak,
+      headGroup,
+      offHandQuiverGroup,
+    ],
     hitFlashMaterials,
     baseEmissives,
     dispose: () => {

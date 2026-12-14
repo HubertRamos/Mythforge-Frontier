@@ -744,10 +744,17 @@ export default function App() {
           onUseOrEquipInventorySlot={handleUseOrEquipInventorySlot}
           onCraftInventoryRecipe={handleCraftInventoryRecipe}
           onOpenBuildingFromInventory={handleOpenBuildingFromInventory}
-          onWorkbenchPickSupply={(itemId) => worldEngineRef.current?.workbenchPickSupplyItem(itemId)}
+          onWorkbenchHotbarSlotClick={(slotIndex) =>
+            worldEngineRef.current?.workbenchHotbarSlotClicked(slotIndex)
+          }
+          onWorkbenchWithdrawHotbar={() => worldEngineRef.current?.workbenchWithdrawFromHotbar()}
+          onWorkbenchClearGrid={() => worldEngineRef.current?.workbenchClearGrid()}
+          onWorkbenchToggleRecipeBook={() => worldEngineRef.current?.workbenchToggleRecipeBook()}
+          onWorkbenchTurnBookPage={(dir) => worldEngineRef.current?.workbenchTurnBookPage(dir)}
+          onWorkbenchSelectBookGuide={() => worldEngineRef.current?.workbenchSelectBookGuide()}
           onWorkbenchExecute={() => worldEngineRef.current?.workbenchTriggerExecute()}
           onWorkbenchCollect={() => worldEngineRef.current?.workbenchTriggerCollect()}
-          onWorkbenchExit={() => worldEngineRef.current?.workbenchExit()}
+          onWorkbenchExit={() => worldEngineRef.current?.workbenchExit(true)}
         />
       )}
 

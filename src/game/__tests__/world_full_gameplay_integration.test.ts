@@ -30,6 +30,7 @@ import { createProjectileWorld } from '../combat/projectileSystem';
 import { WORLD_EXPLORATION_CONFIG } from '../core/environmentConfig';
 import { FIXED_SIM_DT } from '../core/math';
 import {
+  addItemToBackpack,
   BUILDING_BENCH_SLOT_INDEX,
   buildEquippedAbilitiesHudView,
   buildHotbarHudView,
@@ -176,13 +177,27 @@ test('Full Hotbar (7 slots, Mesa at 7), 27-slot Backpack, 9-slot Equipment, Craf
   assert.equal(invSnap.backpackSlots.length, 27);
   assert.equal(Object.keys(invSnap.equipmentSlots).length, 9);
 
-  // Dynamic abilities swap between Sword (slot 0) and Bow (slot 1)
+  // Verify Normal World hotbar alignment: 0 = sword, 1 = iron_pickaxe, 6 = building_bench
+  assert.equal(hotbar[0].itemId, 'ironbrand_sword');
+  assert.equal(hotbar[1].itemId, 'iron_pickaxe');
+
+  // Dynamic abilities swap between Sword (slot 0) and a crafted/equipped Bow (slot 3)
   selectHotbarSlot(player.inventory, 0);
   const swordAbilities = buildEquippedAbilitiesHudView(player.inventory, player.special);
   assert.equal(swordAbilities.length, 3);
   assert.equal(swordAbilities[0].key, 'z');
 
-  selectHotbarSlot(player.inventory, 1);
+  addItemToBackpack(player.inventory, 'oak_longbow', 1);
+  const bowBackpackIdx = player.inventory.backpackSlots.findIndex(
+    (s) => s?.itemId === 'oak_longbow',
+  );
+  assert.ok(bowBackpackIdx >= 0);
+  moveOrSwapInventorySlots(
+    player.inventory,
+    { area: 'backpack', index: bowBackpackIdx },
+    { area: 'hotbar', index: 3 },
+  );
+  selectHotbarSlot(player.inventory, 3);
   const bowAbilities = buildEquippedAbilitiesHudView(player.inventory, player.special);
   assert.equal(bowAbilities.length, 3);
   assert.notEqual(bowAbilities[0].name, swordAbilities[0].name);
@@ -203,6 +218,7 @@ test('Full Hotbar (7 slots, Mesa at 7), 27-slot Backpack, 9-slot Equipment, Craf
     syncPlayerEquipmentStats(player);
     assert.ok(player.maxHp > baseMaxHp, 'Equipping Vanguard Chestplate must increase maxHp in World');
   }
+  addItemToBackpack(player.inventory, 'forged_stone', 1);
   const crafted = craftRecipeInInventory(player.inventory, 'craft_iron_helm', WORLD_EXPLORATION_CONFIG);
   assert.equal(crafted.crafted, true);
 });
@@ -299,8 +315,16 @@ test('Sword specials (chargeable C), Bow combos, Bow specials, Trajectory predic
   assert.equal(player.special.isExecuting, false);
   assert.ok(player.special.cooldowns.c > 0, 'Sword C special cooldown must activate after cast');
 
-  // Switch to Bow (slot 1): draw, predict impact against voxel cliff, release arrow and verify cliff impact
-  selectHotbarSlot(player.inventory, 1);
+  // Equip Oak Longbow into slot 3: draw, predict impact against voxel cliff, release arrow and verify cliff impact
+  addItemToBackpack(player.inventory, 'oak_longbow', 1);
+  const bowIdx = player.inventory.backpackSlots.findIndex((s) => s?.itemId === 'oak_longbow');
+  assert.ok(bowIdx >= 0);
+  moveOrSwapInventorySlots(
+    player.inventory,
+    { area: 'backpack', index: bowIdx },
+    { area: 'hotbar', index: 3 },
+  );
+  selectHotbarSlot(player.inventory, 3);
   commandSetAimRay(player, { x: 0.5, y: 12.0, z: -8 }, { x: 0, y: 0.04, z: -1 });
   const req = buildBowArrowSpawnRequest(
     { x: player.movement.x, y: player.movement.y, z: player.movement.z },
@@ -373,6 +397,7 @@ test('Building system (raycast, snap, validation, structural integrity, walkabil
     findVoxelGroundHeight(x, z, refY, 0.36, collider, 0.65);
 
   const bm = new BuildingManager(WORLD_EXPLORATION_CONFIG);
+  bm.setMaterialStock('wood', 5);
   bm.enterBuildMode();
   bm.selectPieceFromCatalog('foundation');
 

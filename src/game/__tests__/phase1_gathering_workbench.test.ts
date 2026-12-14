@@ -16,29 +16,36 @@ import {
 } from '../crafting/armIkSolver';
 import {
   CRAFTING_OPERATIONS,
+  matchWorkbenchRecipeFromGrid,
   matchWorkbenchRecipeFromPlacedCounts,
   WORKBENCH_RECIPES,
+  WorkbenchRecipeDef,
 } from '../crafting/craftingOperations';
 import {
   buildStarterWorkbenchStation,
   cancelAndExitWorkbenchSession,
+  clearWorkbenchGridSlots,
   collectWorkbenchOutput,
   computeWorkbenchStandPose,
   createInitialWorkbenchSession,
   enterWorkbenchSession,
-  getAvailableWorkbenchSupply,
-  grabMaterialFromWorkbenchTray,
   interactWithWorkbenchWorkSlot,
+  returnGrabbedMaterialToInventory,
+  returnMaterialFromWorkbenchSlot,
   startWorkbenchCraftingOperation,
   stepWorkbenchSession,
+  withdrawMaterialFromHotbarSlot,
+  WORKBENCH_WORK_SLOT_COUNT,
 } from '../crafting/workbenchSession';
 import {
   addItemToBackpack,
   BACKPACK_SLOT_COUNT,
+  BUILDING_BENCH_SLOT_INDEX,
   countItemInInventory,
   createInitialInventory,
   getEquippedItem,
   HOTBAR_SLOT_COUNT,
+  moveOrSwapInventorySlots,
   selectHotbarSlot,
   VISIBLE_HOTBAR_SLOT_COUNT,
 } from '../equipment/equipmentSystem';
@@ -180,6 +187,8 @@ test('Physical drops stay in world when backpack is full, auto-collect cleanly w
   assert.equal(inv.backpackSlots.length, BACKPACK_SLOT_COUNT);
   assert.equal(EQUIPMENT_SLOT_KEYS.length, 9);
   assert.equal(inv.slots[0]?.id, 'ironbrand_sword');
+  assert.equal(inv.slots[1]?.id, 'iron_pickaxe');
+  assert.equal(inv.slots[5]?.id, 'woodcutter_axe');
   assert.equal(inv.slots[6]?.id, 'building_bench');
 
   // Fill every backpack slot so coal cannot fit
@@ -246,39 +255,110 @@ test('Physical 3D workbench session matches strict recipes, guards full backpack
   assert.equal(prompt?.kind, 'workbench');
   assert.equal(prompt?.id, bench.id);
 
-  // Give exact materials for woodcutter_axe (2 wood_timber + 2 raw_iron)
+  // Give exact materials for woodcutter_axe (2 wood_timber + 2 raw_iron) and move them to hotbar slots 2 and 3
   for (let i = 0; i < inv.backpackSlots.length; i++) inv.backpackSlots[i] = null;
   addItemToBackpack(inv, 'wood_timber', 2);
   addItemToBackpack(inv, 'raw_iron', 2);
+  assert.equal(
+    moveOrSwapInventorySlots(inv, { area: 'backpack', index: 0 }, { area: 'hotbar', index: 2 }).moved,
+    true,
+  );
+  assert.equal(
+    moveOrSwapInventorySlots(inv, { area: 'backpack', index: 1 }, { area: 'hotbar', index: 3 }).moved,
+    true,
+  );
+
+  // Original 7-slot hotbar preserves tools + newly organized material stacks
+  assert.equal(inv.slots[0]?.id, 'ironbrand_sword');
+  assert.equal(inv.slots[2]?.id, 'wood_timber');
+  assert.equal(inv.slots[2]?.kind, 'material');
+  assert.equal(inv.hotbarStacks[2]?.quantity, 2);
+  assert.equal(inv.slots[3]?.id, 'raw_iron');
+  assert.equal(inv.hotbarStacks[3]?.quantity, 2);
+  assert.equal(inv.slots[BUILDING_BENCH_SLOT_INDEX]?.id, 'building_bench');
 
   const session = createInitialWorkbenchSession();
   enterWorkbenchSession(session, bench);
   assert.equal(session.active, true);
+  assert.equal(WORKBENCH_WORK_SLOT_COUNT, 9);
+  assert.equal(session.workSlots.length, 9);
 
-  // Supply tray reflects remaining un-staged items
-  const supply0 = getAvailableWorkbenchSupply(session, inv, false);
-  assert.equal(supply0.find((s) => s.itemId === 'wood_timber')?.availableCount, 2);
-  assert.equal(supply0.find((s) => s.itemId === 'raw_iron')?.availableCount, 2);
+  // Reject withdrawing non-material slots (sword, empty slot, building_bench slot 7)
+  assert.equal(withdrawMaterialFromHotbarSlot(session, inv, 0, false).grabbed, false);
+  assert.equal(withdrawMaterialFromHotbarSlot(session, inv, 4, false).grabbed, false);
+  assert.equal(
+    withdrawMaterialFromHotbarSlot(session, inv, BUILDING_BENCH_SLOT_INDEX, false).grabbed,
+    false,
+  );
 
-  // Place 2 wood_timber in slot 0 and 2 raw_iron in slot 1 -> matches craft_woodcutter_axe
-  for (let k = 0; k < 2; k++) {
-    assert.equal(grabMaterialFromWorkbenchTray(session, 'wood_timber', inv, false).grabbed, true);
-    assert.equal(interactWithWorkbenchWorkSlot(session, 0, inv, false).action, 'placed');
+  // Withdrawing 1 unit decrements hotbar stack 1-for-1 (zero duplication) and holds item in hand
+  const firstGrab = withdrawMaterialFromHotbarSlot(session, inv, 2, false);
+  assert.equal(firstGrab.grabbed, true);
+  assert.equal(session.grabbedItemId, 'wood_timber');
+  assert.equal(inv.hotbarStacks[2]?.quantity, 1);
+
+  // Right-clicking held item returns it cleanly back to original hotbar slot 2
+  assert.equal(returnGrabbedMaterialToInventory(session, inv, false), true);
+  assert.equal(session.grabbedItemId, null);
+  assert.equal(inv.hotbarStacks[2]?.quantity, 2);
+
+  // Place arbitrary mismatched 3x3 positions (0,1 = raw_iron; 7,8 = wood_timber) -> MUST NOT match
+  for (const [slotIdx, hbIdx] of [
+    [0, 3],
+    [1, 3],
+    [7, 2],
+    [8, 2],
+  ] as const) {
+    assert.equal(withdrawMaterialFromHotbarSlot(session, inv, hbIdx, false).grabbed, true);
+    assert.equal(interactWithWorkbenchWorkSlot(session, slotIdx, inv, false).action, 'placed');
   }
-  for (let k = 0; k < 2; k++) {
-    assert.equal(grabMaterialFromWorkbenchTray(session, 'raw_iron', inv, false).grabbed, true);
-    assert.equal(interactWithWorkbenchWorkSlot(session, 1, inv, false).action, 'placed');
-  }
-  assert.equal(session.matchedRecipe?.id, 'craft_woodcutter_axe');
+  assert.equal(session.matchedRecipe, null);
+  assert.equal(inv.hotbarStacks[2], null);
+  assert.equal(inv.hotbarStacks[3], null);
 
-  // Cannot execute if backpack is completely full — materials remain unconsumed!
+  const getHb = (idx: number) => inv.hotbarStacks[idx];
+  // Right-click return + clear grid restores all staged pieces back into original hotbar slots!
+  assert.equal(returnMaterialFromWorkbenchSlot(session, 8, inv, false).changed, true);
+  assert.equal(getHb(2)?.itemId, 'wood_timber');
+  assert.equal(getHb(2)?.quantity, 1);
+  clearWorkbenchGridSlots(session, inv, false);
+  assert.equal(session.workSlots.every((s) => s === null), true);
+  assert.equal(getHb(2)?.quantity, 2);
+  assert.equal(getHb(3)?.itemId, 'raw_iron');
+  assert.equal(getHb(3)?.quantity, 2);
+
+  // Place craft_woodcutter_axe in shifted 3x3 sub-region (1,2 = raw_iron; 4,7 = wood_timber) -> matches!
+  for (const [slotIdx, hbIdx] of [
+    [1, 3],
+    [2, 3],
+    [4, 2],
+    [7, 2],
+  ] as const) {
+    assert.equal(withdrawMaterialFromHotbarSlot(session, inv, hbIdx, false).grabbed, true);
+    assert.equal(interactWithWorkbenchWorkSlot(session, slotIdx, inv, false).action, 'placed');
+  }
+  const getMatchedRecipe = (): WorkbenchRecipeDef | null => session.matchedRecipe;
+  assert.equal(getMatchedRecipe()?.id, 'craft_woodcutter_axe');
+  assert.equal(countItemInInventory(inv, 'wood_timber'), 0);
+  assert.equal(countItemInInventory(inv, 'raw_iron'), 0);
+
+  // Repositioning one piece out & back in 3x3 grid updates recipe live without losing items or source slot
+  const picked = interactWithWorkbenchWorkSlot(session, 7, inv, false);
+  assert.equal(picked.action, 'picked');
+  assert.equal(session.grabbedItemId, 'wood_timber');
+  assert.equal(session.grabbedSourceHotbarIndex, 2);
+  assert.equal(getMatchedRecipe(), null);
+  assert.equal(interactWithWorkbenchWorkSlot(session, 7, inv, false).action, 'placed');
+  assert.equal(getMatchedRecipe()?.id, 'craft_woodcutter_axe');
+
+  // Cannot execute if backpack is completely full — staged materials stay intact!
   for (let i = 0; i < inv.backpackSlots.length; i++) {
     if (!inv.backpackSlots[i]) inv.backpackSlots[i] = { itemId: 'forged_stone', quantity: 1 };
   }
   const blockedStart = startWorkbenchCraftingOperation(session, inv, WORLD_EXPLORATION_CONFIG);
   assert.equal(blockedStart.started, false);
-  assert.equal(countItemInInventory(inv, 'wood_timber'), 2);
-  assert.equal(countItemInInventory(inv, 'raw_iron'), 2);
+  assert.equal(session.workSlots[1]?.itemId, 'raw_iron');
+  assert.equal(session.workSlots[4]?.itemId, 'wood_timber');
 
   // Clear one slot -> execute crafting operation to completion -> output pending on pedestal
   inv.backpackSlots[inv.backpackSlots.length - 1] = null;
@@ -306,7 +386,7 @@ test('Physical 3D workbench session matches strict recipes, guards full backpack
   assert.equal(collected.collected, true);
   assert.equal(countItemInInventory(inv, 'woodcutter_axe'), axesBefore + 1);
 
-  // Invalid recipe combination never produces anything
+  // Every recipe defines a valid 3x3 spatial pattern matching its ingredients
   const invalidMap = new Map<string, number>([
     ['coal', 1],
     ['arcane_shard', 2],
@@ -314,18 +394,58 @@ test('Physical 3D workbench session matches strict recipes, guards full backpack
   assert.equal(matchWorkbenchRecipeFromPlacedCounts(invalidMap), null);
   assert.ok(WORKBENCH_RECIPES.every((r) => Boolean(CRAFTING_OPERATIONS[r.operationVerb])));
   for (const recipe of WORKBENCH_RECIPES) {
-    assert.ok(recipe.ingredients.length <= 3, `${recipe.id} exceeds 3 work slots`);
-    const counts = new Map<string, number>(recipe.ingredients.map((i) => [i.itemId, i.quantity]));
-    assert.equal(matchWorkbenchRecipeFromPlacedCounts(counts)?.id, recipe.id);
+    const totalUnits = recipe.ingredients.reduce((sum, ing) => sum + ing.quantity, 0);
+    assert.ok(totalUnits <= 9, `${recipe.id} exceeds 9 3x3 cells`);
+    const gridSlots = recipe.pattern3x3.map((itemId) =>
+      itemId ? { itemId, quantity: 1 } : null,
+    );
+    assert.equal(
+      matchWorkbenchRecipeFromGrid(gridSlots, recipe.stationType)?.id,
+      recipe.id,
+      `3x3 pattern mismatch on ${recipe.id}`,
+    );
   }
 
-  // Canceling cleanly with uncollected/staged materials preserves inventory
-  addItemToBackpack(inv, 'wood_timber', 1);
-  assert.equal(grabMaterialFromWorkbenchTray(session, 'wood_timber', inv, false).grabbed, true);
+  // Canceling cleanly with unconsumed held/placed materials returns them to original hotbar slots (or backpack fallback)
+  inv.backpackSlots.fill(null);
+  addItemToBackpack(inv, 'wood_timber', 2);
+  const timberIdx = inv.backpackSlots.findIndex((s) => s?.itemId === 'wood_timber');
+  assert.ok(timberIdx >= 0);
+  assert.equal(
+    moveOrSwapInventorySlots(inv, { area: 'backpack', index: timberIdx }, { area: 'hotbar', index: 2 }).moved,
+    true,
+  );
+  assert.equal(withdrawMaterialFromHotbarSlot(session, inv, 2, false).grabbed, true);
   assert.equal(interactWithWorkbenchWorkSlot(session, 0, inv, false).action, 'placed');
-  cancelAndExitWorkbenchSession(session, true);
+  assert.equal(withdrawMaterialFromHotbarSlot(session, inv, 2, false).grabbed, true);
+  assert.equal(inv.hotbarStacks[2], null);
+  const returnedOnExit = cancelAndExitWorkbenchSession(session, true, inv, false);
+  assert.equal(returnedOnExit, true);
   assert.equal(session.active, false);
-  assert.equal(countItemInInventory(inv, 'wood_timber'), 1);
+  assert.equal(getHb(2)?.itemId, 'wood_timber');
+  assert.equal(getHb(2)?.quantity, 2);
+  assert.equal(countItemInInventory(inv, 'wood_timber'), 2);
+
+  // Backpack fallback if original hotbar slot was later filled before returning
+  enterWorkbenchSession(session, bench);
+  assert.equal(withdrawMaterialFromHotbarSlot(session, inv, 2, false).grabbed, true);
+  assert.equal(interactWithWorkbenchWorkSlot(session, 4, inv, false).action, 'placed');
+  assert.equal(withdrawMaterialFromHotbarSlot(session, inv, 2, false).grabbed, true);
+  // Occupy slot 2 with healing_draught while bench holds wood_timber
+  addItemToBackpack(inv, 'healing_draught', 1);
+  const potionIdx = inv.backpackSlots.findIndex((s) => s?.itemId === 'healing_draught');
+  assert.ok(potionIdx >= 0);
+  assert.equal(
+    moveOrSwapInventorySlots(
+      inv,
+      { area: 'backpack', index: potionIdx },
+      { area: 'hotbar', index: 2 },
+    ).moved,
+    true,
+  );
+  cancelAndExitWorkbenchSession(session, true, inv, false);
+  assert.equal(getHb(2)?.itemId, 'healing_draught');
+  assert.equal(countItemInInventory(inv, 'wood_timber'), 2);
 });
 
 test('Analytical 2-bone Arm IK reaches workbench tray, slots, and anvil accurately in spine space', () => {
@@ -370,7 +490,7 @@ test('Game modes keep Normal World, Free Build, and Arena cleanly separated', ()
   assert.equal(DEFAULT_TEST_ARENA_CONFIG.infiniteBuildingResources, true);
 
   const worldInv = createInitialInventory(WORLD_EXPLORATION_CONFIG);
-  assert.equal(selectHotbarSlot(worldInv, 3), true);
+  assert.equal(selectHotbarSlot(worldInv, 1), true);
   assert.equal(getEquippedItem(worldInv)?.id, 'iron_pickaxe');
   assert.equal(selectHotbarSlot(worldInv, 5), true);
   assert.equal(getEquippedItem(worldInv)?.id, 'woodcutter_axe');

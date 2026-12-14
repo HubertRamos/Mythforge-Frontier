@@ -1,0 +1,516 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from 'three';
+import { BUILDING_PIECES } from '../building/buildingCatalog';
+import { BuildingInstance, BuildingPieceId } from '../building/buildingTypes';
+import {
+  createContextualCameraPriorityState,
+  evaluateBuildingInteriorState,
+  stepContextualCameraPriority,
+} from '../building/interiorDetection';
+import { WORLD_EXPLORATION_CONFIG } from '../core/environmentConfig';
+import { CRAFTING_OPERATIONS } from '../crafting/craftingOperations';
+import {
+  CraftingStationType,
+  getCraftingStationDef,
+} from '../crafting/craftingStations';
+import {
+  createInitialRecipeDiscoveryState,
+  unlockRecipesTriggeredByItem,
+} from '../crafting/recipeDiscovery';
+import {
+  buildStationRecipeBookSnapshot,
+  getDefaultDiscoveredRecipeIds,
+} from '../crafting/stationRecipeBook';
+import {
+  buildStarterWorkbenchStation,
+  cancelAndExitWorkbenchSession,
+  computeWorkbenchStandPose,
+  createInitialWorkbenchSession,
+  enterWorkbenchSession,
+  jumpWorkbenchBookToPage,
+  selectWorkbenchBookGuideRecipe,
+  setWorkbenchRecipeBookOpen,
+  stepWorkbenchSession,
+  toggleWorkbenchRecipeBook,
+  turnWorkbenchBookPage,
+} from '../crafting/workbenchSession';
+import {
+  addItemToBackpack,
+  countItemInInventory,
+  createInitialInventory,
+} from '../equipment/equipmentSystem';
+import { buildCharacterRig } from '../rendering/characterModel';
+import {
+  applyWorkbenchArmIkToRig,
+  computeWorkbenchCameraPose,
+  WorkbenchRenderer,
+} from '../rendering/workbenchRenderer';
+
+let _nextStructId = 1;
+function makePiece(
+  pieceId: BuildingPieceId,
+  x: number,
+  y: number,
+  z: number,
+  yaw = 0,
+  isOpen = false,
+): BuildingInstance {
+  return {
+    id: `struct_${_nextStructId++}`,
+    pieceId,
+    materialTier: BUILDING_PIECES[pieceId].materialTier,
+    position: { x, y, z },
+    yaw,
+    isOpen,
+    connections: [],
+    supported: true,
+    supportDepth: 0,
+    stability: 1,
+  };
+}
+
+function buildEnclosedRoom(
+  cx: number,
+  baseY: number,
+  cz: number,
+  doorOpen = false,
+): BuildingInstance[] {
+  // 4x4 room: 1 foundation + 3 solid walls + 1 doorframe + door + roof
+  return [
+    makePiece('foundation', cx, baseY, cz, 0),
+    makePiece('wall', cx, baseY + 0.5, cz - 1.5, 0),
+    makePiece('wall', cx - 1.5, baseY + 0.5, cz, Math.PI * 0.5),
+    makePiece('wall', cx + 1.5, baseY + 0.5, cz, Math.PI * 0.5),
+    makePiece('doorframe', cx, baseY + 0.5, cz + 1.5, 0),
+    makePiece('door', cx, baseY + 0.5, cz + 1.5, 0, doorOpen),
+    makePiece('roof', cx, baseY + 3.0, cz, 0),
+  ];
+}
+
+test('Real structural interior detection triggers inside enclosed roofed buildings and stays 3P outside', () => {
+  const room = buildEnclosedRoom(10, 0, 10, false);
+
+  // Inside the enclosed roofed building -> true
+  const insideCenter = evaluateBuildingInteriorState({ x: 10, y: 0.5, z: 10 }, room);
+  assert.equal(insideCenter.insideBuilding, true);
+  assert.equal(insideCenter.hasOverheadShelter, true);
+  assert.ok(insideCenter.enclosedDirections >= 6);
+  assert.ok(insideCenter.nearestCeilingY !== null && insideCenter.nearestCeilingY > 2.0);
+
+  // Standing beside a single exterior wall outdoors -> false (must NOT trigger 1P!)
+  const besideExteriorWall = evaluateBuildingInteriorState({ x: 10, y: 0.5, z: 6.2 }, room);
+  assert.equal(besideExteriorWall.insideBuilding, false);
+
+  // Open-air courtyard (walls around player, NO roof/ceiling) -> false
+  const courtyardWalls = room.filter((p) => p.pieceId !== 'roof');
+  const openCourtyard = evaluateBuildingInteriorState({ x: 10, y: 0.5, z: 10 }, courtyardWalls);
+  assert.equal(openCourtyard.hasOverheadShelter, false);
+  assert.equal(openCourtyard.insideBuilding, false);
+
+  // Multi-story + stairwell opening tolerance inside enclosed building
+  const twoStory = [
+    ...buildEnclosedRoom(20, 0, 20, false).filter((p) => p.pieceId !== 'roof'),
+    // Upper floor with adjacent stairwell ceiling nearby
+    makePiece('floor', 23.0, 3.0, 20, 0),
+    makePiece('wall', 23.0, 3.5, 18.5, 0),
+    makePiece('wall', 24.5, 3.5, 20, Math.PI * 0.5),
+    makePiece('wall', 23.0, 3.5, 21.5, 0),
+    makePiece('roof', 23.0, 6.0, 20, 0),
+  ];
+  const stairwellCheck = evaluateBuildingInteriorState({ x: 20.6, y: 0.6, z: 20 }, twoStory);
+  assert.equal(stairwellCheck.hasOverheadShelter, true);
+  assert.equal(stairwellCheck.insideBuilding, true);
+});
+
+test('Contextual camera enforces strict priority: Workbench (1P) > Interior (1P) > Combat (3P) > Exploration (3P)', () => {
+  const camState = createContextualCameraPriorityState();
+
+  // 1. Outdoor exploration -> 3P
+  stepContextualCameraPriority(camState, {
+    workbenchActive: false,
+    insideBuilding: false,
+    caveConfined: false,
+    inCombat: false,
+    dt: 0.1,
+  });
+  assert.equal(camState.mode, 'outdoor_exploration_3p');
+  assert.equal(camState.targetFirstPerson, false);
+
+  // 2. Outdoor combat -> 3P combat
+  stepContextualCameraPriority(camState, {
+    workbenchActive: false,
+    insideBuilding: false,
+    caveConfined: false,
+    inCombat: true,
+    dt: 0.1,
+  });
+  assert.equal(camState.mode, 'outdoor_combat_3p');
+  assert.equal(camState.targetFirstPerson, false);
+
+  // 3. Enter building interior (even during combat!) -> smoothly settles in interior_1p
+  for (let i = 0; i < 4; i++) {
+    stepContextualCameraPriority(camState, {
+      workbenchActive: false,
+      insideBuilding: true,
+      caveConfined: false,
+      inCombat: true,
+      dt: 0.05,
+    });
+  }
+  assert.equal(camState.mode, 'interior_1p');
+  assert.equal(camState.targetFirstPerson, true);
+
+  // 4. Single-frame doorway dip (<0.22s exit dwell) does NOT flicker camera back to 3P
+  stepContextualCameraPriority(camState, {
+    workbenchActive: false,
+    insideBuilding: false,
+    caveConfined: false,
+    inCombat: false,
+    dt: 0.05,
+  });
+  assert.equal(camState.mode, 'interior_1p');
+  assert.equal(camState.targetFirstPerson, true);
+
+  // 5. Interact with workbench inside building -> workbench_1p takes highest priority
+  stepContextualCameraPriority(camState, {
+    workbenchActive: true,
+    insideBuilding: true,
+    caveConfined: false,
+    inCombat: false,
+    dt: 0.05,
+  });
+  assert.equal(camState.mode, 'workbench_1p');
+  assert.equal(camState.targetFirstPerson, true);
+
+  // 6. CRITICAL: Exit workbench WHILE STILL INSIDE BUILDING -> MUST REMAIN 1P (interior_1p), never flashing 3P!
+  stepContextualCameraPriority(camState, {
+    workbenchActive: false,
+    insideBuilding: true,
+    caveConfined: false,
+    inCombat: false,
+    dt: 0.05,
+  });
+  assert.equal(camState.mode, 'interior_1p');
+  assert.equal(camState.targetFirstPerson, true);
+
+  // 7. Step outside building beyond exit dwell -> smoothly returns to outdoor 3P
+  for (let i = 0; i < 6; i++) {
+    stepContextualCameraPriority(camState, {
+      workbenchActive: false,
+      insideBuilding: false,
+      caveConfined: false,
+      inCombat: false,
+      dt: 0.06,
+    });
+  }
+  assert.equal(camState.mode, 'outdoor_exploration_3p');
+  assert.equal(camState.targetFirstPerson, false);
+});
+
+test('Station-specific Recipe Book is isolated per station, data-driven, strictly read-only, and unlocks via item discovery', () => {
+  const inv = createInitialInventory(WORLD_EXPLORATION_CONFIG);
+  for (let i = 0; i < inv.backpackSlots.length; i++) inv.backpackSlots[i] = null;
+  addItemToBackpack(inv, 'wood_timber', 2);
+  addItemToBackpack(inv, 'raw_iron', 1);
+
+  const woodBefore = countItemInInventory(inv, 'wood_timber');
+  const ironBefore = countItemInInventory(inv, 'raw_iron');
+  const axesBefore = countItemInInventory(inv, 'woodcutter_axe');
+
+  // All 6 station definitions exist with distinct physical book themes
+  const stations: CraftingStationType[] = [
+    'workbench_3x3',
+    'forge_hearth',
+    'carpentry_bench',
+    'alchemy_table',
+    'tailoring_loom',
+    'engineering_bench',
+  ];
+  const emblems = new Set(stations.map((st) => getCraftingStationDef(st).bookTheme.emblemKind));
+  assert.equal(emblems.size, 6);
+
+  // Workbench 3x3 book has recipes; forge_hearth & engineering_bench books are cleanly isolated
+  const workbenchBook = buildStationRecipeBookSnapshot('workbench_3x3', inv, false);
+  const forgeBook = buildStationRecipeBookSnapshot('forge_hearth', inv, false);
+  const engBook = buildStationRecipeBookSnapshot('engineering_bench', inv, false);
+
+  assert.equal(workbenchBook.station.type, 'workbench_3x3');
+  assert.ok(workbenchBook.totalRecipes >= 10);
+  assert.equal(forgeBook.station.type, 'forge_hearth');
+  assert.equal(forgeBook.totalRecipes, 0);
+  assert.equal(engBook.station.type, 'engineering_bench');
+  assert.equal(engBook.totalRecipes, 0);
+
+  // Starter discovered subset leaves advanced recipes gated as undiscovered until trigger material collected
+  const discovery = createInitialRecipeDiscoveryState('initial');
+  const lockedSnapshot = buildStationRecipeBookSnapshot(
+    'workbench_3x3',
+    inv,
+    false,
+    discovery.discoveredIds,
+  );
+  const lockedPickaxe = lockedSnapshot.entries.find((e) => e.recipeId === 'craft_runesteel_pickaxe');
+  assert.ok(lockedPickaxe);
+  assert.equal(lockedPickaxe.discovered, false);
+  assert.equal(lockedPickaxe.outputName, 'Receita Não Descoberta');
+  assert.equal(lockedPickaxe.outputSilhouetteItemId, 'runesteel_pickaxe');
+  assert.equal(lockedPickaxe.ingredients.length, 0);
+  assert.ok(lockedPickaxe.pattern3x3.every((c) => c.itemId === null));
+
+  // Collecting arcane_shard unlocks runesteel_pickaxe, chestplate, and blasting_charge dynamically
+  const newlyUnlocked = unlockRecipesTriggeredByItem(discovery, 'arcane_shard');
+  assert.ok(newlyUnlocked.includes('craft_runesteel_pickaxe'));
+  const unlockedSnapshot = buildStationRecipeBookSnapshot(
+    'workbench_3x3',
+    inv,
+    false,
+    discovery.discoveredIds,
+  );
+  const unlockedPickaxe = unlockedSnapshot.entries.find(
+    (e) => e.recipeId === 'craft_runesteel_pickaxe',
+  );
+  assert.equal(unlockedPickaxe?.discovered, true);
+  assert.ok((unlockedPickaxe?.ingredients.length ?? 0) > 0);
+
+  // Live ingredient availability & missing count check on craft_woodcutter_axe (2 raw_iron, 2 wood_timber)
+  const axeEntry = workbenchBook.entries.find((e) => e.recipeId === 'craft_woodcutter_axe');
+  assert.ok(axeEntry);
+  assert.equal(axeEntry.discovered, true);
+  assert.equal(axeEntry.allMaterialsAvailable, false);
+  assert.equal(axeEntry.pattern3x3.length, 9);
+  assert.ok(axeEntry.craftingSteps.length >= 2);
+  assert.ok(axeEntry.requiredToolLabel.length > 0);
+
+  const woodIng = axeEntry.ingredients.find((i) => i.itemId === 'wood_timber');
+  const ironIng = axeEntry.ingredients.find((i) => i.itemId === 'raw_iron');
+  assert.equal(woodIng?.available, 2);
+  assert.equal(woodIng?.missing, 0);
+  assert.equal(woodIng?.satisfied, true);
+  assert.equal(ironIng?.required, 2);
+  assert.equal(ironIng?.available, 1);
+  assert.equal(ironIng?.missing, 1);
+  assert.equal(ironIng?.satisfied, false);
+
+  // Sew operation ('Costurar') is present and marked for leather gloves & scout boots
+  assert.equal(CRAFTING_OPERATIONS.sew.label, 'Costurar');
+  const glovesEntry = workbenchBook.entries.find((e) => e.recipeId === 'craft_leather_gloves');
+  assert.equal(glovesEntry?.operationVerb, 'sew');
+  assert.equal(glovesEntry?.operationLabel, 'Costurar');
+
+  // Undiscovered recipe gating hides pattern and ingredients
+  const discoveredSubset = new Set(getDefaultDiscoveredRecipeIds('workbench_3x3'));
+  discoveredSubset.delete('craft_runesteel_sword');
+  const gatedBook = buildStationRecipeBookSnapshot('workbench_3x3', inv, false, discoveredSubset);
+  const hiddenEntry = gatedBook.entries.find((e) => e.recipeId === 'craft_runesteel_sword');
+  assert.ok(hiddenEntry);
+  assert.equal(hiddenEntry.discovered, false);
+  assert.equal(hiddenEntry.ingredients.length, 0);
+  assert.ok(hiddenEntry.pattern3x3.every((c) => c.itemId === null));
+
+  // Verify read-only invariant: inventory was NEVER modified or auto-crafted
+  assert.equal(countItemInInventory(inv, 'wood_timber'), woodBefore);
+  assert.equal(countItemInInventory(inv, 'raw_iron'), ironBefore);
+  assert.equal(countItemInInventory(inv, 'woodcutter_axe'), axesBefore);
+});
+
+test('Physical 3D Book animates open/close & page turns, swaps raycast targets when open, pins informational guide without auto-craft, and aligns 2-hand IK', () => {
+  const inv = createInitialInventory(WORLD_EXPLORATION_CONFIG);
+  const station = buildStarterWorkbenchStation(5, -4, () => 2);
+  const camPos = new THREE.Vector3();
+  const camLook = new THREE.Vector3();
+  computeWorkbenchCameraPose(station, camPos, camLook, 0);
+
+  // Camera sits near human eye height (~1.58m above ground) looking down onto 0.905m tabletop
+  assert.ok(camPos.y > station.y + 1.4 && camPos.y < station.y + 1.8);
+  assert.ok(camLook.y > station.y + 0.85 && camLook.y < station.y + 1.0);
+
+  // Verify 3D workbench renderer replaces supply tray with physical 3D Recipe Book hitbox
+  const scene = new THREE.Scene();
+  const renderer = new WorkbenchRenderer(scene);
+  const targetsMeta = renderer.getInteractiveTargetsMeta();
+  assert.equal(
+    targetsMeta.some((t) => (t.kind as string) === 'supply'),
+    false,
+    'Bench tray supply hitboxes must be completely removed',
+  );
+  assert.equal(
+    targetsMeta.filter((t) => t.kind === 'recipe_book').length,
+    1,
+    'Physical 3D Recipe Book hitbox must exist on tabletop',
+  );
+  assert.equal(targetsMeta.filter((t) => t.kind === 'slot').length, 9);
+
+  // Verify raycast hits the closed physical 3D Recipe Book on left bench surface
+  const session = createInitialWorkbenchSession();
+  enterWorkbenchSession(session, station);
+  const bookSnapshot = buildStationRecipeBookSnapshot('workbench_3x3', inv, false);
+  renderer.sync(station, session, true, null, 0.5, bookSnapshot);
+  const bookWorldPos = renderer.getRecipeBookWorldPos(station);
+  const raycaster = new THREE.Raycaster();
+  const rayDir = bookWorldPos.clone().sub(camPos).normalize();
+  raycaster.set(camPos, rayDir);
+  const bookHit = renderer.raycastTarget(raycaster);
+  assert.equal(bookHit?.kind, 'recipe_book');
+
+  // Opening the book triggers open_book hand motion and animates openBlend cleanly to 1
+  toggleWorkbenchRecipeBook(session);
+  assert.equal(session.recipeBookOpen, true);
+  assert.equal(session.book.open, true);
+  assert.equal(session.handMotion.mode, 'open_book');
+
+  for (let i = 0; i < 12; i++) {
+    stepWorkbenchSession(session, 0.04, inv, WORLD_EXPLORATION_CONFIG);
+  }
+  assert.equal(session.book.openBlend, 1);
+
+  // Camera subtly adjusts framing when bookOpenBlend = 1
+  const openCamPos = new THREE.Vector3();
+  const openCamLook = new THREE.Vector3();
+  computeWorkbenchCameraPose(station, openCamPos, openCamLook, session.book.openBlend);
+  assert.ok(openCamLook.y > camLook.y + 0.05);
+
+  // Turning page forward swaps page index cleanly halfway through curved flip and resets turnDirection at completion
+  assert.equal(session.book.currentPageIndex, 0);
+  const turned = turnWorkbenchBookPage(session, 1, bookSnapshot.entries.length);
+  assert.equal(turned, true);
+  assert.equal(session.book.turnDirection, 1);
+  assert.equal(session.handMotion.mode, 'turn_page_next');
+  for (let i = 0; i < 8; i++) {
+    stepWorkbenchSession(session, 0.05, inv, WORLD_EXPLORATION_CONFIG);
+  }
+  assert.equal(session.book.currentPageIndex, 1);
+  assert.equal(session.book.turnDirection, 0);
+
+  // Turning back returns to page 0
+  assert.equal(turnWorkbenchBookPage(session, -1, bookSnapshot.entries.length), true);
+  assert.equal(session.handMotion.mode, 'turn_page_prev');
+  for (let i = 0; i < 8; i++) {
+    stepWorkbenchSession(session, 0.05, inv, WORLD_EXPLORATION_CONFIG);
+  }
+  assert.equal(session.book.currentPageIndex, 0);
+
+  // Jumping via category bookmark tab
+  const toolsIdx = bookSnapshot.entries.findIndex((e) => e.categoryLabel === 'Ferramentas');
+  assert.ok(toolsIdx > 0);
+  assert.equal(jumpWorkbenchBookToPage(session, toolsIdx, bookSnapshot.entries.length), true);
+  for (let i = 0; i < 8; i++) {
+    stepWorkbenchSession(session, 0.05, inv, WORLD_EXPLORATION_CONFIG);
+  }
+  assert.equal(session.book.currentPageIndex, toolsIdx);
+
+  // Pinning a guide requires discovered recipe and never auto-crafts or mutates inventory
+  const woodBefore = countItemInInventory(inv, 'wood_timber');
+  assert.equal(
+    selectWorkbenchBookGuideRecipe(session, 'craft_runesteel_pickaxe', 'Picareta Rúnica', false),
+    false,
+  );
+  assert.equal(session.book.selectedGuideRecipeId, null);
+  assert.equal(
+    selectWorkbenchBookGuideRecipe(session, 'craft_woodcutter_axe', 'Machado de Lenhador', true),
+    true,
+  );
+  assert.equal(session.book.selectedGuideRecipeId, 'craft_woodcutter_axe');
+  assert.equal(session.handMotion.mode, 'select_book_recipe');
+  assert.equal(countItemInInventory(inv, 'wood_timber'), woodBefore);
+
+  // When open, raycast against open spread hits open-book sub-targets (prev/next/select/close)
+  renderer.sync(station, session, true, null, 1.2, bookSnapshot);
+  const openRay = openCamLook.clone().sub(openCamPos).normalize();
+  raycaster.set(openCamPos, openRay);
+  const openHit = renderer.raycastTarget(raycaster);
+  assert.ok(
+    openHit &&
+      (openHit.kind === 'book_select_recipe' ||
+        openHit.kind === 'book_next_page' ||
+        openHit.kind === 'book_prev_page' ||
+        openHit.kind === 'book_close'),
+    `Expected open book raycast hit, got ${openHit?.kind ?? 'none'}`,
+  );
+
+  // Verify Hero Rig two-handed reading, page turning, and tool poses stay above tabletop without arm crossing
+  const tex = new THREE.Texture();
+  const rig = buildCharacterRig(tex, tex);
+  const stand = computeWorkbenchStandPose(station);
+  rig.root.position.set(stand.x, stand.y, stand.z);
+  rig.root.rotation.y = stand.yaw;
+
+  // Reading / page-turn IK pose check
+  session.phase = 'manipulating';
+  session.grabbedItemId = null;
+  session.handMotion = {
+    mode: 'turn_page_next',
+    targetSlotIndex: -1,
+    targetItemId: null,
+    timer: 0.14,
+    duration: 0.28,
+  };
+  for (let frame = 0; frame < 40; frame++) {
+    applyWorkbenchArmIkToRig(rig, station, session, stand, stand.yaw, 1.0 + frame * 0.016, 0.016);
+  }
+  rig.root.updateMatrixWorld(true);
+  const supportLeftPos = rig.elbowR.localToWorld(new THREE.Vector3(0, -0.27, 0.035));
+  const turnRightPos = rig.elbowL.localToWorld(new THREE.Vector3(0, -0.27, 0.035));
+  assert.ok(
+    supportLeftPos.y >= station.y + 0.91 && supportLeftPos.y <= station.y + 1.18,
+    `Book support left hand height invalid: ${supportLeftPos.y - station.y}`,
+  );
+  assert.ok(
+    turnRightPos.y >= station.y + 0.91 && turnRightPos.y <= station.y + 1.24,
+    `Page turning right hand height invalid: ${turnRightPos.y - station.y}`,
+  );
+
+  // Closing book cleanly restores cover closed (openBlend -> 0) and exit resets state
+  setWorkbenchRecipeBookOpen(session, false);
+  assert.equal(session.book.open, false);
+  assert.equal(session.handMotion.mode, 'close_book');
+  for (let i = 0; i < 12; i++) {
+    stepWorkbenchSession(session, 0.04, inv, WORLD_EXPLORATION_CONFIG);
+  }
+  assert.equal(session.book.openBlend, 0);
+
+  // Held-object carry & tool poses remain compactly framed
+  session.grabbedItemId = 'wood_timber';
+  for (let frame = 0; frame < 45; frame++) {
+    applyWorkbenchArmIkToRig(rig, station, session, stand, stand.yaw, 2.0 + frame * 0.016, 0.016);
+  }
+  rig.root.updateMatrixWorld(true);
+  const carryRightPos = rig.elbowL.localToWorld(new THREE.Vector3(0, -0.27, 0.035));
+  assert.ok(
+    carryRightPos.y >= station.y + 0.92 && carryRightPos.y <= station.y + 1.05,
+    `Carry hand should sit comfortably low above tabletop: ${carryRightPos.y - station.y}`,
+  );
+
+  session.grabbedItemId = null;
+  session.phase = 'executing_operation';
+  session.activeOperation = 'sew';
+  session.operationProgress = 0.45;
+  session.handMotion.mode = 'operate_tool';
+  for (let frame = 0; frame < 45; frame++) {
+    applyWorkbenchArmIkToRig(rig, station, session, stand, stand.yaw, 2.5 + frame * 0.016, 0.016);
+  }
+  rig.root.updateMatrixWorld(true);
+  const rightHandPos = rig.elbowL.localToWorld(new THREE.Vector3(0, -0.27, 0.035));
+  const leftHandPos = rig.elbowR.localToWorld(new THREE.Vector3(0, -0.27, 0.035));
+  assert.ok(
+    rightHandPos.y >= station.y + 0.90 && rightHandPos.y <= station.y + 1.12,
+    `Right hand out of compact tool height: ${rightHandPos.y - station.y}`,
+  );
+  assert.ok(
+    leftHandPos.y >= station.y + 0.90 && leftHandPos.y <= station.y + 1.12,
+    `Left hand out of compact tool height: ${leftHandPos.y - station.y}`,
+  );
+
+  cancelAndExitWorkbenchSession(session, true, inv, false);
+  assert.equal(session.active, false);
+  assert.equal(session.book.open, false);
+  assert.equal(session.book.selectedGuideRecipeId, null);
+  renderer.dispose();
+});
+
+test('Normal World building piece tier maps to gatherable material stocks without affecting infinite modes', () => {
+  assert.equal(WORLD_EXPLORATION_CONFIG.consumeBuildingMaterials, true);
+  assert.equal(WORLD_EXPLORATION_CONFIG.infiniteBuildingResources, false);
+  assert.equal(BUILDING_PIECES.foundation.materialTier, 'wood');
+  assert.equal(BUILDING_PIECES.foundation_stone.materialTier, 'stone');
+});

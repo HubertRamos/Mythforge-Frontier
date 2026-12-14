@@ -215,9 +215,14 @@ export class IsometricCameraController {
     this.applyCameraTransform(0, playerPos, smoothFp);
   }
 
+  public applyLensBlend(fpBlend: number): void {
+    const smoothFp = clamp(fpBlend, 0, 1);
+    this.syncLens(smoothFp);
+  }
+
   private syncLens(smoothFp: number): void {
     const targetFov = THREE.MathUtils.lerp(this.config.fovDeg, 62, smoothFp);
-    const targetNear = THREE.MathUtils.lerp(0.5, 0.12, smoothFp);
+    const targetNear = THREE.MathUtils.lerp(0.5, 0.06, smoothFp);
     if (
       Math.abs(this.camera.fov - targetFov) > 0.02 ||
       Math.abs(this.camera.near - targetNear) > 0.005

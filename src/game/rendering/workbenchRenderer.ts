@@ -1,25 +1,56 @@
 import * as THREE from 'three';
 import {
   CHARACTER_HIPS_BASE_Y,
-  CHARACTER_SPINE_LOCAL_Y,
   solveTwoBoneArmIkInSpineSpace,
   worldToSpineLocal,
 } from '../crafting/armIkSolver';
-import { CRAFTING_OPERATIONS } from '../crafting/craftingOperations';
+import { CRAFTING_OPERATIONS, getWorkbenchRecipeById } from '../crafting/craftingOperations';
+import { getCraftingStationDef } from '../crafting/craftingStations';
+import { StationRecipeBookSnapshot } from '../crafting/stationRecipeBook';
 import {
-  WORKBENCH_CRAFTABLE_MATERIAL_IDS,
+  WORKBENCH_GRID_COLS,
   WorkbenchSessionState,
   WorkbenchStationRecord,
-  WorkbenchSupplyEntry,
 } from '../crafting/workbenchSession';
 import { expDamp } from '../core/math';
 import { getItemDefinition } from '../inventory/itemRegistry';
 import { CharacterRig } from './characterModel';
+import {
+  BOOK_OPEN_LOCAL,
+  BOOK_REST_LOCAL,
+  BookSubTargetMeta,
+  PhysicalRecipeBook3D,
+} from './physicalRecipeBook3d';
 
 export type WorkbenchInteractiveHit =
   | {
-      kind: 'supply';
-      itemId: string;
+      kind: 'recipe_book';
+      label: string;
+      worldPos: THREE.Vector3;
+    }
+  | {
+      kind: 'book_prev_page';
+      label: string;
+      worldPos: THREE.Vector3;
+    }
+  | {
+      kind: 'book_next_page';
+      label: string;
+      worldPos: THREE.Vector3;
+    }
+  | {
+      kind: 'book_select_recipe';
+      label: string;
+      worldPos: THREE.Vector3;
+    }
+  | {
+      kind: 'book_close';
+      label: string;
+      worldPos: THREE.Vector3;
+    }
+  | {
+      kind: 'book_category_tab';
+      categoryLabel: string;
       label: string;
       worldPos: THREE.Vector3;
     }
@@ -40,26 +71,22 @@ export type WorkbenchInteractiveHit =
       worldPos: THREE.Vector3;
     };
 
-const TRAY_LOCAL_X = -0.53;
-const TRAY_LOCAL_Z = 0.08;
 const TABLETOP_Y = 0.905;
+const BOOK_LOCAL = BOOK_REST_LOCAL;
 
-const TRAY_ITEM_OFFSETS: ReadonlyArray<{ x: number; z: number }> = [
-  { x: -0.08, z: -0.13 },
-  { x: 0.08, z: -0.11 },
-  { x: -0.09, z: 0.03 },
-  { x: 0.08, z: 0.04 },
-  { x: 0.0, z: 0.16 },
-];
+const GRID_COL_X: readonly number[] = [-0.175, 0.0, 0.175];
+const GRID_ROW_Z: readonly number[] = [-0.165, 0.0, 0.165];
 
-const WORK_SLOT_OFFSETS: ReadonlyArray<{ x: number; z: number }> = [
-  { x: -0.22, z: 0.11 },
-  { x: 0.0, z: 0.12 },
-  { x: 0.22, z: 0.11 },
-];
+export const WORK_SLOT_OFFSETS: ReadonlyArray<{ x: number; z: number }> = Array.from(
+  { length: 9 },
+  (_, idx) => ({
+    x: GRID_COL_X[idx % WORKBENCH_GRID_COLS],
+    z: GRID_ROW_Z[Math.floor(idx / WORKBENCH_GRID_COLS)],
+  }),
+);
 
-const ANVIL_LOCAL = { x: 0.0, y: 0.92, z: -0.14 };
-const OUTPUT_LOCAL = { x: 0.54, y: 0.92, z: 0.06 };
+const ANVIL_LOCAL = { x: 0.50, y: 0.92, z: -0.15 };
+const OUTPUT_LOCAL = { x: 0.50, y: 0.92, z: 0.18 };
 
 const _tmpVec = new THREE.Vector3();
 const _localVec = new THREE.Vector3();
@@ -82,22 +109,37 @@ function benchLocalToWorld(
 }
 
 /**
- * Computes strictly 3rd-person over-the-shoulder / 3-4 camera framing for the physical workbench.
+ * Computes strictly 1st-person eye-height camera framing for the physical 3×3 workbench.
+ * Gently shifts focus toward the raised 3D Recipe Book as `bookOpenBlend` approaches 1.
  */
 export function computeWorkbenchCameraPose(
   station: WorkbenchStationRecord,
   outPos: THREE.Vector3,
   outLookAt: THREE.Vector3,
+  bookOpenBlend = 0,
 ): void {
-  // Character stands at local (0, 0, +0.78) facing -Z.
-  // Camera sits in an unobstructed 3/4 over-the-shoulder angle (+X, +Y, +Z) keeping character in left foreground
-  // (head below top HUD) and full tray + 3 work slots + anvil + output pedestal completely clear on screen.
-  benchLocalToWorld(station, 2.16, 2.24, 1.76, outPos);
-  benchLocalToWorld(station, -0.10, 1.04, 0.20, outLookAt);
+  const b = Math.max(0, Math.min(1, bookOpenBlend));
+  const s = b * b * (3 - 2 * b);
+  benchLocalToWorld(
+    station,
+    THREE.MathUtils.lerp(0.0, -0.08, s),
+    THREE.MathUtils.lerp(1.58, 1.49, s),
+    THREE.MathUtils.lerp(0.62, 0.58, s),
+    outPos,
+  );
+  benchLocalToWorld(
+    station,
+    THREE.MathUtils.lerp(0.0, -0.10, s),
+    THREE.MathUtils.lerp(TABLETOP_Y + 0.01, TABLETOP_Y + 0.125, s),
+    THREE.MathUtils.lerp(-0.02, 0.21, s),
+    outLookAt,
+  );
 }
 
 /**
- * Solves and applies analytical 2-bone arm IK onto `CharacterRig` when crafting on the workbench.
+ * Solves and applies analytical 2-bone arm IK onto `CharacterRig` when crafting on the 3×3 workbench.
+ * Lowered arm/hand framing keeps resting, manipulation, carry, and tool poses clear of center view
+ * while preserving full 1:1 anatomical arm scale, IK reach, and hand-item alignment.
  */
 export function applyWorkbenchArmIkToRig(
   rig: CharacterRig,
@@ -108,18 +150,20 @@ export function applyWorkbenchArmIkToRig(
   elapsed: number,
   dt: number,
 ): void {
-  const rightWorld = new THREE.Vector3();
-  const leftWorld = new THREE.Vector3();
+  // Note: CharacterRig faces +Z in local space with shoulderR at +X and shoulderL at -X.
+  // When turned toward the bench (stand.yaw = station.yaw + PI), shoulderR sits on screen-LEFT (lx < 0)
+  // and shoulderL sits on screen-RIGHT (lx > 0). Solving each shoulder to its matching side prevents arm crossing.
+  const screenRightWorld = new THREE.Vector3();
+  const screenLeftWorld = new THREE.Vector3();
 
-  let spineRotX = 0.22;
+  let spineRotX = 0.14;
   let spineRotY = 0;
-  let headRotX = 0.24;
-  let hipsY = CHARACTER_HIPS_BASE_Y - 0.01;
+  let headRotX = 0.36;
+  let hipsY = CHARACTER_HIPS_BASE_Y - 0.08;
 
-  // Default relaxed left support hand resting near front-left edge of tabletop
-  benchLocalToWorld(station, -0.28, TABLETOP_Y + 0.04, 0.26, leftWorld);
-  // Default right hand poised near center-right of tabletop
-  benchLocalToWorld(station, 0.18, TABLETOP_Y + 0.14, 0.22, rightWorld);
+  // Lowered 1P foreground resting corners clearly framing the central tabletop
+  benchLocalToWorld(station, -0.34, TABLETOP_Y + 0.042, 0.28, screenLeftWorld);
+  benchLocalToWorld(station, 0.32, TABLETOP_Y + 0.044, 0.28, screenRightWorld);
 
   if (session.phase === 'executing_operation' && session.activeOperation) {
     const opSpec = CRAFTING_OPERATIONS[session.activeOperation];
@@ -128,95 +172,236 @@ export function applyWorkbenchArmIkToRig(
     const swingUp = Math.max(0, Math.sin(strikeCycle));
     const impactDip = Math.max(0, -Math.sin(strikeCycle));
 
-    // Off-hand physically steadies workpiece near anvil/center slot
-    benchLocalToWorld(station, -0.14, TABLETOP_Y + 0.045, -0.02, leftWorld);
+    if (opSpec.twoHanded) {
+      benchLocalToWorld(station, -0.17, TABLETOP_Y + 0.052, 0.10, screenLeftWorld);
+    } else {
+      benchLocalToWorld(station, -0.34, TABLETOP_Y + 0.042, 0.28, screenLeftWorld);
+    }
 
-    if (session.activeOperation === 'hammer' || session.activeOperation === 'heat' || session.activeOperation === 'assemble') {
+    if (
+      session.activeOperation === 'hammer' ||
+      session.activeOperation === 'heat' ||
+      session.activeOperation === 'assemble'
+    ) {
       benchLocalToWorld(
         station,
         0.05,
-        TABLETOP_Y + 0.07 + swingUp * 0.21 - impactDip * 0.02,
-        -0.08 + swingUp * 0.04,
-        rightWorld,
+        TABLETOP_Y + 0.062 + swingUp * 0.09 - impactDip * 0.01,
+        0.05 + swingUp * 0.03,
+        screenRightWorld,
       );
-      spineRotX = 0.26 + impactDip * 0.08;
-      hipsY = CHARACTER_HIPS_BASE_Y - 0.02 - impactDip * 0.015;
+      spineRotX = 0.18 + impactDip * 0.04;
+      hipsY = CHARACTER_HIPS_BASE_Y - 0.085 - impactDip * 0.01;
     } else if (session.activeOperation === 'cut') {
-      const sliceX = Math.sin(strikeCycle) * 0.1;
+      const sliceX = Math.sin(strikeCycle) * 0.075;
       benchLocalToWorld(
         station,
-        0.04 + sliceX,
-        TABLETOP_Y + 0.08 + swingUp * 0.16,
-        -0.02,
-        rightWorld,
+        0.05 + sliceX,
+        TABLETOP_Y + 0.064 + swingUp * 0.08,
+        0.07,
+        screenRightWorld,
       );
-      spineRotX = 0.25 + impactDip * 0.06;
+      spineRotX = 0.17 + impactDip * 0.03;
+    } else if (session.activeOperation === 'sew') {
+      const stitchZ = Math.sin(strikeCycle) * 0.06;
+      const stitchLift = Math.abs(Math.cos(strikeCycle)) * 0.06;
+      benchLocalToWorld(
+        station,
+        0.05 + Math.cos(strikeCycle) * 0.04,
+        TABLETOP_Y + 0.06 + stitchLift,
+        0.08 + stitchZ,
+        screenRightWorld,
+      );
+      benchLocalToWorld(station, -0.16, TABLETOP_Y + 0.052, 0.10 - stitchZ * 0.25, screenLeftWorld);
+      spineRotX = 0.16;
     } else {
-      // fit / mix / hold: deliberate circular / pressing motion
-      const circX = Math.cos(strikeCycle) * 0.08;
-      const circZ = Math.sin(strikeCycle) * 0.07;
+      const circX = Math.cos(strikeCycle) * 0.065;
+      const circZ = Math.sin(strikeCycle) * 0.055;
       benchLocalToWorld(
         station,
-        0.04 + circX,
-        TABLETOP_Y + 0.07 + Math.abs(Math.sin(strikeCycle)) * 0.05,
-        0.06 + circZ,
-        rightWorld,
+        0.05 + circX,
+        TABLETOP_Y + 0.058 + Math.abs(Math.sin(strikeCycle)) * 0.035,
+        0.09 + circZ,
+        screenRightWorld,
       );
-      spineRotX = 0.24;
+      spineRotX = 0.16;
     }
-    headRotX = 0.28;
+    headRotX = 0.36;
   } else if (session.phase === 'output_ready' && session.outputPending) {
     const reachT = Math.min(1, session.handMotion.timer / Math.max(0.05, session.handMotion.duration));
     const ease = 1 - Math.pow(1 - reachT, 2);
-    benchLocalToWorld(station, OUTPUT_LOCAL.x - 0.04, TABLETOP_Y + 0.11 + (1 - ease) * 0.08, OUTPUT_LOCAL.z + 0.05, rightWorld);
-    benchLocalToWorld(station, -0.26, TABLETOP_Y + 0.04, 0.26, leftWorld);
-    spineRotY = -0.18 * ease;
-    headRotX = 0.22;
+    benchLocalToWorld(
+      station,
+      OUTPUT_LOCAL.x - 0.06,
+      TABLETOP_Y + 0.068 + (1 - ease) * 0.045,
+      OUTPUT_LOCAL.z + 0.04,
+      screenRightWorld,
+    );
+    benchLocalToWorld(station, -0.34, TABLETOP_Y + 0.042, 0.28, screenLeftWorld);
+    spineRotY = -0.14 * ease;
+    headRotX = 0.34;
   } else {
     const hm = session.handMotion;
     const tNorm = Math.min(1, hm.timer / Math.max(0.05, hm.duration));
-    const arcLift = Math.sin(tNorm * Math.PI) * 0.12;
+    const arcLift = Math.sin(tNorm * Math.PI) * 0.068;
 
-    if (hm.mode === 'reach_tray' && hm.targetItemId) {
-      const idx = Math.max(0, WORKBENCH_CRAFTABLE_MATERIAL_IDS.indexOf(hm.targetItemId));
-      const off = TRAY_ITEM_OFFSETS[idx % TRAY_ITEM_OFFSETS.length];
+    if (hm.mode === 'reach_hotbar' && hm.targetItemId) {
+      // Smoothly brings withdrawn hotbar material up into lower-right foreground carry pose
       benchLocalToWorld(
         station,
-        TRAY_LOCAL_X + off.x * 0.72,
-        TABLETOP_Y + 0.07 + arcLift,
-        TRAY_LOCAL_Z + off.z * 0.72,
-        rightWorld,
+        0.24,
+        TABLETOP_Y + 0.048 + arcLift * 0.55,
+        0.28,
+        screenRightWorld,
       );
-      spineRotY = 0.18;
-      headRotX = 0.26;
+      benchLocalToWorld(station, -0.34, TABLETOP_Y + 0.042, 0.28, screenLeftWorld);
+      spineRotX = 0.14;
+      headRotX = 0.36;
+    } else if (hm.mode === 'open_book') {
+      // Left hand grips spine/cover edge; right hand lifts cover from left rest into reading stance
+      benchLocalToWorld(
+        station,
+        THREE.MathUtils.lerp(BOOK_LOCAL.x + 0.08, BOOK_OPEN_LOCAL.x - 0.21, tNorm),
+        TABLETOP_Y + 0.085 + arcLift * 0.45,
+        THREE.MathUtils.lerp(BOOK_LOCAL.z + 0.10, BOOK_OPEN_LOCAL.z + 0.03, tNorm),
+        screenLeftWorld,
+      );
+      benchLocalToWorld(
+        station,
+        THREE.MathUtils.lerp(-0.05, 0.12, tNorm),
+        TABLETOP_Y + 0.14 + Math.sin(tNorm * Math.PI) * 0.09,
+        BOOK_OPEN_LOCAL.z + 0.04,
+        screenRightWorld,
+      );
+      spineRotY = 0.14;
+      spineRotX = 0.16;
+      headRotX = 0.34;
+    } else if (hm.mode === 'close_book') {
+      benchLocalToWorld(
+        station,
+        THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.x - 0.21, BOOK_LOCAL.x + 0.12, tNorm),
+        TABLETOP_Y + 0.075 + arcLift * 0.35,
+        THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.z + 0.03, BOOK_LOCAL.z + 0.10, tNorm),
+        screenLeftWorld,
+      );
+      benchLocalToWorld(
+        station,
+        THREE.MathUtils.lerp(0.08, 0.28, tNorm),
+        TABLETOP_Y + 0.09 + Math.sin(tNorm * Math.PI) * 0.06,
+        0.26,
+        screenRightWorld,
+      );
+      spineRotY = 0.08 * (1 - tNorm);
+      spineRotX = 0.15;
+      headRotX = 0.35;
+    } else if (hm.mode === 'turn_page_next') {
+      // Left hand holds open book steady; right hand sweeps page from right margin over spine to left
+      const sweepX = THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.x + 0.20, BOOK_OPEN_LOCAL.x - 0.11, tNorm);
+      const sweepY = BOOK_OPEN_LOCAL.y + 0.045 + Math.sin(tNorm * Math.PI) * 0.11;
+      const sweepZ = BOOK_OPEN_LOCAL.z + 0.05 - Math.sin(tNorm * Math.PI) * 0.03;
+      benchLocalToWorld(
+        station,
+        BOOK_OPEN_LOCAL.x - 0.22,
+        BOOK_OPEN_LOCAL.y - 0.015,
+        BOOK_OPEN_LOCAL.z + 0.03,
+        screenLeftWorld,
+      );
+      benchLocalToWorld(station, sweepX, sweepY, sweepZ, screenRightWorld);
+      spineRotY = 0.14;
+      spineRotX = 0.16;
+      headRotX = 0.34;
+    } else if (hm.mode === 'turn_page_prev') {
+      // Left hand holds book steady; right hand turns page from left page back toward right margin
+      const sweepX = THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.x - 0.10, BOOK_OPEN_LOCAL.x + 0.20, tNorm);
+      const sweepY = BOOK_OPEN_LOCAL.y + 0.045 + Math.sin(tNorm * Math.PI) * 0.11;
+      const sweepZ = BOOK_OPEN_LOCAL.z + 0.05 - Math.sin(tNorm * Math.PI) * 0.03;
+      benchLocalToWorld(
+        station,
+        BOOK_OPEN_LOCAL.x - 0.22,
+        BOOK_OPEN_LOCAL.y - 0.015,
+        BOOK_OPEN_LOCAL.z + 0.03,
+        screenLeftWorld,
+      );
+      benchLocalToWorld(station, sweepX, sweepY, sweepZ, screenRightWorld);
+      spineRotY = 0.14;
+      spineRotX = 0.16;
+      headRotX = 0.34;
+    } else if (hm.mode === 'select_book_recipe') {
+      // Right hand lightly taps the selected guide seal on the left/center spread
+      const tapDip = Math.sin(tNorm * Math.PI) * 0.045;
+      benchLocalToWorld(
+        station,
+        BOOK_OPEN_LOCAL.x - 0.22,
+        BOOK_OPEN_LOCAL.y - 0.015,
+        BOOK_OPEN_LOCAL.z + 0.03,
+        screenLeftWorld,
+      );
+      benchLocalToWorld(
+        station,
+        BOOK_OPEN_LOCAL.x - 0.04,
+        BOOK_OPEN_LOCAL.y + 0.075 - tapDip,
+        BOOK_OPEN_LOCAL.z + 0.04,
+        screenRightWorld,
+      );
+      spineRotY = 0.15;
+      spineRotX = 0.16;
+      headRotX = 0.34;
     } else if (hm.mode === 'place_slot' && hm.targetSlotIndex >= 0) {
       const slOff = WORK_SLOT_OFFSETS[hm.targetSlotIndex % WORK_SLOT_OFFSETS.length];
       benchLocalToWorld(
         station,
         slOff.x,
-        TABLETOP_Y + 0.06 + arcLift,
+        TABLETOP_Y + 0.056 + arcLift * 0.65,
         slOff.z,
-        rightWorld,
+        screenRightWorld,
       );
-      spineRotY = -slOff.x * 0.45;
-      headRotX = 0.27;
+      benchLocalToWorld(station, -0.34, TABLETOP_Y + 0.042, 0.28, screenLeftWorld);
+      spineRotY = -slOff.x * 0.55;
+      spineRotX = slOff.z < -0.05 ? 0.22 : 0.16;
+      headRotX = 0.36;
     } else if (session.grabbedItemId) {
-      const hoverBob = Math.sin(elapsed * 3.1) * 0.015;
-      benchLocalToWorld(station, 0.06, TABLETOP_Y + 0.16 + hoverBob, 0.16, rightWorld);
-      spineRotX = 0.21;
+      const hoverBob = Math.sin(elapsed * 3.1) * 0.007;
+      benchLocalToWorld(station, 0.24, TABLETOP_Y + 0.068 + hoverBob, 0.26, screenRightWorld);
+      benchLocalToWorld(station, -0.34, TABLETOP_Y + 0.042, 0.28, screenLeftWorld);
+      spineRotX = 0.14;
+    } else if (session.book.open && session.book.openBlend > 0.25) {
+      // Natural two-handed reading stance: screen-left supports open spine/cover, screen-right holds corner
+      const readBob = Math.sin(elapsed * 2.0) * 0.004;
+      benchLocalToWorld(
+        station,
+        BOOK_OPEN_LOCAL.x - 0.22,
+        BOOK_OPEN_LOCAL.y - 0.015 + readBob,
+        BOOK_OPEN_LOCAL.z + 0.03,
+        screenLeftWorld,
+      );
+      benchLocalToWorld(
+        station,
+        BOOK_OPEN_LOCAL.x + 0.21,
+        BOOK_OPEN_LOCAL.y - 0.01 + readBob,
+        BOOK_OPEN_LOCAL.z + 0.07,
+        screenRightWorld,
+      );
+      spineRotY = 0.10;
+      spineRotX = 0.15;
+      headRotX = 0.34;
     } else {
-      const idleBreath = Math.sin(elapsed * 2.2) * 0.01;
-      benchLocalToWorld(station, 0.22, TABLETOP_Y + 0.06 + idleBreath, 0.24, rightWorld);
-      benchLocalToWorld(station, -0.26, TABLETOP_Y + 0.05 + idleBreath, 0.25, leftWorld);
+      const idleBreath = Math.sin(elapsed * 2.2) * 0.005;
+      benchLocalToWorld(station, 0.32, TABLETOP_Y + 0.044 + idleBreath, 0.28, screenRightWorld);
+      benchLocalToWorld(station, -0.34, TABLETOP_Y + 0.042 + idleBreath, 0.28, screenLeftWorld);
     }
   }
 
-  // Transform world targets into spine-local coordinates & solve analytical 2-bone IK
-  const localRight = worldToSpineLocal(rightWorld, charPos, charYaw, hipsY, spineRotX, spineRotY);
-  const localLeft = worldToSpineLocal(leftWorld, charPos, charYaw, hipsY, spineRotX, spineRotY);
+  // Clamp hand target heights cleanly above tabletop so arms/hands never intersect the wood slab
+  const minSafeHandY = station.y + TABLETOP_Y + 0.038;
+  if (screenRightWorld.y < minSafeHandY) screenRightWorld.y = minSafeHandY;
+  if (screenLeftWorld.y < minSafeHandY) screenLeftWorld.y = minSafeHandY;
 
-  const rightIk = solveTwoBoneArmIkInSpineSpace(1, localRight);
-  const leftIk = solveTwoBoneArmIkInSpineSpace(-1, localLeft);
+  // Transform world targets into spine-local coordinates & solve analytical 2-bone IK
+  const localScreenLeft = worldToSpineLocal(screenLeftWorld, charPos, charYaw, hipsY, spineRotX, spineRotY);
+  const localScreenRight = worldToSpineLocal(screenRightWorld, charPos, charYaw, hipsY, spineRotX, spineRotY);
+
+  const screenLeftIk = solveTwoBoneArmIkInSpineSpace(1, localScreenLeft);
+  const screenRightIk = solveTwoBoneArmIkInSpineSpace(-1, localScreenRight);
 
   const blend = 20;
   rig.bodyPivot.rotation.x = expDamp(rig.bodyPivot.rotation.x, 0, blend, dt);
@@ -229,26 +414,30 @@ export function applyWorkbenchArmIkToRig(
   rig.headGroup.rotation.x = expDamp(rig.headGroup.rotation.x, headRotX, blend, dt);
 
   // Legs planted steadily in front of workbench
-  rig.hipL.rotation.x = expDamp(rig.hipL.rotation.x, -0.08, blend, dt);
-  rig.kneeL.rotation.x = expDamp(rig.kneeL.rotation.x, 0.14, blend, dt);
-  rig.hipR.rotation.x = expDamp(rig.hipR.rotation.x, 0.06, blend, dt);
-  rig.kneeR.rotation.x = expDamp(rig.kneeR.rotation.x, 0.1, blend, dt);
+  rig.hipL.rotation.x = expDamp(rig.hipL.rotation.x, -0.06, blend, dt);
+  rig.kneeL.rotation.x = expDamp(rig.kneeL.rotation.x, 0.12, blend, dt);
+  rig.hipR.rotation.x = expDamp(rig.hipR.rotation.x, 0.05, blend, dt);
+  rig.kneeR.rotation.x = expDamp(rig.kneeR.rotation.x, 0.09, blend, dt);
 
-  rig.shoulderR.rotation.x = expDamp(rig.shoulderR.rotation.x, rightIk.shoulderRotX, blend, dt);
-  rig.shoulderR.rotation.y = expDamp(rig.shoulderR.rotation.y, rightIk.shoulderRotY, blend, dt);
-  rig.shoulderR.rotation.z = expDamp(rig.shoulderR.rotation.z, rightIk.shoulderRotZ, blend, dt);
-  rig.elbowR.rotation.x = expDamp(rig.elbowR.rotation.x, rightIk.elbowRotX, blend, dt);
+  // shoulderR sits on screen-left in 1P workbench stance; shoulderL sits on screen-right
+  rig.shoulderR.rotation.x = expDamp(rig.shoulderR.rotation.x, screenLeftIk.shoulderRotX, blend, dt);
+  rig.shoulderR.rotation.y = expDamp(rig.shoulderR.rotation.y, screenLeftIk.shoulderRotY, blend, dt);
+  rig.shoulderR.rotation.z = expDamp(rig.shoulderR.rotation.z, screenLeftIk.shoulderRotZ, blend, dt);
+  rig.elbowR.rotation.x = expDamp(rig.elbowR.rotation.x, screenLeftIk.elbowRotX, blend, dt);
 
-  rig.shoulderL.rotation.x = expDamp(rig.shoulderL.rotation.x, leftIk.shoulderRotX, blend, dt);
-  rig.shoulderL.rotation.y = expDamp(rig.shoulderL.rotation.y, leftIk.shoulderRotY, blend, dt);
-  rig.shoulderL.rotation.z = expDamp(rig.shoulderL.rotation.z, leftIk.shoulderRotZ, blend, dt);
-  rig.elbowL.rotation.x = expDamp(rig.elbowL.rotation.x, leftIk.elbowRotX, blend, dt);
+  rig.shoulderL.rotation.x = expDamp(rig.shoulderL.rotation.x, screenRightIk.shoulderRotX, blend, dt);
+  rig.shoulderL.rotation.y = expDamp(rig.shoulderL.rotation.y, screenRightIk.shoulderRotY, blend, dt);
+  rig.shoulderL.rotation.z = expDamp(rig.shoulderL.rotation.z, screenRightIk.shoulderRotZ, blend, dt);
+  rig.elbowL.rotation.x = expDamp(rig.elbowL.rotation.x, screenRightIk.elbowRotX, blend, dt);
 }
 
 /**
- * Renders physical 3D crafting workbenches (`Bancada de Artesão`), tray material piles,
- * 3 tabletop work slots, interactive forging anvil trigger, output pedestal item,
- * and hand-held crafting prop/tool attached to the hero rig.
+ * Renders physical 3D crafting workbenches (`Bancada de Artesão`) with:
+ * - Physical open 3D medieval/fantasy Recipe Book on the left tabletop surface
+ * - Central physical 3×3 tabletop grid (9 interactive work pads + 3D models per cell)
+ * - Right-rear forging anvil execution trigger
+ * - Right-front output pedestal
+ * - Hand-held crafting prop/tool attached to the hero rig
  */
 export class WorkbenchRenderer {
   private readonly root = new THREE.Group();
@@ -256,8 +445,18 @@ export class WorkbenchRenderer {
   private readonly benchMeshGroup = new THREE.Group();
   private readonly interactHitboxes: THREE.Mesh[] = [];
 
-  private readonly trayGroups = new Map<string, { group: THREE.Group; ring: THREE.Mesh; ringMat: THREE.MeshBasicMaterial }>();
-  private readonly slotRings: { ring: THREE.Mesh; mat: THREE.MeshBasicMaterial; contentGroup: THREE.Group }[] = [];
+  private readonly physicalBook: PhysicalRecipeBook3D;
+  private readonly recipeBookHighlightRing: THREE.Mesh;
+  private readonly recipeBookHighlightMat: THREE.MeshBasicMaterial;
+  private bookIsOpenInScene = false;
+
+  private readonly slotRings: {
+    ring: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    guideRing: THREE.Mesh;
+    guideMat: THREE.MeshBasicMaterial;
+    contentGroup: THREE.Group;
+  }[] = [];
   private readonly anvilHighlightRing: THREE.Mesh;
   private readonly anvilHighlightMat: THREE.MeshBasicMaterial;
   private readonly outputPedestalGroup = new THREE.Group();
@@ -266,7 +465,7 @@ export class WorkbenchRenderer {
   private readonly proximityRing: THREE.Mesh;
   private readonly proximityMat: THREE.MeshBasicMaterial;
 
-  // Hand attachments on CharacterRig.elbowR
+  // Hand attachments on screen-right workbench arm (CharacterRig.elbowL)
   private readonly handAttachmentRoot = new THREE.Group();
   private readonly handMaterialGroup = new THREE.Group();
   private readonly handHammerGroup = new THREE.Group();
@@ -326,18 +525,40 @@ export class WorkbenchRenderer {
     this.hitboxMat = trackMat(new THREE.MeshBasicMaterial({ visible: false }));
 
     // Material prop geometries
-    this.plankGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.032, 0.055));
-    this.stoneChunkGeo = trackGeo(new THREE.DodecahedronGeometry(0.048, 0));
-    this.ironOreGeo = trackGeo(new THREE.OctahedronGeometry(0.046, 0));
-    this.coalChunkGeo = trackGeo(new THREE.DodecahedronGeometry(0.042, 0));
-    this.crystalShardGeo = trackGeo(new THREE.ConeGeometry(0.034, 0.11, 5));
+    this.plankGeo = trackGeo(new THREE.BoxGeometry(0.10, 0.028, 0.05));
+    this.stoneChunkGeo = trackGeo(new THREE.DodecahedronGeometry(0.042, 0));
+    this.ironOreGeo = trackGeo(new THREE.OctahedronGeometry(0.042, 0));
+    this.coalChunkGeo = trackGeo(new THREE.DodecahedronGeometry(0.038, 0));
+    this.crystalShardGeo = trackGeo(new THREE.ConeGeometry(0.03, 0.095, 5));
 
     // Build physical workbench architecture
     this.buildBenchFrame(trackGeo, trackMat);
-    this.buildInteractiveTray(trackGeo, trackMat);
+
+    // Articulated physical 3D Recipe Book (permanently replaces left tray)
+    this.physicalBook = new PhysicalRecipeBook3D(this.darkWoodMat, this.bronzeMat, this.hitboxMat);
+    this.benchMeshGroup.add(this.physicalBook.cradleGroup);
+    this.stationGroup.add(this.physicalBook.assemblyGroup);
+    this.stationGroup.add(this.physicalBook.closedHitbox);
+    this.interactHitboxes.push(this.physicalBook.closedHitbox);
+
+    this.recipeBookHighlightMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    const bookRingGeo = trackGeo(new THREE.RingGeometry(0.175, 0.215, 28));
+    bookRingGeo.rotateX(-Math.PI / 2);
+    this.recipeBookHighlightRing = new THREE.Mesh(bookRingGeo, this.recipeBookHighlightMat);
+    this.recipeBookHighlightRing.position.set(BOOK_LOCAL.x, TABLETOP_Y + 0.015, BOOK_LOCAL.z);
+    this.stationGroup.add(this.recipeBookHighlightRing);
+
     this.buildWorkSlots(trackGeo, trackMat);
 
-    // Forging Anvil trigger highlight ring
+    // Forging Anvil trigger highlight ring (back-right)
     this.anvilHighlightMat = trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xfbbf24,
@@ -347,31 +568,31 @@ export class WorkbenchRenderer {
         depthWrite: false,
       }),
     );
-    const anvilRingGeo = trackGeo(new THREE.RingGeometry(0.14, 0.18, 24));
+    const anvilRingGeo = trackGeo(new THREE.RingGeometry(0.11, 0.145, 24));
     anvilRingGeo.rotateX(-Math.PI / 2);
     this.anvilHighlightRing = new THREE.Mesh(anvilRingGeo, this.anvilHighlightMat);
     this.anvilHighlightRing.position.set(ANVIL_LOCAL.x, TABLETOP_Y + 0.024, ANVIL_LOCAL.z);
     this.stationGroup.add(this.anvilHighlightRing);
 
-    const anvilHitbox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.38, 0.18, 0.28)), this.hitboxMat);
+    const anvilHitbox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.30, 0.18, 0.24)), this.hitboxMat);
     anvilHitbox.position.set(ANVIL_LOCAL.x, TABLETOP_Y + 0.07, ANVIL_LOCAL.z);
     anvilHitbox.userData.wbTarget = {
       kind: 'execute',
-      label: 'Executar Fabricação na Bancada',
+      label: 'Executar Fabricação na Bigorna',
       localPos: new THREE.Vector3(ANVIL_LOCAL.x, TABLETOP_Y + 0.06, ANVIL_LOCAL.z),
     };
     this.stationGroup.add(anvilHitbox);
     this.interactHitboxes.push(anvilHitbox);
 
-    // Output Pedestal
-    const pedPad = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.14, 0.155, 0.025, 16)), this.stoneMat);
-    pedPad.position.set(OUTPUT_LOCAL.x, TABLETOP_Y + 0.012, OUTPUT_LOCAL.z);
+    // Output Pedestal (front-right)
+    const pedPad = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.115, 0.13, 0.022, 16)), this.stoneMat);
+    pedPad.position.set(OUTPUT_LOCAL.x, TABLETOP_Y + 0.011, OUTPUT_LOCAL.z);
     pedPad.receiveShadow = true;
     this.benchMeshGroup.add(pedPad);
 
-    const pedRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.145, 0.012, 6, 18)), this.bronzeMat);
+    const pedRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.12, 0.01, 6, 18)), this.bronzeMat);
     pedRim.rotation.x = Math.PI / 2;
-    pedRim.position.set(OUTPUT_LOCAL.x, TABLETOP_Y + 0.025, OUTPUT_LOCAL.z);
+    pedRim.position.set(OUTPUT_LOCAL.x, TABLETOP_Y + 0.022, OUTPUT_LOCAL.z);
     this.benchMeshGroup.add(pedRim);
 
     this.outputGlowMat = trackMat(
@@ -383,17 +604,17 @@ export class WorkbenchRenderer {
         depthWrite: false,
       }),
     );
-    const outRingGeo = trackGeo(new THREE.RingGeometry(0.15, 0.19, 24));
+    const outRingGeo = trackGeo(new THREE.RingGeometry(0.125, 0.16, 24));
     outRingGeo.rotateX(-Math.PI / 2);
     this.outputGlowRing = new THREE.Mesh(outRingGeo, this.outputGlowMat);
-    this.outputGlowRing.position.set(OUTPUT_LOCAL.x, TABLETOP_Y + 0.028, OUTPUT_LOCAL.z);
+    this.outputGlowRing.position.set(OUTPUT_LOCAL.x, TABLETOP_Y + 0.026, OUTPUT_LOCAL.z);
     this.stationGroup.add(this.outputGlowRing);
 
-    this.outputPedestalGroup.position.set(OUTPUT_LOCAL.x, TABLETOP_Y + 0.08, OUTPUT_LOCAL.z);
+    this.outputPedestalGroup.position.set(OUTPUT_LOCAL.x, TABLETOP_Y + 0.075, OUTPUT_LOCAL.z);
     this.stationGroup.add(this.outputPedestalGroup);
 
-    const outHitbox = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.19, 0.19, 0.24, 12)), this.hitboxMat);
-    outHitbox.position.set(OUTPUT_LOCAL.x, TABLETOP_Y + 0.1, OUTPUT_LOCAL.z);
+    const outHitbox = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.155, 0.155, 0.22, 12)), this.hitboxMat);
+    outHitbox.position.set(OUTPUT_LOCAL.x, TABLETOP_Y + 0.095, OUTPUT_LOCAL.z);
     outHitbox.userData.wbTarget = {
       kind: 'output',
       label: 'Coletar Item Fabricado',
@@ -433,10 +654,10 @@ export class WorkbenchRenderer {
     // 4 heavy timber legs
     const legGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.84, 0.11));
     const legOffsets: Array<[number, number]> = [
-      [-0.66, -0.3],
-      [0.66, -0.3],
-      [-0.66, 0.3],
-      [0.66, 0.3],
+      [-0.66, -0.31],
+      [0.66, -0.31],
+      [-0.66, 0.31],
+      [0.66, 0.31],
     ];
     for (const [lx, lz] of legOffsets) {
       const leg = new THREE.Mesh(legGeo, this.darkWoodMat);
@@ -447,78 +668,96 @@ export class WorkbenchRenderer {
     }
 
     // Lower crossbars & storage shelf
-    const shelf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.32, 0.04, 0.6)), this.darkWoodMat);
+    const shelf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.32, 0.04, 0.62)), this.darkWoodMat);
     shelf.position.set(0, 0.24, 0);
     shelf.receiveShadow = true;
     this.benchMeshGroup.add(shelf);
 
     // Heavy Tabletop slab (top sits flush at TABLETOP_Y = 0.905)
-    const tabletop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.56, 0.07, 0.82)), this.woodMat);
+    const tabletop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.56, 0.07, 0.84)), this.woodMat);
     tabletop.position.set(0, TABLETOP_Y - 0.035, 0);
     tabletop.castShadow = true;
     tabletop.receiveShadow = true;
     this.benchMeshGroup.add(tabletop);
 
+    // Central 3×3 inlaid crafting board plate & divider lines
+    const boardPlate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.006, 0.52)), this.darkWoodMat);
+    boardPlate.position.set(0, TABLETOP_Y + 0.002, 0);
+    boardPlate.receiveShadow = true;
+    this.benchMeshGroup.add(boardPlate);
+
+    const gridBarXGeo = trackGeo(new THREE.BoxGeometry(0.54, 0.008, 0.01));
+    const gridBarZGeo = trackGeo(new THREE.BoxGeometry(0.01, 0.008, 0.50));
+    for (const barZ of [-0.082, 0.082]) {
+      const hBar = new THREE.Mesh(gridBarXGeo, this.bronzeMat);
+      hBar.position.set(0, TABLETOP_Y + 0.005, barZ);
+      this.benchMeshGroup.add(hBar);
+    }
+    for (const barX of [-0.088, 0.088]) {
+      const vBar = new THREE.Mesh(gridBarZGeo, this.bronzeMat);
+      vBar.position.set(barX, TABLETOP_Y + 0.005, 0);
+      this.benchMeshGroup.add(vBar);
+    }
+
     // Bronze corner brackets
     const bracketGeo = trackGeo(new THREE.BoxGeometry(0.1, 0.08, 0.1));
     for (const [bx, bz] of [
-      [-0.74, -0.37],
-      [0.74, -0.37],
-      [-0.74, 0.37],
-      [0.74, 0.37],
+      [-0.74, -0.38],
+      [0.74, -0.38],
+      [-0.74, 0.38],
+      [0.74, 0.38],
     ]) {
       const b = new THREE.Mesh(bracketGeo, this.bronzeMat);
       b.position.set(bx, TABLETOP_Y - 0.035, bz);
       this.benchMeshGroup.add(b);
     }
 
-    // Recessed Iron Forging Anvil Block (top center)
-    const anvilBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.035, 0.2)), this.stoneMat);
+    // Recessed Iron Forging Anvil Block (back-right)
+    const anvilBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.03, 0.18)), this.stoneMat);
     anvilBase.position.set(ANVIL_LOCAL.x, TABLETOP_Y + 0.012, ANVIL_LOCAL.z);
     anvilBase.receiveShadow = true;
     this.benchMeshGroup.add(anvilBase);
 
-    const anvilTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.038, 0.14)), this.ironMat);
-    anvilTop.position.set(ANVIL_LOCAL.x, TABLETOP_Y + 0.04, ANVIL_LOCAL.z);
+    const anvilTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.035, 0.12)), this.ironMat);
+    anvilTop.position.set(ANVIL_LOCAL.x, TABLETOP_Y + 0.038, ANVIL_LOCAL.z);
     anvilTop.castShadow = true;
     anvilTop.receiveShadow = true;
     this.benchMeshGroup.add(anvilTop);
-
-    // Decorative back-edge tool rest bar
-    const toolRack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.04, 0.06)), this.darkWoodMat);
-    toolRack.position.set(0.38, TABLETOP_Y + 0.02, -0.34);
-    this.benchMeshGroup.add(toolRack);
   }
 
-  private buildInteractiveTray(
+  private buildWorkSlots(
     trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
     trackMat: <T extends THREE.Material>(m: T) => T,
   ): void {
-    // Wooden tray frame on left side of tabletop
-    const trayBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.018, 0.5)), this.darkWoodMat);
-    trayBase.position.set(TRAY_LOCAL_X, TABLETOP_Y + 0.008, TRAY_LOCAL_Z);
-    trayBase.receiveShadow = true;
-    this.benchMeshGroup.add(trayBase);
+    const slotRingGeo = trackGeo(new THREE.RingGeometry(0.052, 0.072, 22));
+    slotRingGeo.rotateX(-Math.PI / 2);
+    const guideRingGeo = trackGeo(new THREE.RingGeometry(0.032, 0.046, 18));
+    guideRingGeo.rotateX(-Math.PI / 2);
+    const slotPadGeo = trackGeo(new THREE.BoxGeometry(0.132, 0.007, 0.128));
+    const slotHitGeo = trackGeo(new THREE.BoxGeometry(0.155, 0.14, 0.148));
 
-    const rimFront = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.38, 0.032, 0.025)), this.bronzeMat);
-    rimFront.position.set(TRAY_LOCAL_X, TABLETOP_Y + 0.018, TRAY_LOCAL_Z + 0.25);
-    this.benchMeshGroup.add(rimFront);
+    WORK_SLOT_OFFSETS.forEach((off, idx) => {
+      const row = Math.floor(idx / WORKBENCH_GRID_COLS) + 1;
+      const col = (idx % WORKBENCH_GRID_COLS) + 1;
 
-    const trayHitGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.075, 0.14, 8));
-    const trayRingGeo = trackGeo(new THREE.RingGeometry(0.058, 0.078, 18));
-    trayRingGeo.rotateX(-Math.PI / 2);
+      const pad = new THREE.Mesh(slotPadGeo, this.woodMat);
+      pad.position.set(off.x, TABLETOP_Y + 0.006, off.z);
+      this.benchMeshGroup.add(pad);
 
-    WORKBENCH_CRAFTABLE_MATERIAL_IDS.forEach((itemId, idx) => {
-      const off = TRAY_ITEM_OFFSETS[idx % TRAY_ITEM_OFFSETS.length];
-      const px = TRAY_LOCAL_X + off.x;
-      const pz = TRAY_LOCAL_Z + off.z;
+      const mat = trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xf4d799,
+          transparent: true,
+          opacity: 0.4,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      const ring = new THREE.Mesh(slotRingGeo, mat);
+      ring.position.set(off.x, TABLETOP_Y + 0.012, off.z);
+      this.stationGroup.add(ring);
 
-      const grp = new THREE.Group();
-      grp.position.set(px, TABLETOP_Y + 0.02, pz);
-      this.buildMaterialClusterVisual(grp, itemId, 0.9);
-      this.stationGroup.add(grp);
-
-      const ringMat = trackMat(
+      const guideMat = trackMat(
         new THREE.MeshBasicMaterial({
           color: 0x38bdf8,
           transparent: true,
@@ -527,52 +766,9 @@ export class WorkbenchRenderer {
           depthWrite: false,
         }),
       );
-      const ring = new THREE.Mesh(trayRingGeo, ringMat);
-      ring.position.set(px, TABLETOP_Y + 0.021, pz);
-      this.stationGroup.add(ring);
-
-      const hitMesh = new THREE.Mesh(trayHitGeo, this.hitboxMat);
-      hitMesh.position.set(px, TABLETOP_Y + 0.06, pz);
-      const def = getItemDefinition(itemId);
-      hitMesh.userData.wbTarget = {
-        kind: 'supply',
-        itemId,
-        label: `Pegar ${def?.name ?? itemId}`,
-        localPos: new THREE.Vector3(px, TABLETOP_Y + 0.04, pz),
-      };
-      this.stationGroup.add(hitMesh);
-      this.interactHitboxes.push(hitMesh);
-
-      this.trayGroups.set(itemId, { group: grp, ring, ringMat });
-    });
-  }
-
-  private buildWorkSlots(
-    trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
-    trackMat: <T extends THREE.Material>(m: T) => T,
-  ): void {
-    const slotRingGeo = trackGeo(new THREE.RingGeometry(0.065, 0.092, 22));
-    slotRingGeo.rotateX(-Math.PI / 2);
-    const slotPadGeo = trackGeo(new THREE.CylinderGeometry(0.068, 0.068, 0.008, 16));
-    const slotHitGeo = trackGeo(new THREE.CylinderGeometry(0.098, 0.098, 0.16, 10));
-
-    WORK_SLOT_OFFSETS.forEach((off, idx) => {
-      const pad = new THREE.Mesh(slotPadGeo, this.darkWoodMat);
-      pad.position.set(off.x, TABLETOP_Y + 0.004, off.z);
-      this.benchMeshGroup.add(pad);
-
-      const mat = trackMat(
-        new THREE.MeshBasicMaterial({
-          color: 0xf4d799,
-          transparent: true,
-          opacity: 0.45,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-      );
-      const ring = new THREE.Mesh(slotRingGeo, mat);
-      ring.position.set(off.x, TABLETOP_Y + 0.012, off.z);
-      this.stationGroup.add(ring);
+      const guideRing = new THREE.Mesh(guideRingGeo, guideMat);
+      guideRing.position.set(off.x, TABLETOP_Y + 0.013, off.z);
+      this.stationGroup.add(guideRing);
 
       const contentGroup = new THREE.Group();
       contentGroup.position.set(off.x, TABLETOP_Y + 0.015, off.z);
@@ -583,13 +779,13 @@ export class WorkbenchRenderer {
       hit.userData.wbTarget = {
         kind: 'slot',
         slotIndex: idx,
-        label: `Encaixe ${idx + 1}`,
+        label: `Ponto [${row},${col}]`,
         localPos: new THREE.Vector3(off.x, TABLETOP_Y + 0.04, off.z),
       };
       this.stationGroup.add(hit);
       this.interactHitboxes.push(hit);
 
-      this.slotRings.push({ ring, mat, contentGroup });
+      this.slotRings.push({ ring, mat, guideRing, guideMat, contentGroup });
     });
   }
 
@@ -603,24 +799,24 @@ export class WorkbenchRenderer {
     this.handAttachmentRoot.add(this.handMaterialGroup);
 
     // Forging hammer
-    const hammerHandle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.015, 0.018, 0.34, 8)), this.darkWoodMat);
-    hammerHandle.position.set(0, 0.12, 0.02);
+    const hammerHandle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.015, 0.018, 0.32, 8)), this.darkWoodMat);
+    hammerHandle.position.set(0, 0.11, 0.02);
     hammerHandle.rotation.x = Math.PI * 0.45;
     this.handHammerGroup.add(hammerHandle);
-    const hammerHead = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.075, 0.065, 0.15)), this.ironMat);
-    hammerHead.position.set(0, 0.14, 0.25);
+    const hammerHead = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.07, 0.06, 0.14)), this.ironMat);
+    hammerHead.position.set(0, 0.13, 0.23);
     hammerHead.castShadow = true;
     this.handHammerGroup.add(hammerHead);
     this.handHammerGroup.visible = false;
     this.handAttachmentRoot.add(this.handHammerGroup);
 
     // Carving hatchet
-    const hatchetHandle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.014, 0.017, 0.32, 8)), this.woodMat);
-    hatchetHandle.position.set(0, 0.12, 0.02);
+    const hatchetHandle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.014, 0.017, 0.30, 8)), this.woodMat);
+    hatchetHandle.position.set(0, 0.11, 0.02);
     hatchetHandle.rotation.x = Math.PI * 0.45;
     this.handHatchetGroup.add(hatchetHandle);
-    const hatchetBlade = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.02, 0.095, 0.12)), this.ironMat);
-    hatchetBlade.position.set(0, 0.13, 0.24);
+    const hatchetBlade = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.02, 0.09, 0.11)), this.ironMat);
+    hatchetBlade.position.set(0, 0.12, 0.22);
     hatchetBlade.castShadow = true;
     this.handHatchetGroup.add(hatchetBlade);
     this.handHatchetGroup.visible = false;
@@ -630,7 +826,7 @@ export class WorkbenchRenderer {
   private buildMaterialClusterVisual(target: THREE.Group, itemId: string, scale = 1, count = 1): void {
     const shown = Math.min(3, Math.max(1, count));
     for (let i = 0; i < shown; i++) {
-      const stackY = i * 0.032 * scale;
+      const stackY = i * 0.028 * scale;
       const rotY = i * 0.65;
       let mesh: THREE.Mesh;
       if (itemId === 'wood_timber') {
@@ -645,7 +841,7 @@ export class WorkbenchRenderer {
         mesh = new THREE.Mesh(this.stoneChunkGeo, this.stoneMat);
       }
       mesh.scale.setScalar(scale);
-      mesh.position.set((i % 2 === 0 ? 0 : 0.015) * scale, stackY + 0.02, 0);
+      mesh.position.set((i % 2 === 0 ? 0 : 0.012) * scale, stackY + 0.018, 0);
       mesh.rotation.y = rotY;
       mesh.castShadow = true;
       target.add(mesh);
@@ -660,7 +856,7 @@ export class WorkbenchRenderer {
     slot.contentGroup.userData.visualTag = tag;
     slot.contentGroup.clear();
     if (itemId && quantity > 0) {
-      this.buildMaterialClusterVisual(slot.contentGroup, itemId, 0.95, quantity);
+      this.buildMaterialClusterVisual(slot.contentGroup, itemId, 0.88, quantity);
     }
   }
 
@@ -684,13 +880,13 @@ export class WorkbenchRenderer {
             : this.woodMat;
 
     const piece = new THREE.Mesh(this.ironOreGeo, mat);
-    piece.scale.set(1.65, 1.35, 2.2);
+    piece.scale.set(1.5, 1.25, 2.0);
     piece.castShadow = true;
     this.outputPedestalGroup.add(piece);
 
     const accent = new THREE.Mesh(this.plankGeo, this.bronzeMat);
-    accent.scale.set(1.2, 0.6, 0.8);
-    accent.position.y = -0.025;
+    accent.scale.set(1.1, 0.55, 0.75);
+    accent.position.y = -0.022;
     this.outputPedestalGroup.add(accent);
   }
 
@@ -699,7 +895,7 @@ export class WorkbenchRenderer {
     if (this.handAttachmentRoot.parent) {
       this.handAttachmentRoot.parent.remove(this.handAttachmentRoot);
     }
-    rig.elbowR.add(this.handAttachmentRoot);
+    rig.elbowL.add(this.handAttachmentRoot);
     this.attachedRig = rig;
   }
 
@@ -707,16 +903,51 @@ export class WorkbenchRenderer {
     return this.stationGroup;
   }
 
+  public getRecipeBookWorldPos(station: WorkbenchStationRecord): THREE.Vector3 {
+    return benchLocalToWorld(station, BOOK_LOCAL.x, TABLETOP_Y + 0.05, BOOK_LOCAL.z, _localVec.clone());
+  }
+
+  public getInteractiveTargetsMeta(): ReadonlyArray<{ kind: WorkbenchInteractiveHit['kind']; label: string }> {
+    return this.interactHitboxes
+      .map((m) => m.userData.wbTarget as { kind: WorkbenchInteractiveHit['kind']; label: string } | undefined)
+      .filter((t): t is { kind: WorkbenchInteractiveHit['kind']; label: string } => Boolean(t));
+  }
+
   public raycastTarget(raycaster: THREE.Raycaster): WorkbenchInteractiveHit | null {
     if (!this.stationGroup.visible) return null;
     this.stationGroup.updateMatrixWorld(true);
-    const hits = raycaster.intersectObjects(this.interactHitboxes, false);
+
+    if (this.bookIsOpenInScene) {
+      const bookHits = raycaster.intersectObjects(this.physicalBook.openHitboxes, false);
+      if (bookHits.length > 0) {
+        const meta = bookHits[0].object.userData.wbBookTarget as BookSubTargetMeta | undefined;
+        if (meta) {
+          const wp = bookHits[0].object.getWorldPosition(_tmpVec.clone());
+          if (meta.kind === 'book_category_tab') {
+            this.activeHoveredTarget = {
+              kind: 'book_category_tab',
+              categoryLabel: meta.categoryLabel,
+              label: meta.label,
+              worldPos: wp,
+            };
+          } else {
+            this.activeHoveredTarget = { kind: meta.kind, label: meta.label, worldPos: wp };
+          }
+          return this.activeHoveredTarget;
+        }
+      }
+    }
+
+    const benchHits = raycaster.intersectObjects(this.interactHitboxes, false);
+    const hits = this.bookIsOpenInScene
+      ? benchHits.filter((h) => h.object !== this.physicalBook.closedHitbox)
+      : benchHits;
     if (hits.length === 0) {
       this.activeHoveredTarget = null;
       return null;
     }
     const meta = hits[0].object.userData.wbTarget as
-      | { kind: 'supply'; itemId: string; label: string; localPos: THREE.Vector3 }
+      | { kind: 'recipe_book'; label: string; localPos: THREE.Vector3 }
       | { kind: 'slot'; slotIndex: number; label: string; localPos: THREE.Vector3 }
       | { kind: 'execute'; label: string; localPos: THREE.Vector3 }
       | { kind: 'output'; label: string; localPos: THREE.Vector3 }
@@ -726,8 +957,8 @@ export class WorkbenchRenderer {
       return null;
     }
     const wp = hits[0].object.getWorldPosition(_tmpVec.clone());
-    if (meta.kind === 'supply') {
-      this.activeHoveredTarget = { kind: 'supply', itemId: meta.itemId, label: meta.label, worldPos: wp };
+    if (meta.kind === 'recipe_book') {
+      this.activeHoveredTarget = { kind: 'recipe_book', label: meta.label, worldPos: wp };
     } else if (meta.kind === 'slot') {
       this.activeHoveredTarget = { kind: 'slot', slotIndex: meta.slotIndex, label: meta.label, worldPos: wp };
     } else if (meta.kind === 'execute') {
@@ -745,14 +976,15 @@ export class WorkbenchRenderer {
   public sync(
     station: WorkbenchStationRecord | null,
     session: WorkbenchSessionState,
-    supply: readonly WorkbenchSupplyEntry[],
     playerNear: boolean,
     rig: CharacterRig | null,
     elapsed: number,
+    recipeBookSnapshot?: StationRecipeBookSnapshot | null,
   ): void {
     if (!station) {
       this.stationGroup.visible = false;
       this.currentStationId = null;
+      this.bookIsOpenInScene = false;
       if (this.attachedRig) {
         this.handAttachmentRoot.visible = false;
       }
@@ -763,28 +995,30 @@ export class WorkbenchRenderer {
     this.currentStationId = station.id;
     this.stationGroup.position.set(station.x, station.y, station.z);
     this.stationGroup.rotation.set(0, station.yaw, 0);
+    this.bookIsOpenInScene = session.active && session.book.open;
 
     // Proximity floor highlight when nearby & not yet seated
     this.proximityMat.opacity = !session.active && playerNear ? 0.42 + 0.14 * Math.sin(elapsed * 3.8) : 0;
 
-    // Tray supply piles
-    const supplyMap = new Map<string, number>();
-    for (let i = 0; i < supply.length; i++) {
-      supplyMap.set(supply[i].itemId, supply[i].availableCount);
-    }
-    for (const [itemId, entry] of this.trayGroups.entries()) {
-      const avail = supplyMap.get(itemId) ?? 0;
-      entry.group.visible = avail > 0;
-      const isHovered =
-        session.active &&
-        this.activeHoveredTarget?.kind === 'supply' &&
-        this.activeHoveredTarget.itemId === itemId;
-      const isHeld = session.grabbedItemId === itemId;
-      entry.ringMat.opacity = isHeld ? 0.88 : isHovered && avail > 0 ? 0.78 : session.active && avail > 0 ? 0.16 : 0;
-      entry.ringMat.color.setHex(isHeld ? 0xfde047 : 0x38bdf8);
-    }
+    // Physical 3D Recipe Book articulation & texture refresh
+    const stationDef = getCraftingStationDef(station.stationType ?? session.stationType);
+    this.physicalBook.sync(stationDef, session.book, recipeBookSnapshot ?? null, elapsed);
 
-    // Work slots
+    const isBookHovered = session.active && this.activeHoveredTarget?.kind === 'recipe_book';
+    this.recipeBookHighlightMat.opacity = session.book.open
+      ? 0
+      : isBookHovered
+        ? 0.72
+        : session.active
+          ? 0.18 + 0.06 * Math.sin(elapsed * 2.6)
+          : 0;
+    this.recipeBookHighlightMat.color.setHex(0x38bdf8);
+
+    const guideRecipe = session.book.selectedGuideRecipeId
+      ? getWorkbenchRecipeById(session.book.selectedGuideRecipeId)
+      : null;
+
+    // 3×3 Work slots (+ optional soft guide pattern hint rings when player pinned a guide)
     for (let i = 0; i < this.slotRings.length; i++) {
       const sl = session.workSlots[i];
       this.rebuildSlotContent(i, sl?.itemId ?? null, sl?.quantity ?? 0);
@@ -800,16 +1034,28 @@ export class WorkbenchRenderer {
         ring.mat.opacity = 0.92;
         ring.mat.color.setHex(session.grabbedItemId ? 0x34d399 : 0x38bdf8);
       } else if (sl) {
-        ring.mat.opacity = 0.65;
+        ring.mat.opacity = 0.7;
         ring.mat.color.setHex(session.matchedRecipe ? 0xfbbf24 : 0xf4d799);
       } else {
-        ring.mat.opacity = session.grabbedItemId ? 0.52 : 0.25;
+        ring.mat.opacity = session.grabbedItemId ? 0.52 : 0.24;
         ring.mat.color.setHex(0xf4d799);
+      }
+
+      const expectedGuideItemId = guideRecipe?.pattern3x3[i] ?? null;
+      if (session.active && expectedGuideItemId && (!sl || sl.itemId !== expectedGuideItemId)) {
+        ring.guideMat.opacity = 0.42 + 0.18 * Math.sin(elapsed * 3.2 + i * 0.4);
+        ring.guideMat.color.setHex(sl ? 0xf87171 : 0x38bdf8);
+      } else {
+        ring.guideMat.opacity = 0;
       }
     }
 
     // Anvil execution trigger highlight
-    const canExecute = session.active && Boolean(session.matchedRecipe) && !session.grabbedItemId && session.phase !== 'executing_operation';
+    const canExecute =
+      session.active &&
+      Boolean(session.matchedRecipe) &&
+      !session.grabbedItemId &&
+      session.phase !== 'executing_operation';
     const isAnvilHovered = session.active && this.activeHoveredTarget?.kind === 'execute';
     this.anvilHighlightMat.opacity =
       session.phase === 'executing_operation'
@@ -819,13 +1065,15 @@ export class WorkbenchRenderer {
           : isAnvilHovered
             ? 0.45
             : 0;
-    this.anvilHighlightMat.color.setHex(canExecute || session.phase === 'executing_operation' ? 0xf59e0b : 0x7dd3fc);
+    this.anvilHighlightMat.color.setHex(
+      canExecute || session.phase === 'executing_operation' ? 0xf59e0b : 0x7dd3fc,
+    );
 
     // Output pedestal
     this.rebuildOutputContent(session.outputPending?.itemId ?? null);
     if (session.outputPending) {
       this.outputPedestalGroup.rotation.y = elapsed * 1.3;
-      this.outputPedestalGroup.position.y = TABLETOP_Y + 0.095 + Math.sin(elapsed * 3.4) * 0.012;
+      this.outputPedestalGroup.position.y = TABLETOP_Y + 0.088 + Math.sin(elapsed * 3.4) * 0.01;
       this.outputGlowMat.opacity = 0.7 + 0.22 * Math.sin(elapsed * 4.5);
     } else {
       this.outputGlowMat.opacity = 0;
@@ -850,7 +1098,7 @@ export class WorkbenchRenderer {
           this.handMaterialGroup.userData.itemId = heldMatId ?? 'none';
           this.handMaterialGroup.clear();
           if (heldMatId) {
-            this.buildMaterialClusterVisual(this.handMaterialGroup, heldMatId, 0.92, 1);
+            this.buildMaterialClusterVisual(this.handMaterialGroup, heldMatId, 0.85, 1);
           }
         }
         this.handMaterialGroup.visible = Boolean(heldMatId) && session.phase !== 'executing_operation';
@@ -877,6 +1125,7 @@ export class WorkbenchRenderer {
     if (this.handAttachmentRoot.parent) {
       this.handAttachmentRoot.parent.remove(this.handAttachmentRoot);
     }
+    this.physicalBook.dispose();
     this.disposablesGeo.forEach((g) => g.dispose());
     this.disposablesMat.forEach((m) => m.dispose());
     if (this.root.parent) {

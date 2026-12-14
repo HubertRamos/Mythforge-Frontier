@@ -132,12 +132,16 @@ export function stepCameraAdaptation(
   desiredTpDistance: number,
   dt: number,
   config: CameraAdaptationConfig = DEFAULT_CAMERA_ADAPTATION_CONFIG,
+  forcedFirstPerson = false,
 ): void {
   const confinement = computeConfinementScore(probes);
   state.confinementScore = confinement;
 
-  // Hysteresis + dwell timers for 3P <-> 1P transitions
-  if (!state.targetFirstPerson) {
+  if (forcedFirstPerson) {
+    state.targetFirstPerson = true;
+    state.enterDwellTimer = 0;
+    state.exitDwellTimer = 0;
+  } else if (!state.targetFirstPerson) {
     state.exitDwellTimer = 0;
     if (confinement >= config.enterFpThreshold) {
       state.enterDwellTimer += dt;
@@ -280,6 +284,7 @@ export class SceneCameraEnvironment {
     dt: number,
     zones?: readonly TerrainZone[],
     voxelCollider?: VoxelColliderQuery,
+    forcedFirstPerson = false,
   ): CameraAdaptationState {
     const useAnalyticalTerrain = Boolean(zones && zones.length > 0);
     this.collectWorldRoots(
@@ -431,7 +436,14 @@ export class SceneCameraEnvironment {
     this.lastProbes.occluderCount = _seenOccluders.size;
 
     // 3. Step spatial adaptation state & smooth fader transitions
-    stepCameraAdaptation(this.state, this.lastProbes, desiredTpDistance, dt, this.config);
+    stepCameraAdaptation(
+      this.state,
+      this.lastProbes,
+      desiredTpDistance,
+      dt,
+      this.config,
+      forcedFirstPerson,
+    );
 
     // When fully in 1P (fpBlend > 0.88), let objects restore cleanly behind player;
     // during transition or 3P, keep obstructing objects faded.

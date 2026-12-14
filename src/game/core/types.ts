@@ -205,6 +205,7 @@ export type EquipmentKind =
   | 'bow'
   | 'weapon'
   | 'consumable'
+  | 'material'
   | 'building_tool'
   | 'shovel'
   | 'pickaxe'
@@ -343,11 +344,21 @@ export interface TerraformingHudSnapshot {
 export interface WorkbenchHudSnapshot {
   active: boolean;
   phase: 'idle' | 'entering' | 'manipulating' | 'executing_operation' | 'output_ready' | 'exiting';
+  stationType: import('../crafting/craftingStations').CraftingStationType;
   stationName: string | null;
+  recipeBookOpen: boolean;
+  bookPageIndex: number;
+  bookTotalPages: number;
+  bookSelectedGuideRecipeId: string | null;
+  bookActiveRecipeDiscovered: boolean;
+  bookActiveRecipeName: string | null;
+  bookActiveCategoryLabel: string | null;
+  recipeBook: import('../crafting/stationRecipeBook').StationRecipeBookSnapshot | null;
   grabbedItemId: string | null;
   grabbedItemName: string | null;
+  selectedHotbarMaterialName: string | null;
+  canWithdrawSelectedSlot: boolean;
   workSlots: readonly ({ itemId: string; itemName: string; quantity: number } | null)[];
-  supplyItems: readonly { itemId: string; name: string; availableCount: number }[];
   matchedRecipe: {
     id: string;
     outputItemId: string;
