@@ -15,6 +15,11 @@ import {
   WORLD_SIZE,
 } from './worldConfig';
 import { WorldGeographicModel } from './worldData';
+import {
+  migrateLegacy16x9Bitset,
+  migrateLegacy16x9Coord,
+  WORLD_GEO_LAYOUT_VERSION,
+} from './worldGeoMigration';
 import { resolveSubterraneanLayer, SubterraneanLayer } from './worldMaterialSystem';
 import type {
   CivilizationRecord,
@@ -215,6 +220,7 @@ function countBitsInBytes(bytes: Uint8Array): number {
 
 interface SerializedWorldMapState {
   version: 1;
+  geoLayoutVersion?: number;
   seed: string;
   surfaceRle: string;
   subterraneanRle: string;

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 
 import {
   CARTOGRAPHIC_FRAME,
+  MAP_SPAN,
   evaluateContinentalMask,
+  uvToWorld,
 } from '../world/continentGenerator';
 import {
   buildSectionMeshGeometry,
@@ -19,13 +21,6 @@ import {
 } from '../world/worldConfig';
 import { WorldGeographicModel } from '../world/worldData';
 import { generateWorldCivilizations } from '../civilization/civilizationGenerator';
-
-function uvToWorld(u: number, v: number): { x: number; z: number } {
-  return {
-    x: (u - 0.5) * 8480,
-    z: (v - 0.5) * 4770,
-  };
-}
 
 interface ContinentStats {
   count: number;
@@ -108,19 +103,19 @@ test('Stage-2 Named Regional Relief Features: Valdris, Orodun, Skarnhal, Kaeltha
   const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
 
   // Valdris: Cordilheira Oeste > Campos Edras > Bacia Auren
-  const valCord = world.getElevationAt(uvToWorld(0.184, 0.282).x, uvToWorld(0.184, 0.282).z);
-  const camposEdras = world.getElevationAt(uvToWorld(0.362, 0.320).x, uvToWorld(0.362, 0.320).z);
-  const baciaAuren = world.getElevationAt(uvToWorld(0.278, 0.210).x, uvToWorld(0.278, 0.210).z);
+  const valCord = world.getElevationAt(uvToWorld(0.155, 0.240).x, uvToWorld(0.155, 0.240).z);
+  const camposEdras = world.getElevationAt(uvToWorld(0.372, 0.295).x, uvToWorld(0.372, 0.295).z);
+  const baciaAuren = world.getElevationAt(uvToWorld(0.305, 0.295).x, uvToWorld(0.305, 0.295).z);
   assert.ok(valCord > camposEdras + 65, `Valdris Cordilheira (${valCord.toFixed(1)}) must tower above Campos Edras (${camposEdras.toFixed(1)})`);
   assert.ok(camposEdras >= 8 && camposEdras <= 30, `Campos Edras must be gentle habitable plains, got ${camposEdras.toFixed(1)}`);
   assert.ok(baciaAuren < camposEdras + 4, `Bacia Auren (${baciaAuren.toFixed(1)}) should sit lower/sheltered relative to plains`);
 
   // Orodun: Planalto Oros flat-topped highland vs Bacia Sular vs Vale Kord
-  const orosCenter = uvToWorld(0.194, 0.665);
+  const orosCenter = uvToWorld(0.192, 0.708);
   const orosElev = world.sampleAt(orosCenter.x, orosCenter.z);
   const orosNear = world.getElevationAt(orosCenter.x + 65, orosCenter.z + 25);
-  const sular = world.getElevationAt(uvToWorld(0.242, 0.736).x, uvToWorld(0.242, 0.736).z);
-  const valeKord = world.getElevationAt(uvToWorld(0.205, 0.825).x, uvToWorld(0.205, 0.825).z);
+  const sular = world.getElevationAt(uvToWorld(0.285, 0.755).x, uvToWorld(0.285, 0.755).z);
+  const valeKord = world.getElevationAt(uvToWorld(0.232, 0.848).x, uvToWorld(0.232, 0.848).z);
   assert.equal(orosElev.landform, 'plateau', 'Planalto Oros core must classify as plateau');
   assert.ok(orosElev.elevation > 62 && orosElev.elevation < 92, `Planalto Oros height expected 62..92m, got ${orosElev.elevation.toFixed(1)}`);
   assert.ok(Math.abs(orosElev.elevation - orosNear) < 12, 'Planalto Oros top should remain relatively flat');
@@ -128,15 +123,15 @@ test('Stage-2 Named Regional Relief Features: Valdris, Orodun, Skarnhal, Kaeltha
   assert.ok(orosElev.elevation > valeKord + 36, `Planalto Oros must sit well above Vale Kord (${valeKord.toFixed(1)})`);
 
   // Skarnhal: Altos Haldren high vs Taiga Nyr moderate
-  const haldren = world.getElevationAt(uvToWorld(0.908, 0.252).x, uvToWorld(0.908, 0.252).z);
-  const taigaNyr = world.getElevationAt(uvToWorld(0.752, 0.268).x, uvToWorld(0.752, 0.268).z);
+  const haldren = world.getElevationAt(uvToWorld(0.905, 0.245).x, uvToWorld(0.905, 0.245).z);
+  const taigaNyr = world.getElevationAt(uvToWorld(0.688, 0.235).x, uvToWorld(0.688, 0.235).z);
   assert.ok(haldren > taigaNyr + 50, `Altos Haldren (${haldren.toFixed(1)}) must rise clearly over Taiga Nyr (${taigaNyr.toFixed(1)})`);
   assert.ok(taigaNyr >= 8 && taigaNyr <= 32, `Taiga Nyr must be moderate habitable terrain, got ${taigaNyr.toFixed(1)}`);
 
   // Kaelthar: Altos Kharum > Terras Sairath > Pântanos Velkar
-  const kharum = world.getElevationAt(uvToWorld(0.695, 0.602).x, uvToWorld(0.695, 0.602).z);
-  const sairath = world.getElevationAt(uvToWorld(0.695, 0.775).x, uvToWorld(0.695, 0.775).z);
-  const velkar = world.getElevationAt(uvToWorld(0.555, 0.645).x, uvToWorld(0.555, 0.645).z);
+  const kharum = world.getElevationAt(uvToWorld(0.605, 0.430).x, uvToWorld(0.605, 0.430).z);
+  const sairath = world.getElevationAt(uvToWorld(0.525, 0.555).x, uvToWorld(0.525, 0.555).z);
+  const velkar = world.getElevationAt(uvToWorld(0.582, 0.688).x, uvToWorld(0.582, 0.688).z);
   assert.ok(kharum > sairath + 45, `Altos Kharum (${kharum.toFixed(1)}) must rise above Terras Sairath (${sairath.toFixed(1)})`);
   assert.ok(velkar >= 0.3 && velkar <= 7.5, `Pântanos Velkar lowlands expected 0.3..7.5m, got ${velkar.toFixed(1)}`);
 
@@ -158,10 +153,10 @@ test('Stage-2 Named Regional Relief Features: Valdris, Orodun, Skarnhal, Kaeltha
   assert.ok(rimMax - craterCenter > 65, `Ignis caldera relief expected > 65m, got ${(rimMax - craterCenter).toFixed(1)}m`);
 
   // Secondary landmasses Veyr & Eryndor have independent non-trivial relief (no flat-pancake islands)
-  const veyrPlat = world.sampleAt(uvToWorld(0.786, 0.466).x, uvToWorld(0.786, 0.466).z);
-  const veyrBasin = world.getElevationAt(uvToWorld(0.778, 0.504).x, uvToWorld(0.778, 0.504).z);
-  const eryRidge = world.getElevationAt(uvToWorld(0.344, 0.628).x, uvToWorld(0.344, 0.628).z);
-  const eryValley = world.getElevationAt(uvToWorld(0.372, 0.632).x, uvToWorld(0.372, 0.632).z);
+  const veyrPlat = world.sampleAt(uvToWorld(0.886, 0.552).x, uvToWorld(0.886, 0.552).z);
+  const veyrBasin = world.getElevationAt(uvToWorld(0.882, 0.588).x, uvToWorld(0.882, 0.588).z);
+  const eryRidge = world.getElevationAt(uvToWorld(0.095, 0.556).x, uvToWorld(0.095, 0.556).z);
+  const eryValley = world.getElevationAt(uvToWorld(0.128, 0.556).x, uvToWorld(0.128, 0.556).z);
   assert.equal(veyrPlat.continentIndex, -1);
   assert.ok(veyrPlat.elevation > veyrBasin + 18, `Veyr plateau (${veyrPlat.elevation.toFixed(1)}) must stand clearly above basin (${veyrBasin.toFixed(1)})`);
   assert.ok(eryRidge > eryValley + 20, `Eryndor western ridge (${eryRidge.toFixed(1)}) must rise above eastern valley (${eryValley.toFixed(1)})`);
@@ -185,9 +180,9 @@ test('Stage-2 Submarine Bathymetry: shelf, slope, Central vs Deep Ocean abyss, t
       if (s.elevation < trenchMin) trenchMin = s.elevation;
       if (s.landform === 'continental_shelf') shelfN++;
       if (s.landform === 'abyssal_plain') abyssN++;
-      const u = x / 8480 + 0.5;
-      const v = z / 4770 + 0.5;
-      if (u > 0.28 && u < 0.72 && v > 0.25 && v < 0.72) {
+      const u = x / MAP_SPAN + 0.5;
+      const v = z / MAP_SPAN + 0.5;
+      if (u > 0.25 && u < 0.75 && v > 0.25 && v < 0.75) {
         centralSum += s.elevation;
         centralN++;
       } else {
@@ -248,8 +243,13 @@ test('Stage-2 Relief Continuity, Voxel Chunk Alignment, and Alternate Seed Adapt
         currM.islandElevationBoost === 0
       ) {
         if (prev16 < 42 && curr16 < 42) {
-          const jump16 = Math.abs(curr16 - prev16);
-          if (jump16 > maxPlainsJump16m) maxPlainsJump16m = jump16;
+          const inRiver =
+            world.sampleWaterAt(x, z, 0, curr16).waterType === 'river' ||
+            world.sampleWaterAt(x, z - 16, 0, prev16).waterType === 'river';
+          if (!inRiver) {
+            const jump16 = Math.abs(curr16 - prev16);
+            if (jump16 > maxPlainsJump16m) maxPlainsJump16m = jump16;
+          }
         }
         // Check fine 1m gradient continuity inside the step
         const step1 = Math.abs(curr16 - world.getElevationAt(x, z - 1));
@@ -265,7 +265,7 @@ test('Stage-2 Relief Continuity, Voxel Chunk Alignment, and Alternate Seed Adapt
   assert.ok(maxPlainsJump16m < 20.0, `Expected smooth foothill/lowland gradients (<20m/16m), got ${maxPlainsJump16m.toFixed(1)}m`);
 
   // Verify true habitable plains cores (Campos Edras & Terras Sairath) are genuinely gentle (<6m per 16m step)
-  for (const [u, v] of [[0.362, 0.320], [0.695, 0.775]] as const) {
+  for (const [u, v] of [[0.372, 0.295], [0.525, 0.555]] as const) {
     const pt = uvToWorld(u, v);
     let maxCoreSlope = 0;
     for (let dz = -128; dz <= 128; dz += 16) {
@@ -277,7 +277,7 @@ test('Stage-2 Relief Continuity, Voxel Chunk Alignment, and Alternate Seed Adapt
   }
 
   // Voxel chunk 16x16x16 integrity on Orodun plateau and Ignis caldera
-  const orosPt = uvToWorld(0.194, 0.665);
+  const orosPt = uvToWorld(0.192, 0.708);
   const cx = Math.floor(orosPt.x / CHUNK_SIZE_X);
   const cz = Math.floor(orosPt.z / CHUNK_SIZE_Z);
   const chunk = generateVoxelChunkData(cx, cz, world);

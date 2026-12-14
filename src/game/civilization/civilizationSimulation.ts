@@ -1,5 +1,9 @@
 import { CHUNK_SIZE_X, CHUNK_SIZE_Z, SEA_LEVEL, WORLD_HALF_SIZE } from '../world/worldConfig';
 import type { WorldGeographicModel } from '../world/worldData';
+import {
+  migrateLegacy16x9CivState,
+  WORLD_GEO_LAYOUT_VERSION,
+} from '../world/worldGeoMigration';
 import { hashSeed, mulberry32 } from '../world/prng';
 import { getOrganizationArchetype } from './civilizationConfigs';
 import {
@@ -993,6 +997,7 @@ export class CivilizationWorldManager {
   public exportSerializedState(): SerializedCivilizationState {
     return {
       version: 1,
+      geoLayoutVersion: WORLD_GEO_LAYOUT_VERSION,
       generatorVersion: CIVILIZATION_GENERATOR_VERSION,
       seed: this.world.getSeed(),
       worldYear: this.state.worldYear,
@@ -1020,20 +1025,22 @@ export class CivilizationWorldManager {
       return false;
     }
 
+    const { state: geoMigrated } = migrateLegacy16x9CivState(payload, this.world);
+
     this.state = {
-      version: payload.version,
-      generatorVersion: payload.generatorVersion ?? CIVILIZATION_GENERATOR_VERSION,
-      seed: payload.seed,
-      worldYear: payload.worldYear ?? 1,
-      simulationTick: payload.simulationTick ?? 0,
-      societies: payload.societies,
-      territories: payload.territories,
-      settlements: payload.settlements.map((s) =>
-        this.upgradeSettlementLayoutIfNeeded(s, payload.societies).settlement,
+      version: geoMigrated.version,
+      generatorVersion: geoMigrated.generatorVersion ?? CIVILIZATION_GENERATOR_VERSION,
+      seed: geoMigrated.seed,
+      worldYear: geoMigrated.worldYear ?? 1,
+      simulationTick: geoMigrated.simulationTick ?? 0,
+      societies: geoMigrated.societies,
+      territories: geoMigrated.territories,
+      settlements: geoMigrated.settlements.map((s) =>
+        this.upgradeSettlementLayoutIfNeeded(s, geoMigrated.societies).settlement,
       ),
-      historicalEvents: Array.isArray(payload.historicalEvents) ? payload.historicalEvents : [],
+      historicalEvents: Array.isArray(geoMigrated.historicalEvents) ? geoMigrated.historicalEvents : [],
     };
-    this.nextIdSeq = typeof payload.nextIdSeq === 'number' ? payload.nextIdSeq : 1000;
+    this.nextIdSeq = typeof geoMigrated.nextIdSeq === 'number' ? geoMigrated.nextIdSeq : 1000;
     this.rebuildIndices();
     this.dirty = false;
     return true;
@@ -1251,8 +1258,12 @@ export class CivilizationWorldManager {
       ) {
         return null;
       }
+      const geoRes = migrateLegacy16x9CivState(parsed, this.world);
+      const effectiveParsed = geoRes.state;
+      let migrated = geoRes.migrated;
+
       const seenSettlementIds = new Set<string>();
-      for (const s of parsed.settlements) {
+      for (const s of effectiveParsed.settlements) {
         if (!s || typeof s.id !== 'string' || seenSettlementIds.has(s.id)) {
           return null;
         }
@@ -1275,13 +1286,12 @@ export class CivilizationWorldManager {
           return null;
         }
       }
-      let migrated = false;
-      parsed.settlements = parsed.settlements.map((s) => {
-        const res = this.upgradeSettlementLayoutIfNeeded(s, parsed.societies);
+      effectiveParsed.settlements = effectiveParsed.settlements.map((s) => {
+        const res = this.upgradeSettlementLayoutIfNeeded(s, effectiveParsed.societies);
         if (res.migrated) migrated = true;
         return res.settlement;
       });
-      return { payload: parsed, migrated };
+      return { payload: effectiveParsed, migrated };
     } catch {
       return null;
     }

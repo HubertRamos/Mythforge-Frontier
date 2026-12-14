@@ -1,6 +1,10 @@
 import { BuildingInstance } from '../building/buildingTypes';
 import { CivilizationStorageAdapter } from '../civilization/civilizationSimulation';
 import { CivilizationWorldState, SettlementRecord } from '../civilization/civilizationTypes';
+import {
+  migrateLegacyFreeBuildSave,
+  WORLD_GEO_LAYOUT_VERSION,
+} from '../world/worldGeoMigration';
 import { FreeBuildWorldSave } from './freeBuildTypes';
 
 export const PEDRALVA_VILLAGE_SETTLEMENT_ID = 'set_pedralva_burgh';
@@ -101,6 +105,7 @@ export function getFreeBuildStateKey(seed: string): string {
 export function createEmptyFreeBuildSave(seed: string): FreeBuildWorldSave {
   return {
     version: 1,
+    geoLayoutVersion: WORLD_GEO_LAYOUT_VERSION,
     seed,
     removedVillageIds: [PEDRALVA_VILLAGE_SETTLEMENT_ID],
     preservedPlayerPieces: [],
@@ -127,8 +132,9 @@ export function loadFreeBuildWorldSave(
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<FreeBuildWorldSave>;
     if (!parsed || parsed.version !== 1 || parsed.seed !== seed) return fallback;
-    return {
+    const baseSave: FreeBuildWorldSave = {
       version: 1,
+      geoLayoutVersion: parsed.geoLayoutVersion,
       seed,
       removedVillageIds: Array.isArray(parsed.removedVillageIds)
         ? Array.from(new Set([...parsed.removedVillageIds, PEDRALVA_VILLAGE_SETTLEMENT_ID]))
@@ -148,6 +154,11 @@ export function loadFreeBuildWorldSave(
       noclip: Boolean(parsed.noclip),
       cameraState: parsed.cameraState,
     };
+    const { state: migratedSave, migrated } = migrateLegacyFreeBuildSave(baseSave);
+    if (migrated) {
+      saveFreeBuildWorldSave(migratedSave, storage);
+    }
+    return migratedSave;
   } catch {
     return fallback;
   }
@@ -159,7 +170,11 @@ export function saveFreeBuildWorldSave(
 ): boolean {
   if (!storage) return false;
   try {
-    storage.setItem(getFreeBuildStateKey(save.seed), JSON.stringify(save));
+    const payload: FreeBuildWorldSave = {
+      ...save,
+      geoLayoutVersion: save.geoLayoutVersion ?? WORLD_GEO_LAYOUT_VERSION,
+    };
+    storage.setItem(getFreeBuildStateKey(save.seed), JSON.stringify(payload));
     return true;
   } catch {
     return false;

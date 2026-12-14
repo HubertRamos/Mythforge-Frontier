@@ -1,4 +1,8 @@
 import { MIN_WORLD_Y, WORLD_HALF_SIZE } from './worldConfig';
+import {
+  migrateLegacy16x9PlayerState,
+  WORLD_GEO_LAYOUT_VERSION,
+} from './worldGeoMigration';
 
 export const WORLD_PLAYER_STORAGE_PREFIX = 'mythforge_world_player_v1:';
 export const WORLD_PLAYER_SAVE_VERSION = 1;
@@ -11,6 +15,7 @@ export interface WorldPlayerStorageAdapter {
 
 export interface SavedWorldPlayerState {
   version: typeof WORLD_PLAYER_SAVE_VERSION;
+  geoLayoutVersion?: number;
   seed: string;
   x: number;
   y: number;
@@ -75,6 +80,7 @@ export function saveWorldPlayerState(
   if (!storage || !seed) return false;
   const payload: SavedWorldPlayerState = {
     version: WORLD_PLAYER_SAVE_VERSION,
+    geoLayoutVersion: state.geoLayoutVersion ?? WORLD_GEO_LAYOUT_VERSION,
     seed,
     x: Number(state.x.toFixed(3)),
     y: Number(state.y.toFixed(3)),
@@ -105,7 +111,16 @@ export function loadWorldPlayerState(
     const rawText = storage.getItem(getWorldPlayerStorageKey(seed, prefix));
     if (!rawText) return null;
     const parsed: unknown = JSON.parse(rawText);
-    return isValidSavedWorldPlayerState(parsed, seed) ? parsed : null;
+    if (!isValidSavedWorldPlayerState(parsed, seed)) return null;
+    const { state, migrated } = migrateLegacy16x9PlayerState(parsed);
+    if (migrated && isValidSavedWorldPlayerState(state, seed)) {
+      try {
+        storage.setItem(getWorldPlayerStorageKey(seed, prefix), JSON.stringify(state));
+      } catch {
+        // Ignore storage writeback errors cleanly
+      }
+    }
+    return state;
   } catch {
     return null;
   }

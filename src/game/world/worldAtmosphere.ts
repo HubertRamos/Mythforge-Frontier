@@ -613,7 +613,7 @@ export function evaluateAtmosphereFrame(
     .lerp(_cBiomeGroundTint, effectiveDayFactor * 0.92);
 
   const hemiNightBase = DEFAULT_DAY_NIGHT_CONFIG.minNightAmbientFactor * 1.05; // ~0.36 readable night fill
-  const hemiDayLevel = (isColdBiome ? 0.66 : isVolcanic ? 0.55 : 0.60) * quality.indirectFillScale;
+  const hemiDayLevel = (isColdBiome ? 0.54 : isVolcanic ? 0.55 : 0.60) * quality.indirectFillScale;
   out.hemiIntensity = lerp(hemiNightBase, hemiDayLevel, effectiveDayFactor) + twilightFactor * 0.07;
 
   out.rimColor
@@ -742,7 +742,8 @@ export function evaluateAtmosphereFrame(
   out.fogColor.copy(out.horizonColor);
   out.fogNear = highOrbitEdge ? 14000 : 18000;
   out.fogFar = highOrbitEdge ? 31500 : 36000;
-  out.exposure = lerp(0.98, 1.06, effectiveDayFactor) + twilightFactor * 0.02;
+  const coldExposureTrim = isColdBiome ? 0.07 * effectiveDayFactor : 0;
+  out.exposure = lerp(0.98, 1.06, effectiveDayFactor) + twilightFactor * 0.02 - coldExposureTrim;
 
   // --- Terrain-Hugging Ground Mist (Valleys, Depressions, River/Lake Margins, Wetlands, Humid Forests) ---
   const confinement = clamp(Math.max(input.confinementScore, input.fpBlend * 0.85), 0, 1);

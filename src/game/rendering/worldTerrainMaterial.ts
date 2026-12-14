@@ -200,16 +200,17 @@ function evaluateTileSample(
       };
     }
     case 7: {
-      // Crisp white alpine snow & clean wind-packed glacial drift
-      const drift = Math.sin((u * 3 - v * 2 + f1 * 0.8) * Math.PI * 2) * 0.5 + 0.5;
+      // Natural wind-rippled granular alpine snow with cool trough modulation & matte crust roughness
+      const drift = Math.sin((u * 4 - v * 2.5 + f1 * 0.9) * Math.PI * 2) * 0.5 + 0.5;
+      const grain = tileFbm(u + 0.17, v + 0.63, 22, 239, 2);
       const glacial = tileFbm(u + 0.25, v + 0.45, 10, 179, 2);
-      const h = drift * 0.42 + f1 * 0.35 + f2 * 0.23;
+      const h = drift * 0.44 + grain * 0.34 + f1 * 0.22;
       return {
-        r: 234 + h * 18 - glacial * 5,
-        g: 241 + h * 12,
-        b: 250 + h * 5,
+        r: 168 + h * 42 - glacial * 10,
+        g: 178 + h * 42 - glacial * 6,
+        b: 194 + h * 38,
         height: h,
-        roughness: 0.44 - drift * 0.08,
+        roughness: 0.78 - drift * 0.08,
       };
     }
     case 8: {
@@ -382,7 +383,8 @@ export function createTerrainAtlasTexturePair(maxAnisotropy = 1): {
     }
 
     // Pass 2: compute seamless wrapped finite-difference normals for RG channels
-    const slopeGain = tileIdx === 4 ? 3.4 : tileIdx === 15 ? 3.2 : tileIdx === 11 ? 2.8 : 2.35;
+    const slopeGain =
+      tileIdx === 4 ? 3.4 : tileIdx === 15 ? 3.2 : tileIdx === 7 ? 3.1 : tileIdx === 11 ? 2.8 : 2.35;
     for (let y = 0; y < tile; y++) {
       const ym = (y - 1 + tile) % tile;
       const yp = (y + 1) % tile;
@@ -637,8 +639,8 @@ function buildTerrainMaterialVariant(
 
       // Convert perceptual sRGB vertex biome tints to linear RGB so stylized biome saturation survives ACES tone mapping
       diffuseColor.rgb = pow(max(diffuseColor.rgb, vec3(0.001)), vec3(1.85));
-      // Preserve crisp stylized vertex tint while layering high-frequency geological grain
-      vec3 grainMod = mix(vec3(1.0), atlasAlb * 1.24, 0.64 * detailFade + 0.20);
+      // Preserve crisp stylized vertex tint while layering high-frequency geological grain without over-brightening snow
+      vec3 grainMod = mix(vec3(1.0), min(atlasAlb * 1.22, vec3(1.06)), 0.64 * detailFade + 0.20);
       diffuseColor.rgb *= grainMod;
       diffuseColor.rgb *= (1.0 - wetness * 0.16);
       diffuseColor.rgb *= mix(1.0, 0.78 + atlasDat.a * 0.38, detailFade);`,
@@ -676,7 +678,9 @@ function buildTerrainMaterialVariant(
         }
         float hemiUp = clamp(vWorldNorm.y * 0.5 + 0.5, 0.0, 1.0);
         vec3 hemiBounce = mix(uIndirectGroundColor, uIndirectSkyColor, hemiUp);
-        totalEmissiveRadiance += diffuseColor.rgb * hemiBounce * uIndirectFillScale;`,
+        float snowLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        float snowSelfGlowAtten = 1.0 - smoothstep(0.42, 0.82, snowLum) * 0.58;
+        totalEmissiveRadiance += diffuseColor.rgb * hemiBounce * uIndirectFillScale * snowSelfGlowAtten;`,
       )
       .replace(
         '#include <opaque_fragment>',
@@ -694,7 +698,7 @@ function buildTerrainMaterialVariant(
   };
 
   material.customProgramCacheKey = () =>
-    `mythforge-terrain-${mode}-${isTransition ? 'bayer' : 'steady'}-v2`;
+    `mythforge-terrain-${mode}-${isTransition ? 'bayer' : 'steady'}-v3`;
 
   if (isTransition) {
     material.onBeforeRender = (_renderer, _scene, _camera, _geo, object) => {

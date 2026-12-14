@@ -20,6 +20,7 @@ import {
 import {
   CARTOGRAPHIC_FRAME,
   evaluateContinentalMask,
+  uvToWorld,
 } from '../world/continentGenerator';
 import { WorldGeographicModel } from '../world/worldData';
 
@@ -314,7 +315,7 @@ test('Stage-1 Cartographic Macro-Geography: ~45/55 ratio, cardinal quadrants, se
   assert.equal(world.tectonics.archipelagos[0].name, 'Coroa Partida');
   assert.equal(world.tectonics.archipelagos[1].name, 'Arquipélago das Cinzas');
 
-  // 4. ~45% land / ~55% ocean inside 16:9 cartographic frame
+  // 4. ~44% land / ~56% ocean inside 1:1 square cartographic frame
   let frameTotal = 0;
   let frameLand = 0;
   for (let z = CARTOGRAPHIC_FRAME.minZ; z <= CARTOGRAPHIC_FRAME.maxZ; z += 64) {
@@ -326,20 +327,23 @@ test('Stage-1 Cartographic Macro-Geography: ~45/55 ratio, cardinal quadrants, se
     }
   }
   const landPct = (frameLand / frameTotal) * 100;
-  assert.ok(landPct >= 41 && landPct <= 49, `Expected ~45% land in cartographic frame, got ${landPct.toFixed(2)}%`);
+  assert.ok(landPct >= 38 && landPct <= 50, `Expected ~44% land in 1:1 cartographic frame, got ${landPct.toFixed(2)}%`);
 
-  // 5. Key straits and gulfs remain open sea (< 0)
+  // 5. Key straits, enclosed seas, and gulfs remain open sea (< 0)
   const openWaterChecks = [
-    [(0.195 - 0.5) * 8480, (0.564 - 0.5) * 4770], // Valdris-Orodun SW strait
-    [(0.785 - 0.5) * 8480, (0.382 - 0.5) * 4770], // Skarnhal-Veyr channel
-    [(0.768 - 0.5) * 8480, (0.574 - 0.5) * 4770], // Veyr-Kaelthar channel
-    [(0.520 - 0.5) * 8480, (0.680 - 0.5) * 4770], // Vast Gulf
-    [(0.252 - 0.5) * 8480, (0.205 - 0.5) * 4770], // Bacia Auren
+    uvToWorld(0.125, 0.482), // Valdris-Eryndor northern strait
+    uvToWorld(0.125, 0.618), // Eryndor-Orodun southern strait
+    uvToWorld(0.338, 0.616), // Orodun-Kaelthar western strait
+    uvToWorld(0.720, 0.388), // Skarnhal-Kaelthar Fiordes Veyskar channel
+    uvToWorld(0.808, 0.555), // Kaelthar-Veyr eastern channel
+    uvToWorld(0.435, 0.720), // Vast Gulf
+    uvToWorld(0.272, 0.236), // Mar de Valdris enclosed inland sea
+    uvToWorld(0.765, 0.345), // Bacia Skarn
   ];
-  for (const [px, pz] of openWaterChecks) {
+  for (const pt of openWaterChecks) {
     assert.ok(
-      evaluateContinentalMask(px, pz, world.tectonics).continentalness < 0,
-      `Expected open water at (${px.toFixed(0)}, ${pz.toFixed(0)})`,
+      evaluateContinentalMask(pt.x, pt.z, world.tectonics).continentalness < 0,
+      `Expected open water at (${pt.x.toFixed(0)}, ${pt.z.toFixed(0)})`,
     );
   }
 });

@@ -512,6 +512,7 @@ export interface CivilizationWorldState {
 
 export interface SerializedCivilizationState {
   version: number;
+  geoLayoutVersion?: number;
   generatorVersion: number;
   seed: string;
   worldYear: number;

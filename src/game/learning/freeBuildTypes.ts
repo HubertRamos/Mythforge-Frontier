@@ -274,6 +274,7 @@ export interface UrbanisticKnowledgeStore {
 
 export interface FreeBuildWorldSave {
   version: 1;
+  geoLayoutVersion?: number;
   seed: string;
   removedVillageIds: string[];
   preservedPlayerPieces: BuildingInstance[];
@@ -346,4 +347,4 @@ export interface CreativeHudSnapshot {
 }
 
 export const CREATIVE_MAX_REACH = 75;
-export const DEFAULT_FREE_BUILD_SPAWN: Vec3 = { x: 2056, y: 38, z: -386 };
+export const DEFAULT_FREE_BUILD_SPAWN: Vec3 = { x: -800, y: 17, z: -1744 };

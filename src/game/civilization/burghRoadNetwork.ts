@@ -24,8 +24,8 @@ export interface BurghPocketRegionSpec {
 }
 
 export const PEDRALVA_DEFAULT_ANCHOR = {
-  x: -1260,
-  z: -194,
+  x: -1760,
+  z: -1744,
 } as const;
 
 export const BURGH_STREET_BOUND_RADIUS = 152;
@@ -191,9 +191,9 @@ export const BURGH_ROAD_SPECS: ReadonlyArray<BurghRoadPolylineSpec> = [
       [-21.5, 50.2],
       [-27.8, 48.2],
       [-29.0, 42.2],
-      [-36.0, 38.2],
-      [-37.8, 30.0],
-      [-36.8, 24.0],
+      [-36.2, 38.2],
+      [-38.6, 30.0],
+      [-38.2, 24.0],
     ],
     lanternStride: 0,
     skipNear: [
@@ -273,8 +273,8 @@ export const BURGH_ROAD_SPECS: ReadonlyArray<BurghRoadPolylineSpec> = [
     points: [
       [-21, 24],
       [-25, 29],
-      [-35.5, 29],
-      [-36.8, 24], // Casa-Torre da Guarda Velha west entrance (-35.5, 24)
+      [-35.8, 29],
+      [-38.0, 24], // Casa-Torre da Guarda Velha west entrance (-36.25, 24)
     ],
     lanternStride: 0,
   },

@@ -38,16 +38,16 @@ export class FreeWorldCameraController {
   public readonly camera: THREE.PerspectiveCamera;
 
   private posX = 0;
-  private posY = 4200;
-  private posZ = 3400;
+  private posY = 6750;
+  private posZ = 4750;
   private targetPosX = 0;
-  private targetPosY = 4200;
-  private targetPosZ = 3400;
+  private targetPosY = 6750;
+  private targetPosZ = 4750;
 
   private yawDeg = 0; // 0 looks North (-Z)
   private targetYawDeg = 0;
-  private pitchDeg = -52; // Negative looks downward
-  private targetPitchDeg = -52;
+  private pitchDeg = -59; // Negative looks downward
+  private targetPitchDeg = -59;
 
   private flightActive = false;
   private titleOrbitAngle = 0.35;

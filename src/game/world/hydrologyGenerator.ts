@@ -1,3 +1,4 @@
+import { PEDRALVA_DEFAULT_ANCHOR } from '../civilization/burghRoadNetwork';
 import { MacroTectonicModel } from './continentGenerator';
 import { fbm2D, gradientNoise2D, mulberry32, smoothstep } from './prng';
 import { SEA_LEVEL } from './worldConfig';
@@ -205,14 +206,12 @@ export function sampleOceanWaveSurfaceY(
   return SEA_LEVEL + tideOffset + (w1 * 0.65 + w2 * 0.35) * waveAmp;
 }
 
-const PEDRALVA_EXCLUSION_X = -1260;
-const PEDRALVA_EXCLUSION_Z = -194;
 const PEDRALVA_LAKE_EXCLUSION_R = 265;
 const PEDRALVA_RIVER_EXCLUSION_R = 225;
 
 function isNearPedralva(x: number, z: number, radius: number): boolean {
-  const dx = x - PEDRALVA_EXCLUSION_X;
-  const dz = z - PEDRALVA_EXCLUSION_Z;
+  const dx = x - PEDRALVA_DEFAULT_ANCHOR.x;
+  const dz = z - PEDRALVA_DEFAULT_ANCHOR.z;
   return dx * dx + dz * dz < radius * radius;
 }
 
@@ -228,6 +227,7 @@ function getRegionalMarinePalette(
   const skarnhal = model.continents[4];
   const ignis = model.continents[3];
   const orodun = model.continents[2];
+  const cinzas = model.archipelagos[1];
 
   const distSkarn = skarnhal
     ? Math.hypot(worldX - skarnhal.centerX, worldZ - skarnhal.centerZ)
@@ -235,13 +235,16 @@ function getRegionalMarinePalette(
   const distIgnis = ignis
     ? Math.hypot(worldX - ignis.centerX, worldZ - ignis.centerZ)
     : Infinity;
+  const distCinzas = cinzas
+    ? Math.hypot(worldX - cinzas.centerX, worldZ - cinzas.centerZ)
+    : Infinity;
   const distOrodun = orodun
     ? Math.hypot(worldX - orodun.centerX, worldZ - orodun.centerZ)
     : Infinity;
 
   // Arctic seas around Skarnhal & northern boreal waters
-  if (distSkarn < 1550 || (worldZ < -1080 && worldX > 400)) {
-    const t = clamp(1 - (distSkarn - 850) / 700, 0, 1);
+  if (distSkarn < 1750) {
+    const t = clamp(1 - (distSkarn - 850) / 900, 0, 1);
     return {
       shallowColor: [0.16 + t * 0.08, 0.56 + t * 0.06, 0.72 + t * 0.06],
       deepColor: [0.02, 0.13, 0.29],
@@ -250,7 +253,7 @@ function getRegionalMarinePalette(
   }
 
   // Dark mineral volcanic waters around Ignis Bastion & Arquipélago das Cinzas
-  if (distIgnis < 1280 || (worldX > 1550 && worldZ > 720)) {
+  if (distIgnis < 1380 || distCinzas < 620) {
     return {
       shallowColor: [0.12, 0.42, 0.46],
       deepColor: [0.02, 0.10, 0.18],
@@ -989,7 +992,57 @@ export function sampleWaterVolumeAt(
       }
     }
 
-    // 2. Check inland rivers
+    // 2. Check inland lakes & marshes before river segments so river mouths draining into
+    // delta marshes (e.g. Pântanos Velkar) or terminal lakes preserve lake/marsh identity
+    for (let i = 0; i < bucket.lakes.length; i++) {
+      const lake = bucket.lakes[i];
+      if (worldX < lake.minX || worldX > lake.maxX || worldZ < lake.minZ || worldZ > lake.maxZ) {
+        continue;
+      }
+      const dx = worldX - lake.centerX;
+      const dz = worldZ - lake.centerZ;
+      const lx = dx * lake.cosRot + dz * lake.sinRot;
+      const lz = -dx * lake.sinRot + dz * lake.cosRot;
+      const wobble =
+        gradientNoise2D(worldX * 0.032, worldZ * 0.032, hydro.seedNum + 701) * 0.16;
+      const normR = Math.hypot(lx / lake.radiusX, lz / lake.radiusZ) + wobble;
+
+      if (normR <= 1.06 && lake.surfaceY > terrainElev + 0.06) {
+        const ripple = Math.sin(elapsed * 1.45 + worldX * 0.14 - worldZ * 0.12) * 0.03;
+        const surfaceY = lake.surfaceY + ripple;
+        const depth = Math.max(0, surfaceY - terrainElev);
+        const shoreDistance = Math.max(0, (1 - normR) * Math.min(lake.radiusX, lake.radiusZ));
+        const isMarsh = lake.waterType === 'marsh';
+
+        const lakePalette = getRegionalLakePalette(lake.continentIndex, isMarsh);
+
+        return {
+          hasWater: true,
+          waterType: lake.waterType,
+          surfaceY,
+          baseSurfaceY: lake.surfaceY,
+          bedY: terrainElev,
+          depth,
+          salinity: lake.salinity,
+          turbidity: lake.turbidity,
+          clarity: 1 - lake.turbidity,
+          currentX: 0,
+          currentY: 0,
+          currentZ: 0,
+          currentSpeed: 0.05,
+          turbulence: 0.08,
+          tideOffset: 0,
+          isWaterfall: false,
+          waterfallDropHeight: 0,
+          shoreDistance,
+          shallowColor: lakePalette.shallowColor,
+          deepColor: lakePalette.deepColor,
+          fogColor: lakePalette.fogColor,
+        };
+      }
+    }
+
+    // 3. Check inland rivers
     for (let i = 0; i < bucket.segments.length; i++) {
       const seg = bucket.segments[i];
       if (worldX < seg.minX || worldX > seg.maxX || worldZ < seg.minZ || worldZ > seg.maxZ) {
@@ -1037,55 +1090,6 @@ export function sampleWaterVolumeAt(
         deepColor: [0.05, 0.32, 0.36],
         fogColor: [0.06, 0.28, 0.32],
       };
-    }
-
-    // 3. Check inland lakes & marshes
-    for (let i = 0; i < bucket.lakes.length; i++) {
-      const lake = bucket.lakes[i];
-      if (worldX < lake.minX || worldX > lake.maxX || worldZ < lake.minZ || worldZ > lake.maxZ) {
-        continue;
-      }
-      const dx = worldX - lake.centerX;
-      const dz = worldZ - lake.centerZ;
-      const lx = dx * lake.cosRot + dz * lake.sinRot;
-      const lz = -dx * lake.sinRot + dz * lake.cosRot;
-      const wobble =
-        gradientNoise2D(worldX * 0.032, worldZ * 0.032, hydro.seedNum + 701) * 0.16;
-      const normR = Math.hypot(lx / lake.radiusX, lz / lake.radiusZ) + wobble;
-
-      if (normR <= 1.06 && lake.surfaceY > terrainElev + 0.06) {
-        const ripple = Math.sin(elapsed * 1.45 + worldX * 0.14 - worldZ * 0.12) * 0.03;
-        const surfaceY = lake.surfaceY + ripple;
-        const depth = Math.max(0, surfaceY - terrainElev);
-        const shoreDistance = Math.max(0, (1 - normR) * Math.min(lake.radiusX, lake.radiusZ));
-        const isMarsh = lake.waterType === 'marsh';
-
-      const lakePalette = getRegionalLakePalette(lake.continentIndex, isMarsh);
-
-        return {
-          hasWater: true,
-          waterType: lake.waterType,
-          surfaceY,
-          baseSurfaceY: lake.surfaceY,
-          bedY: terrainElev,
-          depth,
-          salinity: lake.salinity,
-          turbidity: lake.turbidity,
-          clarity: 1 - lake.turbidity,
-          currentX: 0,
-          currentY: 0,
-          currentZ: 0,
-          currentSpeed: 0.05,
-          turbulence: 0.08,
-          tideOffset: 0,
-          isWaterfall: false,
-          waterfallDropHeight: 0,
-          shoreDistance,
-          shallowColor: lakePalette.shallowColor,
-          deepColor: lakePalette.deepColor,
-          fogColor: lakePalette.fogColor,
-        };
-      }
     }
   }
 

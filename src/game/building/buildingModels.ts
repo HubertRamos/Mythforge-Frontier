@@ -2228,10 +2228,10 @@ export function createBuildingModelLibrary(
       addMesh(root, getBox(0.32, 0.24, 0.06), matOf(palette.bronzeMat), 0.12, 1.14, 0, isPreview);
     } else if (pieceId === 'shop_awning') {
       addMesh(root, getBox(CELL, 0.14, 0.2), matOf(palette.timberMat), 0, 0.76, 0.56, isPreview);
-      addMesh(root, getBox(CELL - 0.04, 0.08, 1.38), matOf(palette.clothMat), 0, 0.48, -0.02, isPreview, 0.42, 0, 0, 'clothMat');
+      addMesh(root, getBox(CELL - 0.04, 0.08, 1.38), matOf(palette.clothMat), 0, 0.48, -0.02, isPreview, -0.42, 0, 0, 'clothMat');
       addMesh(root, getBox(CELL - 0.04, 0.16, 0.06), matOf(palette.clothMat), 0, 0.16, -0.66, isPreview, 0, 0, 0, 'clothMat');
       for (const sx of [-1.18, 1.18]) {
-        addMesh(root, getBox(0.1, 0.12, 1.3), matOf(palette.timberMat), sx, 0.42, -0.02, isPreview, 0.42, 0, 0);
+        addMesh(root, getBox(0.1, 0.12, 1.3), matOf(palette.timberMat), sx, 0.42, -0.02, isPreview, -0.42, 0, 0);
       }
     } else if (pieceId === 'fountain_basin') {
       addMesh(root, getCyl(1.48, 1.54, 0.22, 8), matOf(palette.stoneMat), 0, 0.11, 0, isPreview, 0, Math.PI / 8, 0, 'stoneMat');
@@ -2849,10 +2849,10 @@ export function createBuildingModelLibrary(
       addMesh(root, getBox(0.26, 0.58, 0.38), matOf(palette.bronzeMat), 0, 1.72, 0, isPreview);
     } else if (pieceId === 'awning_wide') {
       addMesh(root, getBox(CELL * 2, 0.18, 0.24), matOf(palette.timberMat), 0, 0.94, 0.8, isPreview);
-      addMesh(root, getBox(CELL * 2 - 0.06, 0.1, 1.85), matOf(palette.clothMat), 0, 0.56, -0.02, isPreview, 0.38, 0, 0, 'clothMat');
+      addMesh(root, getBox(CELL * 2 - 0.06, 0.1, 1.85), matOf(palette.clothMat), 0, 0.56, -0.02, isPreview, -0.38, 0, 0, 'clothMat');
       addMesh(root, getBox(CELL * 2 - 0.06, 0.2, 0.07), matOf(palette.plasterMat), 0, 0.16, -0.88, isPreview, 0, 0, 0, 'plasterMat');
       for (const sx of [-2.6, -0.9, 0.9, 2.6]) {
-        addMesh(root, getBox(0.12, 0.14, 1.75), matOf(palette.timberMat), sx, 0.5, -0.02, isPreview, 0.38, 0, 0);
+        addMesh(root, getBox(0.12, 0.14, 1.75), matOf(palette.timberMat), sx, 0.5, -0.02, isPreview, -0.38, 0, 0);
       }
     } else if (pieceId === 'wall_connectable') {
       const state: ConnectableWallState = connectableWallState ?? {

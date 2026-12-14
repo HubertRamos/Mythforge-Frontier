@@ -511,10 +511,10 @@ export class WorldEngine {
   private restoreAerialOnExit = true;
   private preservedAerialPose: FreeCameraPose = {
     x: 0,
-    y: 4450,
-    z: 3650,
+    y: 6750,
+    z: 4750,
     yawDeg: 0,
-    pitchDeg: -51,
+    pitchDeg: -59,
   };
 
   private characterSpawned = false;
@@ -1568,10 +1568,10 @@ export class WorldEngine {
       this.heroRig.root.visible = false;
       this.cameraController.flyToPose({
         x: 0,
-        y: 4450,
-        z: 3650,
+        y: 6750,
+        z: 4750,
         yawDeg: 0,
-        pitchDeg: -51,
+        pitchDeg: -59,
       });
       this.emitSnapshot(true);
     } else {
@@ -1760,7 +1760,11 @@ export class WorldEngine {
         : null;
       if (restoredSave) {
         spawnX = restoredSave.x;
-        spawnY = restoredSave.y;
+        const surfElev = savedGeo?.elevation ?? this.world.getElevationAt(spawnX, restoredSave.z);
+        const isBuried =
+          restoredSave.y < surfElev - 1.5 &&
+          !this.world.isNearCaveOpening(spawnX, restoredSave.z, 18);
+        spawnY = isBuried ? Math.round(surfElev) + 1.2 : restoredSave.y;
         spawnZ = restoredSave.z;
         initialYaw = restoredSave.yaw;
         cameraAzimuthDeg = restoredSave.cameraAzimuthDeg;
@@ -2073,10 +2077,10 @@ export class WorldEngine {
     if (preset === 'global') {
       this.cameraController.flyToPose({
         x: 0,
-        y: 4550,
-        z: 3750,
+        y: 6750,
+        z: 4750,
         yawDeg: 0,
-        pitchDeg: -51,
+        pitchDeg: -59,
       });
     } else if (preset === 'continental') {
       this.cameraController.flyToPose({

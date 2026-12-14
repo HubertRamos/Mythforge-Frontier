@@ -2,7 +2,9 @@ import {
   distanceToPolylineSq,
   evaluateContinentalMask,
   MacroTectonicModel,
+  MAP_SPAN,
   PolylineCurve,
+  uvToWorld,
 } from './continentGenerator';
 import {
   evaluateHydrologyTerrainCarve,
@@ -111,20 +113,17 @@ interface GeologyRegionCache {
   veyrBasin: EllipticalFeature;
 }
 
-const MAP_SPAN_X = 8480;
-const MAP_SPAN_Z = 4770;
-
 const CANONICAL_CORE_UV: readonly (readonly [number, number, number])[] = [
-  [0.300, 0.320, 1.32], // 0: Valdris Magna
-  [0.648, 0.680, 1.08], // 1: Kaelthar Arco
-  [0.200, 0.715, 0.88], // 2: Orodun Platô
-  [0.875, 0.775, 0.62], // 3: Ignis Bastion
-  [0.785, 0.245, 0.85], // 4: Skarnhal Fiordes
+  [0.325, 0.315, 1.32], // 0: Valdris Magna
+  [0.545, 0.560, 1.08], // 1: Kaelthar Arco
+  [0.225, 0.745, 0.88], // 2: Orodun Platô
+  [0.850, 0.805, 0.62], // 3: Ignis Bastion
+  [0.692, 0.215, 0.85], // 4: Skarnhal Fiordes
 ];
 
 const CANONICAL_SECONDARY_UV: readonly (readonly [number, number])[] = [
-  [0.360, 0.628], // 0: Eryndor
-  [0.784, 0.476], // 1: Veyr
+  [0.115, 0.556], // 0: Eryndor
+  [0.884, 0.556], // 1: Veyr
 ];
 
 const GEOLOGY_REGION_CACHE = new WeakMap<MacroTectonicModel, GeologyRegionCache>();
@@ -134,10 +133,7 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 function uvRaw(u: number, v: number): { x: number; z: number } {
-  return {
-    x: (u - 0.5) * MAP_SPAN_X,
-    z: (v - 0.5) * MAP_SPAN_Z,
-  };
+  return uvToWorld(u, v);
 }
 
 function makeContinentMapper(
@@ -285,81 +281,80 @@ function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache
   // ---------------------------------------------------------------------------
   const valdrisCordillera = makeCurve(
     [
-      mValdris(0.194, 0.140),
-      mValdris(0.178, 0.212),
-      mValdris(0.184, 0.282),
-      mValdris(0.192, 0.358),
-      mValdris(0.174, 0.432),
-      mValdris(0.186, 0.492),
+      mValdris(0.205, 0.118),
+      mValdris(0.165, 0.165),
+      mValdris(0.148, 0.240),
+      mValdris(0.158, 0.315),
+      mValdris(0.172, 0.385),
     ],
-    215,
+    210,
     1.04,
   );
   const valdrisNorthRim = makeCurve(
     [
-      mValdris(0.286, 0.160),
-      mValdris(0.324, 0.184),
-      mValdris(0.370, 0.168),
-      mValdris(0.394, 0.185),
+      mValdris(0.305, 0.125),
+      mValdris(0.352, 0.155),
+      mValdris(0.388, 0.198),
+      mValdris(0.405, 0.248),
     ],
-    132,
-    0.64,
+    136,
+    0.72,
   );
   const valdrisBaciaAuren = makeEllipse(
-    mValdris(0.278, 0.210),
-    360,
-    245,
-    0.18,
+    mValdris(0.305, 0.295),
+    380,
+    240,
+    0.08,
     0.34,
     1.15,
-    7.5,
+    8.5,
     0.92,
     2.4,
     true,
   );
   const valdrisCamposEdras = makeEllipse(
-    mValdris(0.362, 0.320),
-    510,
+    mValdris(0.372, 0.295),
+    460,
     350,
     -0.08,
     0.44,
     1.20,
-    16.0 + seedVarA * 2.0,
+    15.5 + seedVarA * 2.0,
     0.92,
     4.0,
     false,
   );
   const valdrisLythienHills = makeEllipse(
-    mValdris(0.358, 0.445),
+    mValdris(0.228, 0.355),
     420,
-    255,
-    0.35,
+    270,
+    0.25,
     0.26,
     1.18,
-    28.5 + seedVarB * 3.0,
+    26.5 + seedVarB * 3.0,
     0.85,
     8.5,
     false,
   );
 
   // ---------------------------------------------------------------------------
-  // 2. KAELTHAR ARCO (Center-SE)
+  // 2. KAELTHAR ARCO (Center)
   // ---------------------------------------------------------------------------
   const kaeltharAltosKharumRidge = makeCurve(
     [
-      mKaelthar(0.660, 0.565),
-      mKaelthar(0.695, 0.602),
-      mKaelthar(0.735, 0.642),
-      mKaelthar(0.752, 0.682),
+      mKaelthar(0.545, 0.455),
+      mKaelthar(0.605, 0.430),
+      mKaelthar(0.665, 0.452),
+      mKaelthar(0.708, 0.495),
     ],
-    175,
-    0.94,
+    170,
+    0.96,
   );
   const kaeltharAltosKharumPlateau = makeEllipse(
-    mKaelthar(0.695, 0.620),
-    365,
+    mKaelthar(0.625, 0.455),
+    370,
     235,
-    0.46,
+    0.18,
     0.42,
     1.15,
     66 + seedVarB * 4,
@@ -368,10 +363,10 @@ function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache
     false,
   );
   const kaeltharTerrasSairath = makeEllipse(
-    mKaelthar(0.695, 0.775),
+    mKaelthar(0.525, 0.555),
     560,
-    295,
-    -0.25,
+    300,
+    -0.15,
     0.45,
     1.25,
     13.5 + seedVarC * 2.5,
@@ -380,10 +375,10 @@ function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache
     false,
   );
   const kaeltharBaciaNamar = makeEllipse(
-    mKaelthar(0.630, 0.708),
+    mKaelthar(0.575, 0.585),
     310,
-    210,
-    -0.32,
+    215,
+    -0.24,
     0.28,
     1.18,
     9.0,
@@ -392,27 +387,27 @@ function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache
     true,
   );
   const kaeltharPantanosVelkar = makeEllipse(
-    mKaelthar(0.555, 0.645),
-    365,
-    215,
-    0.24,
+    mKaelthar(0.582, 0.688),
+    340,
+    245,
+    0.14,
     0.36,
     1.18,
-    2.8,
+    3.2,
     0.96,
     1.4,
     true,
   );
   const kaeltharSelvasOrun = makeEllipse(
-    mKaelthar(0.495, 0.785),
-    460,
-    340,
-    -0.55,
+    mKaelthar(0.695, 0.565),
+    420,
+    320,
+    -0.32,
     0.32,
     1.22,
-    25.5 + seedVarA * 3,
+    24.5 + seedVarA * 3,
     0.85,
-    9.0,
+    8.5,
     false,
   );
 
@@ -421,43 +416,43 @@ function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache
   // ---------------------------------------------------------------------------
   const orodunCordilleraOeste = makeCurve(
     [
-      mOrodun(0.140, 0.625),
-      mOrodun(0.136, 0.695),
-      mOrodun(0.146, 0.768),
-      mOrodun(0.172, 0.822),
+      mOrodun(0.125, 0.680),
+      mOrodun(0.118, 0.735),
+      mOrodun(0.132, 0.798),
+      mOrodun(0.168, 0.848),
     ],
     145,
     0.95,
   );
   const orodunPlanaltoOros = makeEllipse(
-    mOrodun(0.194, 0.665),
-    350,
-    228,
-    -0.18,
-    0.68, // Sharp flat-topped mesa plateau core
-    1.03, // Crisp sloped escarpment drop between 0.68 and 1.03
+    mOrodun(0.192, 0.708),
+    465,
+    315,
+    -0.14,
+    0.66, // Sharp flat-topped mesa plateau core
+    1.08, // Crisp sloped escarpment drop between 0.66 and 1.08
     76 + seedVarA * 4,
     0.98,
     3.4,
     false,
   );
   const orodunSavanasTharum = makeEllipse(
-    mOrodun(0.258, 0.668),
-    265,
-    190,
-    0.22,
+    mOrodun(0.312, 0.685),
+    280,
+    205,
+    0.18,
     0.34,
     1.18,
-    25.5 + seedVarB * 2.5,
+    24.5 + seedVarB * 2.5,
     0.88,
     5.5,
     false,
   );
   const orodunBaciaSular = makeEllipse(
-    mOrodun(0.242, 0.736),
+    mOrodun(0.285, 0.755),
     255,
-    145,
-    0.1,
+    155,
+    0.12,
     0.32,
     1.12,
     8.5,
@@ -467,18 +462,18 @@ function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache
   );
   const orodunValeKord = makeCurve(
     [
-      mOrodun(0.178, 0.790),
-      mOrodun(0.205, 0.825),
-      mOrodun(0.222, 0.875),
+      mOrodun(0.205, 0.818),
+      mOrodun(0.232, 0.848),
+      mOrodun(0.262, 0.875),
     ],
     130,
     1.05,
   );
   const orodunEastKordRidge = makeCurve(
     [
-      mOrodun(0.252, 0.778),
-      mOrodun(0.264, 0.818),
-      mOrodun(0.244, 0.854),
+      mOrodun(0.278, 0.795),
+      mOrodun(0.288, 0.835),
+      mOrodun(0.265, 0.865),
     ],
     125,
     0.65,
@@ -488,7 +483,7 @@ function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache
   // 4. IGNIS BASTION (SE)
   // ---------------------------------------------------------------------------
   const ignisPlaniciesIgnara = makeEllipse(
-    mIgnis(0.832, 0.725),
+    mIgnis(0.815, 0.758),
     250,
     185,
     -0.3,
@@ -500,7 +495,7 @@ function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache
     false,
   );
   const ignisCamposVhar = makeEllipse(
-    mIgnis(0.912, 0.742),
+    mIgnis(0.905, 0.772),
     245,
     185,
     0.28,
@@ -512,7 +507,7 @@ function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache
     false,
   );
   const ignisGeothermalBasin = makeEllipse(
-    mIgnis(0.912, 0.828),
+    mIgnis(0.898, 0.848),
     210,
     155,
     -0.4,
@@ -524,8 +519,8 @@ function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache
     true,
   );
   const ignisLagosEmber: EllipticalFeature[] = [
-    makeEllipse(mIgnis(0.836, 0.852), 115, 88, 0.25, 0.28, 1.05, 2.2, 0.96, 1.2, true),
-    makeEllipse(mIgnis(0.868, 0.852), 105, 82, -0.35, 0.28, 1.05, 2.8, 0.96, 1.2, true),
+    makeEllipse(mIgnis(0.818, 0.868), 115, 88, 0.25, 0.28, 1.05, 2.2, 0.96, 1.2, true),
+    makeEllipse(mIgnis(0.858, 0.878), 105, 82, -0.35, 0.28, 1.05, 2.8, 0.96, 1.2, true),
   ];
 
   // ---------------------------------------------------------------------------
@@ -533,43 +528,43 @@ function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache
   // ---------------------------------------------------------------------------
   const skarnhalNorthMassif = makeCurve(
     [
-      mSkarnhal(0.692, 0.188),
-      mSkarnhal(0.746, 0.155),
-      mSkarnhal(0.816, 0.152),
-      mSkarnhal(0.878, 0.178),
+      mSkarnhal(0.655, 0.145),
+      mSkarnhal(0.735, 0.125),
+      mSkarnhal(0.815, 0.125),
+      mSkarnhal(0.885, 0.165),
     ],
-    180,
-    1.02,
+    158,
+    1.00,
   );
   const skarnhalAltosHaldren = makeCurve(
     [
-      mSkarnhal(0.888, 0.188),
-      mSkarnhal(0.908, 0.252),
-      mSkarnhal(0.918, 0.338),
+      mSkarnhal(0.885, 0.175),
+      mSkarnhal(0.905, 0.245),
+      mSkarnhal(0.910, 0.315),
     ],
-    162,
-    0.96,
+    150,
+    0.94,
   );
   const skarnhalTaigaNyr = makeEllipse(
-    mSkarnhal(0.752, 0.268),
-    620,
-    260,
+    mSkarnhal(0.688, 0.235),
+    560,
+    310,
     -0.08,
-    0.45,
-    1.22,
-    16.5 + seedVarA * 2.2,
-    0.90,
-    4.5,
+    0.48,
+    1.24,
+    15.5 + seedVarA * 2.2,
+    0.92,
+    4.0,
     false,
   );
   const skarnhalGlacialValleys: PolylineCurve[] = [
     makeCurve(
-      [mSkarnhal(0.735, 0.205), mSkarnhal(0.708, 0.252), mSkarnhal(0.680, 0.295)],
+      [mSkarnhal(0.710, 0.168), mSkarnhal(0.688, 0.212), mSkarnhal(0.665, 0.260)],
       115,
       0.85,
     ),
     makeCurve(
-      [mSkarnhal(0.818, 0.215), mSkarnhal(0.805, 0.275), mSkarnhal(0.808, 0.325)],
+      [mSkarnhal(0.798, 0.165), mSkarnhal(0.785, 0.215), mSkarnhal(0.775, 0.255)],
       115,
       0.92,
     ),
@@ -580,17 +575,17 @@ function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache
   // ---------------------------------------------------------------------------
   const erySec = model.secondaryLandmasses[0];
   const eryndorCenter = {
-    x: erySec?.centerX ?? uvRaw(0.360, 0.628).x,
-    z: erySec?.centerZ ?? uvRaw(0.360, 0.628).z,
+    x: erySec?.centerX ?? uvRaw(0.115, 0.556).x,
+    z: erySec?.centerZ ?? uvRaw(0.115, 0.556).z,
     boundingRadius: erySec?.boundingRadius ?? 720,
   };
   const eryndorRidge = makeCurve(
-    [mEryndor(0.348, 0.598), mEryndor(0.344, 0.630), mEryndor(0.352, 0.658)],
+    [mEryndor(0.098, 0.525), mEryndor(0.095, 0.556), mEryndor(0.105, 0.585)],
     115,
     0.84,
   );
   const eryndorValley = makeEllipse(
-    mEryndor(0.372, 0.632),
+    mEryndor(0.128, 0.556),
     155,
     120,
     0.35,
@@ -604,12 +599,12 @@ function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache
 
   const veyrSec = model.secondaryLandmasses[1];
   const veyrCenter = {
-    x: veyrSec?.centerX ?? uvRaw(0.784, 0.476).x,
-    z: veyrSec?.centerZ ?? uvRaw(0.784, 0.476).z,
+    x: veyrSec?.centerX ?? uvRaw(0.884, 0.556).x,
+    z: veyrSec?.centerZ ?? uvRaw(0.884, 0.556).z,
     boundingRadius: veyrSec?.boundingRadius ?? 720,
   };
   const veyrPlateau = makeEllipse(
-    mVeyr(0.786, 0.466),
+    mVeyr(0.886, 0.552),
     245,
     154,
     -0.14,
@@ -621,17 +616,17 @@ function getOrBuildGeologyRegions(model: MacroTectonicModel): GeologyRegionCache
     false,
   );
   const veyrNorthCrest = makeCurve(
-    [mVeyr(0.774, 0.432), mVeyr(0.802, 0.436), mVeyr(0.822, 0.456)],
+    [mVeyr(0.868, 0.515), mVeyr(0.898, 0.518), mVeyr(0.916, 0.538)],
     98,
     0.78,
   );
   const veyrSouthCrest = makeCurve(
-    [mVeyr(0.754, 0.468), mVeyr(0.764, 0.496)],
+    [mVeyr(0.854, 0.558), mVeyr(0.865, 0.588)],
     84,
     0.64,
   );
   const veyrBasin = makeEllipse(
-    mVeyr(0.778, 0.504),
+    mVeyr(0.882, 0.588),
     125,
     88,
     0.2,
@@ -750,12 +745,12 @@ function sampleGeographyCore(
   const featureWarp = regionalFbm * 0.095 + localHill * 0.04;
 
   // Deep Ocean vs Central Ocean differentiation (North/South/Outer edges sink deeper)
-  const uNorm = worldX / MAP_SPAN_X + 0.5;
-  const vNorm = worldZ / MAP_SPAN_Z + 0.5;
-  const outerNS = smoothstep(0.24, 0.04, vNorm) + smoothstep(0.76, 0.96, vNorm);
-  const outerEW = smoothstep(0.14, 0.02, uNorm) + smoothstep(0.87, 0.98, uNorm);
+  const uNorm = worldX / MAP_SPAN + 0.5;
+  const vNorm = worldZ / MAP_SPAN + 0.5;
+  const outerNS = smoothstep(0.16, 0.03, vNorm) + smoothstep(0.84, 0.97, vNorm);
+  const outerEW = smoothstep(0.12, 0.02, uNorm) + smoothstep(0.89, 0.98, uNorm);
   const outerSEBasin =
-    smoothstep(0.74, 0.90, vNorm) * smoothstep(0.45, 0.74, uNorm) * 0.92;
+    smoothstep(0.76, 0.92, vNorm) * smoothstep(0.42, 0.72, uNorm) * 0.92;
   const deepOceanFactor = clamp(Math.max(outerNS, outerEW, outerSEBasin), 0, 1);
 
   // 1. Base Continental Shelf -> Slope -> Central / Deep Abyssal Plain curve

@@ -35,6 +35,10 @@ import {
   VoxelMaterialId,
   WorldConfig,
 } from './worldConfig';
+import {
+  migrateLegacy16x9WorldMods,
+  WORLD_GEO_LAYOUT_VERSION,
+} from './worldGeoMigration';
 
 export interface CharacterSpawnCandidate {
   x: number;
@@ -56,6 +60,7 @@ export interface WorldBoundsSummary {
 
 export interface SerializedWorldModifications {
   version: number;
+  geoLayoutVersion?: number;
   seed: string;
   sections: Array<{
     key: string;
@@ -175,6 +180,7 @@ export class WorldModificationStore {
     }
     return {
       version: 1,
+      geoLayoutVersion: WORLD_GEO_LAYOUT_VERSION,
       seed,
       sections,
       removedVegetationIds: removedVegetationIds ? [...removedVegetationIds] : undefined,
@@ -185,8 +191,9 @@ export class WorldModificationStore {
   public importSerializedState(state: SerializedWorldModifications): void {
     this.clear();
     if (!state || !Array.isArray(state.sections)) return;
-    for (let i = 0; i < state.sections.length; i++) {
-      const sec = state.sections[i];
+    const { state: effectiveState } = migrateLegacy16x9WorldMods(state);
+    for (let i = 0; i < effectiveState.sections.length; i++) {
+      const sec = effectiveState.sections[i];
       if (!sec || typeof sec.key !== 'string' || !Array.isArray(sec.entries)) continue;
       const parts = sec.key.split(',');
       if (parts.length !== 3) continue;
@@ -248,8 +255,16 @@ export class WorldModificationStore {
       if (!raw) return null;
       const parsed = JSON.parse(raw) as SerializedWorldModifications;
       if (!parsed || parsed.seed !== seed) return null;
-      this.importSerializedState(parsed);
-      return parsed;
+      const { state: migratedState, migrated } = migrateLegacy16x9WorldMods(parsed);
+      this.importSerializedState(migratedState);
+      if (migrated) {
+        try {
+          storage.setItem(`${keyPrefix}${seed}`, JSON.stringify(migratedState));
+        } catch {
+          // Ignore writeback quota errors cleanly
+        }
+      }
+      return migratedState;
     } catch {
       return null;
     }

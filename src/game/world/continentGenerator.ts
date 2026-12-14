@@ -119,35 +119,33 @@ export interface MacroTectonicModel {
 }
 
 /**
- * 16:9 panoramic cartographic composition centered inside the 8192x8192 world.
- * Leaves deep ocean margins all around (especially North and South).
+ * 1:1 square cartographic composition spanning the full 8192x8192 world.
+ * Leaves deep ocean margins along all four borders.
  */
 export const CARTOGRAPHIC_FRAME: CartographicFrame = {
-  minX: -3680,
-  maxX: 3680,
-  minZ: -2070,
-  maxZ: 2070,
-  width: 7360,
-  height: 4140,
+  minX: -4096,
+  maxX: 4096,
+  minZ: -4096,
+  maxZ: 4096,
+  width: 8192,
+  height: 8192,
 };
 
-// Isotropic projection from normalized 16:9 map coordinates (u, v in [0..1]) into world meters.
-// Uses identical meters-per-aspect-unit along X and Z so zero distortion occurs, calibrated so the
-// continental + insular composition yields ~45% land / ~55% ocean inside CARTOGRAPHIC_FRAME.
-const MAP_SPAN_X = 8480;
-const MAP_SPAN_Z = 4770; // 8480 * 9 / 16 = 4770 exact 16:9
+// Isotropic projection from normalized 1:1 square map coordinates (u, v in [0..1]) into world meters.
+// Uses identical meters-per-unit (8192m) along X and Z so zero distortion occurs.
+export const MAP_SPAN = 8192;
 
 type UVPoint = readonly [number, number];
 
-function uvToWorld(
+export function uvToWorld(
   u: number,
   v: number,
   shiftX = 0,
   shiftZ = 0,
 ): { x: number; z: number } {
   return {
-    x: (u - 0.5) * MAP_SPAN_X + shiftX,
-    z: (v - 0.5) * MAP_SPAN_Z + shiftZ,
+    x: (u - 0.5) * MAP_SPAN + shiftX,
+    z: (v - 0.5) * MAP_SPAN + shiftZ,
   };
 }
 
@@ -333,226 +331,200 @@ function transformRing(
 }
 
 // ============================================================================
-// CANONICAL CARTOGRAPHIC BLUEPRINTS (calibrated directly from reference map)
-// Coordinates in normalized 16:9 image UV space [0..1] x [0..1] (N=top, W=left)
+// CANONICAL 1:1 SQUARE CARTOGRAPHIC BLUEPRINTS (calibrated directly from reference map)
+// Coordinates in normalized 1:1 square UV space [0..1] x [0..1] (N=top, W=left)
 // ============================================================================
 
 const VALDRIS_OUTLINE_UV: readonly UVPoint[] = [
-  [0.172, 0.118],
-  [0.214, 0.106],
-  [0.246, 0.128],
-  [0.252, 0.162],
-  [0.270, 0.162],
-  [0.280, 0.136],
-  [0.312, 0.158],
-  [0.342, 0.190],
-  [0.368, 0.168],
-  [0.394, 0.146],
-  [0.402, 0.192],
-  [0.386, 0.242],
-  [0.422, 0.258],
-  [0.488, 0.282], // Península Thalor tip
-  [0.456, 0.324],
-  [0.424, 0.348],
-  [0.436, 0.400],
-  [0.448, 0.438],
-  [0.426, 0.474],
-  [0.438, 0.520], // SE cape northeast of Eryndor
-  [0.404, 0.506],
-  [0.390, 0.460],
-  [0.366, 0.448],
-  [0.354, 0.486],
-  [0.320, 0.494],
-  [0.308, 0.452],
-  [0.272, 0.444],
-  [0.250, 0.486],
-  [0.230, 0.522], // SW tail north of narrow strait
-  [0.194, 0.542],
-  [0.158, 0.554],
-  [0.138, 0.525],
-  [0.156, 0.492],
-  [0.124, 0.468],
-  [0.096, 0.456],
-  [0.112, 0.415],
-  [0.094, 0.362],
-  [0.125, 0.335],
-  [0.102, 0.292],
-  [0.080, 0.254], // Far western cape
-  [0.120, 0.240],
-  [0.148, 0.212],
-  [0.140, 0.162],
+  [0.142, 0.116],
+  [0.194, 0.074],
+  [0.242, 0.106],
+  [0.270, 0.072],
+  [0.318, 0.104],
+  [0.350, 0.072],
+  [0.398, 0.108],
+  [0.434, 0.152],
+  [0.458, 0.186],
+  [0.428, 0.214],
+  [0.458, 0.236],
+  [0.496, 0.258], // Eastern cape (Península Thalor)
+  [0.466, 0.308],
+  [0.424, 0.328],
+  [0.436, 0.376],
+  [0.448, 0.422], // SE headland north of Coroa Partida
+  [0.402, 0.426],
+  [0.378, 0.396],
+  [0.348, 0.416],
+  [0.310, 0.424],
+  [0.288, 0.390],
+  [0.262, 0.406],
+  [0.244, 0.452], // South-central peninsula
+  [0.212, 0.462],
+  [0.178, 0.438],
+  [0.152, 0.462], // SW peninsula north of Eryndor channel
+  [0.116, 0.442],
+  [0.122, 0.402],
+  [0.092, 0.378],
+  [0.070, 0.336],
+  [0.104, 0.308],
+  [0.072, 0.262], // Far western cape
+  [0.088, 0.208],
+  [0.118, 0.190],
+  [0.110, 0.144],
 ];
 
-const VALDRIS_BACIA_AUREN_UV: readonly UVPoint[] = [
-  [0.244, 0.110],
-  [0.274, 0.112],
-  [0.282, 0.196],
-  [0.266, 0.240],
-  [0.232, 0.248],
-  [0.212, 0.215],
-  [0.236, 0.178],
+// Enclosed inland sea "Mar de Valdris" framed cleanly by northern/southern Valdris lands
+const VALDRIS_MAR_DE_VALDRIS_UV: readonly UVPoint[] = [
+  [0.234, 0.208],
+  [0.278, 0.202],
+  [0.314, 0.216],
+  [0.310, 0.258],
+  [0.276, 0.272],
+  [0.236, 0.260],
+  [0.224, 0.234],
 ];
 
 const ORODUN_OUTLINE_UV: readonly UVPoint[] = [
-  [0.160, 0.586],
-  [0.205, 0.574],
-  [0.238, 0.600],
-  [0.278, 0.628],
-  [0.296, 0.662],
-  [0.290, 0.704],
-  [0.252, 0.728], // Deep Bacia Sular eastern mouth
-  [0.298, 0.758],
-  [0.312, 0.808],
-  [0.280, 0.824],
-  [0.260, 0.850],
-  [0.236, 0.858],
-  [0.228, 0.898], // Southernmost point below Vale Kord
-  [0.192, 0.878],
-  [0.168, 0.842],
-  [0.140, 0.822],
-  [0.116, 0.782],
-  [0.124, 0.758], // West bay indentation
-  [0.094, 0.738],
-  [0.104, 0.692],
-  [0.132, 0.662], // NW concavity
-  [0.116, 0.620],
-  [0.142, 0.598],
+  [0.110, 0.646],
+  [0.168, 0.624],
+  [0.228, 0.634],
+  [0.288, 0.624],
+  [0.340, 0.650],
+  [0.388, 0.648], // NE savannah point facing Kaelthar strait
+  [0.402, 0.694],
+  [0.360, 0.732],
+  [0.372, 0.770], // East cape beside Vast Gulf
+  [0.338, 0.808],
+  [0.324, 0.854],
+  [0.282, 0.878],
+  [0.246, 0.914], // Southernmost tip below Vale Kord
+  [0.194, 0.900],
+  [0.160, 0.866],
+  [0.118, 0.860],
+  [0.084, 0.818],
+  [0.094, 0.778], // West bay indentation
+  [0.068, 0.742],
+  [0.084, 0.692],
 ];
 
 const SKARNHAL_OUTLINE_UV: readonly UVPoint[] = [
-  [0.618, 0.195],
-  [0.654, 0.168],
-  [0.678, 0.178], // North-west fjord indentation
-  [0.706, 0.148],
-  [0.744, 0.120], // Northernmost cape
-  [0.778, 0.146],
-  [0.818, 0.118], // NE snowy cape
-  [0.854, 0.146],
-  [0.896, 0.136],
-  [0.928, 0.184],
-  [0.942, 0.248],
-  [0.924, 0.304],
-  [0.938, 0.370], // SE headland (Altos Haldren)
-  [0.906, 0.388],
-  [0.878, 0.352],
-  [0.858, 0.386],
-  [0.835, 0.340], // Fiordes Veyskar east shore
-  [0.808, 0.312], // Fiordes Veyskar inner north shore
-  [0.782, 0.344],
-  [0.750, 0.334],
-  [0.714, 0.352],
-  [0.684, 0.324],
-  [0.652, 0.314],
-  [0.638, 0.280],
-  [0.696, 0.258],
-  [0.686, 0.228],
-  [0.626, 0.232],
+  [0.598, 0.142],
+  [0.648, 0.108],
+  [0.684, 0.124],
+  [0.720, 0.078],
+  [0.770, 0.068], // Northernmost cape
+  [0.814, 0.098],
+  [0.862, 0.076], // NE snowy headland
+  [0.902, 0.110],
+  [0.944, 0.142],
+  [0.954, 0.214],
+  [0.928, 0.272],
+  [0.946, 0.342], // SE headland (Altos Haldren)
+  [0.908, 0.382],
+  [0.878, 0.348],
+  [0.858, 0.390],
+  [0.834, 0.342], // Bacia Skarn east shore
+  [0.802, 0.268], // Bacia Skarn inner north shore
+  [0.738, 0.270],
+  [0.714, 0.356],
+  [0.672, 0.338],
+  [0.638, 0.362], // SW fjord headland
+  [0.606, 0.328],
+  [0.652, 0.276],
+  [0.628, 0.242],
+  [0.578, 0.244], // Westernmost peninsula
+  [0.584, 0.190],
 ];
 
 const SKARNHAL_BACIA_SKARN_UV: readonly UVPoint[] = [
-  [0.610, 0.218],
-  [0.690, 0.222],
-  [0.706, 0.254],
-  [0.644, 0.280],
-  [0.612, 0.264],
+  [0.724, 0.272],
+  [0.798, 0.268],
+  [0.828, 0.334],
+  [0.832, 0.402],
+  [0.718, 0.402],
 ];
 
 const SKARNHAL_FIORDES_VEYSKAR_UV: readonly UVPoint[] = [
-  [0.776, 0.342],
-  [0.808, 0.312],
-  [0.842, 0.336],
-  [0.856, 0.392],
-  [0.768, 0.392],
+  [0.580, 0.246],
+  [0.648, 0.248],
+  [0.656, 0.282],
+  [0.614, 0.304],
+  [0.576, 0.284],
 ];
 
-// Kaelthar shifted slightly south along its NE shore (v = 0.56..0.62) so Veyr (v <= 0.545)
-// remains a 100% separate island-subcontinent across the open channel!
 const KAELTHAR_OUTLINE_UV: readonly UVPoint[] = [
-  [0.492, 0.618], // Far NW pincer tip (Selvas Orun)
-  [0.525, 0.582],
-  [0.568, 0.578],
-  [0.608, 0.568],
-  [0.658, 0.532], // Northern promontory west of Veyr
-  [0.698, 0.558],
-  [0.735, 0.598], // NE coast well south of Veyr
-  [0.776, 0.612],
-  [0.794, 0.656], // Eastern cape above Terras Sairath
-  [0.778, 0.696],
-  [0.786, 0.732], // SE corner facing Arquipélago das Cinzas
-  [0.745, 0.746],
-  [0.718, 0.780],
-  [0.686, 0.795],
-  [0.654, 0.828],
-  [0.616, 0.816],
-  [0.576, 0.854],
-  [0.530, 0.868],
-  [0.480, 0.874],
-  [0.436, 0.896], // Far SW tip
-  [0.406, 0.854],
-  [0.448, 0.808],
-  [0.424, 0.766], // SW secondary horn
-  [0.474, 0.754],
-  [0.518, 0.732],
-  [0.564, 0.712],
-  [0.582, 0.674], // Innermost Vast Gulf east shore
-  [0.548, 0.654],
-  [0.506, 0.642],
+  [0.328, 0.530], // Western arm east of Coroa Partida
+  [0.396, 0.498],
+  [0.458, 0.506],
+  [0.496, 0.454], // North-central peninsula
+  [0.548, 0.398], // Altos Kharum NW flank
+  [0.620, 0.382], // Altos Kharum northern massif
+  [0.692, 0.402],
+  [0.746, 0.464], // NE coast well south of Skarnhal
+  [0.788, 0.518], // Selvas Orun east headland west of Veyr
+  [0.782, 0.598],
+  [0.748, 0.646],
+  [0.700, 0.674],
+  [0.664, 0.718], // SE delta coast facing Cinzas
+  [0.612, 0.748],
+  [0.566, 0.778], // Pântanos Velkar southern delta point
+  [0.506, 0.752],
+  [0.494, 0.690], // Vast Gulf east mouth
+  [0.468, 0.635], // Vast Gulf north shore
+  [0.412, 0.628],
+  [0.370, 0.606],
+  [0.334, 0.568],
 ];
 
 const KAELTHAR_VAST_GULF_UV: readonly UVPoint[] = [
-  [0.460, 0.632],
-  [0.532, 0.646],
-  [0.586, 0.674],
-  [0.562, 0.718],
-  [0.506, 0.740],
-  [0.452, 0.722],
+  [0.358, 0.625],
+  [0.464, 0.635],
+  [0.494, 0.692],
+  [0.474, 0.772],
+  [0.358, 0.768],
 ];
 
 const IGNIS_OUTLINE_UV: readonly UVPoint[] = [
-  [0.842, 0.696],
-  [0.878, 0.674],
-  [0.916, 0.702],
-  [0.942, 0.736],
-  [0.946, 0.788],
-  [0.926, 0.842],
-  [0.896, 0.880],
-  [0.862, 0.864], // Lagos Ember south embayment
-  [0.824, 0.894],
-  [0.802, 0.858],
-  [0.812, 0.814],
-  [0.798, 0.768],
-  [0.816, 0.728],
+  [0.794, 0.728],
+  [0.848, 0.708],
+  [0.904, 0.724],
+  [0.944, 0.758],
+  [0.954, 0.816],
+  [0.928, 0.874],
+  [0.892, 0.916],
+  [0.848, 0.898], // Lagos Ember south embayment
+  [0.802, 0.924],
+  [0.760, 0.882],
+  [0.768, 0.824],
+  [0.748, 0.772],
 ];
 
 const ERYNDOR_OUTLINE_UV: readonly UVPoint[] = [
-  [0.330, 0.560],
-  [0.362, 0.580],
-  [0.390, 0.576],
-  [0.402, 0.618],
-  [0.394, 0.668],
-  [0.362, 0.690],
-  [0.332, 0.668],
-  [0.318, 0.624],
-  [0.324, 0.582],
+  [0.088, 0.508],
+  [0.132, 0.516],
+  [0.162, 0.544],
+  [0.158, 0.584],
+  [0.126, 0.604],
+  [0.088, 0.594],
+  [0.066, 0.562],
+  [0.070, 0.526],
 ];
 
 const VEYR_OUTLINE_UV: readonly UVPoint[] = [
-  [0.750, 0.422],
-  [0.786, 0.414],
-  [0.820, 0.428],
-  [0.836, 0.460],
-  [0.828, 0.498],
-  [0.798, 0.512],
-  [0.776, 0.540], // Veyr southern tip (separated from Kaelthar by open channel!)
-  [0.748, 0.522],
-  [0.734, 0.482],
-  [0.740, 0.448],
+  [0.858, 0.496],
+  [0.898, 0.494],
+  [0.928, 0.526],
+  [0.930, 0.574],
+  [0.904, 0.614],
+  [0.864, 0.616],
+  [0.836, 0.582],
+  [0.836, 0.532],
 ];
 
 /**
  * Generates the deterministic 5-continent macro-tectonic blueprint from a world seed,
- * anchored to the official conceptual world map reference (`~45%` land / `~55%` ocean
- * across the 16:9 panoramic cartographic frame, surrounded by deep oceans).
+ * anchored to the official 1:1 square cartographic reference (~44% land / ~56% ocean
+ * across the 8192x8192 square world, surrounded by deep outer ocean margins).
  */
 export function buildMacroTectonicModel(seedString: string): MacroTectonicModel {
   const seedNum = hashSeed(seedString);
@@ -587,25 +559,24 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
       name: 'Valdris Magna',
       archetype: 'heartland',
       baseScale: 1.32,
-      anchorUV: [0.275, 0.330],
-      coreLandUV: [0.300, 0.320],
-      plateauUV: [0.340, 0.305],
+      anchorUV: [0.275, 0.285],
+      coreLandUV: [0.325, 0.315],
+      plateauUV: [0.375, 0.285],
       spineUVs: [
-        [0.192, 0.142],
-        [0.178, 0.215],
-        [0.188, 0.285],
-        [0.195, 0.365],
-        [0.175, 0.440],
-        [0.185, 0.495],
+        [0.205, 0.118],
+        [0.165, 0.165],
+        [0.148, 0.240],
+        [0.158, 0.315],
+        [0.172, 0.385],
       ],
       riftUVs: [
-        [0.210, 0.300],
-        [0.268, 0.335],
-        [0.325, 0.372],
-        [0.365, 0.422],
+        [0.215, 0.295],
+        [0.275, 0.325],
+        [0.335, 0.345],
+        [0.382, 0.375],
       ],
       outlineUV: VALDRIS_OUTLINE_UV,
-      carveUVs: [VALDRIS_BACIA_AUREN_UV],
+      carveUVs: [VALDRIS_MAR_DE_VALDRIS_UV],
     },
     {
       id: 'continent-2',
@@ -613,21 +584,20 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
       name: 'Kaelthar Arco',
       archetype: 'crescent_arc',
       baseScale: 1.08,
-      anchorUV: [0.630, 0.720],
-      coreLandUV: [0.648, 0.680],
-      plateauUV: [0.695, 0.620],
+      anchorUV: [0.560, 0.565],
+      coreLandUV: [0.545, 0.560],
+      plateauUV: [0.625, 0.455],
       spineUVs: [
-        [0.662, 0.585],
-        [0.702, 0.622],
-        [0.735, 0.660],
-        [0.688, 0.720],
-        [0.618, 0.776],
+        [0.545, 0.455],
+        [0.605, 0.430],
+        [0.665, 0.452],
+        [0.708, 0.495],
       ],
       riftUVs: [
-        [0.685, 0.658],
-        [0.632, 0.698],
-        [0.582, 0.712],
-        [0.532, 0.788],
+        [0.445, 0.555],
+        [0.515, 0.585],
+        [0.560, 0.640],
+        [0.565, 0.705],
       ],
       outlineUV: KAELTHAR_OUTLINE_UV,
       carveUVs: [KAELTHAR_VAST_GULF_UV],
@@ -638,20 +608,19 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
       name: 'Orodun Platô',
       archetype: 'highland_rift',
       baseScale: 0.88,
-      anchorUV: [0.205, 0.735],
-      coreLandUV: [0.200, 0.715],
-      plateauUV: [0.188, 0.665],
+      anchorUV: [0.228, 0.758],
+      coreLandUV: [0.225, 0.745],
+      plateauUV: [0.192, 0.708],
       spineUVs: [
-        [0.148, 0.635],
-        [0.142, 0.705],
-        [0.158, 0.778],
-        [0.195, 0.832],
-        [0.242, 0.818],
+        [0.125, 0.680],
+        [0.118, 0.735],
+        [0.132, 0.798],
+        [0.168, 0.848],
       ],
       riftUVs: [
-        [0.175, 0.742],
-        [0.215, 0.752],
-        [0.258, 0.738],
+        [0.205, 0.818],
+        [0.232, 0.848],
+        [0.262, 0.875],
       ],
       outlineUV: ORODUN_OUTLINE_UV,
       carveUVs: [],
@@ -662,24 +631,24 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
       name: 'Ignis Bastion',
       archetype: 'volcanic_bastion',
       baseScale: 0.62,
-      anchorUV: [0.870, 0.785],
-      coreLandUV: [0.875, 0.775],
-      plateauUV: [0.902, 0.760],
+      anchorUV: [0.858, 0.810],
+      coreLandUV: [0.850, 0.805],
+      plateauUV: [0.905, 0.772],
       spineUVs: [
-        [0.855, 0.735],
-        [0.878, 0.768],
-        [0.908, 0.782],
-        [0.902, 0.822],
+        [0.822, 0.768],
+        [0.872, 0.795],
+        [0.908, 0.812],
+        [0.892, 0.855],
       ],
       riftUVs: [
-        [0.872, 0.798],
-        [0.878, 0.832],
-        [0.865, 0.860],
+        [0.845, 0.825],
+        [0.855, 0.858],
+        [0.840, 0.885],
       ],
       outlineUV: IGNIS_OUTLINE_UV,
       carveUVs: [],
       hasVolcano: {
-        uv: [0.876, 0.778],
+        uv: [0.872, 0.798],
         radius: 136,
         calderaRadius: 21,
         peakHeight: 234,
@@ -691,20 +660,20 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
       name: 'Skarnhal Fiordes',
       archetype: 'boreal_fjord',
       baseScale: 0.85,
-      anchorUV: [0.790, 0.245],
-      coreLandUV: [0.785, 0.245],
-      plateauUV: [0.878, 0.265],
+      anchorUV: [0.755, 0.200],
+      coreLandUV: [0.692, 0.215],
+      plateauUV: [0.878, 0.228],
       spineUVs: [
-        [0.688, 0.195],
-        [0.752, 0.175],
-        [0.825, 0.172],
-        [0.888, 0.215],
-        [0.902, 0.295],
+        [0.655, 0.145],
+        [0.735, 0.125],
+        [0.815, 0.125],
+        [0.885, 0.165],
+        [0.905, 0.255],
       ],
       riftUVs: [
-        [0.820, 0.235],
-        [0.775, 0.285],
-        [0.825, 0.335],
+        [0.745, 0.215],
+        [0.708, 0.258],
+        [0.765, 0.295],
       ],
       outlineUV: SKARNHAL_OUTLINE_UV,
       carveUVs: [SKARNHAL_BACIA_SKARN_UV, SKARNHAL_FIORDES_VEYSKAR_UV],
@@ -716,9 +685,9 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
 
   for (let i = 0; i < specs.length; i++) {
     const sp = specs[i];
-    const dx = jitterFactor * randRange(-105, 105);
-    const dz = jitterFactor * randRange(-75, 75);
-    const rotRad = jitterFactor * randRange(-0.055, 0.055);
+    const dx = jitterFactor * randRange(-90, 90);
+    const dz = jitterFactor * randRange(-90, 90);
+    const rotRad = jitterFactor * randRange(-0.05, 0.05);
     const scale = isDefaultSeed ? 1 : randRange(0.96, 1.04);
     const vertJitter = isDefaultSeed ? 0 : 28;
 
@@ -764,7 +733,7 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
       if (d > maxRadius) maxRadius = d;
     }
 
-    const spineWidth = 210 * sp.baseScale;
+    const spineWidth = 175 * sp.baseScale;
     const mountainSpines: PolylineCurve[] = [
       {
         points: spinePts,
@@ -774,7 +743,7 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
       },
     ];
 
-    const valleyWidth = 125 * sp.baseScale;
+    const valleyWidth = 120 * sp.baseScale;
     const riftValleys: PolylineCurve[] = [
       {
         points: riftPts,
@@ -785,8 +754,8 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
     ];
 
     const lobes: TectonicLobe[] = [
-      makeRotatedLobe(coreCenter.x, coreCenter.z, 260 * sp.baseScale, 200 * sp.baseScale, rotRad, 1.0),
-      makeRotatedLobe(plateauPt.x, plateauPt.z, 220 * sp.baseScale, 175 * sp.baseScale, rotRad + 0.4, 0.92),
+      makeRotatedLobe(coreCenter.x, coreCenter.z, 250 * sp.baseScale, 210 * sp.baseScale, rotRad, 1.0),
+      makeRotatedLobe(plateauPt.x, plateauPt.z, 210 * sp.baseScale, 175 * sp.baseScale, rotRad + 0.4, 0.92),
     ];
 
     const gulfs: TectonicLobe[] = carves.map((cRing) => {
@@ -815,9 +784,9 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
 
       // Distributed smaller secondary volcanic cones & craters across Ignis Bastion
       const secondaryCones: { uv: UVPoint; radius: number; calderaRadius: number; peakHeight: number }[] = [
-        { uv: [0.844, 0.790], radius: 92, calderaRadius: 15, peakHeight: 112 },
-        { uv: [0.910, 0.748], radius: 88, calderaRadius: 14, peakHeight: 106 },
-        { uv: [0.860, 0.834], radius: 84, calderaRadius: 14, peakHeight: 98 },
+        { uv: [0.822, 0.805], radius: 90, calderaRadius: 15, peakHeight: 112 },
+        { uv: [0.908, 0.762], radius: 86, calderaRadius: 14, peakHeight: 106 },
+        { uv: [0.856, 0.852], radius: 82, calderaRadius: 14, peakHeight: 98 },
       ];
       for (const sc of secondaryCones) {
         const spPt = mapPt(sc.uv);
@@ -850,8 +819,8 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
       plateauCenter: {
         x: plateauPt.x,
         z: plateauPt.z,
-        rx: 280 * sp.baseScale,
-        rz: 220 * sp.baseScale,
+        rx: 265 * sp.baseScale,
+        rz: 215 * sp.baseScale,
         strength: sp.archetype === 'highland_rift' ? 1.12 : 0.82,
       },
       landmarkPeak: {
@@ -873,20 +842,20 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
     {
       id: 'subcontinent-eryndor',
       name: 'Eryndor',
-      anchorUV: [0.360, 0.628],
+      anchorUV: [0.115, 0.556],
       outlineUV: ERYNDOR_OUTLINE_UV,
     },
     {
       id: 'subcontinent-veyr',
       name: 'Veyr',
-      anchorUV: [0.784, 0.476],
+      anchorUV: [0.884, 0.556],
       outlineUV: VEYR_OUTLINE_UV,
     },
   ];
 
   const secondaryLandmasses: SecondaryLandmassDescriptor[] = secondarySpecs.map((sec) => {
-    const dx = jitterFactor * randRange(-45, 45);
-    const dz = jitterFactor * randRange(-35, 35);
+    const dx = jitterFactor * randRange(-40, 40);
+    const dz = jitterFactor * randRange(-40, 40);
     const rotRad = jitterFactor * randRange(-0.07, 0.07);
     const scale = isDefaultSeed ? 1 : randRange(0.95, 1.05);
     const poly = transformRing(
@@ -918,42 +887,52 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
   });
 
   // Explicit Strait Guards ensure narrow sea channels remain navigable open sea on every seed:
-  // 1) SW strait between Valdris Magna and Orodun
-  // 2) Fiordes Veyskar channel separating Skarnhal from Veyr
-  // 3) Open Ocean Channel separating Veyr from Kaelthar NE
-  // 4) Mar de Valdris opening between Eryndor, Valdris SE and Orodun
+  // 1) Northern channel separating Valdris SW from Eryndor
+  // 2) Southern channel separating Eryndor from Orodun NW
+  // 3) Western channel separating Orodun NE from Kaelthar western arm
+  // 4) Northern Fiordes Veyskar channel separating Skarnhal from Veyr & Kaelthar
+  // 5) Eastern ocean channel separating Kaelthar East from Veyr
   const straitCurvesUV: { pts: readonly UVPoint[]; width: number }[] = [
     {
       pts: [
-        [0.140, 0.568],
-        [0.195, 0.564],
-        [0.248, 0.548],
+        [0.068, 0.482],
+        [0.125, 0.482],
+        [0.185, 0.484],
+      ],
+      width: 82,
+    },
+    {
+      pts: [
+        [0.068, 0.618],
+        [0.125, 0.618],
+        [0.185, 0.614],
       ],
       width: 68,
     },
     {
       pts: [
-        [0.720, 0.378],
-        [0.785, 0.382],
-        [0.865, 0.398],
+        [0.310, 0.592],
+        [0.338, 0.616],
+        [0.376, 0.628],
       ],
-      width: 78,
+      width: 74,
     },
     {
       pts: [
-        [0.700, 0.538],
-        [0.768, 0.574],
-        [0.835, 0.582],
+        [0.640, 0.375],
+        [0.720, 0.388],
+        [0.835, 0.435],
+        [0.925, 0.448],
+      ],
+      width: 92,
+    },
+    {
+      pts: [
+        [0.806, 0.485],
+        [0.808, 0.555],
+        [0.806, 0.625],
       ],
       width: 96,
-    },
-    {
-      pts: [
-        [0.295, 0.528],
-        [0.312, 0.610],
-        [0.320, 0.695],
-      ],
-      width: 95,
     },
   ];
   const straitGuards: PolylineCurve[] = straitCurvesUV.map((sc) => {
@@ -976,65 +955,59 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
       id: 'archipelago-1',
       name: 'Coroa Partida',
       islands: [
-        { uv: [0.532, 0.296], rx: 138, rz: 88, rot: -0.35, peak: 34, volcanic: false },
-        { uv: [0.556, 0.272], rx: 68, rz: 44, rot: 0.25, peak: 22, volcanic: false },
-        { uv: [0.584, 0.284], rx: 84, rz: 48, rot: -0.2, peak: 26, volcanic: false },
-        { uv: [0.558, 0.338], rx: 60, rz: 42, rot: 0.6, peak: 19, volcanic: false },
-        { uv: [0.594, 0.344], rx: 88, rz: 52, rot: -0.4, peak: 28, volcanic: false },
-        { uv: [0.622, 0.318], rx: 72, rz: 46, rot: 0.15, peak: 23, volcanic: false },
-        { uv: [0.650, 0.346], rx: 80, rz: 48, rot: -0.5, peak: 25, volcanic: false },
-        { uv: [0.678, 0.356], rx: 64, rz: 42, rot: 0.4, peak: 20, volcanic: false },
-        { uv: [0.640, 0.382], rx: 58, rz: 40, rot: -0.25, peak: 18, volcanic: false },
-        { uv: [0.696, 0.396], rx: 62, rz: 44, rot: 0.3, peak: 21, volcanic: false },
-        { uv: [0.514, 0.328], rx: 48, rz: 34, rot: 0.1, peak: 16, volcanic: false },
+        { uv: [0.352, 0.456], rx: 105, rz: 66, rot: -0.35, peak: 30, volcanic: false },
+        { uv: [0.388, 0.448], rx: 76, rz: 48, rot: 0.25, peak: 24, volcanic: false },
+        { uv: [0.425, 0.464], rx: 84, rz: 52, rot: -0.25, peak: 26, volcanic: false },
+        { uv: [0.328, 0.482], rx: 64, rz: 42, rot: 0.45, peak: 20, volcanic: false },
+        { uv: [0.372, 0.486], rx: 68, rz: 44, rot: -0.4, peak: 22, volcanic: false },
+        { uv: [0.408, 0.494], rx: 58, rz: 40, rot: 0.2, peak: 19, volcanic: false },
+        { uv: [0.452, 0.448], rx: 56, rz: 38, rot: -0.5, peak: 20, volcanic: false },
+        { uv: [0.292, 0.452], rx: 52, rz: 36, rot: 0.3, peak: 18, volcanic: false },
       ],
     },
     {
       id: 'archipelago-2',
       name: 'Arquipélago das Cinzas',
       islands: [
-        { uv: [0.778, 0.784], rx: 76, rz: 58, rot: -0.45, peak: 48, volcanic: true },
-        { uv: [0.762, 0.764], rx: 64, rz: 46, rot: 0.3, peak: 42, volcanic: true },
-        { uv: [0.750, 0.804], rx: 72, rz: 52, rot: -0.2, peak: 44, volcanic: true },
-        { uv: [0.734, 0.778], rx: 58, rz: 44, rot: 0.5, peak: 36, volcanic: true },
-        { uv: [0.720, 0.812], rx: 52, rz: 38, rot: -0.35, peak: 32, volcanic: true },
-        { uv: [0.704, 0.798], rx: 48, rz: 36, rot: 0.2, peak: 28, volcanic: true },
-        { uv: [0.744, 0.838], rx: 54, rz: 40, rot: -0.6, peak: 34, volcanic: true },
-        { uv: [0.772, 0.832], rx: 60, rz: 42, rot: 0.15, peak: 38, volcanic: true },
-        { uv: [0.790, 0.844], rx: 48, rz: 36, rot: -0.25, peak: 30, volcanic: true },
+        { uv: [0.715, 0.742], rx: 82, rz: 60, rot: -0.45, peak: 48, volcanic: true },
+        { uv: [0.688, 0.724], rx: 66, rz: 48, rot: 0.3, peak: 42, volcanic: true },
+        { uv: [0.662, 0.768], rx: 74, rz: 54, rot: -0.2, peak: 44, volcanic: true },
+        { uv: [0.695, 0.785], rx: 62, rz: 44, rot: 0.5, peak: 38, volcanic: true },
+        { uv: [0.735, 0.795], rx: 56, rz: 40, rot: -0.35, peak: 34, volcanic: true },
+        { uv: [0.645, 0.812], rx: 54, rz: 38, rot: 0.2, peak: 30, volcanic: true },
+        { uv: [0.708, 0.832], rx: 60, rz: 42, rot: -0.6, peak: 36, volcanic: true },
+        { uv: [0.742, 0.842], rx: 52, rz: 38, rot: 0.15, peak: 32, volcanic: true },
       ],
     },
     {
       id: 'archipelago-3',
       name: 'Ilhas do Poente',
       islands: [
-        { uv: [0.068, 0.486], rx: 62, rz: 42, rot: 0.4, peak: 22, volcanic: false },
-        { uv: [0.086, 0.514], rx: 50, rz: 36, rot: -0.3, peak: 18, volcanic: false },
-        { uv: [0.065, 0.538], rx: 44, rz: 32, rot: 0.2, peak: 16, volcanic: false },
-        { uv: [0.092, 0.562], rx: 46, rz: 34, rot: -0.5, peak: 18, volcanic: false },
-        { uv: [0.116, 0.168], rx: 42, rz: 32, rot: 0.3, peak: 17, volcanic: false },
+        { uv: [0.062, 0.415], rx: 54, rz: 38, rot: 0.4, peak: 20, volcanic: false },
+        { uv: [0.085, 0.442], rx: 46, rz: 34, rot: -0.3, peak: 18, volcanic: false },
+        { uv: [0.056, 0.455], rx: 40, rz: 30, rot: 0.2, peak: 16, volcanic: false },
+        { uv: [0.062, 0.642], rx: 44, rz: 32, rot: -0.5, peak: 17, volcanic: false },
       ],
     },
     {
       id: 'archipelago-4',
       name: 'Ilhotas do Mar Central',
       islands: [
-        { uv: [0.402, 0.704], rx: 50, rz: 36, rot: -0.2, peak: 19, volcanic: false },
-        { uv: [0.422, 0.635], rx: 46, rz: 32, rot: 0.5, peak: 17, volcanic: false },
-        { uv: [0.458, 0.576], rx: 42, rz: 32, rot: -0.4, peak: 16, volcanic: false },
-        { uv: [0.495, 0.362], rx: 44, rz: 30, rot: 0.25, peak: 18, volcanic: false },
-        { uv: [0.278, 0.512], rx: 52, rz: 34, rot: -0.35, peak: 20, volcanic: false },
+        { uv: [0.498, 0.298], rx: 50, rz: 34, rot: -0.2, peak: 19, volcanic: false },
+        { uv: [0.538, 0.258], rx: 46, rz: 32, rot: 0.5, peak: 18, volcanic: false },
+        { uv: [0.565, 0.312], rx: 42, rz: 30, rot: -0.4, peak: 16, volcanic: false },
+        { uv: [0.502, 0.155], rx: 44, rz: 30, rot: 0.25, peak: 18, volcanic: false },
+        { uv: [0.228, 0.516], rx: 52, rz: 34, rot: -0.35, peak: 20, volcanic: false },
       ],
     },
     {
       id: 'archipelago-5',
       name: 'Ilhas do Mar Austral',
       islands: [
-        { uv: [0.326, 0.842], rx: 50, rz: 36, rot: 0.35, peak: 20, volcanic: false },
-        { uv: [0.368, 0.878], rx: 46, rz: 32, rot: -0.25, peak: 18, volcanic: false },
-        { uv: [0.618, 0.878], rx: 48, rz: 34, rot: 0.15, peak: 19, volcanic: false },
-        { uv: [0.876, 0.568], rx: 52, rz: 38, rot: -0.45, peak: 22, volcanic: false },
-        { uv: [0.924, 0.518], rx: 44, rz: 32, rot: 0.25, peak: 18, volcanic: false },
+        { uv: [0.445, 0.818], rx: 52, rz: 36, rot: 0.35, peak: 20, volcanic: false },
+        { uv: [0.508, 0.848], rx: 48, rz: 34, rot: -0.25, peak: 18, volcanic: false },
+        { uv: [0.578, 0.832], rx: 50, rz: 36, rot: 0.15, peak: 19, volcanic: false },
+        { uv: [0.618, 0.868], rx: 44, rz: 32, rot: -0.45, peak: 17, volcanic: false },
       ],
     },
   ];
@@ -1045,8 +1018,8 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
     let sumZ = 0;
     for (let k = 0; k < arch.islands.length; k++) {
       const isl = arch.islands[k];
-      const offX = jitterFactor * randRange(-55, 55);
-      const offZ = jitterFactor * randRange(-45, 45);
+      const offX = jitterFactor * randRange(-50, 50);
+      const offZ = jitterFactor * randRange(-50, 50);
       const pos = uvToWorld(isl.uv[0], isl.uv[1], offX, offZ);
       const s = isDefaultSeed ? 1 : randRange(0.88, 1.14);
       const rot = isl.rot + jitterFactor * randRange(-0.4, 0.4);
@@ -1080,27 +1053,25 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
     };
   });
 
-  // Submarine Mid-Ocean Ridges placed strictly in Oceano Central, Oceano Profundo & outer ocean basins
+  // Submarine Mid-Ocean Ridges placed strictly in Oceano Central, Oceano Fronteiriço & deep channels
   const ridgeUVs: readonly (readonly UVPoint[])[] = [
     [
-      [0.455, 0.425],
-      [0.478, 0.495],
-      [0.445, 0.565],
-      [0.402, 0.655],
-      [0.372, 0.765],
-      [0.352, 0.895],
+      [0.220, 0.530],
+      [0.275, 0.575],
+      [0.390, 0.690],
+      [0.460, 0.770],
+      [0.468, 0.875],
     ],
     [
-      [0.545, 0.405],
-      [0.615, 0.425],
-      [0.682, 0.458],
-      [0.728, 0.492],
+      [0.525, 0.215],
+      [0.555, 0.315],
+      [0.645, 0.365],
+      [0.755, 0.425],
     ],
     [
-      [0.665, 0.878],
-      [0.735, 0.908],
-      [0.815, 0.942],
-      [0.910, 0.935],
+      [0.595, 0.895],
+      [0.685, 0.908],
+      [0.765, 0.935],
     ],
   ];
   const midOceanRidges: PolylineCurve[] = ridgeUVs.map((ptsUv) => {
@@ -1114,24 +1085,24 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
     };
   });
 
-  // Deep Oceanic Trenches in Oceano Profundo, outer NW, and outer NE oceanic abysses
+  // Deep Oceanic Trenches in Oceano Fronteiriço, outer West, and outer North oceanic abysses
   const trenchUVs: readonly (readonly UVPoint[])[] = [
     [
-      [0.485, 0.925],
-      [0.575, 0.945],
-      [0.665, 0.935],
-      [0.745, 0.955],
+      [0.385, 0.925],
+      [0.495, 0.945],
+      [0.605, 0.935],
+      [0.705, 0.950],
     ],
     [
-      [0.045, 0.165],
-      [0.048, 0.285],
-      [0.052, 0.415],
-      [0.046, 0.565],
+      [0.038, 0.145],
+      [0.042, 0.295],
+      [0.038, 0.465],
+      [0.042, 0.645],
     ],
     [
-      [0.445, 0.055],
-      [0.545, 0.045],
-      [0.645, 0.058],
+      [0.455, 0.045],
+      [0.545, 0.042],
+      [0.625, 0.048],
     ],
   ];
   const oceanTrenches: PolylineCurve[] = trenchUVs.map((ptsUv) => {
@@ -1147,18 +1118,18 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
 
   // Submarine Seamounts & Hydrothermal Vents along deep oceanic basins
   const seamountUVs: readonly UVPoint[] = [
-    [0.485, 0.465],
-    [0.525, 0.515],
-    [0.595, 0.455],
-    [0.655, 0.445],
-    [0.415, 0.775],
-    [0.545, 0.915],
-    [0.695, 0.895],
-    [0.865, 0.595],
-    [0.955, 0.485],
-    [0.055, 0.645],
-    [0.325, 0.935],
-    [0.525, 0.125],
+    [0.215, 0.555],
+    [0.275, 0.585],
+    [0.425, 0.715],
+    [0.515, 0.195],
+    [0.575, 0.345],
+    [0.755, 0.445],
+    [0.805, 0.455],
+    [0.815, 0.665],
+    [0.955, 0.455],
+    [0.048, 0.675],
+    [0.375, 0.895],
+    [0.675, 0.915],
   ];
   for (let sIdx = 0; sIdx < seamountUVs.length; sIdx++) {
     const p = uvToWorld(
@@ -1179,11 +1150,11 @@ export function buildMacroTectonicModel(seedString: string): MacroTectonicModel 
 
   // Submarine Canyons along continental slopes
   const canyonPairs: readonly [UVPoint, UVPoint][] = [
-    [[0.465, 0.305], [0.515, 0.345]],
-    [[0.295, 0.505], [0.285, 0.565]],
-    [[0.510, 0.665], [0.445, 0.645]],
-    [[0.645, 0.255], [0.585, 0.245]],
-    [[0.825, 0.875], [0.785, 0.925]],
+    [[0.465, 0.295], [0.515, 0.345]],
+    [[0.185, 0.525], [0.245, 0.565]],
+    [[0.495, 0.725], [0.435, 0.745]],
+    [[0.625, 0.355], [0.585, 0.365]],
+    [[0.775, 0.895], [0.735, 0.935]],
   ];
   const submarineCanyons: PolylineCurve[] = canyonPairs.map(([a, b]) => {
     const p0 = uvToWorld(a[0], a[1]);

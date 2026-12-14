@@ -311,26 +311,29 @@ export function evaluateEcosystem(
     // Valdris Magna: lush temperate emerald forests, golden-green meadows, and snowy northern peaks
     baseTemp = 0.47;
     baseMoisture = 0.60;
-    if (worldZ < -1050) {
-      regionalTempBias -= smoothstep(-1050, -1650, worldZ) * 0.18;
+    const valdris = model.continents[0];
+    const vcX = valdris?.centerX ?? -1434;
+    const vcZ = valdris?.centerZ ?? -1515;
+    if (worldZ < vcZ - 850) {
+      regionalTempBias -= smoothstep(vcZ - 850, vcZ - 1450, worldZ) * 0.18;
     }
-    if (worldZ > -760 && worldX > -1650 && regionalMoist < 0.08) {
+    if (worldZ > vcZ - 420 && worldX > vcX - 400 && regionalMoist < 0.08) {
       // Bacia Auren & Campos Edras sunlit meadow corridors
       regionalMoistBias -= 0.12;
     }
   } else if (archetype === 'crescent_arc') {
-    // Kaelthar Arco: broad sunlit prairies + dense/temperate forests + Vast Gulf deltas + humid Selvas Orun coast
+    // Kaelthar Arco: broad sunlit prairies + dense east forests (Selvas Orun) + Vast Gulf & Velkar deltas
     baseTemp = 0.61;
     baseMoisture = 0.50;
-    if (worldZ > 980 || worldX > 1550) {
-      const southEastWarm = Math.max(
-        smoothstep(980, 1520, worldZ),
-        smoothstep(1550, 2150, worldX),
-      );
-      regionalTempBias += southEastWarm * 0.16;
-      regionalMoistBias += southEastWarm * 0.24;
+    const kaelthar = model.continents[1];
+    const kcX = kaelthar?.centerX ?? 369;
+    const kcZ = kaelthar?.centerZ ?? 492;
+    if (worldX > kcX + 760) {
+      const eastWarm = smoothstep(kcX + 760, kcX + 1350, worldX);
+      regionalTempBias += eastWarm * 0.16;
+      regionalMoistBias += eastWarm * 0.24;
     }
-    if (worldX < 880 && worldZ > 450 && geo.elevation < 15) {
+    if (worldZ > kcZ + 620 && worldX < kcX + 520 && geo.elevation < 15) {
       // Pântanos Velkar & delta distributaries
       regionalMoistBias += 0.24;
     }
@@ -353,6 +356,7 @@ export function evaluateEcosystem(
     const eryndor = model.secondaryLandmasses[0];
     const veyr = model.secondaryLandmasses[1];
     const cinzas = model.archipelagos[1];
+    const ignis = model.continents[3];
     const isEryndor =
       eryndor &&
       Math.hypot(worldX - eryndor.centerX, worldZ - eryndor.centerZ) <= eryndor.boundingRadius;
@@ -362,7 +366,8 @@ export function evaluateEcosystem(
     const isCinzas =
       (cinzas &&
         Math.hypot(worldX - cinzas.centerX, worldZ - cinzas.centerZ) <= cinzas.boundingRadius) ||
-      (worldX > 1520 && worldZ > 720);
+      (ignis &&
+        Math.hypot(worldX - ignis.centerX, worldZ - ignis.centerZ) <= ignis.boundingRadius * 1.15);
 
     if (isEryndor) {
       // Eryndor: verdant misty maritime woodland & temperate island

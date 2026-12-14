@@ -5,6 +5,7 @@ import { generateWorldCivilizations } from '../civilization/civilizationGenerato
 import {
   CARTOGRAPHIC_FRAME,
   evaluateContinentalMask,
+  uvToWorld,
 } from '../world/continentGenerator';
 import { EcosystemType } from '../world/ecosystemGenerator';
 import {
@@ -20,13 +21,6 @@ import {
 } from '../world/worldAtmosphere';
 import { WorldGeographicModel } from '../world/worldData';
 import { generateChunkVegetationData } from '../world/vegetationPlacement';
-
-function uvToWorld(u: number, v: number): { x: number; z: number } {
-  return {
-    x: (u - 0.5) * 8480,
-    z: (v - 0.5) * 4770,
-  };
-}
 
 function collectContinentBiomes(
   world: WorldGeographicModel,
@@ -264,8 +258,8 @@ test('Secondary landmasses (Eryndor, Veyr), archipelagos, ocean palettes, and bi
   const world = new WorldGeographicModel(DEFAULT_WORLD_SEED);
 
   // Eryndor (humid emerald western isle) vs Veyr (cooler eastern boreal/temperate isle)
-  const eryndorPt = uvToWorld(0.360, 0.628);
-  const veyrPt = uvToWorld(0.784, 0.476);
+  const eryndorPt = uvToWorld(0.115, 0.556);
+  const veyrPt = uvToWorld(0.884, 0.556);
   const eryndorEco = world.sampleEcosystemAt(eryndorPt.x, eryndorPt.z);
   const veyrEco = world.sampleEcosystemAt(veyrPt.x, veyrPt.z);
   assert.ok(
@@ -274,17 +268,20 @@ test('Secondary landmasses (Eryndor, Veyr), archipelagos, ocean palettes, and bi
   );
 
   // Coroa Partida (non-volcanic temperate islands) vs Arquipélago das Cinzas (volcanic cooling gradient)
-  const coroaPt = uvToWorld(0.532, 0.296);
-  const cinzasPt = uvToWorld(0.778, 0.784);
+  const coroaPt = uvToWorld(0.352, 0.456);
+  const cinzasPt = uvToWorld(0.715, 0.742);
   const coroaGeo = world.sampleAt(coroaPt.x, coroaPt.z);
   const cinzasGeo = world.sampleAt(cinzasPt.x, cinzasPt.z);
   assert.equal(coroaGeo.volcanicActivity, 0, 'Coroa Partida must remain non-volcanic');
   assert.ok(cinzasGeo.volcanicActivity > 0.12, 'Arquipélago das Cinzas must retain volcanic activity');
 
   // Regional marine water palettes differ between Arctic Skarnhal, Volcanic Ignis, and Central Seas
-  const arcticWater = world.sampleWaterAt(2600, -1650, 0, SEA_LEVEL - 8);
-  const volcanicWater = world.sampleWaterAt(2600, 1750, 0, SEA_LEVEL - 8);
-  const centralShelf = world.sampleWaterAt(-450, -350, 0, SEA_LEVEL - 6);
+  const arcticCoord = uvToWorld(0.765, 0.345); // Bacia Skarn
+  const volcanicCoord = uvToWorld(0.755, 0.840); // Ignis coast
+  const centralCoord = uvToWorld(0.420, 0.690); // Vast Gulf / Central sea
+  const arcticWater = world.sampleWaterAt(arcticCoord.x, arcticCoord.z, 0, SEA_LEVEL - 8);
+  const volcanicWater = world.sampleWaterAt(volcanicCoord.x, volcanicCoord.z, 0, SEA_LEVEL - 8);
+  const centralShelf = world.sampleWaterAt(centralCoord.x, centralCoord.z, 0, SEA_LEVEL - 6);
 
   assert.ok(arcticWater.hasWater && volcanicWater.hasWater && centralShelf.hasWater);
   assert.ok(

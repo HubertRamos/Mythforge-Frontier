@@ -402,7 +402,7 @@ export class WorldPostProcessingPipeline {
       ),
       this.qualityConfig.bloomIntensity,
       0.38,
-      1.12,
+      1.28,
     );
     this.bloomPass.enabled = canHalfFloat && this.qualityConfig.bloomEnabled;
 

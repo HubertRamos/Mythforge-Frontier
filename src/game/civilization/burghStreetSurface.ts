@@ -49,10 +49,13 @@ export function evaluateBurghStreetAt(
 
   const graph = getResolvedBurghRoadGraph(anchorX, anchorZ);
 
-  // Compute organic edge jitter (subtle irregular medieval edge, zero straight grid curbs)
+  const relX = wx - anchorX;
+  const relZ = wz - anchorZ;
+
+  // Compute organic edge jitter in burgh-local space (subtle irregular medieval edge, zero world-offset drift)
   const edgeWobble =
-    gradientNoise2D(wx * 0.34, wz * 0.34, seedNum + 509) * 0.26 +
-    gradientNoise2D(wx * 0.11, wz * 0.11, seedNum + 613) * 0.18;
+    gradientNoise2D(relX * 0.34, relZ * 0.34, seedNum + 509) * 0.26 +
+    gradientNoise2D(relX * 0.11, relZ * 0.11, seedNum + 613) * 0.18;
 
   let minSignedDist = Infinity;
   let bestTier: BurghRoadTier | 'pocket' = 'alley';
@@ -115,8 +118,8 @@ export function evaluateBurghStreetAt(
   }
 
   const isCorePaving = minSignedDist <= 0.22;
-  const wearNoise = gradientNoise2D(wx * 0.24, wz * 0.24, seedNum + 733) * 0.5 + 0.5;
-  const stoneTone = gradientNoise2D(wx * 0.14, wz * 0.14, seedNum + 857);
+  const wearNoise = gradientNoise2D(relX * 0.24, relZ * 0.24, seedNum + 733) * 0.5 + 0.5;
+  const stoneTone = gradientNoise2D(relX * 0.14, relZ * 0.14, seedNum + 857);
 
   // Tile 15 = medieval dressed cobblestone setts; Tile 4 = fluvial gravel; Tile 1 = compacted loam/earth; Tile 0 = turf
   let primaryAtlas = 15;
