@@ -779,6 +779,7 @@ export class WorldEngine {
     effectiveVegetationRadius: 0,
     effectiveChunkRadius: 0,
     undergroundFactor: 0,
+    workbenchBlend: 0,
   };
   private readonly _timingsEma: WorldPerfTimingsSnapshot = {
     frameMs: 16.6,
@@ -2783,6 +2784,10 @@ export class WorldEngine {
       this.atmosphere.registerMaterial(vegMats[i]);
     }
     this.atmosphere.registerObjectMaterials(this.heroRig.root);
+    const workbenchMats = this.workbenchRenderer.getMaterials();
+    for (let i = 0; i < workbenchMats.length; i++) {
+      this.atmosphere.registerMaterial(workbenchMats[i]);
+    }
     this.buildingModels.setOnMaterialCreated?.((m) => this.atmosphere.registerMaterial(m));
     this.faunaRenderer.setOnRigCreated((root) => this.atmosphere.registerObjectMaterials(root));
   }
@@ -5611,6 +5616,8 @@ export class WorldEngine {
     const ugRefY = isCharActive && this.characterSpawned ? this.player.movement.y : camPos.y;
     const undergroundFactor = clamp((geoSample.elevation - ugRefY - 3.5) / 14, 0, 1);
 
+    const wbBlend = isCharActive ? clamp(this.workbenchSession.cameraBlend, 0, 1) : 0;
+
     const atmoIn = this._atmoInputReuse;
     atmoIn.elapsed = elapsed;
     atmoIn.camX = camPos.x;
@@ -5635,6 +5642,7 @@ export class WorldEngine {
     atmoIn.effectiveVegetationRadius = vegStreamRadius;
     atmoIn.effectiveChunkRadius = chunkStreamRadius;
     atmoIn.undergroundFactor = undergroundFactor;
+    atmoIn.workbenchBlend = wbBlend;
 
     const atmoOut = this.atmosphere.update(atmoIn, atmoDt);
 
@@ -5705,13 +5713,16 @@ export class WorldEngine {
         : this.isRangedWeaponEquipped()
           ? 0xfbbf24
           : 0x38d8f8;
+    const heroWbAtten = clamp(1 - wbBlend * 2.2, 0, 1);
     this.localLights.setHeroEmitter(
-      this.characterSpawned && (this.exploreMode === 'character' || camPos.y < 140),
+      this.characterSpawned &&
+        (this.exploreMode === 'character' || camPos.y < 140) &&
+        heroWbAtten > 0.01,
       this.player.movement.x,
       this.player.movement.visualY + 1.15,
       this.player.movement.z,
       heroColor,
-      lerp(baseHeroIntensity, 2.25, undergroundFactor),
+      lerp(baseHeroIntensity, 2.25, undergroundFactor) * heroWbAtten,
       lerp(11, 22, undergroundFactor),
     );
     const curSetVer = this.settlementStreamer.getSettlementVersion();

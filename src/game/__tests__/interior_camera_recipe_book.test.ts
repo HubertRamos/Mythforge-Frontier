@@ -46,6 +46,11 @@ import {
   computeWorkbenchCameraPose,
   WorkbenchRenderer,
 } from '../rendering/workbenchRenderer';
+import {
+  ATMOSPHERE_QUALITY_PRESETS,
+  createAtmosphereFrameOutput,
+  evaluateAtmosphereFrame,
+} from '../world/worldAtmosphere';
 
 let _nextStructId = 1;
 function makePiece(
@@ -513,4 +518,63 @@ test('Normal World building piece tier maps to gatherable material stocks withou
   assert.equal(WORLD_EXPLORATION_CONFIG.infiniteBuildingResources, false);
   assert.equal(BUILDING_PIECES.foundation.materialTier, 'wood');
   assert.equal(BUILDING_PIECES.foundation_stone.materialTier, 'stone');
+});
+
+test('Workbench and Recipe Book materials expose controlled roughness/envMapIntensity and scoped workbench lighting preserves global atmosphere', () => {
+  const scene = new THREE.Scene();
+  const renderer = new WorkbenchRenderer(scene);
+  const mats = renderer.getMaterials();
+  assert.ok(mats.length >= 15, 'Expected workbench and 3D book MeshStandardMaterials to be exposed');
+  for (const m of mats) {
+    assert.ok(m instanceof THREE.MeshStandardMaterial);
+    assert.ok(m.envMapIntensity <= 0.55, `Material ${m.uuid} envMapIntensity too high: ${m.envMapIntensity}`);
+    if (m.map) {
+      assert.ok(m.roughness >= 0.85, `Textured book surface roughness should be matte >= 0.85, got ${m.roughness}`);
+    }
+  }
+  renderer.dispose();
+
+  const neutralCelestial = { eclipseStrength: 0, tintHex: 0x000000, tintStrength: 0 };
+  const baseInput = {
+    elapsed: 10,
+    timeOfDay: 0.5,
+    camX: 0,
+    camY: 20,
+    camZ: 0,
+    focusX: 0,
+    focusY: 18,
+    focusZ: 0,
+    altitudeAboveTerrain: 2,
+    terrainElevation: 18,
+    ecosystem: 'woodland' as const,
+    moisture: 0.5,
+    temperature: 0.5,
+    waterProximity: 0,
+    underwater: false,
+    submersionDepth: 0,
+    waterSample: null,
+    confinementScore: 0,
+    fpBlend: 1,
+    isRangedAim: false,
+    isCharacterMode: true,
+    effectiveVegetationRadius: 500,
+    effectiveChunkRadius: 120,
+  };
+
+  const outdoorDay = createAtmosphereFrameOutput();
+  evaluateAtmosphereFrame({ ...baseInput, workbenchBlend: 0 }, ATMOSPHERE_QUALITY_PRESETS.high, neutralCelestial, outdoorDay);
+  assert.equal(outdoorDay.workbenchBlend, 0);
+
+  const wbDay = createAtmosphereFrameOutput();
+  evaluateAtmosphereFrame({ ...baseInput, workbenchBlend: 1 }, ATMOSPHERE_QUALITY_PRESETS.high, neutralCelestial, wbDay);
+  assert.equal(wbDay.workbenchBlend, 1);
+  assert.ok(wbDay.sunIntensity < outdoorDay.sunIntensity * 0.65);
+  assert.ok(wbDay.environmentIntensity < outdoorDay.environmentIntensity * 0.6);
+  assert.ok(wbDay.exposure < outdoorDay.exposure);
+  assert.ok(wbDay.hemiIntensity >= 0.38, 'Hands & tools fill light must remain clearly readable');
+
+  const wbNight = createAtmosphereFrameOutput();
+  evaluateAtmosphereFrame({ ...baseInput, timeOfDay: 0.0, workbenchBlend: 1 }, ATMOSPHERE_QUALITY_PRESETS.high, neutralCelestial, wbNight);
+  assert.ok(wbNight.moonIntensity > 0.3);
+  assert.ok(wbNight.hemiIntensity >= 0.38);
 });

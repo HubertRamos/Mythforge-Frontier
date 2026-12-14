@@ -72,15 +72,17 @@ export function buildCharacterRig(
   const tunicMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x2c4a6b,
-      roughness: 0.82,
+      roughness: 0.85,
       metalness: 0.04,
+      envMapIntensity: 0.52,
     }),
   );
   const leatherMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x5c3c28,
-      roughness: 0.72,
-      metalness: 0.08,
+      roughness: 0.78,
+      metalness: 0.06,
+      envMapIntensity: 0.50,
     }),
   );
   const cloakMat = trackMat(
@@ -110,8 +112,9 @@ export function buildCharacterRig(
   const skinMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xd9a88a,
-      roughness: 0.68,
-      metalness: 0.02,
+      roughness: 0.78,
+      metalness: 0.01,
+      envMapIntensity: 0.42,
     }),
   );
   const runeGlowMat = trackMat(

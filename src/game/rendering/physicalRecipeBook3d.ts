@@ -139,43 +139,67 @@ export class PhysicalRecipeBook3D {
     this.leafSurface = createReusableBookSurface(512);
 
     this.coverLeatherMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x5c1d18, roughness: 0.76, metalness: 0.08 }),
+      new THREE.MeshStandardMaterial({
+        color: 0x5c1d18,
+        roughness: 0.84,
+        metalness: 0.04,
+        envMapIntensity: 0.28,
+      }),
     );
     this.spineLeatherMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x3b120f, roughness: 0.84, metalness: 0.05 }),
+      new THREE.MeshStandardMaterial({
+        color: 0x3b120f,
+        roughness: 0.88,
+        metalness: 0.03,
+        envMapIntensity: 0.24,
+      }),
     );
     this.frontCoverOuterMat = trackMat(
       new THREE.MeshStandardMaterial({
         map: this.coverSurface.texture,
-        roughness: 0.68,
-        metalness: 0.14,
+        roughness: 0.86,
+        metalness: 0.04,
+        envMapIntensity: 0.25,
       }),
     );
     this.ribbonMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.72, metalness: 0.03 }),
+      new THREE.MeshStandardMaterial({
+        color: 0x991b1b,
+        roughness: 0.84,
+        metalness: 0.02,
+        envMapIntensity: 0.22,
+      }),
     );
     this.parchmentBlockMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xdfd0ad, roughness: 0.92, metalness: 0.02 }),
+      new THREE.MeshStandardMaterial({
+        color: 0xcab68a,
+        roughness: 0.95,
+        metalness: 0.0,
+        envMapIntensity: 0.14,
+      }),
     );
     this.leftPageMat = trackMat(
       new THREE.MeshStandardMaterial({
         map: this.leftPageSurface.texture,
-        roughness: 0.88,
-        metalness: 0.01,
+        roughness: 0.97,
+        metalness: 0.0,
+        envMapIntensity: 0.10,
       }),
     );
     this.rightPageMat = trackMat(
       new THREE.MeshStandardMaterial({
         map: this.rightPageSurface.texture,
-        roughness: 0.88,
-        metalness: 0.01,
+        roughness: 0.97,
+        metalness: 0.0,
+        envMapIntensity: 0.10,
       }),
     );
     this.turningLeafMat = trackMat(
       new THREE.MeshStandardMaterial({
         map: this.leafSurface.texture,
-        roughness: 0.86,
-        metalness: 0.01,
+        roughness: 0.96,
+        metalness: 0.0,
+        envMapIntensity: 0.10,
         side: THREE.DoubleSide,
       }),
     );
@@ -193,6 +217,7 @@ export class PhysicalRecipeBook3D {
 
     const cradleLip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 0.014, 0.014)), this.brassMat);
     cradleLip.position.set(0, 0.014, 0.152);
+    cradleLip.receiveShadow = true;
     this.cradleGroup.add(cradleLip);
 
     // Closed hitbox sits directly over the cradle
@@ -265,11 +290,17 @@ export class PhysicalRecipeBook3D {
     const tabGeo = trackGeo(new THREE.BoxGeometry(0.024, 0.004, 0.044));
     BOOK_CATEGORY_TABS.forEach((tab, idx) => {
       const mat = trackMat(
-        new THREE.MeshStandardMaterial({ color: tab.colorHex, roughness: 0.72, metalness: 0.06 }),
+        new THREE.MeshStandardMaterial({
+          color: tab.colorHex,
+          roughness: 0.82,
+          metalness: 0.03,
+          envMapIntensity: 0.24,
+        }),
       );
       const tabMesh = new THREE.Mesh(tabGeo, mat);
       const tz = -0.088 + idx * 0.058;
       tabMesh.position.set(PAGE_W + 0.011, COVER_THICK * 0.5 + STACK_THICK * 0.7, tz);
+      tabMesh.receiveShadow = true;
       this.rightWingPivot.add(tabMesh);
       this.tabMeshes.push({ mesh: tabMesh, mat, categoryLabel: tab.categoryLabel });
 
@@ -314,6 +345,8 @@ export class PhysicalRecipeBook3D {
     coverArtGeo.rotateX(Math.PI / 2); // Normal faces -Y in local frontCoverPivot
     const coverArtMesh = new THREE.Mesh(coverArtGeo, this.frontCoverOuterMat);
     coverArtMesh.position.set(-COVER_W * 0.5, -COVER_THICK * 0.5 - 0.001, 0);
+    coverArtMesh.castShadow = true;
+    coverArtMesh.receiveShadow = true;
     this.frontCoverPivot.add(coverArtMesh);
 
     for (const cz of [-COVER_H * 0.45, COVER_H * 0.45]) {
@@ -333,6 +366,7 @@ export class PhysicalRecipeBook3D {
     const leafGeo = trackGeo(createBowedLeafGeometry(PAGE_W - 0.004, PAGE_H - 0.008));
     this.turningLeafMesh = new THREE.Mesh(leafGeo, this.turningLeafMat);
     this.turningLeafMesh.castShadow = true;
+    this.turningLeafMesh.receiveShadow = true;
     this.turningLeafPivot.add(this.turningLeafMesh);
     this.turningLeafMesh.visible = false;
 
@@ -343,6 +377,8 @@ export class PhysicalRecipeBook3D {
     );
     this.ribbonMesh.position.set(0.005, COVER_THICK * 0.5 + STACK_THICK * 0.4, COVER_H * 0.5 + 0.025);
     this.ribbonMesh.rotation.x = 0.28;
+    this.ribbonMesh.castShadow = true;
+    this.ribbonMesh.receiveShadow = true;
     this.bookTiltGroup.add(this.ribbonMesh);
 
     // Interactive Open-Book Sub-Hitboxes (parented in bookTiltGroup so they always track reading tilt;
@@ -507,6 +543,10 @@ export class PhysicalRecipeBook3D {
         tab.mesh.position.x = PAGE_W + (isActiveTab ? 0.017 : 0.010);
       }
     }
+  }
+
+  public getMaterials(): THREE.Material[] {
+    return this.disposablesMat.filter((m) => m instanceof THREE.MeshStandardMaterial);
   }
 
   public dispose(): void {

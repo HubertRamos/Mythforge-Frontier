@@ -337,6 +337,7 @@ export interface AtmosphereFrameInput {
   effectiveVegetationRadius: number;
   effectiveChunkRadius: number;
   undergroundFactor?: number;
+  workbenchBlend?: number;
 }
 
 export interface AtmosphereFrameOutput {
@@ -376,6 +377,7 @@ export interface AtmosphereFrameOutput {
   activeShadowCaster: ShadowCasterKind;
   shadowStrength: number;
   sunShaftStrength: number;
+  workbenchBlend: number;
 }
 
 export function createAtmosphereFrameOutput(): AtmosphereFrameOutput {
@@ -414,6 +416,7 @@ export function createAtmosphereFrameOutput(): AtmosphereFrameOutput {
     activeShadowCaster: 'sun',
     shadowStrength: 1,
     sunShaftStrength: 0.4,
+    workbenchBlend: 0,
   };
 }
 
@@ -728,6 +731,7 @@ export function evaluateAtmosphereFrame(
     out.fogFar = clamp((86 - turb * 40 - depthT * 28) * lerp(0.72, 1.0, effectiveDayFactor), 22, 92);
 
     out.groundMistIntensity = 0;
+    out.workbenchBlend = 0;
     const lightAtten = Math.max(0.45, 1.0 - depthT * 0.4 - turb * 0.16);
     out.hemiIntensity = Math.max(0.42, out.hemiIntensity * 1.15) * lightAtten;
     out.sunIntensity = Math.max(0.45, out.sunIntensity * 0.78) * lightAtten * caustic;
@@ -850,6 +854,23 @@ export function evaluateAtmosphereFrame(
     }
     out.environmentIntensity = Math.max(out.environmentIntensity, 0.36);
     out.exposure = Math.max(out.exposure, 1.05);
+  }
+
+  // Scoped 1P Workbench & Recipe Book close-up lighting balance (zero impact when workbenchBlend === 0)
+  const wb = clamp(input.workbenchBlend ?? 0, 0, 1);
+  out.workbenchBlend = wb;
+  if (wb > 0.001) {
+    const dayWb = wb * smoothstep(0.05, 0.45, effectiveDayFactor);
+    out.sunIntensity *= lerp(1.0, 0.56, dayWb);
+    out.moonIntensity *= lerp(1.0, 0.92, wb);
+    out.hemiIntensity = Math.max(
+      out.hemiIntensity * lerp(1.0, 0.88, dayWb),
+      lerp(0, 0.38, wb),
+    );
+    out.rimIntensity *= lerp(1.0, 0.42, wb);
+    out.environmentIntensity *= lerp(1.0, 0.45, wb);
+    out.sunShaftStrength *= 1 - wb;
+    out.exposure = Math.max(0.84, out.exposure - 0.12 * dayWb - 0.02 * wb);
   }
 
   if (!Number.isFinite(out.exposure)) out.exposure = 1.04;
@@ -1051,6 +1072,7 @@ export class WorldAtmosphereController {
     effectiveVegetationRadius: 0,
     effectiveChunkRadius: 0,
     undergroundFactor: 0,
+    workbenchBlend: 0,
   };
   private readonly _snappedTarget = new THREE.Vector3();
   private readonly _lastShadowTarget = new THREE.Vector3(Number.NaN, Number.NaN, Number.NaN);
@@ -1326,6 +1348,7 @@ export class WorldAtmosphereController {
     fullInput.effectiveVegetationRadius = inputNoTod.effectiveVegetationRadius;
     fullInput.effectiveChunkRadius = inputNoTod.effectiveChunkRadius;
     fullInput.undergroundFactor = inputNoTod.undergroundFactor ?? 0;
+    fullInput.workbenchBlend = inputNoTod.workbenchBlend ?? 0;
 
     evaluateAtmosphereFrame(fullInput, this.qualityConfig, this.celestialEvent, this.output);
 

@@ -506,19 +506,64 @@ export class WorkbenchRenderer {
       return m;
     };
 
-    this.woodMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x7c4d2b, roughness: 0.78, metalness: 0.05 }));
-    this.darkWoodMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x4b2e1a, roughness: 0.84, metalness: 0.04 }));
-    this.ironMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.34, metalness: 0.82 }));
-    this.bronzeMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xc79248, roughness: 0.32, metalness: 0.8 }));
-    this.stoneMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.88, metalness: 0.08, flatShading: true }));
-    this.coalMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1e242d, roughness: 0.55, metalness: 0.25, flatShading: true }));
+    this.woodMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x7c4d2b,
+        roughness: 0.86,
+        metalness: 0.02,
+        envMapIntensity: 0.26,
+      }),
+    );
+    this.darkWoodMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x4b2e1a,
+        roughness: 0.90,
+        metalness: 0.02,
+        envMapIntensity: 0.22,
+      }),
+    );
+    this.ironMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x6f7c8c,
+        roughness: 0.48,
+        metalness: 0.74,
+        envMapIntensity: 0.48,
+      }),
+    );
+    this.bronzeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xb37f3b,
+        roughness: 0.46,
+        metalness: 0.70,
+        envMapIntensity: 0.44,
+      }),
+    );
+    this.stoneMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x6b7280,
+        roughness: 0.92,
+        metalness: 0.04,
+        envMapIntensity: 0.22,
+        flatShading: true,
+      }),
+    );
+    this.coalMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x1e242d,
+        roughness: 0.74,
+        metalness: 0.10,
+        envMapIntensity: 0.28,
+        flatShading: true,
+      }),
+    );
     this.crystalMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        emissive: 0x0284c7,
-        emissiveIntensity: 0.9,
-        roughness: 0.2,
-        metalness: 0.3,
+        color: 0x2ca4dc,
+        emissive: 0x0369a1,
+        emissiveIntensity: 0.42,
+        roughness: 0.30,
+        metalness: 0.25,
+        envMapIntensity: 0.45,
         flatShading: true,
       }),
     );
@@ -742,13 +787,14 @@ export class WorkbenchRenderer {
 
       const pad = new THREE.Mesh(slotPadGeo, this.woodMat);
       pad.position.set(off.x, TABLETOP_Y + 0.006, off.z);
+      pad.receiveShadow = true;
       this.benchMeshGroup.add(pad);
 
       const mat = trackMat(
         new THREE.MeshBasicMaterial({
-          color: 0xf4d799,
+          color: 0xd9b878,
           transparent: true,
-          opacity: 0.4,
+          opacity: 0.28,
           side: THREE.DoubleSide,
           depthWrite: false,
         }),
@@ -802,10 +848,13 @@ export class WorkbenchRenderer {
     const hammerHandle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.015, 0.018, 0.32, 8)), this.darkWoodMat);
     hammerHandle.position.set(0, 0.11, 0.02);
     hammerHandle.rotation.x = Math.PI * 0.45;
+    hammerHandle.castShadow = true;
+    hammerHandle.receiveShadow = true;
     this.handHammerGroup.add(hammerHandle);
     const hammerHead = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.07, 0.06, 0.14)), this.ironMat);
     hammerHead.position.set(0, 0.13, 0.23);
     hammerHead.castShadow = true;
+    hammerHead.receiveShadow = true;
     this.handHammerGroup.add(hammerHead);
     this.handHammerGroup.visible = false;
     this.handAttachmentRoot.add(this.handHammerGroup);
@@ -814,10 +863,13 @@ export class WorkbenchRenderer {
     const hatchetHandle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.014, 0.017, 0.30, 8)), this.woodMat);
     hatchetHandle.position.set(0, 0.11, 0.02);
     hatchetHandle.rotation.x = Math.PI * 0.45;
+    hatchetHandle.castShadow = true;
+    hatchetHandle.receiveShadow = true;
     this.handHatchetGroup.add(hatchetHandle);
     const hatchetBlade = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.02, 0.09, 0.11)), this.ironMat);
     hatchetBlade.position.set(0, 0.12, 0.22);
     hatchetBlade.castShadow = true;
+    hatchetBlade.receiveShadow = true;
     this.handHatchetGroup.add(hatchetBlade);
     this.handHatchetGroup.visible = false;
     this.handAttachmentRoot.add(this.handHatchetGroup);
@@ -844,6 +896,7 @@ export class WorkbenchRenderer {
       mesh.position.set((i % 2 === 0 ? 0 : 0.012) * scale, stackY + 0.018, 0);
       mesh.rotation.y = rotY;
       mesh.castShadow = true;
+      mesh.receiveShadow = true;
       target.add(mesh);
     }
   }
@@ -882,11 +935,14 @@ export class WorkbenchRenderer {
     const piece = new THREE.Mesh(this.ironOreGeo, mat);
     piece.scale.set(1.5, 1.25, 2.0);
     piece.castShadow = true;
+    piece.receiveShadow = true;
     this.outputPedestalGroup.add(piece);
 
     const accent = new THREE.Mesh(this.plankGeo, this.bronzeMat);
     accent.scale.set(1.1, 0.55, 0.75);
     accent.position.y = -0.022;
+    accent.castShadow = true;
+    accent.receiveShadow = true;
     this.outputPedestalGroup.add(accent);
   }
 
@@ -1008,9 +1064,9 @@ export class WorkbenchRenderer {
     this.recipeBookHighlightMat.opacity = session.book.open
       ? 0
       : isBookHovered
-        ? 0.72
+        ? 0.55
         : session.active
-          ? 0.18 + 0.06 * Math.sin(elapsed * 2.6)
+          ? 0.14 + 0.05 * Math.sin(elapsed * 2.6)
           : 0;
     this.recipeBookHighlightMat.color.setHex(0x38bdf8);
 
@@ -1028,22 +1084,22 @@ export class WorkbenchRenderer {
         this.activeHoveredTarget.slotIndex === i;
       const ring = this.slotRings[i];
       if (!session.active) {
-        ring.mat.opacity = 0.2;
-        ring.mat.color.setHex(0xcbd5e1);
+        ring.mat.opacity = 0.16;
+        ring.mat.color.setHex(0xb8c4d4);
       } else if (isHovered) {
-        ring.mat.opacity = 0.92;
+        ring.mat.opacity = 0.74;
         ring.mat.color.setHex(session.grabbedItemId ? 0x34d399 : 0x38bdf8);
       } else if (sl) {
-        ring.mat.opacity = 0.7;
-        ring.mat.color.setHex(session.matchedRecipe ? 0xfbbf24 : 0xf4d799);
+        ring.mat.opacity = 0.54;
+        ring.mat.color.setHex(session.matchedRecipe ? 0xeab308 : 0xd9b878);
       } else {
-        ring.mat.opacity = session.grabbedItemId ? 0.52 : 0.24;
-        ring.mat.color.setHex(0xf4d799);
+        ring.mat.opacity = session.grabbedItemId ? 0.38 : 0.20;
+        ring.mat.color.setHex(0xd9b878);
       }
 
       const expectedGuideItemId = guideRecipe?.pattern3x3[i] ?? null;
       if (session.active && expectedGuideItemId && (!sl || sl.itemId !== expectedGuideItemId)) {
-        ring.guideMat.opacity = 0.42 + 0.18 * Math.sin(elapsed * 3.2 + i * 0.4);
+        ring.guideMat.opacity = 0.34 + 0.14 * Math.sin(elapsed * 3.2 + i * 0.4);
         ring.guideMat.color.setHex(sl ? 0xf87171 : 0x38bdf8);
       } else {
         ring.guideMat.opacity = 0;
@@ -1059,14 +1115,14 @@ export class WorkbenchRenderer {
     const isAnvilHovered = session.active && this.activeHoveredTarget?.kind === 'execute';
     this.anvilHighlightMat.opacity =
       session.phase === 'executing_operation'
-        ? 0.85
+        ? 0.65
         : canExecute
-          ? 0.55 + 0.25 * Math.sin(elapsed * 5.2)
+          ? 0.42 + 0.18 * Math.sin(elapsed * 5.2)
           : isAnvilHovered
-            ? 0.45
+            ? 0.34
             : 0;
     this.anvilHighlightMat.color.setHex(
-      canExecute || session.phase === 'executing_operation' ? 0xf59e0b : 0x7dd3fc,
+      canExecute || session.phase === 'executing_operation' ? 0xeab308 : 0x7dd3fc,
     );
 
     // Output pedestal
@@ -1074,7 +1130,7 @@ export class WorkbenchRenderer {
     if (session.outputPending) {
       this.outputPedestalGroup.rotation.y = elapsed * 1.3;
       this.outputPedestalGroup.position.y = TABLETOP_Y + 0.088 + Math.sin(elapsed * 3.4) * 0.01;
-      this.outputGlowMat.opacity = 0.7 + 0.22 * Math.sin(elapsed * 4.5);
+      this.outputGlowMat.opacity = 0.52 + 0.16 * Math.sin(elapsed * 4.5);
     } else {
       this.outputGlowMat.opacity = 0;
     }
@@ -1119,6 +1175,17 @@ export class WorkbenchRenderer {
 
   public getAnvilWorldPos(station: WorkbenchStationRecord): THREE.Vector3 {
     return benchLocalToWorld(station, ANVIL_LOCAL.x, ANVIL_LOCAL.y + 0.06, ANVIL_LOCAL.z, _localVec.clone());
+  }
+
+  public getMaterials(): THREE.Material[] {
+    const mats: THREE.Material[] = [];
+    for (const m of this.disposablesMat) {
+      if (m instanceof THREE.MeshStandardMaterial) mats.push(m);
+    }
+    for (const m of this.physicalBook.getMaterials()) {
+      mats.push(m);
+    }
+    return mats;
   }
 
   public dispose(): void {

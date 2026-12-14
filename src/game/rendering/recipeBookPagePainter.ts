@@ -16,10 +16,10 @@ export interface BookSurfaceHandle {
 
 function createNodeFallbackTexture(): THREE.DataTexture {
   const data = new Uint8Array([
-    234, 218, 185, 255,
-    224, 204, 168, 255,
-    224, 204, 168, 255,
-    234, 218, 185, 255,
+    212, 188, 144, 255,
+    202, 178, 134, 255,
+    202, 178, 134, 255,
+    212, 188, 144, 255,
   ]);
   const tex = new THREE.DataTexture(data, 2, 2, THREE.RGBAFormat);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -279,7 +279,7 @@ export function paintBookCoverCanvas(
   ctx.fillRect(0, 0, S, S);
 
   // Subtle leather grain speckles
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.10)';
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
   for (let i = 0; i < 420; i++) {
     const gx = ((i * 73 + 17) % 97) * (S / 97);
     const gy = ((i * 137 + 53) % 89) * (S / 89);
@@ -329,7 +329,7 @@ export function paintBookCoverCanvas(
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#f5e6c8';
+  ctx.fillStyle = '#efe0be';
   ctx.font = `bold ${Math.round(S * 0.048)}px Georgia, "Times New Roman", serif`;
   ctx.fillText(station.shortName.toUpperCase(), S * 0.54, S * 0.735);
 
@@ -351,19 +351,19 @@ export function paintTurningLeafCanvas(
   const ctx = surface.ctx;
   const S = surface.size;
   const bg = ctx.createLinearGradient(0, 0, S, 0);
-  bg.addColorStop(0, '#c7ae80');
-  bg.addColorStop(0.14, '#eadac0');
-  bg.addColorStop(0.86, '#ead9bc');
-  bg.addColorStop(1, '#ccb282');
+  bg.addColorStop(0, '#ab8f5f');
+  bg.addColorStop(0.14, '#d1ba8e');
+  bg.addColorStop(0.86, '#ceb78b');
+  bg.addColorStop(1, '#af9362');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, S, S);
 
-  ctx.strokeStyle = 'rgba(72, 46, 26, 0.28)';
+  ctx.strokeStyle = 'rgba(56, 34, 18, 0.36)';
   ctx.lineWidth = 3;
   ctx.strokeRect(S * 0.06, S * 0.06, S * 0.88, S * 0.88);
 
   // Faint hand-inked parchment lines so turning leaf feels authentic
-  ctx.strokeStyle = 'rgba(58, 38, 22, 0.24)';
+  ctx.strokeStyle = 'rgba(46, 28, 15, 0.34)';
   ctx.lineWidth = 4;
   for (let i = 0; i < 8; i++) {
     const yy = S * (0.16 + i * 0.09);
@@ -383,21 +383,21 @@ function paintParchmentBase(
 ): void {
   const grad = ctx.createLinearGradient(0, 0, S, 0);
   if (side === 'left') {
-    grad.addColorStop(0, '#c8af80');
-    grad.addColorStop(0.08, '#e8d7b6');
-    grad.addColorStop(0.85, '#ecdcc0');
-    grad.addColorStop(1, '#bda070'); // Spine shadow
+    grad.addColorStop(0, '#ae9262');
+    grad.addColorStop(0.08, '#d0b98c');
+    grad.addColorStop(0.85, '#d6c094');
+    grad.addColorStop(1, '#9b7e50'); // Spine shadow
   } else {
-    grad.addColorStop(0, '#bda070'); // Spine shadow
-    grad.addColorStop(0.14, '#ecdcc0');
-    grad.addColorStop(0.92, '#e8d7b6');
-    grad.addColorStop(1, '#c8af80');
+    grad.addColorStop(0, '#9b7e50'); // Spine shadow
+    grad.addColorStop(0.14, '#d6c094');
+    grad.addColorStop(0.92, '#d0b98c');
+    grad.addColorStop(1, '#ae9262');
   }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, S, S);
 
   // Subtle parchment blotches
-  ctx.fillStyle = 'rgba(139, 98, 52, 0.065)';
+  ctx.fillStyle = 'rgba(116, 78, 38, 0.09)';
   ctx.beginPath();
   ctx.arc(S * 0.24, S * 0.18, S * 0.15, 0, Math.PI * 2);
   ctx.arc(S * 0.78, S * 0.82, S * 0.18, 0, Math.PI * 2);
@@ -405,12 +405,12 @@ function paintParchmentBase(
 
   // Hand-inked parchment margin frame
   const m = S * 0.048;
-  ctx.strokeStyle = 'rgba(54, 34, 20, 0.62)';
-  ctx.lineWidth = 4;
+  ctx.strokeStyle = 'rgba(42, 24, 12, 0.78)';
+  ctx.lineWidth = 4.5;
   ctx.strokeRect(m, m, S - m * 2, S - m * 2);
 
-  ctx.strokeStyle = hexToCss(accentHex, 0.45);
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = hexToCss(accentHex, 0.58);
+  ctx.lineWidth = 2.5;
   ctx.strokeRect(m + 10, m + 10, S - (m + 10) * 2, S - (m + 10) * 2);
 }
 
@@ -443,11 +443,11 @@ function drawHandSketchedMaterialIcon(
   const r = size * 0.42;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.lineWidth = Math.max(2, size * 0.055);
-  ctx.strokeStyle = '#29190f';
+  ctx.lineWidth = Math.max(2.4, size * 0.06);
+  ctx.strokeStyle = '#1a0e07';
 
   if (itemId === 'wood_timber') {
-    ctx.fillStyle = '#9e6a3b';
+    ctx.fillStyle = '#8f5d32';
     drawRoundedRect(ctx, -r * 0.95, -r * 0.45, r * 1.9, r * 0.9, r * 0.18);
     ctx.fill();
     ctx.stroke();
@@ -458,7 +458,7 @@ function drawHandSketchedMaterialIcon(
     ctx.lineTo(r * 0.48, r * 0.16);
     ctx.stroke();
   } else if (itemId === 'raw_iron') {
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = '#7a8a9e';
     ctx.beginPath();
     ctx.moveTo(-r * 0.8, r * 0.45);
     ctx.lineTo(-r * 0.5, -r * 0.52);
@@ -473,7 +473,7 @@ function drawHandSketchedMaterialIcon(
     ctx.lineTo(r * 0.25, r * 0.25);
     ctx.stroke();
   } else if (itemId === 'forged_stone') {
-    ctx.fillStyle = '#787f8a';
+    ctx.fillStyle = '#666d78';
     drawRoundedRect(ctx, -r * 0.82, -r * 0.65, r * 1.64, r * 1.3, r * 0.18);
     ctx.fill();
     ctx.stroke();
@@ -484,7 +484,7 @@ function drawHandSketchedMaterialIcon(
     ctx.lineTo(0, 0);
     ctx.stroke();
   } else if (itemId === 'coal') {
-    ctx.fillStyle = '#303640';
+    ctx.fillStyle = '#252b34';
     ctx.beginPath();
     ctx.moveTo(-r * 0.72, r * 0.25);
     ctx.lineTo(-r * 0.45, -r * 0.65);
@@ -495,7 +495,7 @@ function drawHandSketchedMaterialIcon(
     ctx.fill();
     ctx.stroke();
   } else if (itemId === 'arcane_shard') {
-    ctx.fillStyle = '#38bdf8';
+    ctx.fillStyle = '#249fd8';
     ctx.beginPath();
     ctx.moveTo(0, -r * 0.95);
     ctx.lineTo(r * 0.55, -r * 0.1);
@@ -510,7 +510,7 @@ function drawHandSketchedMaterialIcon(
     ctx.lineTo(0, r * 0.88);
     ctx.stroke();
   } else {
-    ctx.fillStyle = '#a89274';
+    ctx.fillStyle = '#927b5e';
     ctx.beginPath();
     ctx.arc(0, 0, r * 0.7, 0, Math.PI * 2);
     ctx.fill();
@@ -533,14 +533,14 @@ function drawHandSketchedItemIllustration(
   const isSil = mode === 'silhouette';
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.lineWidth = Math.max(3, size * 0.028);
-  ctx.strokeStyle = isSil ? 'rgba(56, 40, 28, 0.55)' : '#24160d';
+  ctx.lineWidth = Math.max(3.5, size * 0.032);
+  ctx.strokeStyle = isSil ? 'rgba(44, 28, 18, 0.68)' : '#180d06';
   if (isSil) {
     ctx.setLineDash([8, 6]);
   }
-  const fillMetal = isSil ? 'rgba(72, 54, 40, 0.22)' : 'rgba(132, 148, 168, 0.45)';
-  const fillWood = isSil ? 'rgba(72, 54, 40, 0.22)' : 'rgba(154, 102, 56, 0.48)';
-  const fillArcane = isSil ? 'rgba(72, 54, 40, 0.22)' : 'rgba(56, 189, 248, 0.48)';
+  const fillMetal = isSil ? 'rgba(64, 46, 32, 0.28)' : 'rgba(110, 126, 148, 0.58)';
+  const fillWood = isSil ? 'rgba(64, 46, 32, 0.28)' : 'rgba(138, 86, 44, 0.58)';
+  const fillArcane = isSil ? 'rgba(64, 46, 32, 0.28)' : 'rgba(28, 154, 214, 0.58)';
 
   switch (itemId) {
     case 'runesteel_sword':
@@ -823,7 +823,7 @@ export function paintBookLeftPageCanvas(
   // Top Header Row
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#5c3c22';
+  ctx.fillStyle = '#3b2211';
   ctx.font = 'bold 26px Georgia, serif';
   ctx.fillText(
     `${entry ? entry.categoryLabel.toUpperCase() : 'TRATADO'}  •  PÁG. ${pageIndex + 1}/${Math.max(1, totalPages)}`,
@@ -833,22 +833,22 @@ export function paintBookLeftPageCanvas(
 
   // Guide Seal Pill on top-right of left page
   if (entry?.discovered) {
-    ctx.fillStyle = isSelectedGuide ? '#1b4332' : 'rgba(92, 60, 34, 0.14)';
+    ctx.fillStyle = isSelectedGuide ? '#1b4332' : 'rgba(72, 44, 22, 0.18)';
     drawRoundedRect(ctx, 680, 68, 250, 46, 10);
     ctx.fill();
-    ctx.strokeStyle = isSelectedGuide ? '#2d6a4f' : '#5c3c22';
+    ctx.strokeStyle = isSelectedGuide ? '#2d6a4f' : '#3b2211';
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = isSelectedGuide ? '#ecfdf5' : '#2e1b0e';
+    ctx.fillStyle = isSelectedGuide ? '#e6f5ed' : '#1f1108';
     ctx.font = 'bold 22px Georgia, serif';
     ctx.fillText(isSelectedGuide ? '✓ GUIA FIXADO' : '[F] FIXAR GUIA', 805, 92);
   }
 
   // Recipe Title
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#21130a';
+  ctx.fillStyle = '#160b05';
   ctx.font = 'bold 40px Georgia, serif';
   const title = entry
     ? entry.discovered
@@ -859,14 +859,14 @@ export function paintBookLeftPageCanvas(
 
   // Hand-drawn illustration parchment inset
   drawRoundedRect(ctx, leftPad, 208, 856, 265, 14);
-  ctx.fillStyle = 'rgba(214, 189, 142, 0.42)';
+  ctx.fillStyle = 'rgba(186, 155, 102, 0.44)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(68, 42, 22, 0.58)';
-  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(48, 28, 14, 0.74)';
+  ctx.lineWidth = 3.5;
   ctx.stroke();
 
   // Drafting crosshairs inside sketch frame
-  ctx.strokeStyle = 'rgba(92, 60, 34, 0.18)';
+  ctx.strokeStyle = 'rgba(74, 46, 24, 0.28)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(504, 222);
@@ -887,8 +887,8 @@ export function paintBookLeftPageCanvas(
   }
 
   // Divider
-  ctx.strokeStyle = 'rgba(58, 36, 18, 0.45)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(48, 28, 14, 0.62)';
+  ctx.lineWidth = 2.5;
   ctx.beginPath();
   ctx.moveTo(leftPad, 496);
   ctx.lineTo(rightPad, 496);
@@ -896,12 +896,12 @@ export function paintBookLeftPageCanvas(
 
   // Materials Section
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#3b2414';
+  ctx.fillStyle = '#2b180b';
   ctx.font = 'bold 26px Georgia, serif';
   ctx.fillText('MATERIAIS NECESSÁRIOS', leftPad, 530);
 
   if (!entry || !entry.discovered) {
-    ctx.fillStyle = '#5a3a22';
+    ctx.fillStyle = '#3f2614';
     ctx.font = 'italic 26px Georgia, serif';
     drawWrappedText(
       ctx,
@@ -919,12 +919,12 @@ export function paintBookLeftPageCanvas(
       drawHandSketchedMaterialIcon(ctx, ing.itemId, leftPad + 28, rowY, 48);
 
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#21130a';
+      ctx.fillStyle = '#160b05';
       ctx.font = 'bold 26px Georgia, serif';
       ctx.fillText(ing.itemName, leftPad + 68, rowY);
 
       ctx.textAlign = 'right';
-      ctx.fillStyle = ing.satisfied ? '#1b5e20' : '#8b1e1e';
+      ctx.fillStyle = ing.satisfied ? '#14532d' : '#7f1d1d';
       ctx.font = 'bold 27px Georgia, serif';
       const qtyLabel = infiniteResources
         ? `×${ing.required}  (∞)`
@@ -935,24 +935,24 @@ export function paintBookLeftPageCanvas(
 
     // Tool Box
     drawRoundedRect(ctx, leftPad, 808, rightPad - leftPad, 74, 10);
-    ctx.fillStyle = 'rgba(84, 54, 30, 0.11)';
+    ctx.fillStyle = 'rgba(72, 44, 22, 0.16)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(68, 42, 22, 0.42)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(54, 32, 16, 0.56)';
+    ctx.lineWidth = 2.5;
     ctx.stroke();
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#4a2e18';
+    ctx.fillStyle = '#3b2211';
     ctx.font = 'bold 21px Georgia, serif';
     ctx.fillText('FERRAMENTA & AÇÃO', leftPad + 18, 830);
 
-    ctx.fillStyle = '#1f1209';
+    ctx.fillStyle = '#160b05';
     ctx.font = 'bold 25px Georgia, serif';
     ctx.fillText(`${entry.requiredToolLabel}  (${entry.operationLabel})`, leftPad + 18, 862);
   }
 
   // Bottom Left Margin Navigation Cue
-  ctx.fillStyle = pageIndex > 0 ? '#2f1c0f' : 'rgba(92, 60, 34, 0.42)';
+  ctx.fillStyle = pageIndex > 0 ? '#1f1108' : 'rgba(68, 42, 22, 0.48)';
   ctx.font = 'bold 24px Georgia, serif';
   ctx.textAlign = 'left';
   ctx.fillText('◂ Anterior [A]', leftPad, 938);
@@ -981,18 +981,18 @@ export function paintBookRightPageCanvas(
   // Header + Close tab
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#5c3c22';
+  ctx.fillStyle = '#3b2211';
   ctx.font = 'bold 25px Georgia, serif';
   ctx.fillText(`${station.shortName.toUpperCase()}  •  GRADE 3×3`, leftPad, 92);
 
   drawRoundedRect(ctx, 766, 68, 178, 44, 10);
-  ctx.fillStyle = 'rgba(139, 30, 30, 0.14)';
+  ctx.fillStyle = 'rgba(139, 30, 30, 0.18)';
   ctx.fill();
-  ctx.strokeStyle = '#7f1d1d';
+  ctx.strokeStyle = '#6f1717';
   ctx.lineWidth = 2.5;
   ctx.stroke();
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#7f1d1d';
+  ctx.fillStyle = '#6f1717';
   ctx.font = 'bold 22px Georgia, serif';
   ctx.fillText('[L] FECHAR ✕', 855, 91);
 
@@ -1005,10 +1005,10 @@ export function paintBookRightPageCanvas(
 
   // Outer drafting border around 3x3 grid
   drawRoundedRect(ctx, gridStartX - 20, gridStartY - 18, gridTotal + 40, gridTotal + 36, 14);
-  ctx.fillStyle = 'rgba(196, 166, 114, 0.30)';
+  ctx.fillStyle = 'rgba(166, 134, 82, 0.36)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(54, 34, 20, 0.65)';
-  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(42, 24, 12, 0.78)';
+  ctx.lineWidth = 3.5;
   ctx.stroke();
 
   for (let i = 0; i < 9; i++) {
@@ -1020,21 +1020,21 @@ export function paintBookRightPageCanvas(
     const hasItem = Boolean(entry?.discovered && cell?.itemId);
 
     drawRoundedRect(ctx, cx, cy, cellSize, cellSize, 10);
-    ctx.fillStyle = hasItem ? 'rgba(255, 248, 231, 0.72)' : 'rgba(222, 200, 158, 0.42)';
+    ctx.fillStyle = hasItem ? 'rgba(225, 205, 165, 0.84)' : 'rgba(188, 160, 114, 0.48)';
     ctx.fill();
-    ctx.strokeStyle = hasItem ? '#3b2414' : 'rgba(72, 46, 26, 0.40)';
-    ctx.lineWidth = hasItem ? 3.5 : 2;
+    ctx.strokeStyle = hasItem ? '#2a170b' : 'rgba(56, 34, 18, 0.48)';
+    ctx.lineWidth = hasItem ? 4 : 2.2;
     ctx.stroke();
 
     if (entry && !entry.discovered) {
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(72, 46, 26, 0.35)';
+      ctx.fillStyle = 'rgba(54, 32, 16, 0.46)';
       ctx.font = 'bold 34px Georgia, serif';
       ctx.fillText('?', cx + cellSize * 0.5, cy + cellSize * 0.5);
     } else if (hasItem && cell?.itemId) {
       drawHandSketchedMaterialIcon(ctx, cell.itemId, cx + cellSize * 0.5, cy + cellSize * 0.42, 74);
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#24160d';
+      ctx.fillStyle = '#180d06';
       ctx.font = 'bold 21px Georgia, serif';
       ctx.fillText(shortMaterialLabel(cell.itemId), cx + cellSize * 0.5, cy + cellSize - 22);
     }
@@ -1042,12 +1042,12 @@ export function paintBookRightPageCanvas(
 
   // Crafting Steps Section
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#3b2414';
+  ctx.fillStyle = '#2b180b';
   ctx.font = 'bold 25px Georgia, serif';
   ctx.fillText('ETAPAS DE FABRICAÇÃO', leftPad, 610);
 
   if (!entry || !entry.discovered) {
-    ctx.fillStyle = '#5a3a22';
+    ctx.fillStyle = '#3f2614';
     ctx.font = 'italic 25px Georgia, serif';
     drawWrappedText(
       ctx,
@@ -1064,16 +1064,16 @@ export function paintBookRightPageCanvas(
       const step = entry.craftingSteps[i];
       ctx.beginPath();
       ctx.arc(leftPad + 20, sy + 6, 18, 0, Math.PI * 2);
-      ctx.fillStyle = '#3b2414';
+      ctx.fillStyle = '#29160b';
       ctx.fill();
 
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#f5e6c8';
+      ctx.fillStyle = '#efe0be';
       ctx.font = 'bold 21px Georgia, serif';
       ctx.fillText(String(step.stepNumber), leftPad + 20, sy + 7);
 
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#1f1209';
+      ctx.fillStyle = '#160b05';
       ctx.font = 'bold 22px Georgia, serif';
       const lineText = `${step.label}: ${step.description}`;
       sy = drawWrappedText(ctx, lineText, leftPad + 52, sy + 6, rightPad - (leftPad + 52), 28, 2) + 16;
@@ -1082,7 +1082,7 @@ export function paintBookRightPageCanvas(
 
   // Bottom Right Margin Navigation Cue
   ctx.textAlign = 'right';
-  ctx.fillStyle = pageIndex + 1 < totalPages ? '#2f1c0f' : 'rgba(92, 60, 34, 0.42)';
+  ctx.fillStyle = pageIndex + 1 < totalPages ? '#1f1108' : 'rgba(68, 42, 22, 0.48)';
   ctx.font = 'bold 24px Georgia, serif';
   ctx.fillText('Próxima [D] ▸', rightPad, 938);
 

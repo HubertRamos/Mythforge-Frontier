@@ -516,6 +516,10 @@ export class WorldPostProcessingPipeline {
   }
 
   public update(atmosphere: AtmosphereFrameOutput): void {
+    if (this.bloomPass) {
+      const wb = Math.max(0, Math.min(1, atmosphere.workbenchBlend ?? 0));
+      this.bloomPass.strength = this.qualityConfig.bloomIntensity * (1 - wb * 0.85);
+    }
     if (!this.composerEnabled || !this.atmospherePass) return;
 
     const uniforms = this.atmospherePass.uniforms;
