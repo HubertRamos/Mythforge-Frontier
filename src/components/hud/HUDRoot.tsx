@@ -8,6 +8,7 @@ import { BuildingBar } from './BuildingBar';
 import { BuildingCatalogModal } from './BuildingCatalogModal';
 import { Hotbar } from './Hotbar';
 import { PlayerStatus } from './PlayerStatus';
+import { WorkbenchHudStrip } from './WorkbenchHudStrip';
 
 interface HUDRootProps {
   hud: HUDStateSnapshot;
@@ -26,6 +27,10 @@ interface HUDRootProps {
   onUseOrEquipInventorySlot: (loc: InventorySlotLocation) => void;
   onCraftInventoryRecipe: (recipeId: string) => void;
   onOpenBuildingFromInventory: () => void;
+  onWorkbenchPickSupply?: (itemId: string) => void;
+  onWorkbenchExecute?: () => void;
+  onWorkbenchCollect?: () => void;
+  onWorkbenchExit?: () => void;
 }
 
 /**
@@ -52,8 +57,13 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
   onUseOrEquipInventorySlot,
   onCraftInventoryRecipe,
   onOpenBuildingFromInventory,
+  onWorkbenchPickSupply,
+  onWorkbenchExecute,
+  onWorkbenchCollect,
+  onWorkbenchExit,
 }) => {
   const inBuildMode = hud.building.active;
+  const inWorkbenchMode = Boolean(hud.workbench?.active);
   const anyModalOpen = hud.building.catalogOpen || hud.inventoryOpen;
   const crosshairStroke = inBuildMode
     ? hud.building.placementCancelled
@@ -105,8 +115,8 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
         </div>
       )}
 
-      {/* Discrete Fixed Center-Screen 3D Aiming Reticle (hidden in free-cursor Build Mode) */}
-      {hud.phase === 'playing' && !anyModalOpen && !inBuildMode && (
+      {/* Discrete Fixed Center-Screen 3D Aiming Reticle (hidden in free-cursor Build Mode or Workbench) */}
+      {hud.phase === 'playing' && !anyModalOpen && !inBuildMode && !inWorkbenchMode && (
         <div
           data-testid="center-crosshair"
           className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
@@ -217,8 +227,8 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
         </div>
       )}
 
-      {/* Contextual World Interaction Prompt ([Botão Esquerdo] on outlined doors, gates, or waystone) */}
-      {hud.phase === 'playing' && !anyModalOpen && !inBuildMode && hud.contextualInteractable && (
+      {/* Contextual World Interaction Prompt ([Botão Esquerdo] / [F] on doors, waystone, or workbench) */}
+      {hud.phase === 'playing' && !anyModalOpen && !inBuildMode && !inWorkbenchMode && hud.contextualInteractable && (
         <div
           data-testid="contextual-interact-prompt"
           className="fixed left-1/2 top-[calc(50%+26px)] -translate-x-1/2 px-3 py-1 bg-[#0b1017]/92 border border-[#38bdf8]/75 text-[11px] text-[#f4efe6] whitespace-nowrap shadow-[0_6px_18px_rgba(0,0,0,0.55)]"
@@ -230,6 +240,17 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
             [Botão Esquerdo] {hud.contextualInteractable.actionLabel}
           </span>
         </div>
+      )}
+
+      {/* Discrete Physical 3D Workbench HUD Strip */}
+      {hud.phase === 'playing' && !anyModalOpen && hud.workbench?.active && (
+        <WorkbenchHudStrip
+          workbench={hud.workbench}
+          onPickSupply={(itemId) => onWorkbenchPickSupply?.(itemId)}
+          onExecute={() => onWorkbenchExecute?.()}
+          onCollect={() => onWorkbenchCollect?.()}
+          onExit={() => onWorkbenchExit?.()}
+        />
       )}
 
       {/* Building Catalog Modal (Tab when Mesa de Construção is equipped) */}
@@ -356,11 +377,12 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
         </div>
       )}
 
-      {/* Unified Bottom-Center Composition: [PlayerStatus] | [Contextual Bar + 7-Slot Hotbar] */}
-      <div
-        data-testid="hud-bottom-dock"
-        className="fixed bottom-2 sm:bottom-5 left-1/2 -translate-x-1/2 max-w-[calc(100vw-12px)] flex items-end justify-center gap-1 sm:gap-2.5 md:gap-3"
-      >
+      {/* Unified Bottom-Center Composition: [PlayerStatus] | [Contextual Bar + 7-Slot Hotbar] (hidden during physical workbench mode) */}
+      {!inWorkbenchMode && (
+        <div
+          data-testid="hud-bottom-dock"
+          className="fixed bottom-2 sm:bottom-5 left-1/2 -translate-x-1/2 max-w-[calc(100vw-12px)] flex items-end justify-center gap-1 sm:gap-2.5 md:gap-3"
+        >
         <PlayerStatus
           hp={hud.playerHp}
           maxHp={hud.playerMaxHp}
@@ -447,6 +469,7 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
           />
         </div>
       </div>
+      )}
     </div>
   );
 };

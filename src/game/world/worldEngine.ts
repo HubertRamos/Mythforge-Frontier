@@ -113,7 +113,24 @@ import {
   SpecialAttackKey,
   TerraformingHudSnapshot,
   TerrainZone,
+  WorkbenchHudSnapshot,
 } from '../core/types';
+import { CRAFTING_OPERATIONS } from '../crafting/craftingOperations';
+import {
+  buildStarterWorkbenchStation,
+  cancelAndExitWorkbenchSession,
+  collectWorkbenchOutput,
+  computeWorkbenchStandPose,
+  createInitialWorkbenchSession,
+  enterWorkbenchSession,
+  getAvailableWorkbenchSupply,
+  grabMaterialFromWorkbenchTray,
+  interactWithWorkbenchWorkSlot,
+  startWorkbenchCraftingOperation,
+  stepWorkbenchSession,
+  WorkbenchSessionState,
+  WorkbenchStationRecord,
+} from '../crafting/workbenchSession';
 import { SentinelEnemy } from '../enemies/sentinelEnemy';
 import {
   addItemToBackpack,
@@ -195,6 +212,22 @@ import {
   WOODCUTTER_AXE_SPEC,
 } from '../terrain/treeFellingSystem';
 import { WorldDropManager } from '../terrain/worldDropSystem';
+import {
+  buildStarterMineralOutcrops,
+  evaluateRockNodeHarvestAttempt,
+  evaluateTreeHarvestAttempt,
+  getRockPropHarvestProfile,
+  MineralOutcropNode,
+  raycastMineralOutcrops,
+  ResourceNodeDamageTracker,
+} from '../terrain/resourceNodeSystem';
+import { ResourceNodeRenderer } from '../rendering/resourceNodeRenderer';
+import {
+  applyWorkbenchArmIkToRig,
+  computeWorkbenchCameraPose,
+  WorkbenchRenderer,
+} from '../rendering/workbenchRenderer';
+import { VegetationInstanceRecord } from './vegetationPlacement';
 import {
   buildBowArrowSpawnRequest,
   computeBowOrigin,
@@ -543,8 +576,15 @@ export class WorldEngine {
   private waterfallSfxTimer = 0;
   private readonly voxelDamageTracker = new VoxelDamageTracker();
   private readonly treeDamageTracker = new TreeDamageTracker();
+  private readonly resourceNodeDamageTracker = new ResourceNodeDamageTracker();
   private readonly worldDropManager = new WorldDropManager();
   private readonly terraformingRenderer: WorldTerraformingRenderer;
+  private readonly resourceNodeRenderer: ResourceNodeRenderer;
+  private readonly workbenchRenderer: WorkbenchRenderer;
+  private starterOutcrops: MineralOutcropNode[] = [];
+  private readonly removedStarterOutcropIds = new Set<string>();
+  private workbenchStations: WorkbenchStationRecord[] = [];
+  private readonly workbenchSession: WorkbenchSessionState = createInitialWorkbenchSession();
   private readonly activeExplosives: ActiveExplosiveCharge[] = [];
   private nextExplosiveId = 1;
   private terraformingCooldown = 0;
@@ -562,6 +602,23 @@ export class WorldEngine {
     nz: number;
   } | null = null;
   private activeTreeAim: TreeRaycastHit | null = null;
+  private activeRockPropAim: {
+    rec: VegetationInstanceRecord;
+    anchorY: number;
+    radius: number;
+    height: number;
+    distance: number;
+    hitPoint: { x: number; y: number; z: number };
+  } | null = null;
+  private activeOutcropAim: {
+    node: MineralOutcropNode;
+    distance: number;
+    hitPoint: { x: number; y: number; z: number };
+  } | null = null;
+  private readonly _wbCamPos = new THREE.Vector3();
+  private readonly _wbCamLook = new THREE.Vector3();
+  private readonly _tpSavedCamPos = new THREE.Vector3();
+  private readonly _tpSavedLook = new THREE.Vector3();
   private readonly _creativeNdcReuse = new THREE.Vector2();
   private lastSceneSyncTime = 0;
   private prevCamPosX = Number.NaN;
@@ -1033,6 +1090,7 @@ export class WorldEngine {
       { x: initialSpawn.x, z: initialSpawn.z, radius: 4.2 },
       (x, z, layer) =>
         this.world.getCivilizations().isPointExcludedForVegetation(x, z, layer === 'groundcover') ||
+        this.isPointNearWorkbenchOrOutcrop(x, z) ||
         (this.worldProfile === 'free_build' &&
           isPointOnFreeBuildPaving(x, z, this.world.getFreeBuildPaving())),
     );
@@ -1046,6 +1104,8 @@ export class WorldEngine {
     });
     this.faunaRenderer = new FaunaRenderer(this.scene);
     this.terraformingRenderer = new WorldTerraformingRenderer(this.scene);
+    this.resourceNodeRenderer = new ResourceNodeRenderer(this.scene);
+    this.workbenchRenderer = new WorkbenchRenderer(this.scene);
 
     this.heroRig = buildCharacterRig(this.textures.contactShadow, this.textures.metalBrushBump);
     this.heroRig.root.visible = false;
@@ -1177,6 +1237,10 @@ export class WorldEngine {
       onBuildExitToggle: () => this.handleBuildExitToggle(),
       onMapToggle: () => this.toggleMap(),
       onMapClose: () => this.closeMap(),
+      onWorkbenchPrimaryClick: () => this.workbenchHandlePrimaryClick(),
+      onWorkbenchRightClick: () => this.workbenchHandleRightClick(),
+      onWorkbenchExit: () => this.workbenchExit(),
+      onWorkbenchQuickAction: () => this.workbenchQuickAction(),
     });
     this.input.setPhaseState(false, false);
 
@@ -1760,7 +1824,7 @@ export class WorldEngine {
         : null;
       if (restoredSave) {
         spawnX = restoredSave.x;
-        const surfElev = savedGeo?.elevation ?? this.world.getElevationAt(spawnX, restoredSave.z);
+        const surfElev = this.world.getElevationAt(spawnX, restoredSave.z);
         const isBuried =
           restoredSave.y < surfElev - 1.5 &&
           !this.world.isNearCaveOpening(spawnX, restoredSave.z, 18);
@@ -1850,6 +1914,77 @@ export class WorldEngine {
       this.chunkStreamer,
       spawnY,
     );
+    cancelAndExitWorkbenchSession(this.workbenchSession, true);
+    this.input.setWorkbenchActive(false);
+    this.activeRockPropAim = null;
+    this.activeOutcropAim = null;
+    if (!this.isFreeBuildMode()) {
+      const refSpawnY = this.player.movement.y;
+      const sampleStarterGroundY = (x: number, z: number): number =>
+        this.walkableHeightAt(x, z, refSpawnY + 4);
+      const isStarterSpotClear = (cx: number, cz: number, pad: number): boolean => {
+        const nearObs: ObstacleShape[] = [];
+        this.settlementStreamer.collectObstaclesNear(cx, cz, pad + 3, refSpawnY, 2.0, nearObs);
+        for (let i = 0; i < nearObs.length; i++) {
+          const ob = nearObs[i];
+          if (ob.kind === 'circle') {
+            const dx = cx - ob.x;
+            const dz = cz - ob.z;
+            if (dx * dx + dz * dz < (ob.radius + pad) * (ob.radius + pad)) return false;
+          } else {
+            if (
+              Math.abs(cx - ob.x) < ob.halfWidth + pad &&
+              Math.abs(cz - ob.z) < ob.halfDepth + pad
+            ) {
+              return false;
+            }
+          }
+        }
+        return true;
+      };
+      const rawBench = buildStarterWorkbenchStation(
+        this.player.movement.x,
+        this.player.movement.z,
+        sampleStarterGroundY,
+      );
+      if (!isStarterSpotClear(rawBench.x, rawBench.z, 1.35)) {
+        const candOffsets = [
+          [0, 3.6],
+          [3.6, 0],
+          [-3.6, 0],
+          [0, -3.6],
+          [4.5, 4.5],
+          [-4.5, 4.5],
+          [-4.5, -4.5],
+        ];
+        for (const [ox, oz] of candOffsets) {
+          const cx = this.player.movement.x + ox;
+          const cz = this.player.movement.z + oz;
+          if (isStarterSpotClear(cx, cz, 1.35)) {
+            rawBench.x = cx;
+            rawBench.z = cz;
+            rawBench.y = sampleStarterGroundY(cx, cz);
+            rawBench.yaw = Math.atan2(
+              this.player.movement.x - cx,
+              this.player.movement.z - cz,
+            );
+            rawBench.chunkX = Math.floor(cx / 16);
+            rawBench.chunkZ = Math.floor(cz / 16);
+            break;
+          }
+        }
+      }
+      this.workbenchStations = [rawBench];
+      this.starterOutcrops = buildStarterMineralOutcrops(
+        this.player.movement.x,
+        this.player.movement.z,
+        sampleStarterGroundY,
+        this.removedStarterOutcropIds,
+      ).filter((node) => isStarterSpotClear(node.x, node.z, node.radius + 0.35));
+    } else {
+      this.workbenchStations = [];
+      this.starterOutcrops = [];
+    }
     if (restoredSave) {
       if (
         restoredSave.hotbarIndex >= 0 &&
@@ -2662,6 +2797,9 @@ export class WorldEngine {
     if (this.inventoryOpen === open) return;
     this.inventoryOpen = open;
     if (open) {
+      if (this.workbenchSession.active) {
+        this.workbenchExit();
+      }
       if (this.buildingManager.catalogOpen) {
         this.buildingManager.toggleCatalog(false);
         this.syncBuildingInputState();
@@ -3328,6 +3466,36 @@ export class WorldEngine {
       1.75,
       this.reusableActorObstacles,
     );
+    if (!this.workbenchSession.active) {
+      for (let i = 0; i < this.workbenchStations.length; i++) {
+        const wb = this.workbenchStations[i];
+        this.reusableActorObstacles.push({
+          id: wb.id,
+          kind: 'box',
+          x: wb.x,
+          z: wb.z,
+          halfWidth: 0.72,
+          halfDepth: 0.42,
+          height: 1.05,
+          baseY: wb.y,
+          rotationY: wb.yaw,
+          label: wb.name,
+        });
+      }
+    }
+    for (let i = 0; i < this.starterOutcrops.length; i++) {
+      const node = this.starterOutcrops[i];
+      this.reusableActorObstacles.push({
+        id: node.id,
+        kind: 'circle',
+        x: node.x,
+        z: node.z,
+        radius: Math.max(0.45, node.radius * 0.78),
+        height: node.height,
+        baseY: node.y,
+        label: node.label,
+      });
+    }
     return this.reusableActorObstacles;
   }
 
@@ -3581,6 +3749,10 @@ export class WorldEngine {
       return;
     }
 
+    if (activeSlotItem && !this.isFreeBuildMode()) {
+      this.checkWrongToolResourceFeedback(activeSlotItem.kind);
+    }
+
     const rangedEquipped = this.isRangedWeaponEquipped();
     this.updateCenterAim(false);
     if (rangedEquipped && !this.rangedAimCam.isActive()) {
@@ -3752,6 +3924,7 @@ export class WorldEngine {
       this.buildingManager.catalogOpen ||
       this.inventoryOpen ||
       this.mapOpen ||
+      this.workbenchSession.active ||
       !this.player.alive;
 
     let rayOrigin: { x: number; y: number; z: number } | null = null;
@@ -3782,6 +3955,7 @@ export class WorldEngine {
       aimRayDir: rayDir,
       structures: this.buildingManager.structures,
       waystone: null,
+      workbenches: this.isFreeBuildMode() ? undefined : this.workbenchStations,
       terrainZones: EMPTY_TERRAIN_ZONES,
       blocked,
     });
@@ -3792,8 +3966,12 @@ export class WorldEngine {
       return;
     }
 
-    this.selectionOutline.setColor(0x7dd3fc);
-    this.selectionOutline.setTarget(next.id, this.buildingManager.getDoorMeshGroup(next.id));
+    this.selectionOutline.setColor(next.kind === 'workbench' ? 0xfbbf24 : 0x7dd3fc);
+    if (next.kind === 'workbench') {
+      this.selectionOutline.setTarget(next.id, this.workbenchRenderer.getStationWorldMesh());
+    } else {
+      this.selectionOutline.setTarget(next.id, this.buildingManager.getDoorMeshGroup(next.id));
+    }
   }
 
   private handleLeftClickContextual(): boolean {
@@ -3803,13 +3981,26 @@ export class WorldEngine {
       this.buildingManager.active ||
       this.inventoryOpen ||
       this.mapOpen ||
+      this.workbenchSession.active ||
       !this.player.alive
     ) {
       return false;
     }
     this.updateContextualInteractable();
     const target = this.activeContextualInteractable;
-    if (!target || target.kind !== 'door') {
+    if (!target) {
+      return false;
+    }
+    if (target.kind === 'workbench') {
+      const station = this.workbenchStations.find((w) => w.id === target.id) ?? null;
+      if (station) {
+        this.sound.unlock();
+        this.enterWorkbenchMode(station);
+        return true;
+      }
+      return false;
+    }
+    if (target.kind !== 'door') {
       return false;
     }
     this.sound.unlock();
@@ -3835,8 +4026,20 @@ export class WorldEngine {
     if (this.exploreMode !== 'character' || this.phase !== 'playing' || this.buildingManager.active) {
       return;
     }
+    if (this.workbenchSession.active) {
+      this.workbenchQuickAction();
+      return;
+    }
     this.sound.unlock();
     this.updateContextualInteractable();
+    if (this.activeContextualInteractable?.kind === 'workbench') {
+      const station =
+        this.workbenchStations.find((w) => w.id === this.activeContextualInteractable?.id) ?? null;
+      if (station) {
+        this.enterWorkbenchMode(station);
+        return;
+      }
+    }
     const door =
       this.activeContextualInteractable?.kind === 'door'
         ? this.buildingManager.toggleDoorById(this.activeContextualInteractable.id)
@@ -4432,10 +4635,30 @@ export class WorldEngine {
           const terraformingRealDt = Math.min(0.35, Math.max(dt, frameDeltaMs * 0.001));
           this.stepTerraformingSimulation(terraformingRealDt);
 
-          const adv = advanceFixedAccumulator(this.simAccumulator, dt, FIXED_SIM_DT, 3);
-          this.simAccumulator = adv.accumulator;
-          for (let stepIdx = 0; stepIdx < adv.steps; stepIdx++) {
-            this.stepPlayingSimulation(adv.fixedDt, camFwd);
+          if (this.workbenchSession.active || this.workbenchSession.cameraBlend > 0) {
+            this.stepWorkbenchFrame(terraformingRealDt);
+          }
+
+          if (!this.workbenchSession.active) {
+            const adv = advanceFixedAccumulator(this.simAccumulator, dt, FIXED_SIM_DT, 3);
+            this.simAccumulator = adv.accumulator;
+            for (let stepIdx = 0; stepIdx < adv.steps; stepIdx++) {
+              this.stepPlayingSimulation(adv.fixedDt, camFwd);
+            }
+          } else if (this.workbenchSession.station) {
+            const standPose = computeWorkbenchStandPose(this.workbenchSession.station);
+            const posAlpha = 1 - Math.exp(-24 * dt);
+            this.player.movement.x = lerp(this.player.movement.x, standPose.x, posAlpha);
+            this.player.movement.y = lerp(this.player.movement.y, standPose.y, posAlpha);
+            this.player.movement.visualY = this.player.movement.y;
+            this.player.movement.z = lerp(this.player.movement.z, standPose.z, posAlpha);
+            this.player.movement.vx = 0;
+            this.player.movement.vz = 0;
+            this.player.movement.speed = 0;
+            let yawDiff = standPose.yaw - this.player.movement.yaw;
+            while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+            while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+            this.player.movement.yaw += yawDiff * posAlpha;
           }
           this.recordMapExplorationNow(
             this.player.movement.x,
@@ -4498,6 +4721,17 @@ export class WorldEngine {
 
         this.heroRig.root.visible = true;
         this.animController.updatePlayerRig(this.heroRig, this.player, dt);
+        if (this.workbenchSession.active && this.workbenchSession.station) {
+          applyWorkbenchArmIkToRig(
+            this.heroRig,
+            this.workbenchSession.station,
+            this.workbenchSession,
+            this.player.movement,
+            this.player.movement.yaw,
+            elapsed,
+            dt,
+          );
+        }
         this.animController.updateProjectiles(this.projectileWorld);
         this.animController.updateVfx(dt);
 
@@ -4507,12 +4741,15 @@ export class WorldEngine {
           !this.inventoryOpen &&
           !this.mapOpen &&
           !this.buildingManager.active &&
+          !this.workbenchSession.active &&
           isTerraformingToolEquipped(this.player.inventory)
         ) {
           this.resolveTerraformingAim();
         } else {
           this.activeToolAim = null;
           this.activeTreeAim = null;
+          this.activeRockPropAim = null;
+          this.activeOutcropAim = null;
         }
 
         this._playerProbePos.x = this.player.movement.x;
@@ -4544,7 +4781,7 @@ export class WorldEngine {
           this.chunkStreamer,
         );
 
-        this.syncHeroFirstPersonVisibility(adaptation.fpBlend);
+        this.syncHeroFirstPersonVisibility(this.workbenchSession.active ? 0 : adaptation.fpBlend);
         this.isoCamera.updateGameplay(
           dt,
           this._playerFocusPos,
@@ -4575,9 +4812,26 @@ export class WorldEngine {
           collisionRootsForAim,
           this.chunkStreamer,
         );
+        if (this.workbenchSession.cameraBlend > 0.001 && this.workbenchSession.station) {
+          computeWorkbenchCameraPose(this.workbenchSession.station, this._wbCamPos, this._wbCamLook);
+          const b = clamp(this.workbenchSession.cameraBlend, 0, 1);
+          const smoothB = b * b * (3 - 2 * b);
+          this._tpSavedCamPos.copy(this.isoCamera.camera.position);
+          this._tpSavedLook.set(
+            this.player.movement.x,
+            this.player.movement.visualY + 1.15,
+            this.player.movement.z,
+          );
+          this.isoCamera.camera.position.lerpVectors(this._tpSavedCamPos, this._wbCamPos, smoothB);
+          this._tpSavedLook.lerp(this._wbCamLook, smoothB);
+          this.isoCamera.camera.lookAt(this._tpSavedLook);
+          this.isoCamera.camera.updateMatrixWorld();
+        }
         this.clampCameraOutsideSolidVegetation(this.isoCamera.camera, this._playerProbePos);
         this.clampCameraOutsideSolidVoxels(this.isoCamera.camera, this._playerProbePos);
-        this.syncHeroFirstPersonVisibility(adaptation.fpBlend * (1 - aimBlend));
+        this.syncHeroFirstPersonVisibility(
+          this.workbenchSession.active ? 0 : adaptation.fpBlend * (1 - aimBlend),
+        );
 
         if (this.rangedAimCam.isActive()) {
           this.updateCenterAim(true);
@@ -4585,6 +4839,13 @@ export class WorldEngine {
 
         if (this.buildingManager.active) {
           this.updateBuildingAim();
+        }
+        if (this.workbenchSession.active) {
+          this.isoCamera.camera.updateMatrixWorld();
+          const wbNdc = this.input.getCursorNdc();
+          this._creativeNdcReuse.set(wbNdc.x, wbNdc.y);
+          _raycaster.setFromCamera(this._creativeNdcReuse, this.isoCamera.camera);
+          this.workbenchRenderer.raycastTarget(_raycaster);
         }
         this.updateContextualInteractable();
 
@@ -4616,6 +4877,7 @@ export class WorldEngine {
           this.visibilitySystem,
           this.buildTreeAimVisualTarget(),
         );
+        this.syncWorldNodesAndWorkbenches(elapsed);
 
         if (this.exploreMode === 'character') {
           this.syncBodyDataset();
@@ -4900,11 +5162,13 @@ export class WorldEngine {
     this.setBodyDatasetKey('buildingPlaced', String(this.buildingManager.structures.length));
     this.setBodyDatasetKey(
       'cameraMode',
-      this.rangedAimCam.isActive()
-        ? 'bow_aim'
-        : this.isoCamera.isFirstPerson()
-          ? '1p'
-          : '3p',
+      this.workbenchSession.active
+        ? 'workbench_3p'
+        : this.rangedAimCam.isActive()
+          ? 'bow_aim'
+          : this.isoCamera.isFirstPerson()
+            ? '1p'
+            : '3p',
     );
     this.setBodyDatasetKey('cameraFpBlend', this.isoCamera.getFpBlend().toFixed(2));
     this.setBodyDatasetKey('cameraOccluded', String(this.cameraEnv.fader.getActiveFadedCount()));
@@ -4930,6 +5194,18 @@ export class WorldEngine {
     this.setBodyDatasetKey(
       'removedVegetationCount',
       String(this.world.vegetationModifications.getRemovedCount()),
+    );
+    this.setBodyDatasetKey('workbenchActive', String(this.workbenchSession.active));
+    this.setBodyDatasetKey('workbenchPhase', this.workbenchSession.phase);
+    this.setBodyDatasetKey('workbenchRecipe', this.workbenchSession.matchedRecipe?.id ?? 'none');
+    this.setBodyDatasetKey('workbenchGrabbed', this.workbenchSession.grabbedItemId ?? 'none');
+    this.setBodyDatasetKey(
+      'workbenchOutput',
+      this.workbenchSession.outputPending?.itemId ?? 'none',
+    );
+    this.setBodyDatasetKey(
+      'workbenchHover',
+      this.workbenchRenderer.getHoveredTarget()?.label ?? 'none',
     );
   }
 
@@ -4959,6 +5235,7 @@ export class WorldEngine {
     const cds = this.player.special.cooldowns;
     const buildingSnap = this.buildingManager.buildHudSnapshot();
     const terraformingSnap = this.buildTerraformingHudSnapshot();
+    const workbenchSnap = this.buildWorkbenchHudSnapshot();
 
     const waterSt = this.player.movement.water;
     const roundedOxygen = Math.round(waterSt.oxygen);
@@ -4977,6 +5254,7 @@ export class WorldEngine {
       `${buildingSnap.statusBanner ?? ''},${buildingSnap.rotationDeg},${buildingSnap.heightOffset}|` +
       `${this.activeContextualInteractable ? `${this.activeContextualInteractable.id}:${this.activeContextualInteractable.actionLabel}` : 'ctx_none'}|` +
       `${terraformingSnap ? `${terraformingSnap.toolKind},${terraformingSnap.targetMaterialLabel ?? ''},${terraformingSnap.targetDamageRatio.toFixed(2)},${terraformingSnap.levelTargetY ?? ''},${terraformingSnap.carriedFillCount},${terraformingSnap.statusMessage ?? ''}` : 'none'}|` +
+      `${workbenchSnap ? `${workbenchSnap.active},${workbenchSnap.phase},${workbenchSnap.grabbedItemId ?? ''},${workbenchSnap.operationProgress.toFixed(2)},${workbenchSnap.matchedRecipe?.id ?? ''},${workbenchSnap.outputPending?.itemId ?? ''},${workbenchSnap.hoveredTargetLabel ?? ''},${workbenchSnap.statusMessage ?? ''}` : 'wb_none'}|` +
       `${waterSt.inWater},${waterSt.isSwimming},${waterSt.isUnderwater},${waterSt.pressureHazard},` +
       `${roundedOxygen},${waterSt.waterType},${waterSt.submersionDepth.toFixed(1)}|` +
       `${roundedDealt}|${roundedTaken}|${roundedElapsed}|${this.activeDamagePopups.length}`;
@@ -5031,6 +5309,7 @@ export class WorldEngine {
       ),
       building: buildingSnap,
       terraforming: terraformingSnap,
+      workbench: workbenchSnap,
       rangedAim: {
         active: this.rangedAimCam.isActive(),
         isDrawing: this.player.bow.isDrawing,
@@ -5940,10 +6219,13 @@ export class WorldEngine {
       this.phase !== 'playing' ||
       this.inventoryOpen ||
       this.mapOpen ||
-      this.buildingManager.active
+      this.buildingManager.active ||
+      this.workbenchSession.active
     ) {
       this.activeToolAim = null;
       this.activeTreeAim = null;
+      this.activeRockPropAim = null;
+      this.activeOutcropAim = null;
       return;
     }
 
@@ -5951,6 +6233,8 @@ export class WorldEngine {
     if (!activeItem || !isTerraformingToolEquipped(this.player.inventory)) {
       this.activeToolAim = null;
       this.activeTreeAim = null;
+      this.activeRockPropAim = null;
+      this.activeOutcropAim = null;
       return;
     }
 
@@ -5961,6 +6245,8 @@ export class WorldEngine {
 
     if (activeItem.kind === 'axe') {
       this.activeToolAim = null;
+      this.activeRockPropAim = null;
+      this.activeOutcropAim = null;
       const voxelHit = raycastVoxelCollider(
         ray.origin.x,
         ray.origin.y,
@@ -5995,6 +6281,8 @@ export class WorldEngine {
     }
 
     this.activeTreeAim = null;
+    this.activeRockPropAim = null;
+    this.activeOutcropAim = null;
     const spec = getTerraformingToolSpec(activeItem.id);
     const reach = spec ? spec.reach : 7.0;
 
@@ -6008,6 +6296,54 @@ export class WorldEngine {
       30,
       this.chunkStreamer,
     );
+
+    if (activeItem.kind === 'pickaxe') {
+      const maxDist = voxelHit ? voxelHit.distance + 0.35 : 30;
+      const outcropHit = raycastMineralOutcrops(
+        ray.origin.x,
+        ray.origin.y,
+        ray.origin.z,
+        ray.direction.x,
+        ray.direction.y,
+        ray.direction.z,
+        maxDist,
+        this.starterOutcrops,
+      );
+      const rockPropHit = this.vegetationStreamer.raycastRockProp(
+        ray.origin.x,
+        ray.origin.y,
+        ray.origin.z,
+        ray.direction.x,
+        ray.direction.y,
+        ray.direction.z,
+        outcropHit ? outcropHit.distance : maxDist,
+      );
+
+      if (outcropHit) {
+        const distOutcrop = Math.hypot(
+          outcropHit.hitPoint.x - this.player.movement.x,
+          outcropHit.hitPoint.y - (this.player.movement.y + 1.05),
+          outcropHit.hitPoint.z - this.player.movement.z,
+        );
+        if (distOutcrop <= reach + 0.95) {
+          this.activeOutcropAim = outcropHit;
+          this.activeToolAim = null;
+          return;
+        }
+      }
+      if (rockPropHit) {
+        const distRock = Math.hypot(
+          rockPropHit.hitPoint.x - this.player.movement.x,
+          rockPropHit.hitPoint.y - (this.player.movement.y + 1.05),
+          rockPropHit.hitPoint.z - this.player.movement.z,
+        );
+        if (distRock <= reach + 0.95) {
+          this.activeRockPropAim = rockPropHit;
+          this.activeToolAim = null;
+          return;
+        }
+      }
+    }
 
     if (!voxelHit) {
       this.activeToolAim = null;
@@ -6232,6 +6568,33 @@ export class WorldEngine {
       };
     }
 
+    if (activeItem.kind === 'pickaxe') {
+      if (this.activeOutcropAim) {
+        const n = this.activeOutcropAim.node;
+        return {
+          toolKind: 'pickaxe',
+          toolName: activeItem.name,
+          targetMaterialLabel: n.label,
+          targetDamageRatio: this.resourceNodeDamageTracker.getDamageRatio(n.id),
+          levelTargetY: null,
+          carriedFillCount: 0,
+          statusMessage: this.terraformingStatusTimer > 0 ? this.terraformingStatusMsg : null,
+        };
+      }
+      if (this.activeRockPropAim) {
+        const prof = getRockPropHarvestProfile(this.activeRockPropAim.rec);
+        return {
+          toolKind: 'pickaxe',
+          toolName: activeItem.name,
+          targetMaterialLabel: prof.label,
+          targetDamageRatio: this.resourceNodeDamageTracker.getDamageRatio(this.activeRockPropAim.rec.id),
+          levelTargetY: null,
+          carriedFillCount: 0,
+          statusMessage: this.terraformingStatusTimer > 0 ? this.terraformingStatusMsg : null,
+        };
+      }
+    }
+
     const spec = getTerraformingToolSpec(activeItem.id);
     const aim = this.activeToolAim;
     const profile = aim ? getMaterialMiningProfile(aim.mat) : null;
@@ -6276,8 +6639,12 @@ export class WorldEngine {
       commandTriggerToolSwing(this.player, Math.min(0.34, WOODCUTTER_AXE_SPEC.cooldown * 0.92), 'chop');
       const treeAim = this.activeTreeAim;
       if (!treeAim) {
-        this.sound.playAxeChop();
-        this.setTerraformingStatus('Mire em uma árvore ao alcance do machado.', 1.8);
+        if (!this.isFreeBuildMode()) {
+          this.checkWrongToolResourceFeedback(activeItem.kind);
+        } else {
+          this.sound.playAxeChop();
+          this.setTerraformingStatus('Mire em uma árvore ao alcance do machado.', 1.8);
+        }
         this.syncBodyDataset();
         this.emitHud(true);
         return;
@@ -6289,6 +6656,17 @@ export class WorldEngine {
       this.syncBodyDataset();
       this.emitHud(true);
       return;
+    }
+
+    if (activeItem.kind === 'pickaxe') {
+      if (this.activeOutcropAim) {
+        this.handlePickaxeHitOnOutcrop(activeItem, this.activeOutcropAim);
+        return;
+      }
+      if (this.activeRockPropAim) {
+        this.handlePickaxeHitOnRockProp(activeItem, this.activeRockPropAim);
+        return;
+      }
     }
 
     if (activeItem.kind === 'explosive') {
@@ -6348,7 +6726,11 @@ export class WorldEngine {
 
     const aim = this.activeToolAim;
     if (!aim) {
-      this.setTerraformingStatus('Aproxime-se do terreno ao alcance da ferramenta.');
+      if (!this.isFreeBuildMode()) {
+        this.checkWrongToolResourceFeedback(activeItem.kind);
+      } else {
+        this.setTerraformingStatus('Aproxime-se do terreno ao alcance da ferramenta.');
+      }
       this.emitHud(true);
       return;
     }
@@ -6470,16 +6852,15 @@ export class WorldEngine {
       if (!this.isFreeBuildMode()) {
         for (let i = 0; i < hitRes.drops.length; i++) {
           const drop = hitRes.drops[i];
-          const addRes = addItemToBackpack(this.player.inventory, drop.itemId, drop.quantity);
-          if (addRes.leftover > 0) {
-            this.worldDropManager.spawnDrop(
-              drop.itemId,
-              addRes.leftover,
-              aim.ix + 0.5,
-              aim.iy + 0.6,
-              aim.iz + 0.5,
-            );
-          }
+          this.worldDropManager.spawnDrop(
+            drop.itemId,
+            drop.quantity,
+            aim.ix + 0.5,
+            aim.iy + 0.65,
+            aim.iz + 0.5,
+            (i * 1.9) % (Math.PI * 2),
+            1.8,
+          );
         }
       }
       if (hitRes.flooded) {
@@ -6512,6 +6893,7 @@ export class WorldEngine {
     }
     this.voxelDamageTracker.stepDecay(simDt);
     this.treeDamageTracker.stepDecay(simDt);
+    this.resourceNodeDamageTracker.stepDecay(simDt);
 
     for (let i = this.activeExplosives.length - 1; i >= 0; i--) {
       const c = this.activeExplosives[i];
@@ -6621,6 +7003,591 @@ export class WorldEngine {
         this.flushTerraformingPersistence();
       }
     }
+  }
+
+  private isPointNearWorkbenchOrOutcrop(x: number, z: number): boolean {
+    for (let i = 0; i < this.workbenchStations.length; i++) {
+      const wb = this.workbenchStations[i];
+      const dx = x - wb.x;
+      const dz = z - wb.z;
+      if (dx * dx + dz * dz <= 2.3 * 2.3) return true;
+    }
+    return false;
+  }
+
+  private checkWrongToolResourceFeedback(toolKind: string): void {
+    const cam = this.isoCamera.camera;
+    cam.updateMatrixWorld();
+    _raycaster.setFromCamera(_centerNdc, cam);
+    const ray = _raycaster.ray;
+    const maxDist = 24;
+
+    const treeHit = this.vegetationStreamer.raycastTree(
+      ray.origin.x,
+      ray.origin.y,
+      ray.origin.z,
+      ray.direction.x,
+      ray.direction.y,
+      ray.direction.z,
+      maxDist,
+    );
+    if (treeHit) {
+      const d = Math.hypot(
+        treeHit.hitPoint.x - this.player.movement.x,
+        treeHit.hitPoint.y - (this.player.movement.y + 1.05),
+        treeHit.hitPoint.z - this.player.movement.z,
+      );
+      if (d <= 4.2 && toolKind !== 'axe') {
+        const res = evaluateTreeHarvestAttempt(toolKind as never, treeHit.record, (id, maxHp, dmg) => {
+          const r = this.treeDamageTracker.applyHit(id, maxHp, dmg);
+          return { broken: r.felled, damageRatio: r.damageRatio };
+        });
+        if (!res.effective && res.reason) {
+          this.sound.playBuildInvalid();
+          this.setTerraformingStatus(res.reason, 2.2);
+          this.animController.spawnBurst(
+            treeHit.hitPoint.x,
+            treeHit.hitPoint.y,
+            treeHit.hitPoint.z,
+            4,
+            0x94a3b8,
+            1.6,
+          );
+          return;
+        }
+      }
+    }
+
+    const outcropHit = raycastMineralOutcrops(
+      ray.origin.x,
+      ray.origin.y,
+      ray.origin.z,
+      ray.direction.x,
+      ray.direction.y,
+      ray.direction.z,
+      maxDist,
+      this.starterOutcrops,
+    );
+    if (outcropHit) {
+      const d = Math.hypot(
+        outcropHit.hitPoint.x - this.player.movement.x,
+        outcropHit.hitPoint.y - (this.player.movement.y + 1.05),
+        outcropHit.hitPoint.z - this.player.movement.z,
+      );
+      if (d <= 4.2 && toolKind !== 'pickaxe') {
+        const res = evaluateRockNodeHarvestAttempt(
+          null,
+          toolKind as never,
+          outcropHit.node,
+          this.resourceNodeDamageTracker,
+        );
+        if (!res.effective && res.reason) {
+          this.sound.playBuildInvalid();
+          this.setTerraformingStatus(res.reason, 2.2);
+          this.animController.spawnBurst(
+            outcropHit.hitPoint.x,
+            outcropHit.hitPoint.y,
+            outcropHit.hitPoint.z,
+            4,
+            0xcbd5e1,
+            1.6,
+          );
+          return;
+        }
+      }
+    }
+
+    const rockPropHit = this.vegetationStreamer.raycastRockProp(
+      ray.origin.x,
+      ray.origin.y,
+      ray.origin.z,
+      ray.direction.x,
+      ray.direction.y,
+      ray.direction.z,
+      maxDist,
+    );
+    if (rockPropHit) {
+      const d = Math.hypot(
+        rockPropHit.hitPoint.x - this.player.movement.x,
+        rockPropHit.hitPoint.y - (this.player.movement.y + 1.05),
+        rockPropHit.hitPoint.z - this.player.movement.z,
+      );
+      if (d <= 4.2 && toolKind !== 'pickaxe') {
+        const prof = getRockPropHarvestProfile(rockPropHit.rec);
+        const res = evaluateRockNodeHarvestAttempt(
+          null,
+          toolKind as never,
+          { id: rockPropHit.rec.id, ...prof },
+          this.resourceNodeDamageTracker,
+        );
+        if (!res.effective && res.reason) {
+          this.sound.playBuildInvalid();
+          this.setTerraformingStatus(res.reason, 2.2);
+          this.animController.spawnBurst(
+            rockPropHit.hitPoint.x,
+            rockPropHit.hitPoint.y,
+            rockPropHit.hitPoint.z,
+            4,
+            0xcbd5e1,
+            1.6,
+          );
+        }
+      }
+    }
+  }
+
+  private handlePickaxeHitOnOutcrop(
+    activeItem: NonNullable<ReturnType<typeof getEquippedItem>>,
+    hit: { node: MineralOutcropNode; hitPoint: { x: number; y: number; z: number } },
+  ): void {
+    const spec = getTerraformingToolSpec(activeItem.id);
+    this.terraformingCooldown = spec?.cooldown ?? 0.36;
+    commandTriggerToolSwing(this.player, Math.min(0.28, this.terraformingCooldown * 0.9), 'swing');
+
+    const res = evaluateRockNodeHarvestAttempt(
+      spec,
+      activeItem.kind,
+      hit.node,
+      this.resourceNodeDamageTracker,
+    );
+
+    if (res.durabilityCost > 0 && !this.isFreeBuildMode()) {
+      const dRes = damageEquippedTool(this.player.inventory, res.durabilityCost);
+      if (dRes.broken) {
+        this.sound.playToolBreak();
+        this.setTerraformingStatus(`${dRes.itemName ?? 'Picareta'} quebrou!`);
+      }
+    }
+
+    if (!res.effective) {
+      this.sound.playBuildInvalid();
+      if (res.reason) this.setTerraformingStatus(res.reason);
+    } else {
+      if (hit.node.kind === 'crystal_outcrop') {
+        this.sound.playMineCrystal();
+      } else {
+        this.sound.playMineRock();
+      }
+      this.animController.spawnBurst(
+        hit.hitPoint.x,
+        hit.hitPoint.y,
+        hit.hitPoint.z,
+        res.broken ? 12 : 6,
+        hit.node.particleColorHex,
+        res.broken ? 3.4 : 2.1,
+      );
+      if (res.broken) {
+        this.removedStarterOutcropIds.add(hit.node.id);
+        this.starterOutcrops = this.starterOutcrops.filter((n) => n.id !== hit.node.id);
+        this.activeOutcropAim = null;
+        if (!this.isFreeBuildMode()) {
+          for (let i = 0; i < res.drops.length; i++) {
+            const d = res.drops[i];
+            this.worldDropManager.spawnDrop(
+              d.itemId,
+              d.quantity,
+              hit.node.x,
+              hit.node.y + 0.45,
+              hit.node.z,
+              (i * 2.1) % (Math.PI * 2),
+              2.0,
+            );
+          }
+        }
+      }
+      if (res.reason) this.setTerraformingStatus(res.reason);
+    }
+
+    this.onInventoryChanged(false);
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  private handlePickaxeHitOnRockProp(
+    activeItem: NonNullable<ReturnType<typeof getEquippedItem>>,
+    hit: {
+      rec: VegetationInstanceRecord;
+      anchorY: number;
+      hitPoint: { x: number; y: number; z: number };
+    },
+  ): void {
+    const spec = getTerraformingToolSpec(activeItem.id);
+    this.terraformingCooldown = spec?.cooldown ?? 0.36;
+    commandTriggerToolSwing(this.player, Math.min(0.28, this.terraformingCooldown * 0.9), 'swing');
+
+    const prof = getRockPropHarvestProfile(hit.rec);
+    const res = evaluateRockNodeHarvestAttempt(
+      spec,
+      activeItem.kind,
+      { id: hit.rec.id, ...prof },
+      this.resourceNodeDamageTracker,
+    );
+
+    if (res.durabilityCost > 0 && !this.isFreeBuildMode()) {
+      const dRes = damageEquippedTool(this.player.inventory, res.durabilityCost);
+      if (dRes.broken) {
+        this.sound.playToolBreak();
+        this.setTerraformingStatus(`${dRes.itemName ?? 'Picareta'} quebrou!`);
+      }
+    }
+
+    if (!res.effective) {
+      this.sound.playBuildInvalid();
+      if (res.reason) this.setTerraformingStatus(res.reason);
+    } else {
+      this.sound.playMineRock();
+      this.animController.spawnBurst(
+        hit.hitPoint.x,
+        hit.hitPoint.y,
+        hit.hitPoint.z,
+        res.broken ? 12 : 6,
+        prof.particleColorHex,
+        res.broken ? 3.4 : 2.1,
+      );
+      if (res.broken) {
+        this.vegetationStreamer.removeInstanceById(hit.rec.id);
+        this.activeRockPropAim = null;
+        if (!this.isFreeBuildMode()) {
+          for (let i = 0; i < res.drops.length; i++) {
+            const d = res.drops[i];
+            this.worldDropManager.spawnDrop(
+              d.itemId,
+              d.quantity,
+              hit.rec.x,
+              hit.anchorY + 0.45,
+              hit.rec.z,
+              (i * 2.1) % (Math.PI * 2),
+              2.0,
+            );
+          }
+        }
+        this.scheduleTerraformingPersistence();
+      }
+      if (res.reason) this.setTerraformingStatus(res.reason);
+    }
+
+    this.onInventoryChanged(false);
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  private enterWorkbenchMode(station: WorkbenchStationRecord): void {
+    if (this.exploreMode !== 'character' || this.phase !== 'playing' || !this.player.alive) {
+      return;
+    }
+    this.inventoryOpen = false;
+    this.input.setInventoryOpen(false);
+    this.exitRangedAimMode(true);
+    cancelActiveWeaponActions(this.player, false);
+    commandSetDefending(this.player, false);
+    commandSetMoveDirection(this.player, 0, 0);
+    this.player.movement.isDodging = false;
+    this.player.movement.isAirDodging = false;
+    this.player.movement.dodgeTimer = 0;
+    this.player.movement.vx = 0;
+    this.player.movement.vz = 0;
+    this.player.movement.speed = 0;
+    this.player.state = 'idle';
+    this.input.setChargingSpecialActive(false);
+
+    enterWorkbenchSession(this.workbenchSession, station);
+    this.input.setWorkbenchActive(true);
+    this.sound.playWorkbenchPlace();
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  public workbenchPickSupplyItem(itemId: string): void {
+    if (!this.workbenchSession.active) return;
+    this.sound.unlock();
+    const res = grabMaterialFromWorkbenchTray(
+      this.workbenchSession,
+      itemId,
+      this.player.inventory,
+      Boolean(this.environmentConfig.infiniteBuildingResources),
+    );
+    if (res.grabbed) {
+      this.sound.playWorkbenchPlace();
+    } else {
+      this.sound.playBuildInvalid();
+    }
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  public workbenchTriggerExecute(): void {
+    if (!this.workbenchSession.active) return;
+    this.sound.unlock();
+    const res = startWorkbenchCraftingOperation(
+      this.workbenchSession,
+      this.player.inventory,
+      this.environmentConfig,
+    );
+    if (!res.started) {
+      this.sound.playBuildInvalid();
+    } else {
+      this.sound.playWorkbenchPlace();
+    }
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  public workbenchTriggerCollect(): void {
+    if (!this.workbenchSession.active) return;
+    this.sound.unlock();
+    const res = collectWorkbenchOutput(this.workbenchSession, this.player.inventory);
+    if (res.collected) {
+      this.sound.playPickupDrop();
+      this.onInventoryChanged(false);
+    } else {
+      this.sound.playBuildInvalid();
+      this.emitHud(true);
+    }
+  }
+
+  public workbenchExit(): void {
+    if (!this.workbenchSession.active && this.workbenchSession.phase === 'idle') return;
+    if (this.workbenchSession.outputPending) {
+      const pending = this.workbenchSession.outputPending;
+      const collected = collectWorkbenchOutput(this.workbenchSession, this.player.inventory);
+      if (collected.collected) {
+        this.sound.playPickupDrop();
+        this.onInventoryChanged(false);
+      } else if (this.workbenchSession.station) {
+        this.worldDropManager.spawnDrop(
+          pending.itemId,
+          pending.quantity,
+          this.workbenchSession.station.x,
+          this.workbenchSession.station.y + 1.05,
+          this.workbenchSession.station.z,
+          0,
+          1.4,
+        );
+      }
+    }
+    cancelAndExitWorkbenchSession(this.workbenchSession, false);
+    this.input.setWorkbenchActive(false);
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  private workbenchQuickAction(): void {
+    if (!this.workbenchSession.active) return;
+    if (this.workbenchSession.outputPending) {
+      this.workbenchTriggerCollect();
+      return;
+    }
+    if (this.workbenchSession.matchedRecipe && !this.workbenchSession.grabbedItemId) {
+      this.workbenchTriggerExecute();
+    }
+  }
+
+  private workbenchHandlePrimaryClick(): void {
+    if (!this.workbenchSession.active) return;
+    this.sound.unlock();
+    this.isoCamera.camera.updateMatrixWorld();
+    const ndc = this.input.getCursorNdc();
+    this._creativeNdcReuse.set(ndc.x, ndc.y);
+    _raycaster.setFromCamera(this._creativeNdcReuse, this.isoCamera.camera);
+    const hit = this.workbenchRenderer.raycastTarget(_raycaster);
+    if (!hit) return;
+
+    if (hit.kind === 'supply') {
+      this.workbenchPickSupplyItem(hit.itemId);
+      return;
+    }
+    if (hit.kind === 'slot') {
+      const res = interactWithWorkbenchWorkSlot(
+        this.workbenchSession,
+        hit.slotIndex,
+        this.player.inventory,
+        Boolean(this.environmentConfig.infiniteBuildingResources),
+      );
+      if (res.changed) {
+        this.sound.playWorkbenchPlace();
+      } else {
+        this.sound.playBuildInvalid();
+      }
+      this.syncBodyDataset();
+      this.emitHud(true);
+      return;
+    }
+    if (hit.kind === 'execute') {
+      this.workbenchTriggerExecute();
+      return;
+    }
+    if (hit.kind === 'output') {
+      this.workbenchTriggerCollect();
+    }
+  }
+
+  private workbenchHandleRightClick(): void {
+    if (!this.workbenchSession.active) return;
+    this.sound.unlock();
+    if (this.workbenchSession.grabbedItemId) {
+      this.workbenchSession.grabbedItemId = null;
+      this.workbenchSession.handMotion.mode = 'rest';
+      this.workbenchSession.statusMessage = 'Material devolvido à bandeja.';
+      this.workbenchSession.statusTimer = 2.0;
+      this.sound.playWorkbenchPlace();
+      this.syncBodyDataset();
+      this.emitHud(true);
+      return;
+    }
+    this.isoCamera.camera.updateMatrixWorld();
+    const ndc = this.input.getCursorNdc();
+    this._creativeNdcReuse.set(ndc.x, ndc.y);
+    _raycaster.setFromCamera(this._creativeNdcReuse, this.isoCamera.camera);
+    const hit = this.workbenchRenderer.raycastTarget(_raycaster);
+    if (hit?.kind === 'slot') {
+      const res = interactWithWorkbenchWorkSlot(
+        this.workbenchSession,
+        hit.slotIndex,
+        this.player.inventory,
+        Boolean(this.environmentConfig.infiniteBuildingResources),
+      );
+      if (res.changed) {
+        this.sound.playWorkbenchPlace();
+      }
+      this.syncBodyDataset();
+      this.emitHud(true);
+    }
+  }
+
+  private stepWorkbenchFrame(dt: number): void {
+    const events = stepWorkbenchSession(
+      this.workbenchSession,
+      dt,
+      this.player.inventory,
+      this.environmentConfig,
+    );
+    const station = this.workbenchSession.station;
+    if (events.strikeTriggered && station) {
+      const opSpec = CRAFTING_OPERATIONS[events.strikeTriggered];
+      if (events.strikeTriggered === 'cut') {
+        this.sound.playWorkbenchCarve();
+      } else if (
+        events.strikeTriggered === 'hammer' ||
+        events.strikeTriggered === 'heat' ||
+        events.strikeTriggered === 'assemble'
+      ) {
+        this.sound.playWorkbenchHammer();
+      } else {
+        this.sound.playWorkbenchPlace();
+      }
+      const anvilPos = this.workbenchRenderer.getAnvilWorldPos(station);
+      this.animController.spawnBurst(
+        anvilPos.x,
+        anvilPos.y + 0.05,
+        anvilPos.z,
+        8,
+        opSpec.sparkColorHex,
+        2.4,
+      );
+    }
+    if (events.craftCompleted && station) {
+      this.sound.playWorkbenchComplete();
+      this.animController.spawnBurst(
+        station.x,
+        station.y + 1.02,
+        station.z,
+        14,
+        0x34d399,
+        3.0,
+      );
+      this.onInventoryChanged(false);
+    }
+    if (events.craftFailedReason) {
+      this.sound.playBuildInvalid();
+    }
+  }
+
+  private buildWorkbenchHudSnapshot(): WorkbenchHudSnapshot | null {
+    if (!this.workbenchSession.active && this.workbenchSession.phase === 'idle') {
+      return null;
+    }
+    const infinite = Boolean(this.environmentConfig.infiniteBuildingResources);
+    const supply = getAvailableWorkbenchSupply(this.workbenchSession, this.player.inventory, infinite);
+    const grabbedId = this.workbenchSession.grabbedItemId;
+    const grabbedName = grabbedId ? getItemDefinition(grabbedId)?.name ?? grabbedId : null;
+    const matched = this.workbenchSession.matchedRecipe;
+    const activeOp = this.workbenchSession.activeOperation;
+
+    return {
+      active: this.workbenchSession.active,
+      phase: this.workbenchSession.phase,
+      stationName: this.workbenchSession.station?.name ?? null,
+      grabbedItemId: grabbedId,
+      grabbedItemName: grabbedName,
+      workSlots: this.workbenchSession.workSlots.map((sl) =>
+        sl
+          ? {
+              itemId: sl.itemId,
+              itemName: getItemDefinition(sl.itemId)?.name ?? sl.itemId,
+              quantity: sl.quantity,
+            }
+          : null,
+      ),
+      supplyItems: supply,
+      matchedRecipe: matched
+        ? {
+            id: matched.id,
+            outputItemId: matched.outputItemId,
+            outputName: getItemDefinition(matched.outputItemId)?.name ?? matched.outputItemId,
+            outputQuantity: matched.outputQuantity,
+            operationVerb: matched.operationVerb,
+            operationLabel: CRAFTING_OPERATIONS[matched.operationVerb].label,
+          }
+        : null,
+      operationLabel: activeOp ? CRAFTING_OPERATIONS[activeOp].label : null,
+      operationProgress: this.workbenchSession.operationProgress,
+      outputPending: this.workbenchSession.outputPending
+        ? {
+            itemId: this.workbenchSession.outputPending.itemId,
+            itemName: this.workbenchSession.outputPending.itemName,
+            quantity: this.workbenchSession.outputPending.quantity,
+          }
+        : null,
+      hoveredTargetLabel: this.workbenchRenderer.getHoveredTarget()?.label ?? null,
+      statusMessage: this.workbenchSession.statusMessage,
+    };
+  }
+
+  private syncWorldNodesAndWorkbenches(elapsed: number): void {
+    const activeItem = getEquippedItem(this.player.inventory);
+    const isPickaxe = activeItem?.kind === 'pickaxe';
+    const targetedNodeId = this.activeOutcropAim?.node.id ?? null;
+    const targetDamageRatio = targetedNodeId
+      ? this.resourceNodeDamageTracker.getDamageRatio(targetedNodeId)
+      : 0;
+    this.resourceNodeRenderer.sync(
+      this.starterOutcrops,
+      targetedNodeId,
+      targetDamageRatio,
+      Boolean(isPickaxe),
+    );
+
+    const activeStation =
+      this.workbenchSession.station ??
+      (this.workbenchStations.length > 0 ? this.workbenchStations[0] : null);
+    const supply = activeStation
+      ? getAvailableWorkbenchSupply(
+          this.workbenchSession,
+          this.player.inventory,
+          Boolean(this.environmentConfig.infiniteBuildingResources),
+        )
+      : [];
+    const playerNear = this.activeContextualInteractable?.kind === 'workbench';
+    this.workbenchRenderer.sync(
+      activeStation,
+      this.workbenchSession,
+      supply,
+      playerNear,
+      this.heroRig,
+      elapsed,
+    );
   }
 
   // ===========================================================================
@@ -7750,6 +8717,8 @@ export class WorldEngine {
     this.cameraEnv.dispose();
     this.buildingManager.dispose();
     this.terraformingRenderer.dispose();
+    this.resourceNodeRenderer.dispose();
+    this.workbenchRenderer.dispose();
     this.animController.dispose();
     this.heroRig.dispose();
     this.faunaRenderer.dispose();

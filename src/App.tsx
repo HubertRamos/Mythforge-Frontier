@@ -744,6 +744,10 @@ export default function App() {
           onUseOrEquipInventorySlot={handleUseOrEquipInventorySlot}
           onCraftInventoryRecipe={handleCraftInventoryRecipe}
           onOpenBuildingFromInventory={handleOpenBuildingFromInventory}
+          onWorkbenchPickSupply={(itemId) => worldEngineRef.current?.workbenchPickSupplyItem(itemId)}
+          onWorkbenchExecute={() => worldEngineRef.current?.workbenchTriggerExecute()}
+          onWorkbenchCollect={() => worldEngineRef.current?.workbenchTriggerCollect()}
+          onWorkbenchExit={() => worldEngineRef.current?.workbenchExit()}
         />
       )}
 

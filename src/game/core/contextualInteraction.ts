@@ -1,10 +1,11 @@
 import { BUILDING_PIECES, isDoorPiece } from '../building/buildingCatalog';
 import { BUILDING_WALL_HEIGHT, BuildingInstance } from '../building/buildingTypes';
+import { WORKBENCH_INTERACT_RANGE, WorkbenchStationRecord } from '../crafting/workbenchSession';
 import { getTerrainHeightAt } from './math';
 import { InteractableDef, TerrainZone, Vec3 } from './types';
 
 export interface ContextualInteractableSelection {
-  kind: 'door' | 'waystone';
+  kind: 'door' | 'waystone' | 'workbench';
   id: string;
   name: string;
   actionLabel: string;
@@ -17,6 +18,7 @@ export interface SelectContextualInteractableInput {
   aimRayDir: Vec3 | null;
   structures: readonly BuildingInstance[];
   waystone: InteractableDef | null;
+  workbenches?: readonly WorkbenchStationRecord[];
   terrainZones: readonly TerrainZone[];
   blocked: boolean;
 }
@@ -36,7 +38,7 @@ function rayToPointDistance(origin: Vec3, dir: Vec3, point: Vec3): { perpDist: n
 }
 
 /**
- * Selects the nearest or camera-aimed contextual interactable (modular door or waystone)
+ * Selects the nearest or camera-aimed contextual interactable (modular door, waystone, or workbench)
  * within reach of the active character.
  */
 export function selectContextualInteractable(
@@ -44,7 +46,7 @@ export function selectContextualInteractable(
 ): ContextualInteractableSelection | null {
   if (input.blocked) return null;
 
-  const { playerPos, playerYaw, aimRayOrigin, aimRayDir, structures, waystone, terrainZones } = input;
+  const { playerPos, playerYaw, aimRayOrigin, aimRayDir, structures, waystone, workbenches, terrainZones } = input;
   const fwdX = Math.sin(playerYaw);
   const fwdZ = Math.cos(playerYaw);
 
@@ -83,8 +85,41 @@ export function selectContextualInteractable(
         kind: 'door',
         id: s.id,
         name: pieceName,
-        actionLabel: s.isOpen ? 'Fechar Porta [E]' : 'Abrir Porta [E]',
+        actionLabel: s.isOpen ? 'Fechar Porta [F]' : 'Abrir Porta [F]',
       };
+    }
+  }
+
+  if (workbenches && workbenches.length > 0) {
+    for (let i = 0; i < workbenches.length; i++) {
+      const wb = workbenches[i];
+      const dx = wb.x - playerPos.x;
+      const dz = wb.z - playerPos.z;
+      const horizDist = Math.hypot(dx, dz);
+      const dy = Math.abs(wb.y - playerPos.y);
+      if (horizDist > WORKBENCH_INTERACT_RANGE || dy > 2.6) continue;
+
+      const dot = horizDist > 0.05 ? (dx * fwdX + dz * fwdZ) / horizDist : 1;
+      let score = horizDist - dot * 0.85;
+      if (aimRayOrigin && aimRayDir) {
+        const ray = rayToPointDistance(aimRayOrigin, aimRayDir, {
+          x: wb.x,
+          y: wb.y + 0.9,
+          z: wb.z,
+        });
+        if (ray.alongDist > 0.2 && ray.perpDist < 1.25) {
+          score -= (1.25 - ray.perpDist) * 1.35;
+        }
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        best = {
+          kind: 'workbench',
+          id: wb.id,
+          name: wb.name,
+          actionLabel: 'Usar Bancada [F]',
+        };
+      }
     }
   }
 

@@ -59,8 +59,9 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
     outputQuantity: 1,
     categoryLabel: 'Armaduras',
     ingredients: [
-      { itemId: 'raw_iron', quantity: 2 },
+      { itemId: 'raw_iron', quantity: 1 },
       { itemId: 'wood_timber', quantity: 2 },
+      { itemId: 'coal', quantity: 1 },
     ],
   },
   {
@@ -151,6 +152,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
     ingredients: [
       { itemId: 'wood_timber', quantity: 2 },
       { itemId: 'raw_iron', quantity: 1 },
+      { itemId: 'forged_stone', quantity: 1 },
     ],
   },
   {

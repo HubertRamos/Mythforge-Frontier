@@ -47,6 +47,7 @@ const DROP_COLOR_MAP: Partial<Record<string, number>> = {
   forged_stone: 0x7e8794,
   wood_timber: 0x8f5b34,
   raw_iron: 0xd97706,
+  coal: 0x262c36,
   arcane_shard: 0x38bdf8,
   healing_draught: 0x34d399,
 };

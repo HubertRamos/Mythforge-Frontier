@@ -87,6 +87,7 @@ export type ItemVisualIconId =
   | 'wood_timber'
   | 'forged_stone'
   | 'raw_iron'
+  | 'coal'
   | 'arcane_shard'
   | 'earth_soil'
   | 'coastal_sand'
@@ -328,6 +329,17 @@ export const ITEM_REGISTRY: Record<string, InventoryItemDefinition> = {
     maxStack: CATEGORY_DEFAULT_MAX_STACK.material,
     iconId: 'raw_iron',
     description: 'Minério refinado indispensável para forjar lâminas, elmos e placas de armadura.',
+    compatibleSlots: [],
+    stats: {},
+  },
+  coal: {
+    id: 'coal',
+    name: 'Carvão Mineral',
+    category: 'material',
+    rarity: 'comum',
+    maxStack: CATEGORY_DEFAULT_MAX_STACK.material,
+    iconId: 'coal',
+    description: 'Combustível mineral denso extraído de rochas e veios superficiais para fundição e cargas.',
     compatibleSlots: [],
     stats: {},
   },

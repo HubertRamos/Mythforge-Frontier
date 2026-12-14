@@ -175,6 +175,16 @@ export const ItemVisualIcon: React.FC<ItemVisualIconProps> = ({
     );
   }
 
+  if (iconId === 'coal') {
+    return (
+      <svg viewBox="0 0 36 36" className={`${className} pointer-events-none`} role="img" aria-label={name}>
+        <polygon points="8,23 12,11 21,9 28,16 25,27 13,28" fill="#1e242d" stroke="#0b1017" strokeWidth="1.6" />
+        <polygon points="12,11 21,9 22,17 14,18" fill="#374151" />
+        <polygon points="17,19 25,17 23,24 15,24" fill="#4b5563" opacity="0.7" />
+      </svg>
+    );
+  }
+
   if (iconId === 'wood_timber') {
     return (
       <svg viewBox="0 0 36 36" className={`${className} pointer-events-none`} role="img" aria-label={name}>

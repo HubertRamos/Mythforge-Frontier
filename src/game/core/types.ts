@@ -340,6 +340,33 @@ export interface TerraformingHudSnapshot {
   statusMessage: string | null;
 }
 
+export interface WorkbenchHudSnapshot {
+  active: boolean;
+  phase: 'idle' | 'entering' | 'manipulating' | 'executing_operation' | 'output_ready' | 'exiting';
+  stationName: string | null;
+  grabbedItemId: string | null;
+  grabbedItemName: string | null;
+  workSlots: readonly ({ itemId: string; itemName: string; quantity: number } | null)[];
+  supplyItems: readonly { itemId: string; name: string; availableCount: number }[];
+  matchedRecipe: {
+    id: string;
+    outputItemId: string;
+    outputName: string;
+    outputQuantity: number;
+    operationVerb: string;
+    operationLabel: string;
+  } | null;
+  operationLabel: string | null;
+  operationProgress: number;
+  outputPending: {
+    itemId: string;
+    itemName: string;
+    quantity: number;
+  } | null;
+  hoveredTargetLabel: string | null;
+  statusMessage: string | null;
+}
+
 export interface HUDStateSnapshot {
   phase: GamePhase;
   environmentMode: 'test_sandbox' | 'campaign';
@@ -365,7 +392,7 @@ export interface HUDStateSnapshot {
   elapsedSeconds: number;
   damagePopups: readonly DamagePopupHudView[];
   contextualInteractable?: {
-    kind: 'door' | 'waystone';
+    kind: 'door' | 'waystone' | 'workbench';
     id: string;
     name: string;
     actionLabel: string;
@@ -373,4 +400,5 @@ export interface HUDStateSnapshot {
   buildingCursorFree?: boolean;
   aquatic?: AquaticHudSnapshot;
   terraforming?: TerraformingHudSnapshot | null;
+  workbench?: WorkbenchHudSnapshot | null;
 }
