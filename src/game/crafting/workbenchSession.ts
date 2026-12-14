@@ -8,7 +8,7 @@ import {
   VISIBLE_HOTBAR_SLOT_COUNT,
   withdrawOneFromHotbarSlot,
 } from '../equipment/equipmentSystem';
-import { getItemDefinition } from '../inventory/itemRegistry';
+import { getItemDefinition, ITEM_REGISTRY } from '../inventory/itemRegistry';
 import {
   CRAFTING_OPERATIONS,
   CraftingOperationVerb,
@@ -123,13 +123,11 @@ export interface WorkbenchSessionState {
   version: number;
 }
 
-export const WORKBENCH_CRAFTABLE_MATERIAL_IDS: readonly string[] = [
-  'wood_timber',
-  'raw_iron',
-  'forged_stone',
-  'coal',
-  'arcane_shard',
-];
+export const WORKBENCH_CRAFTABLE_MATERIAL_IDS: readonly string[] = Object.values(
+  ITEM_REGISTRY,
+)
+  .filter((def) => def.category === 'material')
+  .map((def) => def.id);
 
 function createEmptyGridSlots(): WorkbenchGridSlots {
   return [null, null, null, null, null, null, null, null, null];

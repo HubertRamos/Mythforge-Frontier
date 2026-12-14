@@ -19,7 +19,7 @@ import {
 
 export const BOOK_TABLETOP_Y = 0.905;
 export const BOOK_REST_LOCAL = { x: -0.50, y: BOOK_TABLETOP_Y, z: 0.04 } as const;
-export const BOOK_OPEN_LOCAL = { x: -0.10, y: BOOK_TABLETOP_Y + 0.135, z: 0.23 } as const;
+export const BOOK_OPEN_LOCAL = { x: 0.0, y: BOOK_TABLETOP_Y + 0.263, z: 0.315 } as const;
 
 const PAGE_W = 0.21;
 const PAGE_H = 0.275;
@@ -34,6 +34,7 @@ export const BOOK_CATEGORY_TABS: ReadonlyArray<{
   shortLabel: string;
   colorHex: number;
 }> = [
+  { categoryLabel: 'Materiais', shortLabel: 'Mat', colorHex: 0x0f766e },
   { categoryLabel: 'Armaduras', shortLabel: 'Arm', colorHex: 0x991b1b },
   { categoryLabel: 'Armas', shortLabel: 'Armas', colorHex: 0xb45309 },
   { categoryLabel: 'Ferramentas', shortLabel: 'Ferr', colorHex: 0x1d4ed8 },
@@ -133,10 +134,10 @@ export class PhysicalRecipeBook3D {
       return m;
     };
 
-    this.coverSurface = createReusableBookSurface(512);
-    this.leftPageSurface = createReusableBookSurface(1024);
-    this.rightPageSurface = createReusableBookSurface(1024);
-    this.leafSurface = createReusableBookSurface(512);
+    this.coverSurface = createReusableBookSurface(768, 1024);
+    this.leftPageSurface = createReusableBookSurface(1536, 2048);
+    this.rightPageSurface = createReusableBookSurface(1536, 2048);
+    this.leafSurface = createReusableBookSurface(768, 1024);
 
     this.coverLeatherMat = trackMat(
       new THREE.MeshStandardMaterial({
@@ -172,7 +173,7 @@ export class PhysicalRecipeBook3D {
     );
     this.parchmentBlockMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xcab68a,
+        color: 0xdfd0ad,
         roughness: 0.95,
         metalness: 0.0,
         envMapIntensity: 0.14,
@@ -181,6 +182,9 @@ export class PhysicalRecipeBook3D {
     this.leftPageMat = trackMat(
       new THREE.MeshStandardMaterial({
         map: this.leftPageSurface.texture,
+        emissive: 0xfff3dc,
+        emissiveMap: this.leftPageSurface.texture,
+        emissiveIntensity: 0.12,
         roughness: 0.97,
         metalness: 0.0,
         envMapIntensity: 0.10,
@@ -189,6 +193,9 @@ export class PhysicalRecipeBook3D {
     this.rightPageMat = trackMat(
       new THREE.MeshStandardMaterial({
         map: this.rightPageSurface.texture,
+        emissive: 0xfff3dc,
+        emissiveMap: this.rightPageSurface.texture,
+        emissiveIntensity: 0.12,
         roughness: 0.97,
         metalness: 0.0,
         envMapIntensity: 0.10,
@@ -197,6 +204,9 @@ export class PhysicalRecipeBook3D {
     this.turningLeafMat = trackMat(
       new THREE.MeshStandardMaterial({
         map: this.leafSurface.texture,
+        emissive: 0xfff3dc,
+        emissiveMap: this.leafSurface.texture,
+        emissiveIntensity: 0.10,
         roughness: 0.96,
         metalness: 0.0,
         envMapIntensity: 0.10,
@@ -287,7 +297,7 @@ export class PhysicalRecipeBook3D {
     this.rightWingPivot.add(this.rightPageMesh);
 
     // Protruding Right-Edge Category Bookmark Tabs
-    const tabGeo = trackGeo(new THREE.BoxGeometry(0.024, 0.004, 0.044));
+    const tabGeo = trackGeo(new THREE.BoxGeometry(0.024, 0.004, 0.038));
     BOOK_CATEGORY_TABS.forEach((tab, idx) => {
       const mat = trackMat(
         new THREE.MeshStandardMaterial({
@@ -298,13 +308,13 @@ export class PhysicalRecipeBook3D {
         }),
       );
       const tabMesh = new THREE.Mesh(tabGeo, mat);
-      const tz = -0.088 + idx * 0.058;
+      const tz = -0.104 + idx * 0.052;
       tabMesh.position.set(PAGE_W + 0.011, COVER_THICK * 0.5 + STACK_THICK * 0.7, tz);
       tabMesh.receiveShadow = true;
       this.rightWingPivot.add(tabMesh);
       this.tabMeshes.push({ mesh: tabMesh, mat, categoryLabel: tab.categoryLabel });
 
-      const tabHit = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.052, 0.055, 0.054)), this.hitboxMat);
+      const tabHit = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.052, 0.055, 0.046)), this.hitboxMat);
       tabHit.position.set(PAGE_W + 0.018, COVER_THICK * 0.5 + STACK_THICK + 0.01, tz);
       tabHit.userData.wbBookTarget = {
         kind: 'book_category_tab',
@@ -475,9 +485,9 @@ export class PhysicalRecipeBook3D {
     );
 
     this.assemblyGroup.rotation.set(
-      THREE.MathUtils.lerp(0.0, 0.56, openBlend),
-      THREE.MathUtils.lerp(0.24, 0.04, openBlend),
-      THREE.MathUtils.lerp(0.0, -0.02, openBlend),
+      THREE.MathUtils.lerp(0.0, 0.83, openBlend),
+      THREE.MathUtils.lerp(0.24, 0.0, openBlend),
+      0.0,
     );
 
     // Cover opening hinge: -Math.PI (closed flat atop stack) -> +0.11 (slight V spread)

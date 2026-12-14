@@ -2,13 +2,24 @@ import { VEGETATION_CATALOG, VegetationSpeciesId } from '../world/vegetationCata
 import { VegetationInstanceRecord } from '../world/vegetationPlacement';
 
 export interface TreeAxeSpec {
-  id: 'woodcutter_axe';
+  id: 'flint_hatchet' | 'woodcutter_axe';
   name: string;
   reach: number;
   aerialReach: number;
   cooldown: number;
   power: number;
+  yieldTier: 1 | 2;
 }
+
+export const FLINT_HATCHET_SPEC: TreeAxeSpec = {
+  id: 'flint_hatchet',
+  name: 'Machadinha de Sílex',
+  reach: 4.7,
+  aerialReach: 75,
+  cooldown: 0.44,
+  power: 22,
+  yieldTier: 1,
+};
 
 export const WOODCUTTER_AXE_SPEC: TreeAxeSpec = {
   id: 'woodcutter_axe',
@@ -17,7 +28,18 @@ export const WOODCUTTER_AXE_SPEC: TreeAxeSpec = {
   aerialReach: 75,
   cooldown: 0.36,
   power: 35,
+  yieldTier: 2,
 };
+
+export const TREE_AXE_SPECS: Record<'flint_hatchet' | 'woodcutter_axe', TreeAxeSpec> = {
+  flint_hatchet: FLINT_HATCHET_SPEC,
+  woodcutter_axe: WOODCUTTER_AXE_SPEC,
+};
+
+export function getTreeAxeSpec(itemId: string | null | undefined): TreeAxeSpec {
+  if (itemId === 'flint_hatchet') return FLINT_HATCHET_SPEC;
+  return WOODCUTTER_AXE_SPEC;
+}
 
 export interface TreeHitShape {
   x: number;

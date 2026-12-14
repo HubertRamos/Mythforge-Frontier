@@ -218,7 +218,8 @@ test('Full Hotbar (7 slots, Mesa at 7), 27-slot Backpack, 9-slot Equipment, Craf
     syncPlayerEquipmentStats(player);
     assert.ok(player.maxHp > baseMaxHp, 'Equipping Vanguard Chestplate must increase maxHp in World');
   }
-  addItemToBackpack(player.inventory, 'forged_stone', 1);
+  addItemToBackpack(player.inventory, 'iron_ingot', 4);
+  addItemToBackpack(player.inventory, 'tanned_leather', 1);
   const crafted = craftRecipeInInventory(player.inventory, 'craft_iron_helm', WORLD_EXPLORATION_CONFIG);
   assert.equal(crafted.crafted, true);
 });

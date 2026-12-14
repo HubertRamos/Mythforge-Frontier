@@ -122,16 +122,16 @@ export function computeWorkbenchCameraPose(
   const s = b * b * (3 - 2 * b);
   benchLocalToWorld(
     station,
-    THREE.MathUtils.lerp(0.0, -0.08, s),
-    THREE.MathUtils.lerp(1.58, 1.49, s),
-    THREE.MathUtils.lerp(0.62, 0.58, s),
+    0.0,
+    THREE.MathUtils.lerp(1.58, 1.388, s),
+    THREE.MathUtils.lerp(0.62, 0.555, s),
     outPos,
   );
   benchLocalToWorld(
     station,
-    THREE.MathUtils.lerp(0.0, -0.10, s),
-    THREE.MathUtils.lerp(TABLETOP_Y + 0.01, TABLETOP_Y + 0.125, s),
-    THREE.MathUtils.lerp(-0.02, 0.21, s),
+    0.0,
+    THREE.MathUtils.lerp(TABLETOP_Y + 0.01, TABLETOP_Y + 0.24, s),
+    THREE.MathUtils.lerp(-0.02, 0.315, s),
     outLookAt,
   );
 }
@@ -258,93 +258,93 @@ export function applyWorkbenchArmIkToRig(
       spineRotX = 0.14;
       headRotX = 0.36;
     } else if (hm.mode === 'open_book') {
-      // Left hand grips spine/cover edge; right hand lifts cover from left rest into reading stance
+      // Left hand lifts book from rest cradle to lower-outer reading support; right hand opens cover cleanly
       benchLocalToWorld(
         station,
-        THREE.MathUtils.lerp(BOOK_LOCAL.x + 0.08, BOOK_OPEN_LOCAL.x - 0.21, tNorm),
-        TABLETOP_Y + 0.085 + arcLift * 0.45,
-        THREE.MathUtils.lerp(BOOK_LOCAL.z + 0.10, BOOK_OPEN_LOCAL.z + 0.03, tNorm),
+        THREE.MathUtils.lerp(BOOK_LOCAL.x + 0.08, BOOK_OPEN_LOCAL.x - 0.365, tNorm),
+        TABLETOP_Y + 0.070 + arcLift * 0.45,
+        THREE.MathUtils.lerp(BOOK_LOCAL.z + 0.10, BOOK_OPEN_LOCAL.z + 0.115, tNorm),
         screenLeftWorld,
       );
       benchLocalToWorld(
         station,
-        THREE.MathUtils.lerp(-0.05, 0.12, tNorm),
-        TABLETOP_Y + 0.14 + Math.sin(tNorm * Math.PI) * 0.09,
-        BOOK_OPEN_LOCAL.z + 0.04,
+        THREE.MathUtils.lerp(-0.05, BOOK_OPEN_LOCAL.x + 0.365, tNorm),
+        TABLETOP_Y + 0.105 + Math.sin(tNorm * Math.PI) * 0.075,
+        THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.z + 0.02, BOOK_OPEN_LOCAL.z + 0.115, tNorm),
         screenRightWorld,
       );
-      spineRotY = 0.14;
-      spineRotX = 0.16;
+      spineRotY = 0.04 * (1 - tNorm);
+      spineRotX = 0.15;
       headRotX = 0.34;
     } else if (hm.mode === 'close_book') {
       benchLocalToWorld(
         station,
-        THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.x - 0.21, BOOK_LOCAL.x + 0.12, tNorm),
-        TABLETOP_Y + 0.075 + arcLift * 0.35,
-        THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.z + 0.03, BOOK_LOCAL.z + 0.10, tNorm),
+        THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.x - 0.365, BOOK_LOCAL.x + 0.12, tNorm),
+        TABLETOP_Y + 0.070 + arcLift * 0.35,
+        THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.z + 0.115, BOOK_LOCAL.z + 0.10, tNorm),
         screenLeftWorld,
       );
       benchLocalToWorld(
         station,
-        THREE.MathUtils.lerp(0.08, 0.28, tNorm),
-        TABLETOP_Y + 0.09 + Math.sin(tNorm * Math.PI) * 0.06,
-        0.26,
+        THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.x + 0.365, 0.32, tNorm),
+        TABLETOP_Y + 0.070 + Math.sin(tNorm * Math.PI) * 0.05,
+        THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.z + 0.115, 0.28, tNorm),
         screenRightWorld,
       );
-      spineRotY = 0.08 * (1 - tNorm);
-      spineRotX = 0.15;
+      spineRotY = 0.0;
+      spineRotX = 0.14;
       headRotX = 0.35;
     } else if (hm.mode === 'turn_page_next') {
-      // Left hand holds open book steady; right hand sweeps page from right margin over spine to left
-      const sweepX = THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.x + 0.20, BOOK_OPEN_LOCAL.x - 0.11, tNorm);
-      const sweepY = BOOK_OPEN_LOCAL.y + 0.045 + Math.sin(tNorm * Math.PI) * 0.11;
-      const sweepZ = BOOK_OPEN_LOCAL.z + 0.05 - Math.sin(tNorm * Math.PI) * 0.03;
+      // Left hand supports outer-lower edge clear of text; right hand sweeps page across lower margin
+      const sweepX = THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.x + 0.24, BOOK_OPEN_LOCAL.x - 0.14, tNorm);
+      const sweepY = BOOK_OPEN_LOCAL.y - 0.095 + Math.sin(tNorm * Math.PI) * 0.095;
+      const sweepZ = BOOK_OPEN_LOCAL.z + 0.115 - Math.sin(tNorm * Math.PI) * 0.03;
       benchLocalToWorld(
         station,
-        BOOK_OPEN_LOCAL.x - 0.22,
-        BOOK_OPEN_LOCAL.y - 0.015,
-        BOOK_OPEN_LOCAL.z + 0.03,
+        BOOK_OPEN_LOCAL.x - 0.365,
+        TABLETOP_Y + 0.070,
+        BOOK_OPEN_LOCAL.z + 0.115,
         screenLeftWorld,
       );
       benchLocalToWorld(station, sweepX, sweepY, sweepZ, screenRightWorld);
-      spineRotY = 0.14;
-      spineRotX = 0.16;
+      spineRotY = 0.0;
+      spineRotX = 0.15;
       headRotX = 0.34;
     } else if (hm.mode === 'turn_page_prev') {
-      // Left hand holds book steady; right hand turns page from left page back toward right margin
-      const sweepX = THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.x - 0.10, BOOK_OPEN_LOCAL.x + 0.20, tNorm);
-      const sweepY = BOOK_OPEN_LOCAL.y + 0.045 + Math.sin(tNorm * Math.PI) * 0.11;
-      const sweepZ = BOOK_OPEN_LOCAL.z + 0.05 - Math.sin(tNorm * Math.PI) * 0.03;
+      // Left hand supports outer-lower edge clear of text; right hand turns page back along lower margin
+      const sweepX = THREE.MathUtils.lerp(BOOK_OPEN_LOCAL.x - 0.14, BOOK_OPEN_LOCAL.x + 0.24, tNorm);
+      const sweepY = BOOK_OPEN_LOCAL.y - 0.095 + Math.sin(tNorm * Math.PI) * 0.095;
+      const sweepZ = BOOK_OPEN_LOCAL.z + 0.115 - Math.sin(tNorm * Math.PI) * 0.03;
       benchLocalToWorld(
         station,
-        BOOK_OPEN_LOCAL.x - 0.22,
-        BOOK_OPEN_LOCAL.y - 0.015,
-        BOOK_OPEN_LOCAL.z + 0.03,
+        BOOK_OPEN_LOCAL.x - 0.365,
+        TABLETOP_Y + 0.070,
+        BOOK_OPEN_LOCAL.z + 0.115,
         screenLeftWorld,
       );
       benchLocalToWorld(station, sweepX, sweepY, sweepZ, screenRightWorld);
-      spineRotY = 0.14;
-      spineRotX = 0.16;
+      spineRotY = 0.0;
+      spineRotX = 0.15;
       headRotX = 0.34;
     } else if (hm.mode === 'select_book_recipe') {
-      // Right hand lightly taps the selected guide seal on the left/center spread
+      // Right hand lightly taps the selected guide seal on the upper-left spread while left supports cover
       const tapDip = Math.sin(tNorm * Math.PI) * 0.045;
       benchLocalToWorld(
         station,
-        BOOK_OPEN_LOCAL.x - 0.22,
-        BOOK_OPEN_LOCAL.y - 0.015,
-        BOOK_OPEN_LOCAL.z + 0.03,
+        BOOK_OPEN_LOCAL.x - 0.365,
+        TABLETOP_Y + 0.070,
+        BOOK_OPEN_LOCAL.z + 0.115,
         screenLeftWorld,
       );
       benchLocalToWorld(
         station,
-        BOOK_OPEN_LOCAL.x - 0.04,
-        BOOK_OPEN_LOCAL.y + 0.075 - tapDip,
-        BOOK_OPEN_LOCAL.z + 0.04,
+        BOOK_OPEN_LOCAL.x - 0.06,
+        BOOK_OPEN_LOCAL.y + 0.045 - tapDip,
+        BOOK_OPEN_LOCAL.z + 0.03,
         screenRightWorld,
       );
-      spineRotY = 0.15;
-      spineRotX = 0.16;
+      spineRotY = 0.02;
+      spineRotX = 0.15;
       headRotX = 0.34;
     } else if (hm.mode === 'place_slot' && hm.targetSlotIndex >= 0) {
       const slOff = WORK_SLOT_OFFSETS[hm.targetSlotIndex % WORK_SLOT_OFFSETS.length];
@@ -365,24 +365,24 @@ export function applyWorkbenchArmIkToRig(
       benchLocalToWorld(station, -0.34, TABLETOP_Y + 0.042, 0.28, screenLeftWorld);
       spineRotX = 0.14;
     } else if (session.book.open && session.book.openBlend > 0.25) {
-      // Natural two-handed reading stance: screen-left supports open spine/cover, screen-right holds corner
-      const readBob = Math.sin(elapsed * 2.0) * 0.004;
+      // Two-handed consultation stance cradling outer lower edges cleanly outside printed page surfaces
+      const readBob = Math.sin(elapsed * 2.0) * 0.003;
       benchLocalToWorld(
         station,
-        BOOK_OPEN_LOCAL.x - 0.22,
-        BOOK_OPEN_LOCAL.y - 0.015 + readBob,
-        BOOK_OPEN_LOCAL.z + 0.03,
+        BOOK_OPEN_LOCAL.x - 0.365,
+        TABLETOP_Y + 0.070 + readBob,
+        BOOK_OPEN_LOCAL.z + 0.115,
         screenLeftWorld,
       );
       benchLocalToWorld(
         station,
-        BOOK_OPEN_LOCAL.x + 0.21,
-        BOOK_OPEN_LOCAL.y - 0.01 + readBob,
-        BOOK_OPEN_LOCAL.z + 0.07,
+        BOOK_OPEN_LOCAL.x + 0.365,
+        TABLETOP_Y + 0.070 + readBob,
+        BOOK_OPEN_LOCAL.z + 0.115,
         screenRightWorld,
       );
-      spineRotY = 0.10;
-      spineRotX = 0.15;
+      spineRotY = 0.0;
+      spineRotX = 0.14;
       headRotX = 0.34;
     } else {
       const idleBreath = Math.sin(elapsed * 2.2) * 0.005;
@@ -483,6 +483,12 @@ export class WorkbenchRenderer {
   private readonly stoneMat: THREE.MeshStandardMaterial;
   private readonly coalMat: THREE.MeshStandardMaterial;
   private readonly crystalMat: THREE.MeshStandardMaterial;
+  private readonly copperMat: THREE.MeshStandardMaterial;
+  private readonly goldMat: THREE.MeshStandardMaterial;
+  private readonly silverMat: THREE.MeshStandardMaterial;
+  private readonly herbMat: THREE.MeshStandardMaterial;
+  private readonly leatherMat: THREE.MeshStandardMaterial;
+  private readonly emberMat: THREE.MeshStandardMaterial;
   private readonly hitboxMat: THREE.MeshBasicMaterial;
 
   private readonly plankGeo: THREE.BufferGeometry;
@@ -564,6 +570,57 @@ export class WorkbenchRenderer {
         roughness: 0.30,
         metalness: 0.25,
         envMapIntensity: 0.45,
+        flatShading: true,
+      }),
+    );
+    this.copperMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xc2653b,
+        roughness: 0.45,
+        metalness: 0.72,
+        envMapIntensity: 0.46,
+      }),
+    );
+    this.goldMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xeab308,
+        roughness: 0.34,
+        metalness: 0.82,
+        envMapIntensity: 0.55,
+      }),
+    );
+    this.silverMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd1d5db,
+        roughness: 0.35,
+        metalness: 0.80,
+        envMapIntensity: 0.52,
+      }),
+    );
+    this.herbMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x2e8b57,
+        roughness: 0.86,
+        metalness: 0.02,
+        envMapIntensity: 0.24,
+      }),
+    );
+    this.leatherMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x8b4c22,
+        roughness: 0.84,
+        metalness: 0.04,
+        envMapIntensity: 0.25,
+      }),
+    );
+    this.emberMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xea580c,
+        emissive: 0x9a3412,
+        emissiveIntensity: 0.36,
+        roughness: 0.42,
+        metalness: 0.18,
+        envMapIntensity: 0.28,
         flatShading: true,
       }),
     );
@@ -881,14 +938,99 @@ export class WorkbenchRenderer {
       const stackY = i * 0.028 * scale;
       const rotY = i * 0.65;
       let mesh: THREE.Mesh;
-      if (itemId === 'wood_timber') {
-        mesh = new THREE.Mesh(this.plankGeo, this.woodMat);
-      } else if (itemId === 'raw_iron') {
-        mesh = new THREE.Mesh(this.ironOreGeo, this.bronzeMat);
+      if (
+        itemId === 'wood_timber' ||
+        itemId === 'wood_twigs' ||
+        itemId === 'tree_bark' ||
+        itemId === 'dry_thatch'
+      ) {
+        mesh = new THREE.Mesh(this.plankGeo, itemId === 'tree_bark' ? this.darkWoodMat : this.woodMat);
+      } else if (
+        itemId === 'copper_ingot' ||
+        itemId === 'bronze_ingot' ||
+        itemId === 'iron_ingot' ||
+        itemId === 'silver_ingot' ||
+        itemId === 'gold_ingot' ||
+        itemId === 'runesteel_ingot'
+      ) {
+        const ingotMat =
+          itemId === 'copper_ingot'
+            ? this.copperMat
+            : itemId === 'bronze_ingot'
+              ? this.bronzeMat
+              : itemId === 'silver_ingot'
+                ? this.silverMat
+                : itemId === 'gold_ingot'
+                  ? this.goldMat
+                  : itemId === 'runesteel_ingot'
+                    ? this.crystalMat
+                    : this.ironMat;
+        mesh = new THREE.Mesh(this.plankGeo, ingotMat);
+      } else if (
+        itemId === 'raw_iron' ||
+        itemId === 'raw_copper' ||
+        itemId === 'raw_tin' ||
+        itemId === 'raw_silver' ||
+        itemId === 'raw_gold'
+      ) {
+        const oreMat =
+          itemId === 'raw_copper'
+            ? this.copperMat
+            : itemId === 'raw_silver'
+              ? this.silverMat
+              : itemId === 'raw_gold'
+                ? this.goldMat
+                : itemId === 'raw_tin'
+                  ? this.ironMat
+                  : this.bronzeMat;
+        mesh = new THREE.Mesh(this.ironOreGeo, oreMat);
       } else if (itemId === 'coal') {
         mesh = new THREE.Mesh(this.coalChunkGeo, this.coalMat);
-      } else if (itemId === 'arcane_shard') {
-        mesh = new THREE.Mesh(this.crystalShardGeo, this.crystalMat);
+      } else if (
+        itemId === 'arcane_shard' ||
+        itemId === 'raw_quartz' ||
+        itemId === 'abyssal_crystal' ||
+        itemId === 'ancient_relic_fragment'
+      ) {
+        mesh = new THREE.Mesh(
+          this.crystalShardGeo,
+          itemId === 'raw_quartz' ? this.silverMat : this.crystalMat,
+        );
+      } else if (
+        itemId === 'ember_core' ||
+        itemId === 'sulfur' ||
+        itemId === 'amber_fossil' ||
+        itemId === 'tree_resin'
+      ) {
+        mesh = new THREE.Mesh(
+          this.stoneChunkGeo,
+          itemId === 'sulfur' ? this.goldMat : this.emberMat,
+        );
+      } else if (
+        itemId === 'plant_fiber' ||
+        itemId === 'vine_rope' ||
+        itemId === 'plant_cordage' ||
+        itemId === 'medicinal_herb' ||
+        itemId === 'sea_kelp' ||
+        itemId === 'aquatic_lotus' ||
+        itemId === 'wild_berries' ||
+        itemId === 'wild_seeds' ||
+        itemId === 'wild_mushroom'
+      ) {
+        mesh = new THREE.Mesh(
+          this.stoneChunkGeo,
+          itemId === 'plant_cordage' ? this.woodMat : itemId === 'wild_berries' ? this.emberMat : this.herbMat,
+        );
+      } else if (
+        itemId === 'raw_hide' ||
+        itemId === 'tanned_leather' ||
+        itemId === 'raw_meat' ||
+        itemId === 'animal_tendon'
+      ) {
+        mesh = new THREE.Mesh(
+          this.plankGeo,
+          itemId === 'raw_meat' ? this.emberMat : this.leatherMat,
+        );
       } else {
         mesh = new THREE.Mesh(this.stoneChunkGeo, this.stoneMat);
       }
@@ -921,16 +1063,31 @@ export class WorkbenchRenderer {
 
     const def = getItemDefinition(itemId);
     const mat =
-      def?.category === 'weapon' ||
-      def?.hotbarKind === 'pickaxe' ||
-      def?.hotbarKind === 'axe' ||
-      def?.hotbarKind === 'shovel'
-        ? this.ironMat
-        : def?.category === 'armor'
+      itemId === 'copper_ingot'
+        ? this.copperMat
+        : itemId === 'bronze_ingot'
           ? this.bronzeMat
-          : def?.category === 'consumable'
-            ? this.crystalMat
-            : this.woodMat;
+          : itemId === 'silver_ingot'
+            ? this.silverMat
+            : itemId === 'gold_ingot'
+              ? this.goldMat
+              : itemId === 'runesteel_ingot'
+                ? this.crystalMat
+                : itemId === 'iron_ingot'
+                  ? this.ironMat
+                  : itemId === 'tanned_leather'
+                    ? this.leatherMat
+                    : def?.category === 'weapon' ||
+                        def?.hotbarKind === 'pickaxe' ||
+                        def?.hotbarKind === 'axe' ||
+                        def?.hotbarKind === 'shovel' ||
+                        def?.hotbarKind === 'knife'
+                      ? this.ironMat
+                      : def?.category === 'armor' || def?.category === 'accessory'
+                        ? this.bronzeMat
+                        : def?.category === 'consumable'
+                          ? this.crystalMat
+                          : this.woodMat;
 
     const piece = new THREE.Mesh(this.ironOreGeo, mat);
     piece.scale.set(1.5, 1.25, 2.0);

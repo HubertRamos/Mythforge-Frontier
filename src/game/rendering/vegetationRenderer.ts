@@ -18,6 +18,7 @@ import { CHUNK_SIZE_X, CHUNK_SIZE_Z } from '../world/worldConfig';
 import { WorldGeographicModel } from '../world/worldData';
 import { ConservativeVisibilitySystem } from '../world/visibilityOcclusion';
 import { raycastTreeRecords, TreeRaycastHit } from '../terrain/treeFellingSystem';
+import { isForageableFloraSpecies } from '../terrain/resourceNodeSystem';
 import { createVegetationModelLibrary, VegetationModelLibrary } from './vegetationModels';
 
 /** Super-chunk span in 16m chunks: 2x2 = 32m x 32m blocks for efficient InstancedMesh batching */
@@ -714,6 +715,93 @@ export class VegetationStreamingManager {
           const h = Math.max(0.75, sp.collision.height * rec.scale);
           const cx = rec.x;
           const cy = anchorY + h * 0.48;
+          const cz = rec.z;
+
+          const ocX = ox - cx;
+          const ocY = oy - cy;
+          const ocZ = oz - cz;
+          const b = ocX * dx + ocY * dy + ocZ * dz;
+          const c = ocX * ocX + ocY * ocY + ocZ * ocZ - r * r;
+          const disc = b * b - c;
+          if (disc < 0) continue;
+
+          const sqrtDisc = Math.sqrt(disc);
+          let t = -b - sqrtDisc;
+          if (t < 0) t = -b + sqrtDisc;
+          if (t < 0 || t > bestDist) continue;
+
+          bestDist = t;
+          best = {
+            rec,
+            anchorY,
+            radius: r,
+            height: h,
+            distance: t,
+            hitPoint: {
+              x: ox + dx * t,
+              y: oy + dy * t,
+              z: oz + dz * t,
+            },
+          };
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Raycasts against standing forageable understory, fallen logs, roots, and aquatic flora.
+   */
+  public raycastForageableFlora(
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    maxDistance: number,
+  ): {
+    rec: VegetationInstanceRecord;
+    anchorY: number;
+    radius: number;
+    height: number;
+    distance: number;
+    hitPoint: { x: number; y: number; z: number };
+  } | null {
+    const endX = ox + dx * maxDistance;
+    const endZ = oz + dz * maxDistance;
+    const pad = 3.5;
+    const minScx = Math.floor((Math.min(ox, endX) - pad) / VEGETATION_SUPER_CHUNK_METERS);
+    const maxScx = Math.floor((Math.max(ox, endX) + pad) / VEGETATION_SUPER_CHUNK_METERS);
+    const minScz = Math.floor((Math.min(oz, endZ) - pad) / VEGETATION_SUPER_CHUNK_METERS);
+    const maxScz = Math.floor((Math.max(oz, endZ) + pad) / VEGETATION_SUPER_CHUNK_METERS);
+
+    let bestDist = maxDistance;
+    let best: {
+      rec: VegetationInstanceRecord;
+      anchorY: number;
+      radius: number;
+      height: number;
+      distance: number;
+      hitPoint: { x: number; y: number; z: number };
+    } | null = null;
+
+    for (let scz = minScz; scz <= maxScz; scz++) {
+      for (let scx = minScx; scx <= maxScx; scx++) {
+        const slot = this.superChunks.get(superKey(scx, scz));
+        if (!slot || slot.records.length === 0 || slot.builtTier === 'none') continue;
+        for (let i = 0; i < slot.records.length; i++) {
+          const rec = slot.records[i];
+          if (rec.category === 'tree') continue;
+          if (!isForageableFloraSpecies(rec.speciesId)) continue;
+          if (this.modStore.isRemoved(rec.id)) continue;
+
+          const sp = VEGETATION_CATALOG[rec.speciesId];
+          const anchorY = slot.anchoredToVoxels ? rec.y : rec.smoothY;
+          const r = Math.max(0.55, Math.min(1.8, (sp?.baseRadius ?? 0.6) * rec.scale * 0.95));
+          const h = Math.max(0.55, Math.min(2.2, (sp?.baseHeight ?? 0.8) * rec.scale));
+          const cx = rec.x;
+          const cy = anchorY + h * 0.42;
           const cz = rec.z;
 
           const ocX = ox - cx;

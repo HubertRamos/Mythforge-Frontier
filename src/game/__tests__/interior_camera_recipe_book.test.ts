@@ -41,6 +41,12 @@ import {
   createInitialInventory,
 } from '../equipment/equipmentSystem';
 import { buildCharacterRig } from '../rendering/characterModel';
+import { BOOK_OPEN_LOCAL, BOOK_TABLETOP_Y } from '../rendering/physicalRecipeBook3d';
+import {
+  BookSurfaceHandle,
+  paintBookLeftPageCanvas,
+  paintBookRightPageCanvas,
+} from '../rendering/recipeBookPagePainter';
 import {
   applyWorkbenchArmIkToRig,
   computeWorkbenchCameraPose,
@@ -217,10 +223,10 @@ test('Station-specific Recipe Book is isolated per station, data-driven, strictl
   const inv = createInitialInventory(WORLD_EXPLORATION_CONFIG);
   for (let i = 0; i < inv.backpackSlots.length; i++) inv.backpackSlots[i] = null;
   addItemToBackpack(inv, 'wood_timber', 2);
-  addItemToBackpack(inv, 'raw_iron', 1);
+  addItemToBackpack(inv, 'iron_ingot', 1);
 
   const woodBefore = countItemInInventory(inv, 'wood_timber');
-  const ironBefore = countItemInInventory(inv, 'raw_iron');
+  const ironBefore = countItemInInventory(inv, 'iron_ingot');
   const axesBefore = countItemInInventory(inv, 'woodcutter_axe');
 
   // All 6 station definitions exist with distinct physical book themes
@@ -278,7 +284,7 @@ test('Station-specific Recipe Book is isolated per station, data-driven, strictl
   assert.equal(unlockedPickaxe?.discovered, true);
   assert.ok((unlockedPickaxe?.ingredients.length ?? 0) > 0);
 
-  // Live ingredient availability & missing count check on craft_woodcutter_axe (2 raw_iron, 2 wood_timber)
+  // Live ingredient availability & missing count check on craft_woodcutter_axe (2 iron_ingot, 2 wood_timber)
   const axeEntry = workbenchBook.entries.find((e) => e.recipeId === 'craft_woodcutter_axe');
   assert.ok(axeEntry);
   assert.equal(axeEntry.discovered, true);
@@ -288,7 +294,7 @@ test('Station-specific Recipe Book is isolated per station, data-driven, strictl
   assert.ok(axeEntry.requiredToolLabel.length > 0);
 
   const woodIng = axeEntry.ingredients.find((i) => i.itemId === 'wood_timber');
-  const ironIng = axeEntry.ingredients.find((i) => i.itemId === 'raw_iron');
+  const ironIng = axeEntry.ingredients.find((i) => i.itemId === 'iron_ingot');
   assert.equal(woodIng?.available, 2);
   assert.equal(woodIng?.missing, 0);
   assert.equal(woodIng?.satisfied, true);
@@ -315,7 +321,7 @@ test('Station-specific Recipe Book is isolated per station, data-driven, strictl
 
   // Verify read-only invariant: inventory was NEVER modified or auto-crafted
   assert.equal(countItemInInventory(inv, 'wood_timber'), woodBefore);
-  assert.equal(countItemInInventory(inv, 'raw_iron'), ironBefore);
+  assert.equal(countItemInInventory(inv, 'iron_ingot'), ironBefore);
   assert.equal(countItemInInventory(inv, 'woodcutter_axe'), axesBefore);
 });
 
@@ -465,6 +471,95 @@ test('Physical 3D Book animates open/close & page turns, swaps raycast targets w
     `Page turning right hand height invalid: ${turnRightPos.y - station.y}`,
   );
 
+  // Settled open-book reading stance: closer camera distance, pages facing camera directly,
+  // zero tabletop clipping, and reading hands stay outside printed page bounds in viewport projection
+  session.handMotion.mode = 'rest';
+  for (let frame = 0; frame < 45; frame++) {
+    applyWorkbenchArmIkToRig(rig, station, session, stand, stand.yaw, 1.4 + frame * 0.016, 0.016);
+  }
+  renderer.sync(station, session, true, rig, 1.6, bookSnapshot);
+  scene.updateMatrixWorld(true);
+  rig.root.updateMatrixWorld(true);
+
+  const bookGroup = renderer.getStationWorldMesh().getObjectByName('WorkbenchPhysicalRecipeBook');
+  assert.ok(bookGroup, 'WorkbenchPhysicalRecipeBook group must exist in station mesh');
+  const bookBox = new THREE.Box3().setFromObject(bookGroup);
+  const bookCenter = bookBox.getCenter(new THREE.Vector3());
+  assert.ok(
+    bookBox.min.y >= station.y + BOOK_TABLETOP_Y + 0.06,
+    `Open book must stay cleanly above tabletop: minY=${bookBox.min.y - station.y}`,
+  );
+  const camToBookDist = openCamPos.distanceTo(bookCenter);
+  assert.ok(
+    camToBookDist <= 0.36,
+    `Open book should be framed very close for comfortable reading (<=0.36m), got ${camToBookDist.toFixed(3)}m`,
+  );
+
+  const bookUpWorld = new THREE.Vector3(0, 1, 0)
+    .applyQuaternion(bookGroup.getWorldQuaternion(new THREE.Quaternion()))
+    .normalize();
+  const bookToCam = openCamPos.clone().sub(bookCenter).normalize();
+  const facingDot = bookUpWorld.dot(bookToCam);
+  assert.ok(
+    facingDot >= 0.995,
+    `Open book pages should face player camera directly (dot>=0.995), got ${facingDot.toFixed(4)}`,
+  );
+
+  const openCam = new THREE.PerspectiveCamera(62, 16 / 9, 0.06, 100);
+  openCam.position.copy(openCamPos);
+  openCam.lookAt(openCamLook);
+  openCam.updateMatrixWorld(true);
+  const bookQuat = bookGroup.getWorldQuaternion(new THREE.Quaternion());
+  const bookWorldOrigin = bookGroup.getWorldPosition(new THREE.Vector3());
+  const pageCornersNdc = [
+    new THREE.Vector3(-0.217, 0.0225, -0.1375),
+    new THREE.Vector3(-0.217, 0.0225, 0.1375),
+    new THREE.Vector3(0.217, 0.0225, -0.1375),
+    new THREE.Vector3(0.217, 0.0225, 0.1375),
+  ].map((p) => p.applyQuaternion(bookQuat).add(bookWorldOrigin).project(openCam));
+  const pageMinX = Math.min(...pageCornersNdc.map((n) => n.x));
+  const pageMaxX = Math.max(...pageCornersNdc.map((n) => n.x));
+  const pageMinY = Math.min(...pageCornersNdc.map((n) => n.y));
+  const pageMaxY = Math.max(...pageCornersNdc.map((n) => n.y));
+  const pageHeightFrac = (pageMaxY - pageMinY) * 0.5;
+  assert.ok(
+    pageHeightFrac >= 0.70,
+    `Open book pages should occupy >=70% of viewport height, got ${(pageHeightFrac * 100).toFixed(1)}%`,
+  );
+  assert.ok(
+    pageMinY >= -0.68,
+    `Bottom of open pages must stay above bottom HUD strip, got NDC y=${pageMinY.toFixed(3)}`,
+  );
+
+  const readLeftHand = rig.elbowR.localToWorld(new THREE.Vector3(0, -0.27, 0));
+  const readRightHand = rig.elbowL.localToWorld(new THREE.Vector3(0, -0.27, 0));
+  assert.ok(
+    readLeftHand.y >= station.y + BOOK_TABLETOP_Y + 0.05 &&
+      readRightHand.y >= station.y + BOOK_TABLETOP_Y + 0.05,
+    `Reading hands must remain above tabletop around BOOK_OPEN_LOCAL (${BOOK_OPEN_LOCAL.y})`,
+  );
+  const handRadius = 0.068;
+  const handOverlapsSpread = (handWorld: THREE.Vector3) => {
+    for (let theta = 0; theta < 12; theta++) {
+      for (let phi = 0; phi <= 6; phi++) {
+        const t = (theta / 12) * Math.PI * 2;
+        const p = (phi / 6) * Math.PI;
+        const offset = new THREE.Vector3(
+          handRadius * Math.sin(p) * Math.cos(t),
+          handRadius * Math.cos(p),
+          handRadius * Math.sin(p) * Math.sin(t),
+        );
+        const n = handWorld.clone().add(offset).project(openCam);
+        if (n.x >= pageMinX && n.x <= pageMaxX && n.y >= pageMinY && n.y <= pageMaxY) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  assert.equal(handOverlapsSpread(readLeftHand), false, 'Left reading hand must not cover open pages');
+  assert.equal(handOverlapsSpread(readRightHand), false, 'Right reading hand must not cover open pages');
+
   // Closing book cleanly restores cover closed (openBlend -> 0) and exit resets state
   setWorkbenchRecipeBookOpen(session, false);
   assert.equal(session.book.open, false);
@@ -577,4 +672,113 @@ test('Workbench and Recipe Book materials expose controlled roughness/envMapInte
   evaluateAtmosphereFrame({ ...baseInput, timeOfDay: 0.0, workbenchBlend: 1 }, ATMOSPHERE_QUALITY_PRESETS.high, neutralCelestial, wbNight);
   assert.ok(wbNight.moonIntensity > 0.3);
   assert.ok(wbNight.hemiIntensity >= 0.38);
+});
+
+test('Recipe book page painter renders dense recipes at 1536x2048 portrait resolution with large crisp typography and zero text truncation', () => {
+  const drawCalls: Array<{ text: string; font: string; sizePx: number }> = [];
+  const createRecordingSurface = (): BookSurfaceHandle => {
+    const tex = new THREE.Texture();
+    const grad = { addColorStop: () => undefined };
+    const ctxState: Record<string, unknown> = {
+      font: '700 32px sans-serif',
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      textAlign: 'left',
+      textBaseline: 'middle',
+      lineJoin: 'round',
+      lineCap: 'round',
+      createLinearGradient: () => grad,
+      fillRect: () => undefined,
+      strokeRect: () => undefined,
+      beginPath: () => undefined,
+      closePath: () => undefined,
+      moveTo: () => undefined,
+      lineTo: () => undefined,
+      quadraticCurveTo: () => undefined,
+      bezierCurveTo: () => undefined,
+      arc: () => undefined,
+      fill: () => undefined,
+      stroke: () => undefined,
+      save: () => undefined,
+      restore: () => undefined,
+      translate: () => undefined,
+      rotate: () => undefined,
+      setLineDash: () => undefined,
+      measureText: (txt: string) => {
+        const fontStr = String(ctxState.font ?? '32px');
+        const m = /(\d+)px/.exec(fontStr);
+        const px = m ? Number(m[1]) : 32;
+        return { width: txt.length * px * 0.54 };
+      },
+      fillText: (txt: string) => {
+        const fontStr = String(ctxState.font ?? '');
+        const m = /(\d+)px/.exec(fontStr);
+        drawCalls.push({
+          text: txt,
+          font: fontStr,
+          sizePx: m ? Number(m[1]) : 0,
+        });
+      },
+    };
+    return {
+      texture: tex,
+      canvas: null,
+      ctx: ctxState as unknown as CanvasRenderingContext2D,
+      width: 1536,
+      height: 2048,
+      size: 2048,
+      lastRenderKey: '',
+      dispose: () => tex.dispose(),
+    };
+  };
+
+  const inv = createInitialInventory(WORLD_EXPLORATION_CONFIG);
+  addItemToBackpack(inv, 'arcane_shard', 2);
+  addItemToBackpack(inv, 'raw_iron', 4);
+  addItemToBackpack(inv, 'wood_timber', 4);
+  const discovery = createInitialRecipeDiscoveryState('initial');
+  unlockRecipesTriggeredByItem(discovery, 'arcane_shard');
+  const snapshot = buildStationRecipeBookSnapshot('workbench_3x3', inv, false, discovery.discoveredIds);
+  const denseEntry = snapshot.entries.find((e) => e.recipeId === 'craft_runesteel_pickaxe');
+  assert.ok(denseEntry && denseEntry.discovered);
+  assert.ok(denseEntry.ingredients.length >= 3);
+  assert.equal(denseEntry.craftingSteps.length, 3);
+
+  const leftSurface = createRecordingSurface();
+  const rightSurface = createRecordingSurface();
+  paintBookLeftPageCanvas(
+    leftSurface,
+    snapshot.station,
+    denseEntry,
+    3,
+    snapshot.totalRecipes,
+    true,
+    false,
+  );
+  paintBookRightPageCanvas(
+    rightSurface,
+    snapshot.station,
+    denseEntry,
+    3,
+    snapshot.totalRecipes,
+  );
+
+  assert.ok(drawCalls.length >= 16, 'Expected all page titles, materials, grid labels, and steps to render');
+  for (const call of drawCalls) {
+    assert.ok(
+      call.sizePx >= 32,
+      `Every text on 1536x2048 pages must be >=32px for crisp legibility, found ${call.sizePx}px for "${call.text}"`,
+    );
+    assert.equal(
+      call.text.includes('…'),
+      false,
+      `Essential recipe text must not truncate with ellipsis: "${call.text}"`,
+    );
+  }
+  const titleCall = drawCalls.find((c) => c.text.includes(denseEntry.outputName));
+  assert.ok(titleCall && titleCall.sizePx >= 52, `Recipe title should be large (>=52px), got ${titleCall?.sizePx}`);
+
+  leftSurface.dispose();
+  rightSurface.dispose();
 });

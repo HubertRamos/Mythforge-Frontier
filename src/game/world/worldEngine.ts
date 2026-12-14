@@ -222,11 +222,13 @@ import {
 import { FaunaRenderer } from '../rendering/faunaRenderer';
 import { FaunaManager, FaunaSimulationStats } from '../fauna/faunaAI';
 import { FAUNA_CATALOG } from '../fauna/faunaCatalog';
+import { resolveFaunaKillDrops } from '../fauna/faunaDrops';
 import { FaunaActor } from '../fauna/faunaPopulation';
 import {
   countAvailableFillMaterials,
   detonateExplosiveAt,
   evaluateToolCompatibility,
+  GeologicalDropContext,
   getMaterialMiningProfile,
   getTerraformingToolSpec,
   LevelingFillInventoryAccess,
@@ -235,7 +237,7 @@ import {
   VoxelDamageTracker,
 } from '../terrain/terraformingSystem';
 import {
-  getTreeFellingMaxHealth,
+  getTreeAxeSpec,
   getTreeSpeciesLabel,
   TreeDamageTracker,
   TreeRaycastHit,
@@ -243,7 +245,9 @@ import {
 } from '../terrain/treeFellingSystem';
 import { WorldDropManager } from '../terrain/worldDropSystem';
 import {
+  buildBiomeMineralOutcropsForRegion,
   buildStarterMineralOutcrops,
+  evaluateFloraForageAttempt,
   evaluateRockNodeHarvestAttempt,
   evaluateTreeHarvestAttempt,
   getRockPropHarvestProfile,
@@ -612,6 +616,9 @@ export class WorldEngine {
   private readonly resourceNodeRenderer: ResourceNodeRenderer;
   private readonly workbenchRenderer: WorkbenchRenderer;
   private starterOutcrops: MineralOutcropNode[] = [];
+  private biomeOutcrops: MineralOutcropNode[] = [];
+  private lastOutcropSyncX = Number.NaN;
+  private lastOutcropSyncZ = Number.NaN;
   private readonly removedStarterOutcropIds = new Set<string>();
   private workbenchStations: WorkbenchStationRecord[] = [];
   private readonly workbenchSession: WorkbenchSessionState = createInitialWorkbenchSession();
@@ -653,6 +660,14 @@ export class WorldEngine {
   } | null = null;
   private activeOutcropAim: {
     node: MineralOutcropNode;
+    distance: number;
+    hitPoint: { x: number; y: number; z: number };
+  } | null = null;
+  private activeForageAim: {
+    rec: VegetationInstanceRecord;
+    anchorY: number;
+    radius: number;
+    height: number;
     distance: number;
     hitPoint: { x: number; y: number; z: number };
   } | null = null;
@@ -1976,6 +1991,10 @@ export class WorldEngine {
     this.syncBuildingMaterialPoolFromInventory();
     this.activeRockPropAim = null;
     this.activeOutcropAim = null;
+    this.activeForageAim = null;
+    this.biomeOutcrops = [];
+    this.lastOutcropSyncX = Number.NaN;
+    this.lastOutcropSyncZ = Number.NaN;
     if (!this.isFreeBuildMode()) {
       const refSpawnY = this.player.movement.y;
       const sampleStarterGroundY = (x: number, z: number): number =>
@@ -2039,9 +2058,11 @@ export class WorldEngine {
         sampleStarterGroundY,
         this.removedStarterOutcropIds,
       ).filter((node) => isStarterSpotClear(node.x, node.z, node.radius + 0.35));
+      this.refreshBiomeOutcropsIfNeeded(this.player.movement.x, this.player.movement.z, true);
     } else {
       this.workbenchStations = [];
       this.starterOutcrops = [];
+      this.biomeOutcrops = [];
     }
     if (restoredSave) {
       if (
@@ -3611,8 +3632,12 @@ export class WorldEngine {
         });
       }
     }
-    for (let i = 0; i < this.starterOutcrops.length; i++) {
-      const node = this.starterOutcrops[i];
+    const allOutcrops = this.getCombinedOutcrops();
+    for (let i = 0; i < allOutcrops.length; i++) {
+      const node = allOutcrops[i];
+      const dx = node.x - this.player.movement.x;
+      const dz = node.z - this.player.movement.z;
+      if (dx * dx + dz * dz > 36 * 36) continue;
       this.reusableActorObstacles.push({
         id: node.id,
         kind: 'circle',
@@ -4187,6 +4212,11 @@ export class WorldEngine {
       this.atmosphere.markShadowDirty();
       this.updateContextualInteractable();
       this.emitHud(true);
+      return;
+    }
+
+    if (!this.isFreeBuildMode() && this.tryBareHandForageInteract()) {
+      return;
     }
   }
 
@@ -4890,6 +4920,7 @@ export class WorldEngine {
           this.activeTreeAim = null;
           this.activeRockPropAim = null;
           this.activeOutcropAim = null;
+          this.activeForageAim = null;
         }
 
         this._playerProbePos.x = this.player.movement.x;
@@ -6075,6 +6106,9 @@ export class WorldEngine {
             age: 0,
             duration: 0.9,
           });
+          if (res.killed && !this.isFreeBuildMode()) {
+            this.spawnFaunaKillLoot(actor.speciesId, actor.x, actor.y, actor.z);
+          }
         }
       }
     }
@@ -6122,6 +6156,9 @@ export class WorldEngine {
                   age: 0,
                   duration: 0.9,
                 });
+                if (res.killed && !this.isFreeBuildMode()) {
+                  this.spawnFaunaKillLoot(actor.speciesId, actor.x, actor.y, actor.z);
+                }
               }
               if (proj.pierceRemaining > 0) {
                 proj.pierceRemaining--;
@@ -6133,6 +6170,80 @@ export class WorldEngine {
           }
         }
       }
+    }
+  }
+
+  private getWorldSeedNumber(): number {
+    const s = this.world.config.seed;
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  private getCombinedOutcrops(): MineralOutcropNode[] {
+    if (this.biomeOutcrops.length === 0) return this.starterOutcrops;
+    if (this.starterOutcrops.length === 0) return this.biomeOutcrops;
+    return [...this.starterOutcrops, ...this.biomeOutcrops];
+  }
+
+  private refreshBiomeOutcropsIfNeeded(px: number, pz: number, force = false): void {
+    if (this.isFreeBuildMode()) return;
+    if (
+      !force &&
+      Number.isFinite(this.lastOutcropSyncX) &&
+      Math.hypot(px - this.lastOutcropSyncX, pz - this.lastOutcropSyncZ) < 32
+    ) {
+      return;
+    }
+    this.lastOutcropSyncX = px;
+    this.lastOutcropSyncZ = pz;
+    const raw = buildBiomeMineralOutcropsForRegion(
+      px,
+      pz,
+      112,
+      (x, z) => this.walkableHeightAt(x, z, this.world.getElevationAt(x, z) + 4),
+      (x, z) => ({
+        ecosystem: this.world.sampleEcosystemAt(x, z),
+        volcanicActivity: this.world.sampleAt(x, z).volcanicActivity,
+      }),
+      this.getWorldSeedNumber(),
+      this.removedStarterOutcropIds,
+    );
+    const refY = this.player?.movement?.y ?? 2;
+    this.biomeOutcrops = raw.filter((node) => {
+      if (Math.hypot(node.x - (this.workbenchStations[0]?.x ?? 99999), node.z - (this.workbenchStations[0]?.z ?? 99999)) < 3.5) {
+        return false;
+      }
+      const nearObs: ObstacleShape[] = [];
+      this.settlementStreamer.collectObstaclesNear(node.x, node.z, node.radius + 1.5, refY, 2.5, nearObs);
+      return nearObs.length === 0;
+    });
+  }
+
+  private spawnFaunaKillLoot(
+    speciesId: FaunaActor['speciesId'],
+    x: number,
+    y: number,
+    z: number,
+  ): void {
+    const equipped = getEquippedItem(this.player.inventory);
+    const hasKnife =
+      equipped?.kind === 'knife' || countItemInInventory(this.player.inventory, 'foraging_knife') > 0;
+    const drops = resolveFaunaKillDrops(speciesId, x, z, hasKnife);
+    for (let i = 0; i < drops.length; i++) {
+      const d = drops[i];
+      this.worldDropManager.spawnDrop(
+        d.itemId,
+        d.quantity,
+        x,
+        Math.max(y + 0.45, this.walkableHeightAt(x, z, y + 3) + 0.35),
+        z,
+        (i * 1.9) % (Math.PI * 2),
+        1.8,
+      );
     }
   }
 
@@ -6415,6 +6526,7 @@ export class WorldEngine {
       this.activeTreeAim = null;
       this.activeRockPropAim = null;
       this.activeOutcropAim = null;
+      this.activeForageAim = null;
       return;
     }
 
@@ -6424,6 +6536,7 @@ export class WorldEngine {
       this.activeTreeAim = null;
       this.activeRockPropAim = null;
       this.activeOutcropAim = null;
+      this.activeForageAim = null;
       return;
     }
 
@@ -6436,6 +6549,8 @@ export class WorldEngine {
       this.activeToolAim = null;
       this.activeRockPropAim = null;
       this.activeOutcropAim = null;
+      this.activeForageAim = null;
+      const axeReach = getTreeAxeSpec(activeItem.id).reach;
       const voxelHit = raycastVoxelCollider(
         ray.origin.x,
         ray.origin.y,
@@ -6456,22 +6571,49 @@ export class WorldEngine {
         ray.direction.z,
         maxRayDist,
       );
-      if (!treeHit) {
-        this.activeTreeAim = null;
-        return;
+      if (treeHit) {
+        const distToPlayer = Math.hypot(
+          treeHit.hitPoint.x - this.player.movement.x,
+          treeHit.hitPoint.y - (this.player.movement.y + 1.05),
+          treeHit.hitPoint.z - this.player.movement.z,
+        );
+        if (distToPlayer <= axeReach + 0.95) {
+          this.activeTreeAim = treeHit;
+          return;
+        }
       }
-      const distToPlayer = Math.hypot(
-        treeHit.hitPoint.x - this.player.movement.x,
-        treeHit.hitPoint.y - (this.player.movement.y + 1.05),
-        treeHit.hitPoint.z - this.player.movement.z,
+      this.activeTreeAim = null;
+      const forageHit = this.vegetationStreamer.raycastForageableFlora(
+        ray.origin.x,
+        ray.origin.y,
+        ray.origin.z,
+        ray.direction.x,
+        ray.direction.y,
+        ray.direction.z,
+        maxRayDist,
       );
-      this.activeTreeAim = distToPlayer <= WOODCUTTER_AXE_SPEC.reach + 0.95 ? treeHit : null;
+      if (
+        forageHit &&
+        (forageHit.rec.speciesId === 'fallen_log' ||
+          forageHit.rec.speciesId === 'exposed_roots' ||
+          forageHit.rec.speciesId === 'mangrove_root')
+      ) {
+        const distToPlayer = Math.hypot(
+          forageHit.hitPoint.x - this.player.movement.x,
+          forageHit.hitPoint.y - (this.player.movement.y + 1.05),
+          forageHit.hitPoint.z - this.player.movement.z,
+        );
+        if (distToPlayer <= axeReach + 0.85) {
+          this.activeForageAim = forageHit;
+        }
+      }
       return;
     }
 
     this.activeTreeAim = null;
     this.activeRockPropAim = null;
     this.activeOutcropAim = null;
+    this.activeForageAim = null;
     const spec = getTerraformingToolSpec(activeItem.id);
     const reach = spec ? spec.reach : 7.0;
 
@@ -6486,6 +6628,53 @@ export class WorldEngine {
       this.chunkStreamer,
     );
 
+    if (activeItem.kind === 'knife') {
+      const maxDist = voxelHit ? voxelHit.distance + 0.35 : 30;
+      const outcropHit = raycastMineralOutcrops(
+        ray.origin.x,
+        ray.origin.y,
+        ray.origin.z,
+        ray.direction.x,
+        ray.direction.y,
+        ray.direction.z,
+        maxDist,
+        this.getCombinedOutcrops(),
+      );
+      if (outcropHit && outcropHit.node.allowBareHand) {
+        const distOutcrop = Math.hypot(
+          outcropHit.hitPoint.x - this.player.movement.x,
+          outcropHit.hitPoint.y - (this.player.movement.y + 1.05),
+          outcropHit.hitPoint.z - this.player.movement.z,
+        );
+        if (distOutcrop <= reach + 0.95) {
+          this.activeOutcropAim = outcropHit;
+          this.activeToolAim = null;
+          return;
+        }
+      }
+      const forageHit = this.vegetationStreamer.raycastForageableFlora(
+        ray.origin.x,
+        ray.origin.y,
+        ray.origin.z,
+        ray.direction.x,
+        ray.direction.y,
+        ray.direction.z,
+        maxDist,
+      );
+      if (forageHit) {
+        const distForage = Math.hypot(
+          forageHit.hitPoint.x - this.player.movement.x,
+          forageHit.hitPoint.y - (this.player.movement.y + 1.05),
+          forageHit.hitPoint.z - this.player.movement.z,
+        );
+        if (distForage <= reach + 0.95) {
+          this.activeForageAim = forageHit;
+          this.activeToolAim = null;
+          return;
+        }
+      }
+    }
+
     if (activeItem.kind === 'pickaxe') {
       const maxDist = voxelHit ? voxelHit.distance + 0.35 : 30;
       const outcropHit = raycastMineralOutcrops(
@@ -6496,7 +6685,7 @@ export class WorldEngine {
         ray.direction.y,
         ray.direction.z,
         maxDist,
-        this.starterOutcrops,
+        this.getCombinedOutcrops(),
       );
       const rockPropHit = this.vegetationStreamer.raycastRockProp(
         ray.origin.x,
@@ -6628,11 +6817,15 @@ export class WorldEngine {
     isCharacterAction: boolean,
   ): { felled: boolean; label: string; damageRatio: number } {
     const label = getTreeSpeciesLabel(treeHit.record.speciesId);
-    const maxHealth = getTreeFellingMaxHealth(treeHit.record);
-    const hitRes = this.treeDamageTracker.applyHit(
-      treeHit.record.id,
-      maxHealth,
-      WOODCUTTER_AXE_SPEC.power,
+    const activeAxeId = isCharacterAction ? getEquippedItem(this.player.inventory)?.id : 'woodcutter_axe';
+    const harvestRes = evaluateTreeHarvestAttempt(
+      'axe',
+      treeHit.record,
+      (id, maxHp, dmg) => {
+        const r = this.treeDamageTracker.applyHit(id, maxHp, dmg);
+        return { broken: r.felled, damageRatio: r.damageRatio };
+      },
+      activeAxeId,
     );
 
     this.sound.playAxeChop();
@@ -6640,12 +6833,12 @@ export class WorldEngine {
       treeHit.hitPoint.x,
       treeHit.hitPoint.y,
       treeHit.hitPoint.z,
-      hitRes.felled ? 12 : 7,
+      harvestRes.felled ? 12 : 7,
       0x9c6b3b,
-      hitRes.felled ? 3.5 : 2.2,
+      harvestRes.felled ? 3.5 : 2.2,
     );
 
-    if (hitRes.felled) {
+    if (harvestRes.felled) {
       const fallDx = treeHit.record.x - originX;
       const fallDz = treeHit.record.z - originZ;
       this.vegetationStreamer.fellTreeById(treeHit.record.id, fallDx, fallDz, (_rec, ix, iy, iz) => {
@@ -6654,13 +6847,18 @@ export class WorldEngine {
       });
       this.activeTreeAim = null;
       if (!this.isFreeBuildMode()) {
-        this.worldDropManager.spawnDrop(
-          'wood_timber',
-          Math.max(2, Math.round(treeHit.record.scale * 3)),
-          treeHit.record.x,
-          treeHit.shape.anchorY + 0.5,
-          treeHit.record.z,
-        );
+        for (let i = 0; i < harvestRes.drops.length; i++) {
+          const d = harvestRes.drops[i];
+          this.worldDropManager.spawnDrop(
+            d.itemId,
+            d.quantity,
+            treeHit.record.x,
+            treeHit.shape.anchorY + 0.5,
+            treeHit.record.z,
+            (i * 1.9) % (Math.PI * 2),
+            1.7,
+          );
+        }
       }
       this.scheduleTerraformingPersistence();
       if (isCharacterAction) {
@@ -6669,9 +6867,9 @@ export class WorldEngine {
         this.setCreativeStatus(`${label} derrubada e removida.`, 2.0);
       }
     } else if (isCharacterAction) {
-      this.setTerraformingStatus(`${label} (${Math.round(hitRes.damageRatio * 100)}%)`, 1.4);
+      this.setTerraformingStatus(`${label} (${Math.round(harvestRes.damageRatio * 100)}%)`, 1.4);
     } else {
-      this.setCreativeStatus(`${label}: ${Math.round(hitRes.damageRatio * 100)}% cortada`, 1.4);
+      this.setCreativeStatus(`${label}: ${Math.round(harvestRes.damageRatio * 100)}% cortada`, 1.4);
     }
 
     if (isCharacterAction && !this.isFreeBuildMode()) {
@@ -6682,7 +6880,7 @@ export class WorldEngine {
       }
     }
 
-    return { felled: hitRes.felled, label, damageRatio: hitRes.damageRatio };
+    return { felled: harvestRes.felled, label, damageRatio: harvestRes.damageRatio };
   }
 
   private buildTerraformingVisualTarget(): TerraformingVisualTarget | null {
@@ -6738,6 +6936,7 @@ export class WorldEngine {
       (activeItem.kind !== 'shovel' &&
         activeItem.kind !== 'pickaxe' &&
         activeItem.kind !== 'axe' &&
+        activeItem.kind !== 'knife' &&
         activeItem.kind !== 'leveling_tool' &&
         activeItem.kind !== 'explosive')
     ) {
@@ -6746,11 +6945,35 @@ export class WorldEngine {
 
     if (activeItem.kind === 'axe') {
       const treeAim = this.activeTreeAim;
+      const forageAim = this.activeForageAim;
       return {
         toolKind: 'axe',
         toolName: activeItem.name,
-        targetMaterialLabel: treeAim ? getTreeSpeciesLabel(treeAim.record.speciesId) : null,
+        targetMaterialLabel: treeAim
+          ? getTreeSpeciesLabel(treeAim.record.speciesId)
+          : forageAim
+            ? evaluateFloraForageAttempt(forageAim.rec.speciesId, 'axe', forageAim.rec).label
+            : null,
         targetDamageRatio: treeAim ? this.treeDamageTracker.getDamageRatio(treeAim.record.id) : 0,
+        levelTargetY: null,
+        carriedFillCount: 0,
+        statusMessage: this.terraformingStatusTimer > 0 ? this.terraformingStatusMsg : null,
+      };
+    }
+
+    if (activeItem.kind === 'knife') {
+      const targetLabel = this.activeOutcropAim
+        ? this.activeOutcropAim.node.label
+        : this.activeForageAim
+          ? evaluateFloraForageAttempt(this.activeForageAim.rec.speciesId, 'knife', this.activeForageAim.rec).label
+          : null;
+      return {
+        toolKind: 'knife',
+        toolName: activeItem.name,
+        targetMaterialLabel: targetLabel,
+        targetDamageRatio: this.activeOutcropAim
+          ? this.resourceNodeDamageTracker.getDamageRatio(this.activeOutcropAim.node.id)
+          : 0,
         levelTargetY: null,
         carriedFillCount: 0,
         statusMessage: this.terraformingStatusTimer > 0 ? this.terraformingStatusMsg : null,
@@ -6824,8 +7047,13 @@ export class WorldEngine {
     this.resolveTerraformingAim();
 
     if (activeItem.kind === 'axe') {
-      this.terraformingCooldown = WOODCUTTER_AXE_SPEC.cooldown;
-      commandTriggerToolSwing(this.player, Math.min(0.34, WOODCUTTER_AXE_SPEC.cooldown * 0.92), 'chop');
+      const axeSpec = getTreeAxeSpec(activeItem.id);
+      this.terraformingCooldown = axeSpec.cooldown;
+      commandTriggerToolSwing(this.player, Math.min(0.34, axeSpec.cooldown * 0.92), 'chop');
+      if (this.activeForageAim && !this.activeTreeAim) {
+        this.performFloraForage(this.activeForageAim, 'axe');
+        return;
+      }
       const treeAim = this.activeTreeAim;
       if (!treeAim) {
         if (!this.isFreeBuildMode()) {
@@ -6843,6 +7071,23 @@ export class WorldEngine {
         this.onInventoryChanged(false);
       }
       this.syncBodyDataset();
+      this.emitHud(true);
+      return;
+    }
+
+    if (activeItem.kind === 'knife') {
+      const knifeSpec = getTerraformingToolSpec(activeItem.id);
+      this.terraformingCooldown = knifeSpec?.cooldown ?? 0.28;
+      commandTriggerToolSwing(this.player, Math.min(0.24, this.terraformingCooldown * 0.9), 'swing');
+      if (this.activeOutcropAim) {
+        this.handlePickaxeHitOnOutcrop(activeItem, this.activeOutcropAim);
+        return;
+      }
+      if (this.activeForageAim) {
+        this.performFloraForage(this.activeForageAim, 'knife');
+        return;
+      }
+      this.setTerraformingStatus('Mire em plantas, frutos, algas ou troncos caídos para coletar.', 1.6);
       this.emitHud(true);
       return;
     }
@@ -6992,6 +7237,12 @@ export class WorldEngine {
     const spec = getTerraformingToolSpec(activeItem.id);
     if (!spec) return;
 
+    const geoSample = this.world.sampleAt(aim.ix + 0.5, aim.iz + 0.5);
+    const geoContext: GeologicalDropContext = {
+      volcanicActivity: geoSample.volcanicActivity,
+      tectonicStress: geoSample.tectonicStress,
+      isOcean: geoSample.isOcean,
+    };
     const hitRes = performExcavationHit(
       aim.ix,
       aim.iy,
@@ -7000,6 +7251,7 @@ export class WorldEngine {
       this.chunkStreamer,
       this.voxelDamageTracker,
       (vx, vy, vz) => this.isVoxelProtectedByBuilding(vx, vy, vz),
+      geoContext,
     );
     this.terraformingCooldown = spec.cooldown;
     commandTriggerToolSwing(this.player, Math.min(0.28, spec.cooldown * 0.9), 'swing');
@@ -7258,7 +7510,7 @@ export class WorldEngine {
       ray.direction.y,
       ray.direction.z,
       maxDist,
-      this.starterOutcrops,
+      this.getCombinedOutcrops(),
     );
     if (outcropHit) {
       const d = Math.hypot(
@@ -7355,7 +7607,11 @@ export class WorldEngine {
       this.sound.playBuildInvalid();
       if (res.reason) this.setTerraformingStatus(res.reason);
     } else {
-      if (hit.node.kind === 'crystal_outcrop') {
+      if (
+        hit.node.kind === 'crystal_outcrop' ||
+        hit.node.kind === 'quartz_cluster' ||
+        hit.node.kind === 'relic_monolith'
+      ) {
         this.sound.playMineCrystal();
       } else {
         this.sound.playMineRock();
@@ -7371,6 +7627,7 @@ export class WorldEngine {
       if (res.broken) {
         this.removedStarterOutcropIds.add(hit.node.id);
         this.starterOutcrops = this.starterOutcrops.filter((n) => n.id !== hit.node.id);
+        this.biomeOutcrops = this.biomeOutcrops.filter((n) => n.id !== hit.node.id);
         this.activeOutcropAim = null;
         if (!this.isFreeBuildMode()) {
           for (let i = 0; i < res.drops.length; i++) {
@@ -7393,6 +7650,150 @@ export class WorldEngine {
     this.onInventoryChanged(false);
     this.syncBodyDataset();
     this.emitHud(true);
+  }
+
+  private performFloraForage(
+    hit: {
+      rec: VegetationInstanceRecord;
+      anchorY: number;
+      hitPoint: { x: number; y: number; z: number };
+    },
+    toolKind: ReturnType<typeof getEquippedItem> extends infer T
+      ? T extends { kind: infer K }
+        ? K | null
+        : null
+      : null,
+  ): void {
+    const res = evaluateFloraForageAttempt(hit.rec.speciesId, toolKind as never, hit.rec);
+    if (!res.foraged) return;
+
+    this.sound.playDigSoil();
+    this.animController.spawnBurst(
+      hit.hitPoint.x,
+      hit.hitPoint.y,
+      hit.hitPoint.z,
+      9,
+      res.particleColorHex,
+      2.4,
+    );
+    this.vegetationStreamer.removeInstanceById(hit.rec.id);
+    this.activeForageAim = null;
+
+    if (res.durabilityCost > 0 && !this.isFreeBuildMode()) {
+      const dRes = damageEquippedTool(this.player.inventory, res.durabilityCost);
+      if (dRes.broken) {
+        this.sound.playToolBreak();
+      }
+    }
+
+    if (!this.isFreeBuildMode()) {
+      for (let i = 0; i < res.drops.length; i++) {
+        const d = res.drops[i];
+        this.worldDropManager.spawnDrop(
+          d.itemId,
+          d.quantity,
+          hit.rec.x,
+          hit.anchorY + 0.35,
+          hit.rec.z,
+          (i * 1.8) % (Math.PI * 2),
+          1.6,
+        );
+      }
+    }
+    this.scheduleTerraformingPersistence();
+    this.setTerraformingStatus(
+      res.bonusApplied ? `${res.label} coletado (+bônus de ferramenta)!` : `${res.label} coletado!`,
+      1.6,
+    );
+    this.onInventoryChanged(false);
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  private tryBareHandForageInteract(): boolean {
+    const cam = this.isoCamera.camera;
+    cam.updateMatrixWorld();
+    _raycaster.setFromCamera(_centerNdc, cam);
+    const ray = _raycaster.ray;
+    const maxDist = 4.2;
+
+    const outcropHit = raycastMineralOutcrops(
+      ray.origin.x,
+      ray.origin.y,
+      ray.origin.z,
+      ray.direction.x,
+      ray.direction.y,
+      ray.direction.z,
+      maxDist,
+      this.getCombinedOutcrops(),
+    );
+    if (outcropHit && outcropHit.node.allowBareHand) {
+      const dist = Math.hypot(
+        outcropHit.hitPoint.x - this.player.movement.x,
+        outcropHit.hitPoint.y - (this.player.movement.y + 1.05),
+        outcropHit.hitPoint.z - this.player.movement.z,
+      );
+      if (dist <= 4.1) {
+        const res = evaluateRockNodeHarvestAttempt(
+          null,
+          null,
+          outcropHit.node,
+          this.resourceNodeDamageTracker,
+        );
+        this.sound.playMineRock();
+        this.animController.spawnBurst(
+          outcropHit.hitPoint.x,
+          outcropHit.hitPoint.y,
+          outcropHit.hitPoint.z,
+          res.broken ? 10 : 5,
+          outcropHit.node.particleColorHex,
+          2.2,
+        );
+        if (res.broken) {
+          this.removedStarterOutcropIds.add(outcropHit.node.id);
+          this.starterOutcrops = this.starterOutcrops.filter((n) => n.id !== outcropHit.node.id);
+          this.biomeOutcrops = this.biomeOutcrops.filter((n) => n.id !== outcropHit.node.id);
+          for (let i = 0; i < res.drops.length; i++) {
+            const d = res.drops[i];
+            this.worldDropManager.spawnDrop(
+              d.itemId,
+              d.quantity,
+              outcropHit.node.x,
+              outcropHit.node.y + 0.45,
+              outcropHit.node.z,
+              (i * 2.0) % (Math.PI * 2),
+              1.8,
+            );
+          }
+        }
+        if (res.reason) this.setTerraformingStatus(res.reason, 1.5);
+        this.emitHud(true);
+        return true;
+      }
+    }
+
+    const forageHit = this.vegetationStreamer.raycastForageableFlora(
+      ray.origin.x,
+      ray.origin.y,
+      ray.origin.z,
+      ray.direction.x,
+      ray.direction.y,
+      ray.direction.z,
+      maxDist,
+    );
+    if (forageHit) {
+      const dist = Math.hypot(
+        forageHit.hitPoint.x - this.player.movement.x,
+        forageHit.hitPoint.y - (this.player.movement.y + 1.05),
+        forageHit.hitPoint.z - this.player.movement.z,
+      );
+      if (dist <= 4.1) {
+        const activeKind = getEquippedItem(this.player.inventory)?.kind ?? null;
+        this.performFloraForage(forageHit, activeKind);
+        return true;
+      }
+    }
+    return false;
   }
 
   private handlePickaxeHitOnRockProp(
@@ -7963,17 +8364,21 @@ export class WorldEngine {
   }
 
   private syncWorldNodesAndWorkbenches(elapsed: number): void {
+    if (this.exploreMode === 'character' && this.characterSpawned) {
+      this.refreshBiomeOutcropsIfNeeded(this.player.movement.x, this.player.movement.z);
+    }
     const activeItem = getEquippedItem(this.player.inventory);
     const isPickaxe = activeItem?.kind === 'pickaxe';
     const targetedNodeId = this.activeOutcropAim?.node.id ?? null;
     const targetDamageRatio = targetedNodeId
       ? this.resourceNodeDamageTracker.getDamageRatio(targetedNodeId)
       : 0;
+    const validTool = Boolean(isPickaxe || this.activeOutcropAim?.node.allowBareHand);
     this.resourceNodeRenderer.sync(
-      this.starterOutcrops,
+      this.getCombinedOutcrops(),
       targetedNodeId,
       targetDamageRatio,
-      Boolean(isPickaxe),
+      validTool,
     );
 
     const activeStation =

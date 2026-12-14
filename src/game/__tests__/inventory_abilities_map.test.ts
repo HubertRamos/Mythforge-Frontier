@@ -238,13 +238,18 @@ test('1.7 Crafting is infinite in test sandbox and verifies/consumes real materi
   const failCraft = craftRecipeInInventory(campaignInv, 'craft_runesteel_sword', CAMPAIGN_STANDARD_CONFIG);
   assert.equal(failCraft.crafted, false);
 
-  // Provide exact ingredients for hunting arrows (wood_timber x2, raw_iron x1)
-  const woodBefore = countItemInInventory(campaignInv, 'wood_timber');
-  const ironCampBefore = countItemInInventory(campaignInv, 'raw_iron');
+  // Provide exact ingredients for hunting arrows (flint x1, wood_twigs x2, bird_feather x2)
+  addItemToBackpack(campaignInv, 'flint', 1);
+  addItemToBackpack(campaignInv, 'wood_twigs', 2);
+  addItemToBackpack(campaignInv, 'bird_feather', 2);
+  const flintBefore = countItemInInventory(campaignInv, 'flint');
+  const twigsBefore = countItemInInventory(campaignInv, 'wood_twigs');
+  const feathersBefore = countItemInInventory(campaignInv, 'bird_feather');
   const okCraft = craftRecipeInInventory(campaignInv, 'craft_hunting_arrows', CAMPAIGN_STANDARD_CONFIG);
   assert.equal(okCraft.crafted, true);
-  assert.equal(countItemInInventory(campaignInv, 'wood_timber'), woodBefore - 2);
-  assert.equal(countItemInInventory(campaignInv, 'raw_iron'), ironCampBefore - 1);
+  assert.equal(countItemInInventory(campaignInv, 'flint'), flintBefore - 1);
+  assert.equal(countItemInInventory(campaignInv, 'wood_twigs'), twigsBefore - 2);
+  assert.equal(countItemInInventory(campaignInv, 'bird_feather'), feathersBefore - 2);
   assert.equal(countItemInInventory(campaignInv, 'hunting_arrows'), 12);
 });
 

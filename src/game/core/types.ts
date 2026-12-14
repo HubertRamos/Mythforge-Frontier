@@ -210,6 +210,7 @@ export type EquipmentKind =
   | 'shovel'
   | 'pickaxe'
   | 'axe'
+  | 'knife'
   | 'leveling_tool'
   | 'explosive';
 
@@ -332,7 +333,7 @@ export interface AquaticHudSnapshot {
 }
 
 export interface TerraformingHudSnapshot {
-  toolKind: 'shovel' | 'pickaxe' | 'axe' | 'leveling_tool' | 'explosive';
+  toolKind: 'shovel' | 'pickaxe' | 'axe' | 'knife' | 'leveling_tool' | 'explosive';
   toolName: string;
   targetMaterialLabel: string | null;
   targetDamageRatio: number;

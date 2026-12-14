@@ -152,24 +152,51 @@ export interface WorkbenchRecipeDef {
 }
 
 const RECIPE_OPERATION_MAP: Record<string, CraftingOperationVerb> = {
+  // Materiais & Refino
+  craft_plant_cordage: 'sew',
+  craft_vine_cordage: 'sew',
+  craft_tanned_leather: 'mix',
+  craft_copper_ingot: 'heat',
+  craft_bronze_ingot: 'heat',
+  craft_iron_ingot: 'heat',
+  craft_silver_ingot: 'heat',
+  craft_gold_ingot: 'heat',
+  craft_runesteel_ingot: 'heat',
+  craft_alchemical_reagent: 'mix',
+  craft_arcane_distillate: 'mix',
+  // Ferramentas
+  craft_flint_hatchet: 'assemble',
+  craft_stone_pickaxe: 'assemble',
+  craft_foraging_knife: 'fit',
+  craft_woodcutter_axe: 'assemble',
+  craft_camp_shovel: 'assemble',
+  craft_reinforced_shovel: 'hammer',
+  craft_iron_pickaxe: 'hammer',
+  craft_runesteel_pickaxe: 'heat',
+  craft_terrain_leveler: 'assemble',
+  // Suprimentos
+  craft_berry_ration: 'mix',
+  craft_cooked_meat: 'heat',
+  craft_roasted_fish: 'heat',
+  craft_herbal_salve: 'mix',
+  craft_healing_draught: 'mix',
+  craft_hunting_arrows: 'fit',
+  craft_blasting_charge: 'mix',
+  // Armas
+  craft_ironbrand_sword: 'hammer',
+  craft_runesteel_sword: 'heat',
+  craft_oak_longbow: 'cut',
+  craft_ashwood_bow: 'cut',
+  // Armaduras & Acessórios
   craft_iron_helm: 'hammer',
   craft_vanguard_chestplate: 'hammer',
   craft_leather_gloves: 'sew',
   craft_iron_greaves: 'hammer',
   craft_scout_boots: 'sew',
   craft_vanguard_buckler: 'hammer',
-  craft_runesteel_sword: 'heat',
-  craft_oak_longbow: 'cut',
-  craft_ashwood_bow: 'cut',
-  craft_healing_draught: 'mix',
-  craft_hunting_arrows: 'fit',
-  craft_camp_shovel: 'assemble',
-  craft_reinforced_shovel: 'hammer',
-  craft_iron_pickaxe: 'hammer',
-  craft_runesteel_pickaxe: 'heat',
-  craft_woodcutter_axe: 'assemble',
-  craft_terrain_leveler: 'assemble',
-  craft_blasting_charge: 'mix',
+  craft_hunter_quiver: 'sew',
+  craft_bronze_signet: 'heat',
+  craft_sky_amulet: 'mix',
 };
 
 const RECIPE_TOOL_MAP: Record<CraftingOperationVerb, string> = {
@@ -184,95 +211,214 @@ const RECIPE_TOOL_MAP: Record<CraftingOperationVerb, string> = {
 };
 
 const RECIPE_PATTERN_MAP: Record<string, Pattern3x3> = {
-  craft_iron_helm: [
-    'raw_iron', 'forged_stone', 'raw_iron',
-    'raw_iron', null, 'raw_iron',
+  // Materiais & Refino
+  craft_plant_cordage: [
+    null, 'plant_fiber', null,
+    null, 'plant_fiber', null,
+    null, 'plant_fiber', null,
+  ],
+  craft_vine_cordage: [
+    'vine_rope', 'dry_thatch', 'vine_rope',
+    null, null, null,
     null, null, null,
   ],
-  craft_vanguard_chestplate: [
-    'raw_iron', null, 'raw_iron',
-    'raw_iron', 'arcane_shard', 'raw_iron',
-    'raw_iron', null, 'raw_iron',
-  ],
-  craft_leather_gloves: [
-    'wood_timber', 'raw_iron', null,
-    'wood_timber', 'coal', null,
+  craft_tanned_leather: [
+    'raw_hide', 'tree_bark', 'raw_hide',
+    null, null, null,
     null, null, null,
   ],
-  craft_iron_greaves: [
-    null, 'wood_timber', null,
-    'raw_iron', null, 'raw_iron',
-    'raw_iron', null, 'raw_iron',
-  ],
-  craft_scout_boots: [
-    'wood_timber', null, 'wood_timber',
-    'raw_iron', 'wood_timber', 'raw_iron',
+  craft_copper_ingot: [
+    'raw_copper', 'raw_copper', null,
+    'coal', null, null,
     null, null, null,
   ],
-  craft_vanguard_buckler: [
-    'raw_iron', 'wood_timber', 'raw_iron',
-    'raw_iron', 'wood_timber', 'raw_iron',
+  craft_bronze_ingot: [
+    'copper_ingot', 'raw_tin', 'copper_ingot',
+    null, 'coal', null,
     null, null, null,
   ],
-  craft_runesteel_sword: [
-    'raw_iron', null, 'raw_iron',
-    'arcane_shard', 'raw_iron', 'arcane_shard',
-    'raw_iron', 'raw_iron', 'raw_iron',
-  ],
-  craft_oak_longbow: [
-    null, 'wood_timber', null,
-    'wood_timber', null, 'wood_timber',
-    null, 'wood_timber', null,
-  ],
-  craft_ashwood_bow: [
-    'wood_timber', 'raw_iron', 'wood_timber',
-    'wood_timber', 'arcane_shard', 'wood_timber',
-    'wood_timber', 'raw_iron', 'wood_timber',
-  ],
-  craft_healing_draught: [
-    null, 'arcane_shard', null,
-    'wood_timber', null, 'wood_timber',
+  craft_iron_ingot: [
+    'raw_iron', 'raw_iron', null,
+    'coal', null, null,
     null, null, null,
   ],
-  craft_hunting_arrows: [
-    null, 'raw_iron', null,
-    null, 'wood_timber', null,
-    null, 'wood_timber', null,
+  craft_silver_ingot: [
+    'raw_silver', 'raw_silver', null,
+    'coal', null, null,
+    null, null, null,
+  ],
+  craft_gold_ingot: [
+    'raw_gold', 'raw_gold', null,
+    'coal', null, null,
+    null, null, null,
+  ],
+  craft_runesteel_ingot: [
+    'iron_ingot', 'arcane_shard', 'iron_ingot',
+    null, 'silver_ingot', null,
+    null, null, null,
+  ],
+  craft_alchemical_reagent: [
+    'wild_mushroom', 'medicinal_herb', null,
+    'tree_resin', 'raw_quartz', null,
+    null, null, null,
+  ],
+  craft_arcane_distillate: [
+    'ancient_relic_fragment', 'amber_fossil', 'abyssal_crystal',
+    null, null, null,
+    null, null, null,
+  ],
+
+  // Ferramentas
+  craft_flint_hatchet: [
+    'flint', 'flint', null,
+    'wood_twigs', 'plant_fiber', null,
+    'wood_twigs', null, null,
+  ],
+  craft_stone_pickaxe: [
+    'forged_stone', 'flint', 'forged_stone',
+    null, 'wood_twigs', null,
+    null, 'wood_twigs', null,
+  ],
+  craft_foraging_knife: [
+    null, 'flint', null,
+    null, 'plant_cordage', null,
+    null, 'animal_bone', null,
+  ],
+  craft_woodcutter_axe: [
+    'iron_ingot', 'iron_ingot', null,
+    'wood_timber', null, null,
+    'wood_timber', null, null,
   ],
   craft_camp_shovel: [
-    'raw_iron', 'forged_stone', null,
+    'iron_ingot', 'plant_cordage', null,
     'wood_timber', null, null,
     'wood_timber', null, null,
   ],
   craft_reinforced_shovel: [
-    'forged_stone', 'raw_iron', 'forged_stone',
-    'raw_iron', 'wood_timber', 'raw_iron',
+    'iron_ingot', 'bronze_ingot', 'iron_ingot',
+    null, 'wood_timber', null,
     null, 'wood_timber', null,
   ],
   craft_iron_pickaxe: [
-    'raw_iron', 'raw_iron', 'raw_iron',
+    'iron_ingot', 'iron_ingot', 'iron_ingot',
     null, 'wood_timber', null,
     null, 'wood_timber', null,
   ],
   craft_runesteel_pickaxe: [
-    'raw_iron', 'arcane_shard', 'raw_iron',
-    'raw_iron', 'wood_timber', 'raw_iron',
-    null, 'wood_timber', 'arcane_shard',
-  ],
-  craft_woodcutter_axe: [
-    'raw_iron', 'raw_iron', null,
-    'wood_timber', null, null,
-    'wood_timber', null, null,
+    'runesteel_ingot', 'arcane_shard', 'runesteel_ingot',
+    null, 'wood_timber', null,
+    null, 'wood_timber', null,
   ],
   craft_terrain_leveler: [
-    'wood_timber', null, 'wood_timber',
-    'raw_iron', 'wood_timber', 'raw_iron',
-    'forged_stone', 'forged_stone', 'forged_stone',
+    null, 'wood_timber', null,
+    'iron_ingot', 'wood_timber', 'iron_ingot',
+    'forged_stone', null, 'forged_stone',
+  ],
+
+  // Suprimentos
+  craft_berry_ration: [
+    'wild_berries', 'wild_seeds', 'wild_berries',
+    null, null, null,
+    null, null, null,
+  ],
+  craft_cooked_meat: [
+    'raw_meat', 'raw_meat', null,
+    'coal', null, null,
+    null, null, null,
+  ],
+  craft_roasted_fish: [
+    'raw_fish', 'sea_kelp', 'raw_fish',
+    null, null, null,
+    null, null, null,
+  ],
+  craft_herbal_salve: [
+    'medicinal_herb', 'tree_resin', 'medicinal_herb',
+    null, 'seashell', null,
+    null, null, null,
+  ],
+  craft_healing_draught: [
+    null, 'aquatic_lotus', null,
+    'wild_berries', 'alchemical_reagent', null,
+    null, null, null,
+  ],
+  craft_hunting_arrows: [
+    null, 'flint', null,
+    null, 'wood_twigs', null,
+    'bird_feather', 'wood_twigs', 'bird_feather',
   ],
   craft_blasting_charge: [
-    null, 'raw_iron', null,
-    'forged_stone', 'arcane_shard', 'forged_stone',
+    null, 'plant_cordage', null,
+    'sulfur', 'coal', 'sulfur',
+    null, 'forged_stone', null,
+  ],
+
+  // Armas
+  craft_ironbrand_sword: [
+    null, 'iron_ingot', null,
+    'iron_ingot', 'iron_ingot', null,
+    null, 'wood_timber', 'tanned_leather',
+  ],
+  craft_runesteel_sword: [
+    null, 'runesteel_ingot', null,
+    'arcane_shard', 'runesteel_ingot', 'silver_ingot',
+    null, 'tanned_leather', null,
+  ],
+  craft_oak_longbow: [
+    null, 'wood_timber', 'plant_cordage',
+    'wood_timber', null, 'plant_cordage',
+    null, 'wood_timber', null,
+  ],
+  craft_ashwood_bow: [
+    null, 'wood_timber', 'animal_tendon',
+    'horn_antler', 'copper_ingot', 'animal_tendon',
+    null, 'wood_timber', null,
+  ],
+
+  // Armaduras & Acessórios
+  craft_iron_helm: [
+    'iron_ingot', 'tanned_leather', 'iron_ingot',
+    'iron_ingot', null, 'iron_ingot',
     null, null, null,
+  ],
+  craft_vanguard_chestplate: [
+    'runesteel_ingot', 'creature_scale', 'runesteel_ingot',
+    'iron_ingot', 'arcane_shard', 'iron_ingot',
+    'iron_ingot', null, 'iron_ingot',
+  ],
+  craft_leather_gloves: [
+    'tanned_leather', 'plant_cordage', 'tanned_leather',
+    'plant_cordage', 'tanned_leather', null,
+    null, null, null,
+  ],
+  craft_iron_greaves: [
+    'tanned_leather', null, 'tanned_leather',
+    'iron_ingot', null, 'iron_ingot',
+    'iron_ingot', null, 'iron_ingot',
+  ],
+  craft_scout_boots: [
+    'tanned_leather', null, 'tanned_leather',
+    'tanned_leather', 'plant_cordage', 'bronze_ingot',
+    null, null, null,
+  ],
+  craft_vanguard_buckler: [
+    null, 'iron_ingot', null,
+    'wood_timber', 'bronze_ingot', 'wood_timber',
+    'iron_ingot', null, 'iron_ingot',
+  ],
+  craft_hunter_quiver: [
+    null, 'bird_feather', null,
+    'tanned_leather', 'animal_tendon', 'tanned_leather',
+    null, 'beast_fang', null,
+  ],
+  craft_bronze_signet: [
+    null, 'ember_core', null,
+    'bronze_ingot', null, 'bronze_ingot',
+    null, 'silver_ingot', null,
+  ],
+  craft_sky_amulet: [
+    'gold_ingot', 'raw_quartz', 'gold_ingot',
+    null, 'river_pearl', null,
+    null, 'abyssal_crystal', null,
   ],
 };
 

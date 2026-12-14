@@ -815,7 +815,7 @@ export class AnimationController {
       state === 'bowDraw' ? player.bow.currentStepIndex : player.bow.lastShotStepIndex;
     const isMultiDraw = showBow && state === 'bowDraw' && bowStepIdx === 2;
 
-    rig.swordPivot.visible = showSword;
+    rig.swordPivot.visible = showSword || activeItem?.kind === 'knife';
     rig.bowPivot.visible = showBow;
     rig.shovelPivot.visible = activeItem?.kind === 'shovel';
     rig.pickaxePivot.visible = activeItem?.kind === 'pickaxe';

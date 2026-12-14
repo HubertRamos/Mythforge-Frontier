@@ -416,6 +416,7 @@ export function isTerraformingToolEquipped(inventory: EquipmentInventoryState): 
     kind === 'shovel' ||
     kind === 'pickaxe' ||
     kind === 'axe' ||
+    kind === 'knife' ||
     kind === 'leveling_tool' ||
     kind === 'explosive'
   );

@@ -258,7 +258,7 @@ test('Physical 3D workbench session matches strict recipes, guards full backpack
   // Give exact materials for woodcutter_axe (2 wood_timber + 2 raw_iron) and move them to hotbar slots 2 and 3
   for (let i = 0; i < inv.backpackSlots.length; i++) inv.backpackSlots[i] = null;
   addItemToBackpack(inv, 'wood_timber', 2);
-  addItemToBackpack(inv, 'raw_iron', 2);
+  addItemToBackpack(inv, 'iron_ingot', 2);
   assert.equal(
     moveOrSwapInventorySlots(inv, { area: 'backpack', index: 0 }, { area: 'hotbar', index: 2 }).moved,
     true,
@@ -273,7 +273,7 @@ test('Physical 3D workbench session matches strict recipes, guards full backpack
   assert.equal(inv.slots[2]?.id, 'wood_timber');
   assert.equal(inv.slots[2]?.kind, 'material');
   assert.equal(inv.hotbarStacks[2]?.quantity, 2);
-  assert.equal(inv.slots[3]?.id, 'raw_iron');
+  assert.equal(inv.slots[3]?.id, 'iron_ingot');
   assert.equal(inv.hotbarStacks[3]?.quantity, 2);
   assert.equal(inv.slots[BUILDING_BENCH_SLOT_INDEX]?.id, 'building_bench');
 
@@ -324,7 +324,7 @@ test('Physical 3D workbench session matches strict recipes, guards full backpack
   clearWorkbenchGridSlots(session, inv, false);
   assert.equal(session.workSlots.every((s) => s === null), true);
   assert.equal(getHb(2)?.quantity, 2);
-  assert.equal(getHb(3)?.itemId, 'raw_iron');
+  assert.equal(getHb(3)?.itemId, 'iron_ingot');
   assert.equal(getHb(3)?.quantity, 2);
 
   // Place craft_woodcutter_axe in shifted 3x3 sub-region (1,2 = raw_iron; 4,7 = wood_timber) -> matches!
@@ -340,7 +340,7 @@ test('Physical 3D workbench session matches strict recipes, guards full backpack
   const getMatchedRecipe = (): WorkbenchRecipeDef | null => session.matchedRecipe;
   assert.equal(getMatchedRecipe()?.id, 'craft_woodcutter_axe');
   assert.equal(countItemInInventory(inv, 'wood_timber'), 0);
-  assert.equal(countItemInInventory(inv, 'raw_iron'), 0);
+  assert.equal(countItemInInventory(inv, 'iron_ingot'), 0);
 
   // Repositioning one piece out & back in 3x3 grid updates recipe live without losing items or source slot
   const picked = interactWithWorkbenchWorkSlot(session, 7, inv, false);
@@ -357,7 +357,7 @@ test('Physical 3D workbench session matches strict recipes, guards full backpack
   }
   const blockedStart = startWorkbenchCraftingOperation(session, inv, WORLD_EXPLORATION_CONFIG);
   assert.equal(blockedStart.started, false);
-  assert.equal(session.workSlots[1]?.itemId, 'raw_iron');
+  assert.equal(session.workSlots[1]?.itemId, 'iron_ingot');
   assert.equal(session.workSlots[4]?.itemId, 'wood_timber');
 
   // Clear one slot -> execute crafting operation to completion -> output pending on pedestal
@@ -378,7 +378,7 @@ test('Physical 3D workbench session matches strict recipes, guards full backpack
   assert.equal(session.phase, 'output_ready');
   assert.equal(session.outputPending?.itemId, 'woodcutter_axe');
   assert.equal(countItemInInventory(inv, 'wood_timber'), 0);
-  assert.equal(countItemInInventory(inv, 'raw_iron'), 0);
+  assert.equal(countItemInInventory(inv, 'iron_ingot'), 0);
 
   // Collect 3D crafted item from output pedestal into real inventory
   const axesBefore = countItemInInventory(inv, 'woodcutter_axe');

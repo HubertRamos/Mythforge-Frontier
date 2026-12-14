@@ -113,7 +113,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   });
   const [dragSource, setDragSource] = useState<InventorySlotLocation | null>(null);
   const [craftFilter, setCraftFilter] = useState<
-    'Todas' | 'Armaduras' | 'Armas' | 'Ferramentas' | 'Suprimentos'
+    'Todas' | 'Materiais' | 'Armaduras' | 'Armas' | 'Ferramentas' | 'Suprimentos'
   >('Todas');
 
   const selectedStack = getStackFromSnapshot(hud, selectedLoc);
@@ -747,7 +747,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
             <div data-testid="inventory-crafting-panel">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div className="flex flex-wrap gap-1.5">
-                  {(['Todas', 'Armaduras', 'Armas', 'Ferramentas', 'Suprimentos'] as const).map(
+                  {(['Todas', 'Materiais', 'Armaduras', 'Armas', 'Ferramentas', 'Suprimentos'] as const).map(
                     (cat) => (
                       <button
                         key={cat}
