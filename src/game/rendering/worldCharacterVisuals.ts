@@ -26,9 +26,9 @@ export class WorldCharacterVisuals {
       {
         hasHeadArmor: false,
         hasChestArmor: false,
-        hasGlovesArmor: true,
+        hasGlovesArmor: false,
         hasLegsArmor: false,
-        hasBootsArmor: true,
+        hasBootsArmor: false,
         hasOffHandShield: false,
         hasOffHandQuiver: false,
         equippedWeaponId: null,

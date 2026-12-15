@@ -1,5 +1,16 @@
 import * as THREE from 'three';
 import { CharacterArmorVisualState } from '../equipment/equipmentSystem';
+import {
+  buildAllVoxelAdventurerGeometries,
+  VOXEL_UNIT_M,
+} from './voxelAdventurerSculpt';
+
+export interface CharacterVoxelStats {
+  totalVoxels: number;
+  exposedFaces: number;
+  triangleCount: number;
+  baseMeshCount: number;
+}
 
 export interface CharacterRig {
   root: THREE.Group;
@@ -35,8 +46,10 @@ export interface CharacterRig {
   nockedArrowRight: THREE.Group;
   hipL: THREE.Group;
   kneeL: THREE.Group;
+  ankleL: THREE.Group;
   hipR: THREE.Group;
   kneeR: THREE.Group;
+  ankleR: THREE.Group;
   // Modular Equipment Visual Groups
   headArmorGroup: THREE.Group;
   chestArmorGroup: THREE.Group;
@@ -49,13 +62,15 @@ export interface CharacterRig {
   firstPersonBodyParts: THREE.Object3D[];
   hitFlashMaterials: THREE.MeshStandardMaterial[];
   baseEmissives: THREE.Color[];
+  voxelStats: CharacterVoxelStats;
   dispose: () => void;
 }
 
 /**
- * Builds an organic, articulated 3D adventurer rig (NOT voxel) with hierarchical skeletal joints,
- * layered armor & tunic, flowing cloak, and Runed Broadsword.
- * Root origin sits flush at bottom-center (y = 0).
+ * Builds the articulated Real-3D Voxel Adventurer rig with face-culled cubic geometry,
+ * hierarchical rigid joints (hips, spine, head, shoulders, elbows, thighs, knees, ankles),
+ * empty bare hands, cream V-neck laced shirt, dark belt with brass buckle, and cuffed boots.
+ * Root origin sits flush at bottom-center (y = 0.000m).
  */
 export function buildCharacterRig(
   contactShadowTexture: THREE.Texture,
@@ -72,29 +87,49 @@ export function buildCharacterRig(
     return m;
   };
 
-  // Distinct PBR materials (varied roughness & metalness >= 0.25 across adjacent parts)
-  const tunicMat = trackMat(
+  // Voxel PBR materials (distinct roughness & metalness contrast across cloth/skin vs leather vs brass)
+  const voxelMatteMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x2c4a6b,
-      roughness: 0.85,
-      metalness: 0.04,
-      envMapIntensity: 0.52,
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.86,
+      metalness: 0.02,
+      envMapIntensity: 0.44,
     }),
   );
+  const voxelLeatherMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.66,
+      metalness: 0.08,
+      envMapIntensity: 0.54,
+    }),
+  );
+  const voxelBrassMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.28,
+      metalness: 0.84,
+      bumpMap: metalBump,
+      bumpScale: 0.008,
+      envMapIntensity: 0.82,
+    }),
+  );
+  const voxelMaterials: THREE.MeshStandardMaterial[] = [
+    voxelMatteMat,
+    voxelLeatherMat,
+    voxelBrassMat,
+  ];
+
+  // Equipment & weapon materials (used only when player equips weapons/tools/armor)
   const leatherMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x5c3c28,
-      roughness: 0.78,
+      roughness: 0.72,
       metalness: 0.06,
-      envMapIntensity: 0.50,
-    }),
-  );
-  const cloakMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x8f2d2d,
-      roughness: 0.85,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
+      envMapIntensity: 0.5,
     }),
   );
   const steelMat = trackMat(
@@ -111,14 +146,6 @@ export function buildCharacterRig(
       color: 0xc79248,
       roughness: 0.34,
       metalness: 0.82,
-    }),
-  );
-  const skinMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xd9a88a,
-      roughness: 0.78,
-      metalness: 0.01,
-      envMapIntensity: 0.42,
     }),
   );
   const runeGlowMat = trackMat(
@@ -138,15 +165,51 @@ export function buildCharacterRig(
     }),
   );
 
-  const hitFlashMaterials = [tunicMat, leatherMat, cloakMat, steelMat, bronzeMat, skinMat, bowStaveMat];
+  const hitFlashMaterials = [
+    voxelMatteMat,
+    voxelLeatherMat,
+    voxelBrassMat,
+    leatherMat,
+    steelMat,
+    bronzeMat,
+    bowStaveMat,
+  ];
   const baseEmissives = hitFlashMaterials.map((m) => m.emissive.clone());
+
+  const sculpted = buildAllVoxelAdventurerGeometries();
+  const trackCompiled = (res: { geometry: THREE.BufferGeometry }) => trackGeo(res.geometry);
+
+  const baseParts = [
+    sculpted.head,
+    sculpted.torso,
+    sculpted.pelvis,
+    sculpted.buckle,
+    sculpted.upperArmL,
+    sculpted.upperArmR,
+    sculpted.forearmL,
+    sculpted.forearmR,
+    sculpted.thighL,
+    sculpted.thighR,
+    sculpted.calfBootUpperL,
+    sculpted.calfBootUpperR,
+    sculpted.footBootLowerL,
+    sculpted.footBootLowerR,
+  ];
+  const voxelStats: CharacterVoxelStats = {
+    totalVoxels: baseParts.reduce((acc, p) => acc + p.stats.voxelCount, 0),
+    exposedFaces: baseParts.reduce((acc, p) => acc + p.stats.exposedFaceCount, 0),
+    triangleCount: baseParts.reduce((acc, p) => acc + p.stats.triangleCount, 0),
+    baseMeshCount: baseParts.length,
+  };
 
   const root = new THREE.Group();
   root.name = 'HeroRoot';
   root.userData.cameraIgnore = true;
+  root.userData.voxelUnitM = VOXEL_UNIT_M;
+  root.userData.voxelStats = voxelStats;
 
   // Soft radial contact shadow flush at y = 0.02
-  const shadowGeo = trackGeo(new THREE.PlaneGeometry(1.35, 1.35));
+  const shadowGeo = trackGeo(new THREE.PlaneGeometry(1.3, 1.3));
   shadowGeo.rotateX(-Math.PI / 2);
   const shadowMat = trackMat(
     new THREE.MeshBasicMaterial({
@@ -161,245 +224,159 @@ export function buildCharacterRig(
   contactShadow.renderOrder = 2;
   root.add(contactShadow);
 
-  // Body pivot for overall dodge roll rotation / squash-stretch
+  // Body pivot for overall dodge roll rotation / jump squash-stretch
   const bodyPivot = new THREE.Group();
   bodyPivot.position.set(0, 0, 0);
   root.add(bodyPivot);
 
-  // Hips at pelvis height (~0.90m)
+  // Hips at pelvis height (0.90m)
   const hips = new THREE.Group();
   hips.position.set(0, 0.9, 0);
   bodyPivot.add(hips);
 
-  const pelvisMesh = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.22, 0.2, 0.2, 12)),
-    leatherMat,
-  );
+  const pelvisMesh = new THREE.Mesh(trackCompiled(sculpted.pelvis), voxelMaterials);
   pelvisMesh.castShadow = true;
+  pelvisMesh.receiveShadow = true;
   hips.add(pelvisMesh);
 
-  // Belt buckle accent
-  const buckle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.1, 0.08)), bronzeMat);
-  buckle.position.set(0, 0.02, 0.19);
+  const buckle = new THREE.Mesh(trackCompiled(sculpted.buckle), voxelMaterials);
+  buckle.castShadow = true;
+  buckle.receiveShadow = true;
   hips.add(buckle);
 
-  // Spine -> Torso
+  // Spine -> Voxel Torso (y = 1.00m)
   const spine = new THREE.Group();
   spine.position.set(0, 0.1, 0);
   hips.add(spine);
 
-  // Tapered organic torso via LatheGeometry
-  const torsoProfile = [
-    new THREE.Vector2(0.18, 0.0),
-    new THREE.Vector2(0.21, 0.18),
-    new THREE.Vector2(0.27, 0.42),
-    new THREE.Vector2(0.24, 0.54),
-    new THREE.Vector2(0.11, 0.58),
-  ];
-  const torsoGeo = trackGeo(new THREE.LatheGeometry(torsoProfile, 14));
-  const torsoMesh = new THREE.Mesh(torsoGeo, tunicMat);
-  torsoMesh.scale.set(1.08, 1, 0.82);
+  const torsoMesh = new THREE.Mesh(trackCompiled(sculpted.torso), voxelMaterials);
   torsoMesh.castShadow = true;
   torsoMesh.receiveShadow = true;
   spine.add(torsoMesh);
 
-  // Chest armor group (breastplate + rune crest + shoulder pauldrons)
-  const chestArmorGroup = new THREE.Group();
-  spine.add(chestArmorGroup);
-
-  const chestPlate = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.275, 0.225, 0.35, 12)),
-    steelMat,
-  );
-  chestPlate.position.set(0, 0.34, 0.02);
-  chestPlate.scale.set(1.06, 1, 0.85);
-  chestPlate.castShadow = true;
-  chestArmorGroup.add(chestPlate);
-
-  const chestCrest = new THREE.Mesh(
-    trackGeo(new THREE.OctahedronGeometry(0.068, 0)),
-    runeGlowMat,
-  );
-  chestCrest.position.set(0, 0.38, 0.245);
-  chestCrest.scale.set(0.8, 1.3, 0.45);
-  chestArmorGroup.add(chestCrest);
-
-  // Flowing Cloak attached behind upper shoulders
-  const cloakShape = new THREE.Shape();
-  cloakShape.moveTo(-0.22, 0);
-  cloakShape.lineTo(0.22, 0);
-  cloakShape.lineTo(0.32, -0.82);
-  cloakShape.quadraticCurveTo(0, -0.92, -0.32, -0.82);
-  cloakShape.closePath();
-  const cloakGeo = trackGeo(
-    new THREE.ExtrudeGeometry(cloakShape, {
-      depth: 0.025,
-      bevelEnabled: true,
-      bevelThickness: 0.01,
-      bevelSize: 0.01,
-      bevelSegments: 2,
+  // Empty non-rendering cape anchor preserved for 1P/3P visibility test compatibility
+  // (adventurer prototype has NO cape by default).
+  const cloakMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x5c3c28,
+      roughness: 0.85,
+      metalness: 0.02,
+      visible: false,
     }),
   );
-  const cloak = new THREE.Mesh(cloakGeo, cloakMat);
-  cloak.position.set(0, 0.52, -0.2);
-  cloak.rotation.x = 0.14;
-  cloak.castShadow = true;
+  const cloak = new THREE.Mesh(trackGeo(new THREE.BufferGeometry()), cloakMat);
+  cloak.position.set(0, 0.5, -0.18);
   spine.add(cloak);
 
-  // Back Quiver (toggled when hunter_quiver is equipped in offHand)
+  // Optional Voxel Chest Armor Group (hidden by default unless chestplate equipped)
+  const chestArmorGroup = new THREE.Group();
+  chestArmorGroup.visible = false;
+  spine.add(chestArmorGroup);
+
+  const chestPlate = new THREE.Mesh(trackCompiled(sculpted.chestArmor), voxelMaterials);
+  chestPlate.castShadow = true;
+  chestPlate.receiveShadow = true;
+  chestArmorGroup.add(chestPlate);
+
+  // Back Quiver (hidden unless hunter_quiver equipped in offHand)
   const offHandQuiverGroup = new THREE.Group();
-  offHandQuiverGroup.position.set(-0.18, 0.44, -0.23);
+  offHandQuiverGroup.position.set(-0.18, 0.42, -0.2);
   offHandQuiverGroup.rotation.set(0.18, 0, 0.38);
   offHandQuiverGroup.visible = false;
   spine.add(offHandQuiverGroup);
 
   const quiverBody = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.068, 0.052, 0.48, 8)),
+    trackGeo(new THREE.BoxGeometry(0.12, 0.44, 0.12)),
     leatherMat,
   );
   quiverBody.castShadow = true;
   offHandQuiverGroup.add(quiverBody);
 
   const quiverRim = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.068, 0.014, 6, 12)),
+    trackGeo(new THREE.BoxGeometry(0.14, 0.04, 0.14)),
     bronzeMat,
   );
-  quiverRim.rotation.x = Math.PI / 2;
-  quiverRim.position.y = 0.23;
+  quiverRim.position.y = 0.21;
   offHandQuiverGroup.add(quiverRim);
 
   for (let q = -1; q <= 1; q++) {
     const qShaft = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.008, 0.008, 0.18, 5)),
+      trackGeo(new THREE.BoxGeometry(0.022, 0.16, 0.022)),
       bronzeMat,
     );
-    qShaft.position.set(q * 0.02, 0.29, q * 0.01);
+    qShaft.position.set(q * 0.032, 0.28, q * 0.012);
     offHandQuiverGroup.add(qShaft);
   }
 
-  // Head & Hood / Optional Steel Vanguard Helm
+  // Head Group (neck base at y = 1.45m, sitting snugly in torso collar)
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.6, 0);
+  headGroup.position.set(0, 0.45, 0);
   spine.add(headGroup);
 
-  const neck = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.08, 0.1, 0.12, 10)), skinMat);
-  neck.position.y = 0.04;
-  headGroup.add(neck);
+  const headMesh = new THREE.Mesh(trackCompiled(sculpted.head), voxelMaterials);
+  headMesh.castShadow = true;
+  headMesh.receiveShadow = true;
+  headGroup.add(headMesh);
 
-  const headSphere = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.18, 14, 12)), skinMat);
-  headSphere.position.y = 0.2;
-  headSphere.scale.set(0.92, 1.05, 0.96);
-  headSphere.castShadow = true;
-  headGroup.add(headSphere);
-
-  // Hood crown wrapping back & top of head
-  const hoodGeo = trackGeo(
-    new THREE.SphereGeometry(0.215, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.68),
-  );
-  const hoodMesh = new THREE.Mesh(hoodGeo, cloakMat);
-  hoodMesh.position.set(0, 0.22, -0.02);
-  hoodMesh.rotation.x = -0.3;
-  hoodMesh.castShadow = true;
-  headGroup.add(hoodMesh);
-
-  const hoodBrim = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.195, 0.026, 6, 16)),
-    leatherMat,
-  );
-  hoodBrim.position.set(0, 0.2, 0.02);
-  hoodBrim.rotation.x = Math.PI * 0.42;
-  headGroup.add(hoodBrim);
-
-  // Head Armor Group (iron_helm: steel dome + bronze crest + brow visor)
+  // Optional Head Armor Group (hidden unless iron_helm equipped)
   const headArmorGroup = new THREE.Group();
-  headArmorGroup.userData.hoodParts = [hoodMesh, hoodBrim];
+  headArmorGroup.visible = false;
+  headArmorGroup.userData.hoodParts = [];
   headGroup.add(headArmorGroup);
 
-  const helmShell = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.225, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.64)),
-    steelMat,
-  );
-  helmShell.position.set(0, 0.225, -0.01);
-  helmShell.rotation.x = -0.2;
-  helmShell.castShadow = true;
-  headArmorGroup.add(helmShell);
-
-  const helmCrest = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.052, 0.095, 0.25)),
-    bronzeMat,
-  );
-  helmCrest.position.set(0, 0.43, -0.02);
-  headArmorGroup.add(helmCrest);
-
-  const visor = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.192, 0.03, 6, 14, Math.PI * 0.85)),
-    steelMat,
-  );
-  visor.position.set(0, 0.255, 0.035);
-  visor.rotation.set(Math.PI * 0.42, 0, Math.PI * 0.075);
-  headArmorGroup.add(visor);
+  const helmMesh = new THREE.Mesh(trackCompiled(sculpted.helm), voxelMaterials);
+  helmMesh.castShadow = true;
+  helmMesh.receiveShadow = true;
+  headArmorGroup.add(helmMesh);
 
   const glovesArmorGroups: THREE.Group[] = [];
 
-  // Helper to build articulated arms
+  // Articulated Voxel Arms (shoulder at +-0.32m, elbow at -0.30m, wrist center at -0.27m)
   const buildArm = (side: -1 | 1) => {
     const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.33, 0.47, 0);
+    shoulder.position.set(side * 0.32, 0.47, 0);
     spine.add(shoulder);
 
-    // Pauldron armor dome attached to chestArmorGroup visual toggle
+    // Optional Pauldron (hidden unless chest armor equipped)
     const pauldron = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(0.138, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58)),
-      steelMat,
+      trackCompiled(side < 0 ? sculpted.pauldronL : sculpted.pauldronR),
+      voxelMaterials,
     );
-    pauldron.rotation.z = -side * 0.35;
-    pauldron.position.y = 0.03;
     pauldron.castShadow = true;
-    // Track pauldron visibility alongside chestArmorGroup via ref stored below
+    pauldron.visible = false;
     shoulder.add(pauldron);
 
     const upperArm = new THREE.Mesh(
-      trackGeo(new THREE.CapsuleGeometry(0.075, 0.22, 6, 10)),
-      tunicMat,
+      trackCompiled(side < 0 ? sculpted.upperArmL : sculpted.upperArmR),
+      voxelMaterials,
     );
-    upperArm.position.y = -0.15;
     upperArm.castShadow = true;
+    upperArm.receiveShadow = true;
     shoulder.add(upperArm);
 
     const elbow = new THREE.Group();
     elbow.position.set(0, -0.3, 0);
     shoulder.add(elbow);
 
-    const forearmBase = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.062, 0.052, 0.24, 10)),
-      tunicMat,
+    const forearm = new THREE.Mesh(
+      trackCompiled(side < 0 ? sculpted.forearmL : sculpted.forearmR),
+      voxelMaterials,
     );
-    forearmBase.position.y = -0.12;
-    forearmBase.castShadow = true;
-    elbow.add(forearmBase);
+    forearm.castShadow = true;
+    forearm.receiveShadow = true;
+    elbow.add(forearm);
 
     const gloveGrp = new THREE.Group();
+    gloveGrp.visible = false;
     elbow.add(gloveGrp);
     glovesArmorGroups.push(gloveGrp);
 
-    const bracer = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.072, 0.06, 0.23, 10)),
-      leatherMat,
+    const gloveMesh = new THREE.Mesh(
+      trackCompiled(side < 0 ? sculpted.gloveArmorL : sculpted.gloveArmorR),
+      voxelMaterials,
     );
-    bracer.position.y = -0.12;
-    bracer.castShadow = true;
-    gloveGrp.add(bracer);
-
-    const gauntletCuff = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.078, 0.074, 0.078, 10)),
-      bronzeMat,
-    );
-    gauntletCuff.position.y = -0.22;
-    gloveGrp.add(gauntletCuff);
-
-    const hand = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.068, 8, 8)), skinMat);
-    hand.position.y = -0.27;
-    elbow.add(hand);
+    gloveMesh.castShadow = true;
+    gloveGrp.add(gloveMesh);
 
     return { shoulder, elbow, pauldron };
   };
@@ -407,36 +384,34 @@ export function buildCharacterRig(
   const leftArm = buildArm(-1);
   const rightArm = buildArm(1);
 
-  // Off-hand Vanguard Buckler Shield mounted cleanly on Left Forearm
+  // Off-hand Vanguard Shield (hidden unless shield equipped)
   const offHandShieldGroup = new THREE.Group();
-  offHandShieldGroup.position.set(-0.085, -0.15, 0.055);
-  offHandShieldGroup.rotation.set(0.1, -Math.PI * 0.45, 0.12);
+  offHandShieldGroup.position.set(-0.09, -0.15, 0.04);
+  offHandShieldGroup.rotation.set(0.08, -Math.PI * 0.45, 0.1);
   offHandShieldGroup.visible = false;
   leftArm.elbow.add(offHandShieldGroup);
 
   const shieldRim = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.04, 14)),
+    trackGeo(new THREE.BoxGeometry(0.42, 0.42, 0.045)),
     steelMat,
   );
-  shieldRim.rotation.x = Math.PI / 2;
   shieldRim.castShadow = true;
   offHandShieldGroup.add(shieldRim);
 
   const shieldBoss = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.085, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55)),
+    trackGeo(new THREE.BoxGeometry(0.16, 0.16, 0.075)),
     bronzeMat,
   );
-  shieldBoss.rotation.x = Math.PI / 2;
-  shieldBoss.position.z = 0.02;
+  shieldBoss.position.z = 0.025;
   offHandShieldGroup.add(shieldBoss);
 
-  // Store pauldron refs on chestArmorGroup userData so both toggle together
   chestArmorGroup.userData.pauldrons = [leftArm.pauldron, rightArm.pauldron];
 
-  // Build Runed Broadsword attached to Right Hand
+  // Weapon & Tool Pivots (ALL hidden by default for empty-handed explorer prototype)
   const swordPivot = new THREE.Group();
   swordPivot.position.set(0, -0.27, 0.03);
   swordPivot.rotation.set(Math.PI * 0.45, 0, 0);
+  swordPivot.visible = false;
   rightArm.elbow.add(swordPivot);
 
   const grip = new THREE.Mesh(
@@ -446,7 +421,7 @@ export function buildCharacterRig(
   grip.position.y = 0.02;
   swordPivot.add(grip);
 
-  const pommel = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.048, 0)), bronzeMat);
+  const pommel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.07, 0.08)), bronzeMat);
   pommel.position.y = -0.11;
   swordPivot.add(pommel);
 
@@ -458,7 +433,6 @@ export function buildCharacterRig(
   crossguard.castShadow = true;
   swordPivot.add(crossguard);
 
-  // Tapered beveled blade via ExtrudeGeometry
   const bladeShape = new THREE.Shape();
   bladeShape.moveTo(-0.055, 0);
   bladeShape.lineTo(0.055, 0);
@@ -491,7 +465,6 @@ export function buildCharacterRig(
   bladeMesh.castShadow = true;
   swordPivot.add(bladeMesh);
 
-  // Glowing fuller rune strip along center of blade
   const runeStrip = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.024, 0.62, 0.048)),
     runeGlowMat,
@@ -499,7 +472,6 @@ export function buildCharacterRig(
   runeStrip.position.set(0, 0.56, 0);
   swordPivot.add(runeStrip);
 
-  // Terraforming Tools attached to Right Hand (hidden unless equipped)
   const shovelPivot = new THREE.Group();
   shovelPivot.position.set(0, -0.27, 0.03);
   shovelPivot.rotation.set(Math.PI * 0.45, 0, 0);
@@ -507,7 +479,7 @@ export function buildCharacterRig(
   rightArm.elbow.add(shovelPivot);
 
   const shovelShaft = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.021, 0.023, 0.92, 8)),
+    trackGeo(new THREE.BoxGeometry(0.044, 0.92, 0.044)),
     bowStaveMat,
   );
   shovelShaft.position.y = 0.28;
@@ -515,10 +487,9 @@ export function buildCharacterRig(
   shovelPivot.add(shovelShaft);
 
   const shovelHandle = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.02, 0.02, 0.16, 8)),
+    trackGeo(new THREE.BoxGeometry(0.16, 0.04, 0.04)),
     leatherMat,
   );
-  shovelHandle.rotation.z = Math.PI * 0.5;
   shovelHandle.position.y = -0.18;
   shovelPivot.add(shovelHandle);
 
@@ -547,7 +518,7 @@ export function buildCharacterRig(
   rightArm.elbow.add(pickaxePivot);
 
   const pickShaft = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.022, 0.024, 0.86, 8)),
+    trackGeo(new THREE.BoxGeometry(0.046, 0.86, 0.046)),
     bowStaveMat,
   );
   pickShaft.position.y = 0.32;
@@ -571,10 +542,9 @@ export function buildCharacterRig(
   pickaxePivot.add(pickHeadHub);
 
   const pickSpikeFwd = new THREE.Mesh(
-    trackGeo(new THREE.ConeGeometry(0.044, 0.34, 6)),
+    trackGeo(new THREE.BoxGeometry(0.075, 0.075, 0.32)),
     pickaxeHeadMat,
   );
-  pickSpikeFwd.rotation.x = Math.PI * 0.58;
   pickSpikeFwd.position.set(0, 0.71, 0.18);
   pickSpikeFwd.castShadow = true;
   pickaxePivot.add(pickSpikeFwd);
@@ -587,7 +557,6 @@ export function buildCharacterRig(
   pickSpikeBack.rotation.x = -0.14;
   pickaxePivot.add(pickSpikeBack);
 
-  // Composite Woodcutter's Axe (haft, bronze collar & pommel, beveled extruded bearded head, honed edge, poll)
   const axePivot = new THREE.Group();
   axePivot.position.set(0, -0.27, 0.03);
   axePivot.rotation.set(Math.PI * 0.45, 0, 0);
@@ -595,7 +564,7 @@ export function buildCharacterRig(
   rightArm.elbow.add(axePivot);
 
   const axeShaft = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.022, 0.027, 0.92, 8)),
+    trackGeo(new THREE.BoxGeometry(0.046, 0.92, 0.046)),
     bowStaveMat,
   );
   axeShaft.position.y = 0.34;
@@ -603,7 +572,7 @@ export function buildCharacterRig(
   axePivot.add(axeShaft);
 
   const axePommel = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.031, 0.025, 0.06, 8)),
+    trackGeo(new THREE.BoxGeometry(0.06, 0.06, 0.06)),
     bronzeMat,
   );
   axePommel.position.y = -0.12;
@@ -623,51 +592,13 @@ export function buildCharacterRig(
   axePoll.position.set(0, 0.74, -0.055);
   axePivot.add(axePoll);
 
-  const axeBladeShape = new THREE.Shape();
-  axeBladeShape.moveTo(0, -0.05);
-  axeBladeShape.lineTo(0.22, -0.14);
-  axeBladeShape.quadraticCurveTo(0.28, -0.02, 0.23, 0.11);
-  axeBladeShape.lineTo(0, 0.06);
-  axeBladeShape.closePath();
-  const axeBladeGeo = trackGeo(
-    new THREE.ExtrudeGeometry(axeBladeShape, {
-      depth: 0.032,
-      bevelEnabled: true,
-      bevelThickness: 0.008,
-      bevelSize: 0.007,
-      bevelSegments: 2,
-    }),
+  const axeHead = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.04, 0.22, 0.22)),
+    pickaxeHeadMat,
   );
-  axeBladeGeo.center();
-  const axeBladeMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x8f9aa6,
-      roughness: 0.42,
-      metalness: 0.8,
-      bumpMap: metalBump,
-      bumpScale: 0.014,
-    }),
-  );
-  const axeHead = new THREE.Mesh(axeBladeGeo, axeBladeMat);
-  axeHead.rotation.y = Math.PI * 0.5;
   axeHead.position.set(0, 0.73, 0.14);
   axeHead.castShadow = true;
   axePivot.add(axeHead);
-
-  const axeEdgeMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      roughness: 0.18,
-      metalness: 0.92,
-    }),
-  );
-  const axeEdge = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.014, 0.23, 0.03)),
-    axeEdgeMat,
-  );
-  axeEdge.position.set(0, 0.725, 0.255);
-  axeEdge.rotation.x = 0.06;
-  axePivot.add(axeEdge);
 
   const levelerPivot = new THREE.Group();
   levelerPivot.position.set(0, -0.27, 0.03);
@@ -676,7 +607,7 @@ export function buildCharacterRig(
   rightArm.elbow.add(levelerPivot);
 
   const levelerShaft = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.022, 0.024, 0.94, 8)),
+    trackGeo(new THREE.BoxGeometry(0.046, 0.94, 0.046)),
     bowStaveMat,
   );
   levelerShaft.position.y = 0.24;
@@ -711,7 +642,7 @@ export function buildCharacterRig(
     }),
   );
   const explosiveBody = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.125, 10, 8)),
+    trackGeo(new THREE.BoxGeometry(0.22, 0.22, 0.22)),
     explosiveMat,
   );
   explosiveBody.castShadow = true;
@@ -726,13 +657,13 @@ export function buildCharacterRig(
     }),
   );
   const explosiveFuse = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.015, 0.015, 0.1, 6)),
+    trackGeo(new THREE.BoxGeometry(0.03, 0.1, 0.03)),
     explosiveSparkMat,
   );
   explosiveFuse.position.set(0, 0.14, 0);
   explosivePivot.add(explosiveFuse);
 
-  // Build Curved Oak & Bronze Longbow attached to Left Hand
+  // Bow Pivot attached to Left Hand (hidden unless bow equipped)
   const bowPivot = new THREE.Group();
   bowPivot.position.set(0, -0.27, 0.04);
   bowPivot.rotation.set(Math.PI * 0.5, 0, 0);
@@ -740,7 +671,7 @@ export function buildCharacterRig(
   leftArm.elbow.add(bowPivot);
 
   const bowGrip = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.24, 8)),
+    trackGeo(new THREE.BoxGeometry(0.052, 0.24, 0.052)),
     leatherMat,
   );
   bowPivot.add(bowGrip);
@@ -753,7 +684,7 @@ export function buildCharacterRig(
     new THREE.Vector3(0, 0.44, -0.02),
     new THREE.Vector3(0, 0.66, -0.18),
   ]);
-  const bowStaveGeo = trackGeo(new THREE.TubeGeometry(bowCurve, 18, 0.022, 8, false));
+  const bowStaveGeo = trackGeo(new THREE.TubeGeometry(bowCurve, 14, 0.022, 4, false));
   const bowStave = new THREE.Mesh(bowStaveGeo, bowStaveMat);
   bowStave.castShadow = true;
   bowPivot.add(bowStave);
@@ -769,44 +700,36 @@ export function buildCharacterRig(
   );
 
   for (const tipY of [-0.66, 0.66]) {
-    const tipCap = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.03, 0.09, 6)), bronzeMat);
+    const tipCap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, 0.08, 0.05)), bronzeMat);
     tipCap.position.set(0, tipY, -0.18);
-    tipCap.rotation.x = tipY > 0 ? -0.45 : Math.PI + 0.45;
     bowPivot.add(tipCap);
 
-    const tipRune = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.024, 0.008, 6, 10)), bowChargeGlowMat);
+    const tipRune = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.056, 0.04, 0.056)),
+      bowChargeGlowMat,
+    );
     tipRune.position.set(0, tipY * 0.82, -0.09);
-    tipRune.rotation.x = Math.PI * 0.5;
     bowPivot.add(tipRune);
   }
 
-  const stringMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xe2e8f0,
-    }),
-  );
+  const stringMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xe2e8f0 }));
   const bowString = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.006, 0.006, 1.32, 6)),
+    trackGeo(new THREE.BoxGeometry(0.012, 1.32, 0.012)),
     stringMat,
   );
   bowString.position.set(0, 0, -0.18);
   bowPivot.add(bowString);
 
-  const arrowShaftGeo = trackGeo(new THREE.CylinderGeometry(0.011, 0.011, 0.88, 6));
-  const arrowTipGeo = trackGeo(new THREE.ConeGeometry(0.032, 0.11, 6));
-  const arrowFletchGeo = trackGeo(new THREE.BoxGeometry(0.05, 0.01, 0.12));
+  const arrowShaftGeo = trackGeo(new THREE.BoxGeometry(0.022, 0.022, 0.88));
+  const arrowTipGeo = trackGeo(new THREE.BoxGeometry(0.055, 0.055, 0.1));
+  const arrowFletchGeo = trackGeo(new THREE.BoxGeometry(0.06, 0.016, 0.12));
 
   const createNockedArrow = () => {
     const arrowGrp = new THREE.Group();
-    const shaft = new THREE.Mesh(arrowShaftGeo, leatherMat);
-    shaft.rotation.x = Math.PI * 0.5;
-    arrowGrp.add(shaft);
-
+    arrowGrp.add(new THREE.Mesh(arrowShaftGeo, leatherMat));
     const tip = new THREE.Mesh(arrowTipGeo, steelMat);
-    tip.rotation.x = Math.PI * 0.5;
     tip.position.z = 0.46;
     arrowGrp.add(tip);
-
     const fletch = new THREE.Mesh(arrowFletchGeo, runeGlowMat);
     fletch.position.z = -0.38;
     arrowGrp.add(fletch);
@@ -832,80 +755,77 @@ export function buildCharacterRig(
   const legsArmorGroups: THREE.Group[] = [];
   const bootsArmorGroups: THREE.Group[] = [];
 
-  // Helper to build articulated legs
+  // Articulated Voxel Legs (hip at +-0.135m, knee at -0.37m -> 0.48m, ankle at -0.352m -> 0.128m, sole at y=0.000m)
   const buildLeg = (side: -1 | 1) => {
     const hip = new THREE.Group();
-    hip.position.set(side * 0.13, -0.05, 0);
+    hip.position.set(side * 0.135, -0.05, 0);
     hips.add(hip);
 
     const thigh = new THREE.Mesh(
-      trackGeo(new THREE.CapsuleGeometry(0.09, 0.24, 6, 10)),
-      tunicMat,
+      trackCompiled(side < 0 ? sculpted.thighL : sculpted.thighR),
+      voxelMaterials,
     );
-    thigh.position.y = -0.18;
     thigh.castShadow = true;
+    thigh.receiveShadow = true;
     hip.add(thigh);
 
-    // Optional Leg Armor (iron_greaves: thigh plate + knee guard)
     const legArmorGrp = new THREE.Group();
+    legArmorGrp.visible = false;
     hip.add(legArmorGrp);
     legsArmorGroups.push(legArmorGrp);
 
-    const thighPlate = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.1, 0.088, 0.2, 8)),
-      steelMat,
+    const thighArmor = new THREE.Mesh(
+      trackCompiled(side < 0 ? sculpted.legArmorL : sculpted.legArmorR),
+      voxelMaterials,
     );
-    thighPlate.position.set(0, -0.17, 0.015);
-    thighPlate.castShadow = true;
-    legArmorGrp.add(thighPlate);
+    thighArmor.castShadow = true;
+    legArmorGrp.add(thighArmor);
 
     const knee = new THREE.Group();
-    knee.position.set(0, -0.36, 0);
+    knee.position.set(0, -0.37, 0);
     hip.add(knee);
 
-    const kneePad = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.086, 8, 8)), steelMat);
-    kneePad.position.set(0, 0.02, 0.035);
-    legArmorGrp.add(kneePad);
-    // Keep kneePad synchronized in local hip space near knee joint
-    kneePad.position.set(0, -0.34, 0.035);
-
-    const calf = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.075, 0.062, 0.3, 10)),
-      leatherMat,
+    const calfBootUpper = new THREE.Mesh(
+      trackCompiled(side < 0 ? sculpted.calfBootUpperL : sculpted.calfBootUpperR),
+      voxelMaterials,
     );
-    calf.position.y = -0.17;
-    calf.castShadow = true;
-    knee.add(calf);
+    calfBootUpper.castShadow = true;
+    calfBootUpper.receiveShadow = true;
+    knee.add(calfBootUpper);
 
-    const bootBase = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.145, 0.1, 0.24)),
-      leatherMat,
+    const ankle = new THREE.Group();
+    ankle.position.set(0, -0.352, 0);
+    knee.add(ankle);
+
+    const footBootLower = new THREE.Mesh(
+      trackCompiled(side < 0 ? sculpted.footBootLowerL : sculpted.footBootLowerR),
+      voxelMaterials,
     );
-    bootBase.position.set(0, -0.37, 0.045);
-    bootBase.castShadow = true;
-    knee.add(bootBase);
+    footBootLower.castShadow = true;
+    footBootLower.receiveShadow = true;
+    ankle.add(footBootLower);
 
-    // Optional Armored Boots (scout_boots: bronze-trimmed cuffed greaves + reinforced toe)
     const bootArmorGrp = new THREE.Group();
+    bootArmorGrp.visible = false;
     knee.add(bootArmorGrp);
     bootsArmorGroups.push(bootArmorGrp);
 
-    const bootCuff = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.084, 0.072, 0.24, 10)),
-      bronzeMat,
+    const bootArmorUpper = new THREE.Mesh(
+      trackCompiled(side < 0 ? sculpted.bootArmorUpperL : sculpted.bootArmorUpperR),
+      voxelMaterials,
     );
-    bootCuff.position.y = -0.2;
-    bootCuff.castShadow = true;
-    bootArmorGrp.add(bootCuff);
+    bootArmorUpper.castShadow = true;
+    bootArmorGrp.add(bootArmorUpper);
 
-    const bootReinforced = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.16, 0.115, 0.27)),
-      steelMat,
+    const bootArmorLower = new THREE.Mesh(
+      trackCompiled(side < 0 ? sculpted.bootArmorLowerL : sculpted.bootArmorLowerR),
+      voxelMaterials,
     );
-    bootReinforced.position.set(0, -0.375, 0.05);
-    bootArmorGrp.add(bootReinforced);
+    bootArmorLower.position.set(0, -0.352, 0);
+    bootArmorLower.castShadow = true;
+    bootArmorGrp.add(bootArmorLower);
 
-    return { hip, knee };
+    return { hip, knee, ankle };
   };
 
   const leftLeg = buildLeg(-1);
@@ -947,8 +867,10 @@ export function buildCharacterRig(
     nockedArrowRight,
     hipL: leftLeg.hip,
     kneeL: leftLeg.knee,
+    ankleL: leftLeg.ankle,
     hipR: rightLeg.hip,
     kneeR: rightLeg.knee,
+    ankleR: rightLeg.ankle,
     headArmorGroup,
     chestArmorGroup,
     glovesArmorGroups,
@@ -972,6 +894,7 @@ export function buildCharacterRig(
     ],
     hitFlashMaterials,
     baseEmissives,
+    voxelStats,
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
@@ -1035,8 +958,8 @@ export type CharacterFirstPersonMode =
 
 /**
  * Selectively toggles hero body parts for 1P interior exploration and 1P workbench crafting:
- * - Always hides head/hood/helm, torso, chestplate, cloak, quiver, pauldrons, pelvis, and legs when active
- * - Keeps arms, forearms, gloves, hands, held materials, and tools visible (`shoulderL/R`, `elbowL/R`)
+ * - Always hides head/helm, torso, chestplate, cloak, quiver, pauldrons, pelvis, and legs when active
+ * - Keeps arms, forearms, bracers, bare hands, held materials, and tools visible (`shoulderL/R`, `elbowL/R`)
  */
 export function setCharacterFirstPersonVisibility(
   rig: CharacterRig,
@@ -1081,4 +1004,3 @@ export function setCharacterFirstPersonVisibility(
     }
   }
 }
-

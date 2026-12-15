@@ -796,10 +796,12 @@ export class AnimationController {
 
     let hipLX = 0;
     let hipLZ = 0;
-    let kneeLX = 0.08;
+    let kneeLX = 0.04;
+    let ankleLX = -0.04;
     let hipRX = 0;
     let hipRZ = 0;
-    let kneeRX = 0.08;
+    let kneeRX = 0.04;
+    let ankleRX = -0.04;
 
     const state = player.state;
     const activeItem = getEquippedItem(player.inventory);
@@ -919,93 +921,130 @@ export class AnimationController {
 
     if (state === 'idle') {
       const breath = Math.sin(this.playerIdleTime * 2.4);
-      hipsY = 0.9 + breath * 0.015;
-      spineRotX = mov.isRooted ? 0.12 : 0.03 + breath * 0.02;
-      shLX = 0.08 + breath * 0.03;
-      shRX = -0.14 - breath * 0.03;
-      elLX = -0.35;
-      elRX = -0.42;
+      hipsY = 0.9 + breath * 0.012;
+      spineRotX = mov.isRooted ? 0.12 : 0.02 + breath * 0.018;
+      shLX = 0.04 + breath * 0.025;
+      shLZ = 0.14;
+      elLX = -0.24;
+      if (showSword || showBow) {
+        shRX = -0.14 - breath * 0.03;
+        shRZ = -0.2;
+        elRX = -0.42;
+      } else {
+        // Unarmed explorer relaxed idle stance matching reference sheet
+        shRX = 0.04 - breath * 0.025;
+        shRZ = -0.14;
+        elRX = -0.24;
+      }
+      kneeLX = 0.04;
+      ankleLX = -0.04;
+      kneeRX = 0.04;
+      ankleRX = -0.04;
       cloakRotX = 0.12 + breath * 0.04;
       if (mov.isRooted) {
         hipLX = -0.22;
         kneeLX = 0.35;
+        ankleLX = -0.13;
         hipRX = 0.18;
         kneeRX = 0.25;
+        ankleRX = -0.2;
         hipsY = 0.84;
         shRX = -0.45;
         elRX = -0.85;
       }
     } else if (state === 'walk' || state === 'run') {
-      const gaitPhase = mov.distanceTraveled * 2.35 * gaitDir;
-      const swingAmp = state === 'run' ? 0.72 : 0.52;
+      const isRun = state === 'run';
+      const gaitPhase = mov.distanceTraveled * (isRun ? 2.1 : 2.35) * gaitDir;
+      const swingAmp = isRun ? 0.78 : 0.54;
       const stride = Math.sin(gaitPhase);
       const liftL = Math.max(0, Math.cos(gaitPhase));
       const liftR = Math.max(0, -Math.cos(gaitPhase));
 
-      hipsY = 0.88 + Math.abs(Math.cos(gaitPhase)) * 0.05;
-      spineRotX = (state === 'run' ? 0.18 : 0.1) * gaitDir;
-      spineRotY = -stride * 0.12;
+      hipsY = (isRun ? 0.87 : 0.89) + Math.abs(Math.cos(gaitPhase)) * (isRun ? 0.055 : 0.042);
+      spineRotX = (isRun ? 0.21 : 0.1) * gaitDir;
+      spineRotY = -stride * (isRun ? 0.14 : 0.1);
       spineRotZ = rightRatio * 0.12;
       cloakRotX = 0.36 + Math.sin(gaitPhase * 2) * 0.08;
 
       const fwdScale = isStrafing ? 0.48 : 1.0;
       hipLX = stride * swingAmp * fwdScale;
-      kneeLX = 0.12 + liftL * 0.65;
+      kneeLX = 0.1 + liftL * (isRun ? 0.78 : 0.58);
+      ankleLX = -hipLX * 0.28 - liftL * 0.28;
       hipRX = -stride * swingAmp * fwdScale;
-      kneeRX = 0.12 + liftR * 0.65;
+      kneeRX = 0.1 + liftR * (isRun ? 0.78 : 0.58);
+      ankleRX = -hipRX * 0.28 - liftR * 0.28;
       if (isStrafing) {
         hipLZ = -Math.sin(gaitPhase) * 0.22 * Math.sign(rightRatio);
         hipRZ = Math.sin(gaitPhase) * 0.22 * Math.sign(rightRatio);
       }
 
-      shLX = -stride * swingAmp * 0.75 * fwdScale;
-      elLX = -0.45 - Math.max(0, stride) * 0.25;
-      shRX = stride * swingAmp * 0.45 * fwdScale - 0.22;
-      elRX = -0.62;
+      shLX = -stride * swingAmp * (isRun ? 0.92 : 0.76) * fwdScale;
+      elLX = isRun
+        ? -1.08 - Math.max(0, stride) * 0.26
+        : -0.34 - Math.max(0, stride) * 0.22;
+      shLZ = isRun ? 0.17 : 0.14;
+
+      if (showSword || showBow) {
+        shRX = stride * swingAmp * 0.45 * fwdScale - 0.22;
+        elRX = -0.62;
+      } else {
+        // Symmetric athletic arm swing when unarmed
+        shRX = stride * swingAmp * (isRun ? 0.92 : 0.76) * fwdScale;
+        elRX = isRun
+          ? -1.08 - Math.max(0, -stride) * 0.26
+          : -0.34 - Math.max(0, -stride) * 0.22;
+        shRZ = isRun ? -0.17 : -0.14;
+      }
     } else if (state === 'jump') {
-      bodyScaleX = 0.92;
-      bodyScaleY = 1.12;
-      bodyScaleZ = 0.92;
+      bodyScaleX = 0.94;
+      bodyScaleY = 1.08;
+      bodyScaleZ = 0.94;
       hipsY = 0.94;
       spineRotX = -0.08;
       hipLX = -0.58;
       kneeLX = 0.95;
+      ankleLX = -0.28;
       hipRX = 0.22;
       kneeRX = 0.38;
-      shLX = -0.55;
-      shLZ = 0.48;
-      elLX = -0.6;
-      shRX = -0.45;
-      shRZ = -0.35;
-      elRX = -0.5;
+      ankleRX = 0.22;
+      shLX = -0.58;
+      shLZ = 0.44;
+      elLX = -0.62;
+      shRX = -0.48;
+      shRZ = -0.36;
+      elRX = -0.54;
       cloakRotX = 0.28;
     } else if (state === 'fall') {
       hipsY = 0.91;
       spineRotX = 0.14;
       hipLX = -0.24;
       kneeLX = 0.35;
+      ankleLX = 0.18;
       hipRX = 0.18;
       kneeRX = 0.28;
+      ankleRX = 0.24;
       shLX = -0.82;
-      shLZ = 0.62;
+      shLZ = 0.58;
       elLX = -0.45;
-      shRX = -0.68;
-      shRZ = -0.52;
+      shRX = -0.72;
+      shRZ = -0.54;
       elRX = -0.48;
       cloakRotX = 0.72;
     } else if (state === 'land') {
-      bodyScaleX = 1.14;
-      bodyScaleY = 0.84;
-      bodyScaleZ = 1.14;
+      bodyScaleX = 1.1;
+      bodyScaleY = 0.88;
+      bodyScaleZ = 1.1;
       hipsY = 0.78;
-      spineRotX = 0.26;
+      spineRotX = 0.24;
       hipLX = -0.42;
       kneeLX = 0.72;
+      ankleLX = -0.26;
       hipRX = 0.32;
       kneeRX = 0.68;
+      ankleRX = -0.3;
       shLX = 0.22;
       shLZ = 0.32;
-      shRX = 0.15;
+      shRX = 0.18;
       shRZ = -0.32;
       cloakRotX = 0.25;
     } else if (state === 'swimIdle') {
@@ -1069,20 +1108,32 @@ export class AnimationController {
       kneeRX = 0.22 + Math.max(0, kick) * (active ? 0.44 : 0.18);
       cloakRotX = 0.85 + Math.sin(stroke) * 0.16;
     } else if (state === 'defend') {
-      // Clear raised sword ward stance across chest
       hipsY = 0.84;
       spineRotX = gaitDir < 0 ? -0.06 : 0.14;
-      spineRotY = -0.22;
+      spineRotY = -0.2;
       spineRotZ = rightRatio * 0.14;
-      shRX = -1.18;
-      shRY = 0.65;
-      shRZ = 0.18;
-      elRX = -1.05;
-      swordRotX = 0.34;
-      swordRotZ = 0.78;
-      shLX = -0.78;
-      shLY = -0.48;
-      elLX = -1.08;
+      if (showSword) {
+        // Clear raised sword ward stance across chest
+        shRX = -1.18;
+        shRY = 0.65;
+        shRZ = 0.18;
+        elRX = -1.05;
+        swordRotX = 0.34;
+        swordRotZ = 0.78;
+        shLX = -0.78;
+        shLY = -0.48;
+        elLX = -1.08;
+      } else {
+        // Unarmed martial guard matching reference "Defesa" pose
+        shRX = -1.12;
+        shRY = 0.42;
+        shRZ = 0.12;
+        elRX = -1.42;
+        shLX = -1.04;
+        shLY = -0.36;
+        shLZ = -0.12;
+        elLX = -1.42;
+      }
       cloakRotX = 0.2;
 
       if (mov.speed > 0.35) {
@@ -1090,8 +1141,10 @@ export class AnimationController {
         const fwdFactor = isStrafing ? 0.45 : 1.0;
         hipLX = Math.sin(g) * 0.42 * fwdFactor;
         kneeLX = 0.24 + Math.max(0, Math.cos(g)) * 0.42;
+        ankleLX = -hipLX * 0.25 - 0.15;
         hipRX = -Math.sin(g) * 0.42 * fwdFactor;
         kneeRX = 0.24 + Math.max(0, -Math.cos(g)) * 0.42;
+        ankleRX = -hipRX * 0.25 - 0.15;
         if (Math.abs(rightRatio) > 0.22) {
           hipLZ = -Math.sin(g) * 0.24 * Math.sign(rightRatio);
           hipRZ = Math.sin(g) * 0.24 * Math.sign(rightRatio);
@@ -1099,8 +1152,10 @@ export class AnimationController {
       } else {
         hipLX = -0.28;
         kneeLX = 0.42;
+        ankleLX = -0.14;
         hipRX = 0.24;
         kneeRX = 0.3;
+        ankleRX = -0.22;
       }
     } else if (state === 'dodge') {
       // Ground dash: sleek low sprint-burst lunge with trailing blade
@@ -1480,45 +1535,54 @@ export class AnimationController {
       }
 
       if (!showSword) {
-        // Combate desarmado (combo de 3 socos: direto, cruzado e gancho pesado)
+        // Unarmed 3-hit combo: Step 1 right straight punch, Step 2 left cross punch, Step 3 high snap kick ("Chute")
         const coil = p < 0.3 ? p / 0.3 : 1 - clamp((p - 0.3) / 0.2, 0, 1);
         const strike = p < 0.3 ? 0 : clamp((p - 0.3) / 0.32, 0, 1);
         const extend = strike * (1 - clamp((p - 0.72) / 0.28, 0, 0.48));
         if (step === 1) {
-          spineRotX = 0.14;
-          spineRotY = -0.32 * coil + 0.58 * extend;
-          shRX = -0.78 * coil - 1.48 * extend;
-          shRY = 0.18 * extend;
-          shRZ = -0.08;
-          elRX = -1.55 * coil - 0.14 * extend;
-          shLX = -0.88;
+          spineRotX = 0.16;
+          spineRotY = -0.34 * coil + 0.56 * extend;
+          shRX = -0.75 * coil - 1.52 * extend;
+          shRY = 0.16 * extend;
+          shRZ = -0.14;
+          elRX = -1.52 * coil - 0.08 * extend;
+          shLX = -0.92;
           shLY = -0.25;
-          elLX = -1.42;
+          shLZ = 0.16;
+          elLX = -1.46;
         } else if (step === 2) {
           spineRotX = 0.18;
-          spineRotY = 0.36 * coil - 0.64 * extend;
-          shLX = -0.82 * coil - 1.52 * extend;
-          shLY = -0.18 * coil - 0.22 * extend;
-          shLZ = 0.24 * extend;
-          elLX = -1.48 * coil - 0.18 * extend;
-          shRX = -0.9;
+          spineRotY = 0.36 * coil - 0.62 * extend;
+          shLX = -0.78 * coil - 1.54 * extend;
+          shLY = -0.16 * coil - 0.18 * extend;
+          shLZ = 0.18 * extend + 0.14;
+          elLX = -1.48 * coil - 0.08 * extend;
+          shRX = -0.94;
           shRY = 0.24;
-          elRX = -1.42;
+          shRZ = -0.16;
+          elRX = -1.46;
         } else {
+          // Step 3: Athletic Forward/Diagonal Kick ("Chute") matching reference sheet
           if (!movingInRecovery) {
-            hipsY = 0.8;
-            hipLX = -0.42 * extend;
-            kneeLX = 0.52 * extend;
-            hipRX = 0.38 * extend;
+            hipsY = 0.86;
+            hipLX = 0.16 * extend - 0.15 * coil;
+            kneeLX = 0.14 * extend + 0.25 * coil;
+            ankleLX = -0.18 * extend;
+            hipRX = 0.38 * coil - 1.54 * extend;
+            kneeRX = 1.18 * coil + 0.16 * extend;
+            ankleRX = 0.34 * extend;
           }
-          spineRotX = 0.26 * extend - 0.12 * coil;
-          spineRotY = -0.58 * coil + 0.72 * extend;
-          shRX = -0.52 * coil - 1.62 * extend;
-          shRY = -0.2 * coil + 0.56 * extend;
-          shRZ = -0.38 * extend;
-          elRX = -1.45 * coil - 0.42 * extend;
-          shLX = -0.82;
-          elLX = -1.36;
+          spineRotX = 0.08 * coil - 0.18 * extend;
+          spineRotY = -0.32 * coil - 0.44 * extend;
+          spineRotZ = 0.14 * extend;
+          shLX = -1.06;
+          shLY = -0.24;
+          shLZ = 0.28;
+          elLX = -1.48;
+          shRX = -0.84;
+          shRY = 0.22;
+          shRZ = -0.28;
+          elRX = -1.36;
         }
       } else if (step === 1) {
         // Ataque 1: Corte horizontal rápido (lâmina nivelada horizontalmente)
@@ -1689,9 +1753,11 @@ export class AnimationController {
     rig.hipL.rotation.x = expDamp(rig.hipL.rotation.x, hipLX, blend, dt);
     rig.hipL.rotation.z = expDamp(rig.hipL.rotation.z, hipLZ, blend, dt);
     rig.kneeL.rotation.x = expDamp(rig.kneeL.rotation.x, kneeLX, blend, dt);
+    rig.ankleL.rotation.x = expDamp(rig.ankleL.rotation.x, ankleLX, blend, dt);
     rig.hipR.rotation.x = expDamp(rig.hipR.rotation.x, hipRX, blend, dt);
     rig.hipR.rotation.z = expDamp(rig.hipR.rotation.z, hipRZ, blend, dt);
     rig.kneeR.rotation.x = expDamp(rig.kneeR.rotation.x, kneeRX, blend, dt);
+    rig.ankleR.rotation.x = expDamp(rig.ankleR.rotation.x, ankleRX, blend, dt);
   }
 
   public updateEnemyRig(rig: EnemyRig, enemy: SentinelEnemy, dt: number): void {
