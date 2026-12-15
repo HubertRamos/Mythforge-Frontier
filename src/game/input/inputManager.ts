@@ -195,6 +195,12 @@ export class InputManager {
     return this.gameActive && !this.inventoryOpen && !this.mapOpen && !this.customModalOpen && this.isShiftHeld;
   }
 
+  /** Hold either Alt key while moving on land to sprint. */
+  public isSprintHeldDown(): boolean {
+    return this.gameActive && !this.buildingActive && !this.workbenchActive && !this.isUiModalOpen() &&
+      (this.keysHeld.has('AltLeft') || this.keysHeld.has('AltRight'));
+  }
+
   public getSwimVerticalInput(): number {
     if (!this.gameActive || this.inventoryOpen || this.mapOpen || this.customModalOpen) return 0;
     const up = this.keysHeld.has('Space') ? 1 : 0;

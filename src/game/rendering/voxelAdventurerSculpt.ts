@@ -191,6 +191,14 @@ export function buildVoxelHead(): CompiledVoxelResult {
   g.fillBox(-4, 15, -6, -1, 15, -4, P.hairMid, VOXEL_MAT_MATTE);
   g.fillBox(1, 15, -6, 4, 15, -4, P.hairLight, VOXEL_MAT_MATTE);
 
+  // Additional stepped fringe locks give the hair a more layered, sculpted silhouette.
+  g.fillBox(-5, 8, 7, -4, 10, 7, P.hairMid, VOXEL_MAT_MATTE);
+  g.fillBox(-3, 9, 7, -2, 11, 7, P.hairMain, VOXEL_MAT_MATTE);
+  g.fillBox(2, 8, 7, 3, 10, 7, P.hairMid, VOXEL_MAT_MATTE);
+  g.fillBox(4, 9, 7, 5, 11, 7, P.hairMain, VOXEL_MAT_MATTE);
+  g.fillBox(-7, 12, 4, -7, 14, 5, P.hairLight, VOXEL_MAT_MATTE);
+  g.fillBox(6, 12, 4, 6, 14, 5, P.hairLight, VOXEL_MAT_MATTE);
+
   return compileVoxelGridToGeometry(g, {
     voxelSize: VOXEL_UNIT_M,
     pivotVoxel: [0, 0, 0.5],
@@ -245,6 +253,18 @@ export function buildVoxelTorso(): CompiledVoxelResult {
   g.set(0, 10, 3, P.laceLeather, VOXEL_MAT_LEATHER);
   g.set(-1, 9, 4, P.laceLeather, VOXEL_MAT_LEATHER);
   g.set(0, 9, 4, P.laceLeather, VOXEL_MAT_LEATHER);
+
+  // Small raised linen folds, edge stitching and side seams add cloth definition.
+  g.fillBox(-6, 2, 4, -6, 4, 4, P.shirtShadow, VOXEL_MAT_MATTE);
+  g.fillBox(5, 2, 4, 5, 4, 4, P.shirtShadow, VOXEL_MAT_MATTE);
+  g.fillBox(-4, 1, 4, -3, 1, 4, P.shirtLight, VOXEL_MAT_MATTE);
+  g.fillBox(2, 2, 4, 3, 2, 4, P.shirtLight, VOXEL_MAT_MATTE);
+  g.fillBox(-5, 5, 4, -4, 5, 4, P.shirtShadow, VOXEL_MAT_MATTE);
+  g.fillBox(3, 7, 4, 4, 8, 4, P.shirtShadow, VOXEL_MAT_MATTE);
+  g.fillBox(-6, 12, 4, -4, 12, 4, P.shirtLight, VOXEL_MAT_MATTE);
+  g.fillBox(3, 12, 4, 5, 12, 4, P.shirtLight, VOXEL_MAT_MATTE);
+  g.fillBox(-8, 2, -2, -8, 10, 0, P.shirtShadow, VOXEL_MAT_MATTE);
+  g.fillBox(7, 2, -2, 7, 10, 0, P.shirtShadow, VOXEL_MAT_MATTE);
 
   return compileVoxelGridToGeometry(g, {
     voxelSize: VOXEL_UNIT_M,
@@ -354,6 +374,14 @@ export function buildVoxelForearm(side: -1 | 1): CompiledVoxelResult {
   // Sculpted thumb on inner-forward palm
   const thumbX = side < 0 ? 1 : -2;
   g.fillBox(thumbX, -9, 2, thumbX, -7, 2, P.skinLight, VOXEL_MAT_MATTE);
+  // Subtle finger/knuckle segmentation makes the empty hands read less like mittens.
+  const fingerStart = side < 0 ? -3 : -2;
+  for (let finger = 0; finger < 4; finger++) {
+    const fx = fingerStart + finger;
+    g.set(fx, -8, 2, P.skinLight, VOXEL_MAT_MATTE);
+    g.set(fx, -9, 2, P.skinMain, VOXEL_MAT_MATTE);
+  }
+  g.fillBox(palmLeft, -10, 0, palmRight, -10, 1, P.skinDeep, VOXEL_MAT_MATTE);
 
   return compileVoxelGridToGeometry(g, {
     voxelSize: VOXEL_UNIT_M,
@@ -372,6 +400,10 @@ export function buildVoxelThigh(): CompiledVoxelResult {
   g.fillBox(-3, -11, -3, 2, 1, 2, P.pantsMain, VOXEL_MAT_MATTE);
   g.fillBox(-2, -12, -2, 1, -12, 1, P.pantsShadow, VOXEL_MAT_MATTE); // knee cap joint overlap
   g.fillBox(-3, -11, -3, 2, -1, -3, P.pantsShadow, VOXEL_MAT_MATTE);
+  // Tailored trouser seams and restrained knee folds in the same brown fabric palette.
+  g.fillBox(-3, -7, 3, -3, -5, 3, P.pantsShadow, VOXEL_MAT_MATTE);
+  g.fillBox(2, -6, 3, 2, -4, 3, P.pantsShadow, VOXEL_MAT_MATTE);
+  g.fillBox(-2, -10, 3, 1, -10, 3, P.pantsShadow, VOXEL_MAT_MATTE);
 
   return compileVoxelGridToGeometry(g, {
     voxelSize: VOXEL_UNIT_M,
@@ -400,6 +432,10 @@ export function buildVoxelCalfBootUpper(): CompiledVoxelResult {
   // Lower boot shaft down to ankle pivot (y = -11 .. -8)
   g.fillBox(-3, -11, -3, 2, -8, 2, P.bootMain, VOXEL_MAT_LEATHER);
   g.fillBox(-3, -11, -3, 2, -10, -3, P.bootShadow, VOXEL_MAT_LEATHER);
+  // Layered boot stitching and side panels add definition without looking like armor.
+  g.fillBox(-4, -6, 3, 3, -6, 3, P.bootShadow, VOXEL_MAT_LEATHER);
+  g.fillBox(-4, -5, 2, -4, -3, 2, P.bootCuff, VOXEL_MAT_LEATHER);
+  g.fillBox(3, -5, 2, 3, -3, 2, P.bootCuff, VOXEL_MAT_LEATHER);
 
   return compileVoxelGridToGeometry(g, {
     voxelSize: VOXEL_UNIT_M,

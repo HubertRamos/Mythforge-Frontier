@@ -5991,6 +5991,10 @@ export class WorldEngine {
     const axes = this.input.getMoveAxes();
     const moveWorldDir = cameraInputToWorldDir(axes.forward, axes.right, camFwd.x, camFwd.z);
     commandSetMoveDirection(this.player, moveWorldDir.x, moveWorldDir.z);
+    this.player.movement.isSprinting =
+      this.input.isSprintHeldDown() &&
+      Math.hypot(moveWorldDir.x, moveWorldDir.z) > 0.05 &&
+      !this.player.movement.water.isSwimming;
 
     this.input.tickHeldMouse(simDt);
 

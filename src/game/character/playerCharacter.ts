@@ -210,7 +210,8 @@ export function syncPlayerEquipmentStats(player: PlayerCharacter): void {
   } else {
     player.hp = Math.min(nextMax, player.hp);
   }
-  player.movement.maxMoveSpeed = BASE_MOVE_SPEED * (1 + stats.moveSpeedBonus);
+  player.movement.maxMoveSpeed =
+    BASE_MOVE_SPEED * (1 + stats.moveSpeedBonus) * (player.movement.isSprinting ? 1.25 : 1);
 
   const effectiveWeapon = getEffectiveCombatWeaponDefinition(player.inventory);
   const desiredMaxGuardPoise = effectiveWeapon?.id === 'unarmed_fists' ? 36 : 65;
@@ -1184,7 +1185,7 @@ export function stepPlayerCharacter(
     player.state = 'dashRecover';
   } else if (player.movement.landTimer > 0 && player.movement.speed < 0.8) {
     player.state = 'land';
-  } else if (player.movement.speed > 4.2) {
+  } else if (player.movement.speed > 6.8) {
     player.state = 'run';
   } else if (player.movement.speed > 0.25) {
     player.state = 'walk';
