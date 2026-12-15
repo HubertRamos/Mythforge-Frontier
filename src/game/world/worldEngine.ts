@@ -5988,17 +5988,13 @@ export class WorldEngine {
     commandSetSwimVertical(this.player, this.input.getSwimVerticalInput());
     commandSetSwimBoost(this.player, this.input.isShiftHeldDown());
 
-    // Distinct land locomotion speeds: walk by default, hold Alt to sprint.
-    // Preserve the established swimming speed and Shift-based swim boost.
-    this.player.movement.maxMoveSpeed = this.player.movement.water.isSwimming
-      ? 6.4
-      : this.input.isSprintHeldDown()
-        ? 7.6
-        : 4.2;
-
     const axes = this.input.getMoveAxes();
     const moveWorldDir = cameraInputToWorldDir(axes.forward, axes.right, camFwd.x, camFwd.z);
     commandSetMoveDirection(this.player, moveWorldDir.x, moveWorldDir.z);
+    this.player.movement.isSprinting =
+      this.input.isSprintHeldDown() &&
+      Math.hypot(moveWorldDir.x, moveWorldDir.z) > 0.05 &&
+      !this.player.movement.water.isSwimming;
 
     this.input.tickHeldMouse(simDt);
 
