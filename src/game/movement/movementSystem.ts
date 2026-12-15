@@ -104,6 +104,7 @@ export interface MovementState {
   vz: number;
   speed: number;
   maxMoveSpeed: number;
+  isSprinting: boolean;
   radius: number;
   moveInputX: number;
   moveInputZ: number;
@@ -203,6 +204,7 @@ export function createMovementState(
     vz: 0,
     speed: 0,
     maxMoveSpeed: 6.4,
+    isSprinting: false,
     radius,
     moveInputX: 0,
     moveInputZ: 0,
