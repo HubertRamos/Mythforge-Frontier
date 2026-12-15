@@ -1185,7 +1185,7 @@ export function stepPlayerCharacter(
     player.state = 'dashRecover';
   } else if (player.movement.landTimer > 0 && player.movement.speed < 0.8) {
     player.state = 'land';
-  } else if (player.movement.speed > 4.2) {
+  } else if (player.movement.speed > 6.8) {
     player.state = 'run';
   } else if (player.movement.speed > 0.25) {
     player.state = 'walk';
