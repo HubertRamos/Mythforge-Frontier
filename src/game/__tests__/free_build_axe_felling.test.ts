@@ -79,11 +79,11 @@ test('Free Build inventory places woodcutter_axe in the 7-slot hotbar without re
   assert.equal(getEquippedItem(fbInv)?.id, 'iron_pickaxe');
   assert.equal(getEquippedItem(fbInv)?.kind, 'pickaxe');
 
-  // Normal World exploration places pickaxe in slot 2 (index 1) and keeps axe in slot 6 (index 5)
+  // Normal World campaign now starts empty-handed in slots 0..5, preserving building_bench in slot 6
   const exploreInv = createInitialInventory(WORLD_EXPLORATION_CONFIG);
-  assert.equal(exploreInv.slots[0]?.id, 'ironbrand_sword');
-  assert.equal(exploreInv.slots[1]?.id, 'iron_pickaxe');
-  assert.equal(exploreInv.slots[5]?.id, 'woodcutter_axe');
+  for (let i = 0; i < 6; i++) {
+    assert.equal(exploreInv.slots[i], null);
+  }
   assert.equal(exploreInv.slots[6]?.id, 'building_bench');
 
   const arenaInv = createInitialInventory(DEFAULT_TEST_ARENA_CONFIG);

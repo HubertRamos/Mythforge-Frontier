@@ -62,12 +62,16 @@ const INITIAL_HUD: HUDStateSnapshot = {
   playerHp: 100,
   playerMaxHp: 100,
   playerLevel: null,
+  playerCoins: 0,
   hotbarSlots: buildHotbarHudView(_initInventory),
   selectedHotbarIndex: _initInventory.selectedSlotIndex,
   equippedWeaponName: _initEquippedItem?.name ?? null,
   equippedWeaponCategory: _initEquippedWeapon?.category ?? null,
   equippedAbilities: buildEquippedAbilitiesHudView(_initInventory, _initSpecials),
   building: createInitialBuildingHudSnapshot(),
+  starterQuest: null,
+  questDialogueModal: null,
+  merchantModal: null,
   rangedAim: {
     active: false,
     isDrawing: false,
@@ -187,6 +191,8 @@ const INITIAL_WORLD_SNAPSHOT: WorldExplorerHudSnapshot = {
     subterraneanLayerLabel: null,
   },
   mapMarkers: [],
+  starterQuest: null,
+  questMarkers: [],
   perf: {
     drawCalls: 0,
     triangles: 0,
@@ -629,6 +635,8 @@ export default function App() {
           telemetry={worldSnapshot.mapTelemetry}
           stats={worldSnapshot.mapStats}
           markers={worldSnapshot.mapMarkers}
+          questMarkers={worldSnapshot.questMarkers}
+          starterQuest={worldHud.starterQuest ?? worldSnapshot.starterQuest ?? null}
           onClose={handleCloseMap}
           onCreateMarker={handleCreateMapMarker}
           onRenameMarker={handleRenameMapMarker}
@@ -777,6 +785,14 @@ export default function App() {
             worldEngineRef.current?.chestSplitStack(chestId, from)
           }
           onCloseChestModal={() => worldEngineRef.current?.closeChestModal()}
+          onAcceptStarterQuest={() => worldEngineRef.current?.acceptStarterQuestAction()}
+          onAbandonStarterQuest={() => worldEngineRef.current?.abandonStarterQuestAction()}
+          onCompleteStarterQuest={() => worldEngineRef.current?.completeStarterQuestAction()}
+          onCloseQuestModal={() => worldEngineRef.current?.closeQuestDialogueModal()}
+          onBuyMerchantItem={(itemId) =>
+            worldEngineRef.current?.buyStarterMerchantItem(itemId)
+          }
+          onCloseMerchantModal={() => worldEngineRef.current?.closeMerchantModal()}
         />
       )}
 

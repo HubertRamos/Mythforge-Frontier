@@ -38,6 +38,7 @@ import {
   craftRecipeInInventory,
   moveOrSwapInventorySlots,
   selectHotbarSlot,
+  setInventorySlotDirect,
 } from '../equipment/equipmentSystem';
 import { AnimationController } from '../rendering/animationController';
 import { buildCharacterRig } from '../rendering/characterModel';
@@ -177,9 +178,15 @@ test('Full Hotbar (7 slots, Mesa at 7), 27-slot Backpack, 9-slot Equipment, Craf
   assert.equal(invSnap.backpackSlots.length, 27);
   assert.equal(Object.keys(invSnap.equipmentSlots).length, 9);
 
-  // Verify Normal World hotbar alignment: 0 = sword, 1 = iron_pickaxe, 6 = building_bench
-  assert.equal(hotbar[0].itemId, 'ironbrand_sword');
-  assert.equal(hotbar[1].itemId, 'iron_pickaxe');
+  // Verify Normal World starts empty in slots 0..5, preserving building_bench at slot 6
+  for (let i = 0; i < BUILDING_BENCH_SLOT_INDEX; i++) {
+    assert.equal(hotbar[i].itemId, null);
+  }
+
+  // Grant sword + pickaxe + chestplate for weapon ability & equipment integration verification
+  setInventorySlotDirect(player.inventory, { area: 'hotbar', index: 0 }, { itemId: 'ironbrand_sword', quantity: 1 });
+  setInventorySlotDirect(player.inventory, { area: 'hotbar', index: 1 }, { itemId: 'iron_pickaxe', quantity: 1 });
+  addItemToBackpack(player.inventory, 'vanguard_chestplate', 1);
 
   // Dynamic abilities swap between Sword (slot 0) and a crafted/equipped Bow (slot 3)
   selectHotbarSlot(player.inventory, 0);
@@ -285,6 +292,7 @@ test('Sword specials (chargeable C), Bow combos, Bow specials, Trajectory predic
   const projWorld = createProjectileWorld();
 
   // Sword attack + RMB block + chargeable Special C (Corte de Ruptura)
+  setInventorySlotDirect(player.inventory, { area: 'hotbar', index: 0 }, { itemId: 'ironbrand_sword', quantity: 1 });
   selectHotbarSlot(player.inventory, 0);
   commandSetAimRay(player, { x: 0.5, y: 11, z: -10 }, { x: 0, y: 0, z: -1 });
   assert.equal(commandAttack(player), true);

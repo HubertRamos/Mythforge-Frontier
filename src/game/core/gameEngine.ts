@@ -1512,13 +1512,15 @@ export class GameEngine {
       } else {
         const step = this.player.sword.currentStepIndex + 1;
         this.sound.playSwordSwing(step);
-        this.animController.triggerSlashArc(
-          this.player.movement.x,
-          this.player.movement.y,
-          this.player.movement.z,
-          this.player.sword.swingYaw,
-          step,
-        );
+        if (getEquippedWeaponDefinition(this.player.inventory)?.category === 'melee') {
+          this.animController.triggerSlashArc(
+            this.player.movement.x,
+            this.player.movement.y,
+            this.player.movement.z,
+            this.player.sword.swingYaw,
+            step,
+          );
+        }
       }
       this.syncBodyDataset();
       this.emitHud(true);
@@ -1839,13 +1841,15 @@ export class GameEngine {
 
     if (events.playerSwordSwingStarted) {
       this.sound.playSwordSwing(events.playerSwordSwingStarted);
-      this.animController.triggerSlashArc(
-        this.player.movement.x,
-        this.player.movement.y,
-        this.player.movement.z,
-        this.player.sword.swingYaw,
-        events.playerSwordSwingStarted,
-      );
+      if (getEquippedWeaponDefinition(this.player.inventory)?.category === 'melee') {
+        this.animController.triggerSlashArc(
+          this.player.movement.x,
+          this.player.movement.y,
+          this.player.movement.z,
+          this.player.sword.swingYaw,
+          events.playerSwordSwingStarted,
+        );
+      }
     }
 
     if (events.playerSwordHitEnemy) {
@@ -2441,6 +2445,7 @@ export class GameEngine {
       playerHp: roundedHp,
       playerMaxHp: this.player.maxHp,
       playerLevel: getPlayerProgressionLevel(this.player),
+      playerCoins: 0,
       hotbarSlots: buildHotbarHudView(this.player.inventory),
       selectedHotbarIndex: this.player.inventory.selectedSlotIndex,
       equippedWeaponName: equippedItem?.name ?? null,

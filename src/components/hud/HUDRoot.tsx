@@ -10,7 +10,9 @@ import { BuildingCatalogModal } from './BuildingCatalogModal';
 import { ChestModal } from './ChestModal';
 import { DeathBackpackModal } from './DeathBackpackModal';
 import { Hotbar } from './Hotbar';
+import { MerchantModal } from './MerchantModal';
 import { PlayerStatus } from './PlayerStatus';
+import { QuestDialogueModal } from './QuestDialogueModal';
 import { WorkbenchHudStrip } from './WorkbenchHudStrip';
 
 interface HUDRootProps {
@@ -51,6 +53,12 @@ interface HUDRootProps {
   onChestQuickTransfer?: (chestId: string, from: ChestTransferLocation) => void;
   onChestSplitStack?: (chestId: string, from: ChestTransferLocation) => void;
   onCloseChestModal?: () => void;
+  onAcceptStarterQuest?: () => void;
+  onAbandonStarterQuest?: () => void;
+  onCompleteStarterQuest?: () => void;
+  onCloseQuestModal?: () => void;
+  onBuyMerchantItem?: (itemId: string) => void;
+  onCloseMerchantModal?: () => void;
 }
 
 /**
@@ -94,6 +102,12 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
   onChestQuickTransfer,
   onChestSplitStack,
   onCloseChestModal,
+  onAcceptStarterQuest,
+  onAbandonStarterQuest,
+  onCompleteStarterQuest,
+  onCloseQuestModal,
+  onBuyMerchantItem,
+  onCloseMerchantModal,
 }) => {
   const inBuildMode = hud.building.active;
   const inWorkbenchMode = Boolean(hud.workbench?.active);
@@ -101,7 +115,9 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
     hud.building.catalogOpen ||
     hud.inventoryOpen ||
     Boolean(hud.deathBackpackModal) ||
-    Boolean(hud.chestModal);
+    Boolean(hud.chestModal) ||
+    Boolean(hud.questDialogueModal) ||
+    Boolean(hud.merchantModal);
   const crosshairStroke = inBuildMode
     ? hud.building.placementCancelled
       ? '#cbd5e1'
@@ -119,32 +135,60 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
       data-testid="hud-root"
       className="fixed inset-0 z-10 pointer-events-none select-none"
     >
-      {/* Top-left discreet Zone & Inventory quick access */}
+      {/* Top-left discreet Zone, Inventory, Coins & Active Quest Objective */}
       {hud.phase === 'playing' && !hud.inventoryOpen && (
-        <div className="fixed top-2 left-2 sm:top-3 sm:left-3 max-w-[calc(100vw-16px)] flex flex-wrap items-center gap-1.5 sm:gap-2 pointer-events-auto">
-          {hud.activeZoneLabel && (
-            <div
-              data-testid="arena-zone-badge"
-              className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-[#0b1017]/84 border border-[#364457]/90 text-[10px] sm:text-[11px] font-semibold text-[#e2e8f0] truncate max-w-[230px] sm:max-w-none"
+        <div className="fixed top-2 left-2 sm:top-3 sm:left-3 max-w-[calc(100vw-16px)] flex flex-col items-start gap-1.5 pointer-events-none">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pointer-events-auto">
+            {hud.activeZoneLabel && (
+              <div
+                data-testid="arena-zone-badge"
+                className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-[#0b1017]/84 border border-[#364457]/90 text-[10px] sm:text-[11px] font-semibold text-[#e2e8f0] truncate max-w-[132px] sm:max-w-none"
+              >
+                {hud.activeZoneLabel}
+              </div>
+            )}
+            <button
+              type="button"
+              data-testid="hud-inventory-button"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={onToggleInventory}
+              className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-[#141c27]/90 hover:bg-[#1e2938] border border-[#c79248]/75 text-[10px] sm:text-[11px] font-bold text-[#f4d799] cursor-pointer"
             >
-              {hud.activeZoneLabel}
-            </div>
-          )}
-          <button
-            type="button"
-            data-testid="hud-inventory-button"
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={onToggleInventory}
-            className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-[#141c27]/90 hover:bg-[#1e2938] border border-[#c79248]/75 text-[10px] sm:text-[11px] font-bold text-[#f4d799] cursor-pointer"
-          >
-            [E] Inventário
-          </button>
-          {hud.activeRespawnAnchor?.kind === 'bed' && (
+              [E] Inventário
+            </button>
+            {hud.environmentMode === 'campaign' && (
+              <div
+                data-testid="player-coins-readout"
+                className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-[#0b1017]/88 border border-[#c79248]/75 text-[10px] sm:text-[11px] font-extrabold tabular-nums text-[#fde047] flex items-center gap-1.5"
+              >
+                <span
+                  aria-hidden="true"
+                  className="inline-block w-2 h-2 rounded-full bg-[#fbbf24] border border-[#fef08a]"
+                />
+                Moedas: {hud.playerCoins ?? 0}
+              </div>
+            )}
+            {hud.activeRespawnAnchor?.kind === 'bed' && (
+              <div
+                data-testid="hud-respawn-anchor-badge"
+                className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-[#0b1017]/84 border border-[#34d399]/65 text-[10px] sm:text-[11px] font-semibold text-[#a7f3d0]"
+              >
+                Respawn: {hud.activeRespawnAnchor.label}
+              </div>
+            )}
+          </div>
+
+          {hud.starterQuest?.objectiveText && (
             <div
-              data-testid="hud-respawn-anchor-badge"
-              className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-[#0b1017]/84 border border-[#34d399]/65 text-[10px] sm:text-[11px] font-semibold text-[#a7f3d0]"
+              data-testid="quest-objective-tracker"
+              className="mt-16 sm:mt-0 max-w-[min(320px,calc(100vw-16px))] px-2.5 py-1.5 bg-[#0b1017]/88 border border-[#364457]/90 border-l-2 border-l-[#e0b266] shadow-[0_6px_18px_rgba(0,0,0,0.48)]"
             >
-              Respawn: {hud.activeRespawnAnchor.label}
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#f4d799]">
+                Missão: {hud.starterQuest.title}
+              </div>
+              <div className="mt-0.5 text-[11px] leading-snug text-[#e2e8f0]">
+                {hud.starterQuest.objectiveText}
+              </div>
             </div>
           )}
         </div>
@@ -342,6 +386,26 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
           onQuickTransfer={(chestId, from) => onChestQuickTransfer?.(chestId, from)}
           onSplitStack={(chestId, from) => onChestSplitStack?.(chestId, from)}
           onClose={() => onCloseChestModal?.()}
+        />
+      )}
+
+      {/* Starter Quest Dialogue Modal */}
+      {hud.phase === 'playing' && hud.questDialogueModal && (
+        <QuestDialogueModal
+          modal={hud.questDialogueModal}
+          onAccept={() => onAcceptStarterQuest?.()}
+          onAbandon={() => onAbandonStarterQuest?.()}
+          onComplete={() => onCompleteStarterQuest?.()}
+          onClose={() => onCloseQuestModal?.()}
+        />
+      )}
+
+      {/* Starter Merchant Modal */}
+      {hud.phase === 'playing' && hud.merchantModal && (
+        <MerchantModal
+          modal={hud.merchantModal}
+          onBuy={(itemId) => onBuyMerchantItem?.(itemId)}
+          onClose={() => onCloseMerchantModal?.()}
         />
       )}
 

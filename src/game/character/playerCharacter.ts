@@ -17,6 +17,7 @@ import {
   createInitialInventory,
   EquipmentInventoryState,
   equippedItemHasSpecial,
+  getEffectiveCombatWeaponDefinition,
   getEquippedItem,
   getEquippedWeaponDefinition,
 } from '../equipment/equipmentSystem';
@@ -68,6 +69,7 @@ import {
   getActiveComboStep,
   requestSwordAttack,
   stepSwordAttack,
+  SWORD_COMBO_STEPS,
   SwordAttackState,
   SwordTickEvents,
 } from '../weapons/swordWeapon';
@@ -270,7 +272,7 @@ export function cancelActiveWeaponActions(player: PlayerCharacter, resetCombo = 
  * toward the center-screen 3D aim orientation.
  */
 export function commandAttack(player: PlayerCharacter): boolean {
-  const weapon = getEquippedWeaponDefinition(player.inventory);
+  const weapon = getEffectiveCombatWeaponDefinition(player.inventory);
   if (
     !weapon ||
     !player.alive ||
@@ -291,9 +293,10 @@ export function commandAttack(player: PlayerCharacter): boolean {
 
   if (weapon.category === 'melee') {
     cancelBowAttack(player.bow, true);
-    const started = requestSwordAttack(player.sword, aimYaw);
+    const comboSteps = weapon.meleeCombo ?? SWORD_COMBO_STEPS;
+    const started = requestSwordAttack(player.sword, aimYaw, comboSteps);
     if (started && player.sword.phase === 'windup') {
-      player.state = getActiveComboStep(player.sword).stateName;
+      player.state = getActiveComboStep(player.sword, comboSteps).stateName;
     }
     return started;
   }
@@ -685,6 +688,7 @@ export function stepPlayerCharacter(
   syncPlayerEquipmentStats(player);
 
   const equippedWeapon = getEquippedWeaponDefinition(player.inventory);
+  const effectiveWeapon = getEffectiveCombatWeaponDefinition(player.inventory);
   syncSpecialWeaponSet(
     player.special,
     equippedWeapon?.category === 'ranged' ? 'bow' : 'sword',
@@ -725,7 +729,12 @@ export function stepPlayerCharacter(
     player.knockbackVz *= damp;
   }
 
-  const swordEvents = stepSwordAttack(player.sword, dt, latestAimYaw);
+  const swordEvents = stepSwordAttack(
+    player.sword,
+    dt,
+    latestAimYaw,
+    effectiveWeapon?.meleeCombo ?? SWORD_COMBO_STEPS,
+  );
   const bowSpec = equippedWeapon?.rangedSpec ?? COMBAT_BALANCE.weapons.bow;
   const bowEvents = stepBowAttack(
     player.bow,

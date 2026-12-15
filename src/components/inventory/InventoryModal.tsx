@@ -412,16 +412,30 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
       <div className="w-full max-w-6xl max-h-[94vh] flex flex-col bg-[#0e141d] border-2 border-[#c79248]/80 shadow-[0_24px_64px_rgba(0,0,0,0.85)] text-[#f4efe6]">
         {/* Header Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 bg-[#121a26] border-b border-[#3a4759]">
-          <div>
-            <p className="text-[10px] uppercase tracking-[0.22em] text-[#d4a054] font-semibold">
-              Mythforge Frontier · {hud.environmentLabel}
-            </p>
-            <h2
-              className="text-base sm:text-lg font-bold tracking-wide text-[#f8f3ea]"
-              style={{ fontFamily: 'Georgia, serif' }}
-            >
-              Inventário do Aventureiro
-            </h2>
+          <div className="flex flex-wrap items-center gap-3">
+            <div>
+              <p className="text-[10px] uppercase tracking-[0.22em] text-[#d4a054] font-semibold">
+                Mythforge Frontier · {hud.environmentLabel}
+              </p>
+              <h2
+                className="text-base sm:text-lg font-bold tracking-wide text-[#f8f3ea]"
+                style={{ fontFamily: 'Georgia, serif' }}
+              >
+                Inventário do Aventureiro
+              </h2>
+            </div>
+            {hud.environmentMode === 'campaign' && (
+              <div
+                data-testid="inventory-coins-readout"
+                className="px-2.5 py-1 bg-[#161f2c] border border-[#c79248]/70 text-xs font-extrabold tabular-nums text-[#fde047] flex items-center gap-1.5"
+              >
+                <span
+                  aria-hidden="true"
+                  className="inline-block w-2 h-2 rounded-full bg-[#fbbf24] border border-[#fef08a]"
+                />
+                Moedas: {hud.playerCoins ?? 0}
+              </div>
+            )}
           </div>
 
           {/* Primary Navigation Tabs */}

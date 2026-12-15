@@ -18,6 +18,11 @@ import {
   migrateLegacy16x9PlayerState,
   WORLD_GEO_LAYOUT_VERSION,
 } from './worldGeoMigration';
+import {
+  sanitizeCoinsValue,
+  sanitizeStarterQuestState,
+  SerializedStarterQuestState,
+} from '../progression/starterProgression';
 
 export const WORLD_PLAYER_STORAGE_PREFIX = 'mythforge_world_player_v1:';
 export const WORLD_PLAYER_SAVE_VERSION = 2;
@@ -57,6 +62,8 @@ export interface SavedWorldPlayerState {
   hotbarIndex: number;
   inventory?: SerializedPlayerInventory;
   respawnAnchor?: SavedRespawnAnchor | null;
+  coins?: number;
+  starterQuest?: SerializedStarterQuestState;
   savedAt: number;
 }
 
@@ -323,6 +330,8 @@ function normalizeAndMigratePlayerSave(
       hotbarIndex,
       inventory: sanitizeSerializedInventory(r.inventory, hotbarIndex),
       respawnAnchor: sanitizeRespawnAnchor(r.respawnAnchor),
+      coins: sanitizeCoinsValue(r.coins),
+      starterQuest: sanitizeStarterQuestState(r.starterQuest),
       savedAt: typeof r.savedAt === 'number' && Number.isFinite(r.savedAt) ? r.savedAt : Date.now(),
     };
     return { state, migratedFromV1: false };
@@ -393,6 +402,10 @@ export function saveWorldPlayerStateWithResult(
     hotbarIndex: clampedHotbarIndex,
     ...(sanitizedInventory ? { inventory: sanitizedInventory } : {}),
     ...(state.respawnAnchor ? { respawnAnchor: sanitizeRespawnAnchor(state.respawnAnchor) } : {}),
+    coins: sanitizeCoinsValue(state.coins),
+    ...(state.starterQuest
+      ? { starterQuest: sanitizeStarterQuestState(state.starterQuest) }
+      : {}),
     savedAt: state.savedAt ?? Date.now(),
   };
 

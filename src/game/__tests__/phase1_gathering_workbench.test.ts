@@ -186,9 +186,9 @@ test('Physical drops stay in world when backpack is full, auto-collect cleanly w
   assert.equal(inv.hotbarStacks.length, HOTBAR_SLOT_COUNT);
   assert.equal(inv.backpackSlots.length, BACKPACK_SLOT_COUNT);
   assert.equal(EQUIPMENT_SLOT_KEYS.length, 9);
-  assert.equal(inv.slots[0]?.id, 'ironbrand_sword');
-  assert.equal(inv.slots[1]?.id, 'iron_pickaxe');
-  assert.equal(inv.slots[5]?.id, 'woodcutter_axe');
+  for (let i = 0; i < 6; i++) {
+    assert.equal(inv.slots[i], null);
+  }
   assert.equal(inv.slots[6]?.id, 'building_bench');
 
   // Fill every backpack slot so coal cannot fit
@@ -268,7 +268,12 @@ test('Physical 3D workbench session matches strict recipes, guards full backpack
     true,
   );
 
-  // Original 7-slot hotbar preserves tools + newly organized material stacks
+  // Equip a sword in slot 0 and verify 7-slot hotbar preserves weapon + material stacks
+  inv.backpackSlots[2] = { itemId: 'ironbrand_sword', quantity: 1 };
+  assert.equal(
+    moveOrSwapInventorySlots(inv, { area: 'backpack', index: 2 }, { area: 'hotbar', index: 0 }).moved,
+    true,
+  );
   assert.equal(inv.slots[0]?.id, 'ironbrand_sword');
   assert.equal(inv.slots[2]?.id, 'wood_timber');
   assert.equal(inv.slots[2]?.kind, 'material');
@@ -491,9 +496,9 @@ test('Game modes keep Normal World, Free Build, and Arena cleanly separated', ()
 
   const worldInv = createInitialInventory(WORLD_EXPLORATION_CONFIG);
   assert.equal(selectHotbarSlot(worldInv, 1), true);
-  assert.equal(getEquippedItem(worldInv)?.id, 'iron_pickaxe');
+  assert.equal(getEquippedItem(worldInv), null);
   assert.equal(selectHotbarSlot(worldInv, 5), true);
-  assert.equal(getEquippedItem(worldInv)?.id, 'woodcutter_axe');
+  assert.equal(getEquippedItem(worldInv), null);
 
   const fbInv = createInitialInventory(FREE_BUILD_CONFIG);
   assert.equal(fbInv.slots[5]?.id, 'woodcutter_axe');

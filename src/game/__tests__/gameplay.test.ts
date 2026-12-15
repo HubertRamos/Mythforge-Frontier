@@ -784,7 +784,11 @@ test('18. Hotbar (9 slots) and dynamic ability indicators reflect equipped item 
 
   selectHotbarSlot(inv, 3);
   assert.equal(buildEquippedAbilitiesHudView(player.inventory, player.special).length, 0);
-  assert.equal(commandAttack(player), false, 'empty hotbar slot has no weapon attack');
+  assert.equal(commandAttack(player), true, 'empty hotbar slot triggers unarmed fist attack');
+
+  selectHotbarSlot(inv, BUILDING_BENCH_SLOT_INDEX);
+  player.sword.isAttacking = false;
+  assert.equal(commandAttack(player), false, 'building tool slot has no combat attack');
 });
 
 test('19. Main HUD data hooks reflect real HP damage/healing, honest progression state, and 7-slot presentation over 9-slot inventory', () => {

@@ -9,6 +9,7 @@ import {
   countItemInInventory,
   createInitialInventory,
   damageEquippedTool,
+  moveOrSwapInventorySlots,
   selectHotbarSlot,
 } from '../equipment/equipmentSystem';
 import {
@@ -234,10 +235,17 @@ test('2. Deterministic mineral veins (16, 17, 21) scale across depth and seed wi
 
 test('3. Tool durability depletes with physical strikes and breaks cleanly at zero', () => {
   const inv = createInitialInventory(WORLD_EXPLORATION_CONFIG);
-  assert.ok(inv.hotbarStacks[2]?.itemId === 'camp_shovel');
+  assert.equal(inv.hotbarStacks[2], null);
+  addItemToBackpack(inv, 'camp_shovel', 1);
+  assert.equal(
+    moveOrSwapInventorySlots(inv, { area: 'backpack', index: 0 }, { area: 'hotbar', index: 2 }).moved,
+    true,
+  );
+  const movedShovel = inv.hotbarStacks[2] as { itemId: string; durability?: number } | null;
+  assert.equal(movedShovel?.itemId, 'camp_shovel');
   selectHotbarSlot(inv, 2);
 
-  const initialDur = inv.hotbarStacks[2]!.durability!;
+  const initialDur = movedShovel!.durability!;
   const step1 = damageEquippedTool(inv, 5);
   assert.equal(step1.damaged, true);
   assert.equal(step1.broken, false);

@@ -58,6 +58,7 @@ import {
 } from '../character/playerCharacter';
 import { COMBAT_BALANCE } from '../combat/balanceConfig';
 import { stepCombatSimulation } from '../combat/combatSystem';
+import { calculateCombatDamage } from '../combat/damageSystem';
 import { createProjectileWorld, ProjectileWorld } from '../combat/projectileSystem';
 import {
   FREE_BUILD_CONFIG,
@@ -115,6 +116,7 @@ import {
 } from '../core/math';
 import {
   ContextualInteractableSelection,
+  ContextualWorldInteractableRef,
   selectContextualInteractable,
 } from '../core/contextualInteraction';
 import {
@@ -124,12 +126,17 @@ import {
   DeathBackpackModalSnapshot,
   GamePhase,
   HUDStateSnapshot,
+  InventoryArmorVisualView,
+  MerchantModalSnapshot,
   ObstacleShape,
+  QuestDialogueModalSnapshot,
   RespawnAnchorHudView,
   SpecialAttackKey,
+  StarterQuestHudView,
   TerraformingHudSnapshot,
   TerrainZone,
   WorkbenchHudSnapshot,
+  WorldQuestMapMarker,
 } from '../core/types';
 import { CRAFTING_OPERATIONS, getWorkbenchRecipeById } from '../crafting/craftingOperations';
 import {
@@ -180,6 +187,7 @@ import {
   buildEquippedAbilitiesHudView,
   buildHotbarHudView,
   buildInventoryHudSnapshot,
+  canFitItemInBackpack,
   clampOfficialHotbarIndex,
   computeEquippedStatSummary,
   consumeItemFromInventory,
@@ -187,6 +195,7 @@ import {
   countItemInInventory,
   craftRecipeInInventory,
   damageEquippedTool,
+  getEffectiveCombatWeaponDefinition,
   getEquippedItem,
   getEquippedWeaponDefinition,
   getStackAtLocation,
@@ -202,6 +211,28 @@ import {
   setInventorySlotDirect,
   splitInventoryStack,
 } from '../equipment/equipmentSystem';
+import {
+  abandonStarterQuest,
+  acceptStarterQuest,
+  collectStarterParcel,
+  completeStarterQuest,
+  createInitialStarterProgressionState,
+  getStarterMerchantCatalog,
+  getStarterQuestObjectiveText,
+  PedralvaProgressionPlacements,
+  purchaseStarterMerchantItem,
+  resolvePedralvaProgressionPlacements,
+  sanitizeStarterProgressionSave,
+  STARTER_MERCHANT_ID,
+  STARTER_MERCHANT_NAME,
+  STARTER_PARCEL_ID,
+  STARTER_PARCEL_NAME,
+  STARTER_QUEST_GIVER_ID,
+  STARTER_QUEST_GIVER_NAME,
+  STARTER_QUEST_REWARD_COINS,
+  STARTER_QUEST_TITLE,
+  StarterProgressionState,
+} from '../progression/starterProgression';
 import { InputManager } from '../input/inputManager';
 import { CRAFTING_RECIPES } from '../inventory/craftingRecipes';
 import { getItemDefinition, ITEM_REGISTRY } from '../inventory/itemRegistry';
@@ -274,6 +305,7 @@ import {
 } from '../terrain/resourceNodeSystem';
 import { ResourceNodeRenderer } from '../rendering/resourceNodeRenderer';
 import { DeathBackpackRenderer } from '../rendering/deathBackpackRenderer';
+import { StarterProgressionRenderer } from '../rendering/starterProgressionRenderer';
 import {
   applyWorkbenchArmIkToRig,
   computeWorkbenchCameraPose,
@@ -287,6 +319,7 @@ import {
   getBowComboStepByIndex,
   predictBowTrajectoryImpact,
 } from '../weapons/bowWeapon';
+import { getActiveComboStep, SWORD_COMBO_STEPS } from '../weapons/swordWeapon';
 import { resolveArrowRainTargetPoint } from '../weapons/specialAttacks';
 import { PLAYER_INITIAL_YAW, PLAYER_RADIUS } from './arenaData';
 import {
@@ -463,6 +496,8 @@ export interface WorldExplorerHudSnapshot {
   mapStats: MapExplorationStats;
   mapTelemetry: MapPlayerTelemetry;
   mapMarkers: readonly MapMarker[];
+  starterQuest?: StarterQuestHudView | null;
+  questMarkers?: readonly WorldQuestMapMarker[];
   perf: WorldExplorerPerfHudSnapshot;
 }
 
@@ -651,10 +686,17 @@ export class WorldEngine {
   private readonly resourceNodeRenderer: ResourceNodeRenderer;
   private readonly workbenchRenderer: WorkbenchRenderer;
   private readonly deathBackpackRenderer: DeathBackpackRenderer;
+  private readonly starterProgressionRenderer: StarterProgressionRenderer;
   private openWorldBuildings: OpenWorldBuildingStore;
   private deathBackpackStore: DeathBackpackStore;
   private openWorldChests: OpenWorldChestStore;
   private campfireStore: CampfireStore;
+  private progressionState: StarterProgressionState = createInitialStarterProgressionState();
+  private progressionPlacements: PedralvaProgressionPlacements | null = null;
+  private activeQuestModalOpen = false;
+  private questModalStatus: string | null = null;
+  private activeMerchantModalOpen = false;
+  private merchantModalStatus: string | null = null;
   private activeDeathBackpackModalId: string | null = null;
   private deathBackpackModalStatus: string | null = null;
   private activeChestModalId: string | null = null;
@@ -1215,6 +1257,7 @@ export class WorldEngine {
     this.resourceNodeRenderer = new ResourceNodeRenderer(this.scene);
     this.workbenchRenderer = new WorkbenchRenderer(this.scene);
     this.deathBackpackRenderer = new DeathBackpackRenderer(this.scene);
+    this.starterProgressionRenderer = new StarterProgressionRenderer(this.scene);
 
     this.heroRig = buildCharacterRig(this.textures.contactShadow, this.textures.metalBrushBump);
     this.heroRig.root.visible = false;
@@ -2088,6 +2131,14 @@ export class WorldEngine {
     this.input.setWorkbenchActive(false);
     this.activeRespawnAnchor = restoredSave?.respawnAnchor ?? null;
     this.deathHandledForCurrentLife = false;
+    this.activeQuestModalOpen = false;
+    this.questModalStatus = null;
+    this.activeMerchantModalOpen = false;
+    this.merchantModalStatus = null;
+    this.input.setCustomModalOpen(false);
+    this.progressionState = restoredSave
+      ? sanitizeStarterProgressionSave(restoredSave.coins, restoredSave.starterQuest)
+      : createInitialStarterProgressionState();
     if (restoredSave) {
       if (restoredSave.inventory) {
         restorePlayerInventoryFromSerialized(
@@ -2162,11 +2213,74 @@ export class WorldEngine {
         this.removedStarterOutcropIds,
       ).filter((node) => isStarterSpotClear(node.x, node.z, node.radius + 0.35));
       this.refreshBiomeOutcropsIfNeeded(this.player.movement.x, this.player.movement.z, true);
+
+      const pedralvaCiv = this.world.getCivilizations().getSettlementById('set_pedralva_burgh');
+      const plazaX = pedralvaCiv?.physicalLayout?.plazaX ?? pedralvaCiv?.x ?? campCenterX;
+      const plazaZ = pedralvaCiv?.physicalLayout?.plazaZ ?? pedralvaCiv?.z ?? campCenterZ;
+      this.progressionPlacements = resolvePedralvaProgressionPlacements({
+        spawnX: campCenterX,
+        spawnY: campRefY,
+        spawnZ: campCenterZ,
+        plazaX,
+        plazaZ,
+        sampleGroundY: sampleStarterGroundY,
+        isDryWalkable: (x, z) => {
+          const geo = this.world.sampleAt(x, z);
+          if (geo.isOcean || geo.elevation < SEA_LEVEL + 0.4) return false;
+          const water = this.world.sampleWaterAt(x, z, 0, geo.elevation);
+          return !water.hasWater;
+        },
+        isSpotClear: (cx, cz, pad) => {
+          if (Math.hypot(cx - campCenterX, cz - campCenterZ) < 3.2) return false;
+          const centerY = sampleStarterGroundY(cx, cz);
+          if (!Number.isFinite(centerY)) return false;
+          for (let a = 0; a < 8; a++) {
+            const ang = (a * Math.PI) / 4;
+            const probeY = sampleStarterGroundY(
+              cx + Math.cos(ang) * 1.2,
+              cz + Math.sin(ang) * 1.2,
+            );
+            if (!Number.isFinite(probeY) || Math.abs(probeY - centerY) > 0.42) {
+              return false;
+            }
+          }
+          const nearObs: ObstacleShape[] = [];
+          this.settlementStreamer.collectObstaclesNear(cx, cz, pad + 3.2, centerY, 3.0, nearObs);
+          for (let i = 0; i < nearObs.length; i++) {
+            const ob = nearObs[i];
+            if (ob.kind === 'circle') {
+              const dx = cx - ob.x;
+              const dz = cz - ob.z;
+              if (dx * dx + dz * dz < (ob.radius + pad + 0.5) * (ob.radius + pad + 0.5)) {
+                return false;
+              }
+            } else {
+              if (
+                Math.abs(cx - ob.x) < ob.halfWidth + pad + 0.5 &&
+                Math.abs(cz - ob.z) < ob.halfDepth + pad + 0.5
+              ) {
+                return false;
+              }
+            }
+          }
+          if (!isStarterSpotClear(cx, cz, pad + 0.35)) return false;
+          for (let i = 0; i < this.starterCampWorkbenches.length; i++) {
+            const wb = this.starterCampWorkbenches[i];
+            if (Math.hypot(cx - wb.x, cz - wb.z) < 2.2 + pad) return false;
+          }
+          for (let i = 0; i < this.starterOutcrops.length; i++) {
+            const oc = this.starterOutcrops[i];
+            if (Math.hypot(cx - oc.x, cz - oc.z) < oc.radius + pad + 1.0) return false;
+          }
+          return true;
+        },
+      });
     } else {
       this.starterCampWorkbenches = [];
       this.workbenchStations = [];
       this.starterOutcrops = [];
       this.biomeOutcrops = [];
+      this.progressionPlacements = null;
     }
     this.quadTerrain.refineAroundSync(this.player.movement.x, this.player.movement.z, 44);
     this.simAccumulator = 0;
@@ -2441,6 +2555,8 @@ export class WorldEngine {
     this.activeTreeAim = null;
     this.projectileWorld = createProjectileWorld();
     this.activeDamagePopups = [];
+    this.progressionState = createInitialStarterProgressionState();
+    this.progressionPlacements = null;
 
     this.world = new WorldGeographicModel(clean, this.worldProfile);
     this.cachedCivTeleportVersion = -1;
@@ -2761,6 +2877,7 @@ export class WorldEngine {
     this.keysHeld.clear();
     this.isDragging = false;
     if (open) {
+      this.closeActiveBaseModals();
       if (this.inventoryOpen) {
         this.inventoryOpen = false;
         this.input.setInventoryOpen(false);
@@ -3141,6 +3258,7 @@ export class WorldEngine {
     if (this.inventoryOpen === open) return;
     this.inventoryOpen = open;
     if (open) {
+      this.closeActiveBaseModals();
       if (this.workbenchSession.active) {
         this.workbenchExit(true);
       }
@@ -4217,6 +4335,34 @@ export class WorldEngine {
         label: node.label,
       });
     }
+    if (this.progressionPlacements && !this.isFreeBuildMode()) {
+      const q = this.progressionPlacements.questGiver;
+      if (Math.hypot(q.x - this.player.movement.x, q.z - this.player.movement.z) <= 24) {
+        this.reusableActorObstacles.push({
+          id: STARTER_QUEST_GIVER_ID,
+          kind: 'circle',
+          x: q.x,
+          z: q.z,
+          radius: 0.42,
+          height: 1.85,
+          baseY: q.y,
+          label: STARTER_QUEST_GIVER_NAME,
+        });
+      }
+      const m = this.progressionPlacements.merchant;
+      if (Math.hypot(m.x - this.player.movement.x, m.z - this.player.movement.z) <= 24) {
+        this.reusableActorObstacles.push({
+          id: STARTER_MERCHANT_ID,
+          kind: 'circle',
+          x: m.x,
+          z: m.z,
+          radius: 0.48,
+          height: 1.85,
+          baseY: m.y,
+          label: STARTER_MERCHANT_NAME,
+        });
+      }
+    }
     return this.reusableActorObstacles;
   }
 
@@ -4441,7 +4587,9 @@ export class WorldEngine {
       this.exploreMode !== 'character' ||
       this.phase !== 'playing' ||
       this.buildingManager.active ||
-      this.inventoryOpen
+      this.inventoryOpen ||
+      this.mapOpen ||
+      this.isAnyCustomModalOpen()
     ) {
       return;
     }
@@ -4496,13 +4644,15 @@ export class WorldEngine {
       } else {
         const step = this.player.sword.currentStepIndex + 1;
         this.sound.playSwordSwing(step);
-        this.animController.triggerSlashArc(
-          this.player.movement.x,
-          this.player.movement.y,
-          this.player.movement.z,
-          this.player.sword.swingYaw,
-          step,
-        );
+        if (getEquippedWeaponDefinition(this.player.inventory)?.category === 'melee') {
+          this.animController.triggerSlashArc(
+            this.player.movement.x,
+            this.player.movement.y,
+            this.player.movement.z,
+            this.player.sword.swingYaw,
+            step,
+          );
+        }
       }
       this.syncBodyDataset();
       this.emitHud(true);
@@ -4516,7 +4666,8 @@ export class WorldEngine {
       this.exploreMode !== 'character' ||
       this.phase !== 'playing' ||
       this.buildingManager.active ||
-      this.inventoryOpen
+      this.inventoryOpen ||
+      this.isAnyCustomModalOpen()
     ) {
       return;
     }
@@ -4540,7 +4691,9 @@ export class WorldEngine {
       this.exploreMode !== 'character' ||
       this.phase !== 'playing' ||
       this.buildingManager.active ||
-      this.inventoryOpen
+      this.inventoryOpen ||
+      this.mapOpen ||
+      this.isAnyCustomModalOpen()
     ) {
       return;
     }
@@ -4571,7 +4724,14 @@ export class WorldEngine {
   }
 
   private handleSpecialRelease(key: SpecialAttackKey): void {
-    if (this.exploreMode !== 'character' || this.phase !== 'playing' || this.inventoryOpen) return;
+    if (
+      this.exploreMode !== 'character' ||
+      this.phase !== 'playing' ||
+      this.inventoryOpen ||
+      this.isAnyCustomModalOpen()
+    ) {
+      return;
+    }
     if (commandSpecialRelease(this.player, key)) {
       this.input.setChargingSpecialActive(this.player.special.isCharging);
       this.syncBodyDataset();
@@ -4637,6 +4797,62 @@ export class WorldEngine {
     }
   }
 
+  private isAnyCustomModalOpen(): boolean {
+    return (
+      Boolean(this.activeDeathBackpackModalId) ||
+      Boolean(this.activeChestModalId) ||
+      this.activeQuestModalOpen ||
+      this.activeMerchantModalOpen
+    );
+  }
+
+  private buildWorldInteractablesForSelection(): readonly ContextualWorldInteractableRef[] | undefined {
+    if (this.isFreeBuildMode() || !this.progressionPlacements) return undefined;
+    const list: ContextualWorldInteractableRef[] = [];
+    const q = this.progressionPlacements.questGiver;
+    list.push({
+      kind: 'npc_quest',
+      id: STARTER_QUEST_GIVER_ID,
+      name: STARTER_QUEST_GIVER_NAME,
+      actionLabel:
+        this.progressionState.quest.status === 'parcel_collected'
+          ? 'Entregar Encomenda'
+          : 'Conversar',
+      triggerKeyLabel: '[F]',
+      x: q.x,
+      y: q.y,
+      z: q.z,
+      maxRange: 4.1,
+    });
+    const m = this.progressionPlacements.merchant;
+    list.push({
+      kind: 'npc_merchant',
+      id: STARTER_MERCHANT_ID,
+      name: STARTER_MERCHANT_NAME,
+      actionLabel: 'Negociar Ferramentas',
+      triggerKeyLabel: '[F]',
+      x: m.x,
+      y: m.y,
+      z: m.z,
+      maxRange: 4.1,
+    });
+    if (this.progressionState.quest.status === 'active') {
+      const p = this.progressionPlacements.parcel;
+      list.push({
+        kind: 'quest_parcel',
+        id: STARTER_PARCEL_ID,
+        name: STARTER_PARCEL_NAME,
+        actionLabel: 'Recolher Encomenda',
+        triggerKeyLabel: '[F]',
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        maxRange: 3.9,
+      });
+    }
+    return list;
+  }
+
   private updateContextualInteractable(): void {
     if (this.buildingManager.getStructureVersion() !== this.lastSyncedStationStructureVersion) {
       this.rebuildDynamicWorkbenchStations();
@@ -4649,8 +4865,7 @@ export class WorldEngine {
       this.inventoryOpen ||
       this.mapOpen ||
       this.workbenchSession.active ||
-      Boolean(this.activeDeathBackpackModalId) ||
-      Boolean(this.activeChestModalId) ||
+      this.isAnyCustomModalOpen() ||
       !this.player.alive;
 
     let rayOrigin: { x: number; y: number; z: number } | null = null;
@@ -4691,6 +4906,7 @@ export class WorldEngine {
             z: p.z,
             itemCount: p.items.reduce((acc, it) => acc + it.quantity, 0),
           })),
+      worldInteractables: this.buildWorldInteractablesForSelection(),
       terrainZones: EMPTY_TERRAIN_ZONES,
       blocked,
     });
@@ -4711,7 +4927,12 @@ export class WorldEngine {
     }
 
     this.selectionOutline.setColor(
-      next.kind === 'workbench' || next.kind === 'death_backpack' || next.kind === 'chest'
+      next.kind === 'workbench' ||
+        next.kind === 'death_backpack' ||
+        next.kind === 'chest' ||
+        next.kind === 'npc_quest' ||
+        next.kind === 'npc_merchant' ||
+        next.kind === 'quest_parcel'
         ? 0xfbbf24
         : next.kind === 'bed'
           ? 0x34d399
@@ -4729,23 +4950,37 @@ export class WorldEngine {
       );
     } else if (next.kind === 'death_backpack') {
       this.selectionOutline.setTarget(next.id, this.deathBackpackRenderer.getMeshGroup(next.id));
+    } else if (
+      next.kind === 'npc_quest' ||
+      next.kind === 'npc_merchant' ||
+      next.kind === 'quest_parcel'
+    ) {
+      this.selectionOutline.setTarget(
+        next.id,
+        this.starterProgressionRenderer.getTargetObject(next.id),
+      );
     } else {
       this.selectionOutline.setTarget(next.id, this.buildingManager.getDoorMeshGroup(next.id));
     }
   }
 
   private closeActiveBaseModals(): void {
-    const hadAny =
-      Boolean(this.activeDeathBackpackModalId) || Boolean(this.activeChestModalId);
+    const hadAny = this.isAnyCustomModalOpen();
     this.activeDeathBackpackModalId = null;
     this.deathBackpackModalStatus = null;
     this.activeChestModalId = null;
     this.chestModalStatus = null;
+    this.activeQuestModalOpen = false;
+    this.questModalStatus = null;
+    this.activeMerchantModalOpen = false;
+    this.merchantModalStatus = null;
     this.input.setCustomModalOpen(false);
     if (hadAny) {
       this.renderer.domElement.style.cursor =
         this.exploreMode === 'character' ? 'none' : 'grab';
       this.updateContextualInteractable();
+      this.syncBodyDataset();
+      this.emitHud(true);
     }
   }
 
@@ -4776,8 +5011,9 @@ export class WorldEngine {
     if (!this.activeDeathBackpackModalId) return;
     this.activeDeathBackpackModalId = null;
     this.deathBackpackModalStatus = null;
-    this.input.setCustomModalOpen(Boolean(this.activeChestModalId));
-    if (!this.activeChestModalId && this.exploreMode === 'character' && this.phase === 'playing') {
+    const stillOpen = this.isAnyCustomModalOpen();
+    this.input.setCustomModalOpen(stillOpen);
+    if (!stillOpen && this.exploreMode === 'character' && this.phase === 'playing') {
       this.renderer.domElement.style.cursor = 'none';
       this.input.requestPointerLock();
     }
@@ -4809,8 +5045,9 @@ export class WorldEngine {
       if (res.emptied) {
         this.activeDeathBackpackModalId = null;
         this.deathBackpackModalStatus = null;
-        this.input.setCustomModalOpen(Boolean(this.activeChestModalId));
-        if (!this.activeChestModalId && this.exploreMode === 'character' && this.phase === 'playing') {
+        const stillOpen = this.isAnyCustomModalOpen();
+        this.input.setCustomModalOpen(stillOpen);
+        if (!stillOpen && this.exploreMode === 'character' && this.phase === 'playing') {
           this.renderer.domElement.style.cursor = 'none';
           this.input.requestPointerLock();
         }
@@ -4854,8 +5091,9 @@ export class WorldEngine {
       if (res.emptied) {
         this.activeDeathBackpackModalId = null;
         this.deathBackpackModalStatus = null;
-        this.input.setCustomModalOpen(Boolean(this.activeChestModalId));
-        if (!this.activeChestModalId && this.exploreMode === 'character' && this.phase === 'playing') {
+        const stillOpen = this.isAnyCustomModalOpen();
+        this.input.setCustomModalOpen(stillOpen);
+        if (!stillOpen && this.exploreMode === 'character' && this.phase === 'playing') {
           this.renderer.domElement.style.cursor = 'none';
           this.input.requestPointerLock();
         }
@@ -4922,12 +5160,9 @@ export class WorldEngine {
     if (!this.activeChestModalId) return;
     this.activeChestModalId = null;
     this.chestModalStatus = null;
-    this.input.setCustomModalOpen(Boolean(this.activeDeathBackpackModalId));
-    if (
-      !this.activeDeathBackpackModalId &&
-      this.exploreMode === 'character' &&
-      this.phase === 'playing'
-    ) {
+    const stillOpen = this.isAnyCustomModalOpen();
+    this.input.setCustomModalOpen(stillOpen);
+    if (!stillOpen && this.exploreMode === 'character' && this.phase === 'playing') {
       this.renderer.domElement.style.cursor = 'none';
       this.input.requestPointerLock();
     }
@@ -5040,6 +5275,301 @@ export class WorldEngine {
     return true;
   }
 
+  public openQuestDialogueModal(): boolean {
+    if (this.isFreeBuildMode() || !this.player.alive || !this.progressionPlacements) {
+      return false;
+    }
+    this.closeActiveBaseModals();
+    this.inventoryOpen = false;
+    this.input.setInventoryOpen(false);
+    this.exitRangedAimMode(true);
+    cancelActiveWeaponActions(this.player, false);
+    commandSetDefending(this.player, false);
+    commandSetMoveDirection(this.player, 0, 0);
+    this.input.setChargingSpecialActive(false);
+    this.activeQuestModalOpen = true;
+    this.questModalStatus = null;
+    this.input.setCustomModalOpen(true);
+    this.renderer.domElement.style.cursor = 'default';
+    this.sound.playWorkbenchPlace();
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+    return true;
+  }
+
+  public closeQuestDialogueModal(): void {
+    if (!this.activeQuestModalOpen) return;
+    this.activeQuestModalOpen = false;
+    this.questModalStatus = null;
+    const stillOpen = this.isAnyCustomModalOpen();
+    this.input.setCustomModalOpen(stillOpen);
+    if (!stillOpen && this.exploreMode === 'character' && this.phase === 'playing') {
+      this.renderer.domElement.style.cursor = 'none';
+      this.input.requestPointerLock();
+    }
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  public acceptStarterQuestAction(): boolean {
+    if (this.isFreeBuildMode()) return false;
+    this.sound.unlock();
+    const res = acceptStarterQuest(this.progressionState);
+    if (!res.ok) {
+      this.sound.playBuildInvalid();
+      this.questModalStatus = res.message;
+      this.emitHud(true);
+      return false;
+    }
+    this.progressionState = res.state;
+    this.questModalStatus = res.message;
+    this.sound.playBuildSnap();
+    this.setTerraformingStatus(res.message, 3.6);
+    this.saveWorldPlayerPersistence(true);
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+    this.emitSnapshot(true);
+    return true;
+  }
+
+  public abandonStarterQuestAction(): boolean {
+    if (this.isFreeBuildMode()) return false;
+    this.sound.unlock();
+    const res = abandonStarterQuest(this.progressionState);
+    if (!res.ok) {
+      this.sound.playBuildInvalid();
+      this.questModalStatus = res.message;
+      this.emitHud(true);
+      return false;
+    }
+    this.progressionState = res.state;
+    this.questModalStatus = res.message;
+    this.sound.playDoorToggle();
+    this.setTerraformingStatus(res.message, 3.2);
+    this.saveWorldPlayerPersistence(true);
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+    this.emitSnapshot(true);
+    return true;
+  }
+
+  public completeStarterQuestAction(): boolean {
+    if (this.isFreeBuildMode()) return false;
+    this.sound.unlock();
+    const res = completeStarterQuest(this.progressionState);
+    if (!res.ok) {
+      this.sound.playBuildInvalid();
+      this.questModalStatus = res.message;
+      this.emitHud(true);
+      return false;
+    }
+    this.progressionState = res.state;
+    this.questModalStatus = res.message;
+    this.sound.playPickupDrop();
+    if (this.progressionPlacements) {
+      const q = this.progressionPlacements.questGiver;
+      this.animController.spawnBurst(q.x, q.y + 1.35, q.z, 18, 0xfbbf24, 3.4);
+    }
+    this.setTerraformingStatus(res.message, 4.0);
+    this.saveWorldPlayerPersistence(true);
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+    this.emitSnapshot(true);
+    return true;
+  }
+
+  public collectStarterQuestParcel(): boolean {
+    if (this.isFreeBuildMode() || !this.player.alive) return false;
+    this.sound.unlock();
+    const res = collectStarterParcel(this.progressionState);
+    if (!res.ok) {
+      this.sound.playBuildInvalid();
+      this.setTerraformingStatus(res.message, 3.0);
+      return false;
+    }
+    this.progressionState = res.state;
+    this.sound.playPickupDrop();
+    if (this.progressionPlacements) {
+      const p = this.progressionPlacements.parcel;
+      this.animController.spawnBurst(p.x, p.y + 0.45, p.z, 16, 0xfbbf24, 3.2);
+    }
+    this.setTerraformingStatus(res.message, 4.0);
+    this.saveWorldPlayerPersistence(true);
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+    this.emitSnapshot(true);
+    return true;
+  }
+
+  public openMerchantModal(): boolean {
+    if (this.isFreeBuildMode() || !this.player.alive || !this.progressionPlacements) {
+      return false;
+    }
+    this.closeActiveBaseModals();
+    this.inventoryOpen = false;
+    this.input.setInventoryOpen(false);
+    this.exitRangedAimMode(true);
+    cancelActiveWeaponActions(this.player, false);
+    commandSetDefending(this.player, false);
+    commandSetMoveDirection(this.player, 0, 0);
+    this.input.setChargingSpecialActive(false);
+    this.activeMerchantModalOpen = true;
+    this.merchantModalStatus = null;
+    this.input.setCustomModalOpen(true);
+    this.renderer.domElement.style.cursor = 'default';
+    this.sound.playWorkbenchPlace();
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+    return true;
+  }
+
+  public closeMerchantModal(): void {
+    if (!this.activeMerchantModalOpen) return;
+    this.activeMerchantModalOpen = false;
+    this.merchantModalStatus = null;
+    const stillOpen = this.isAnyCustomModalOpen();
+    this.input.setCustomModalOpen(stillOpen);
+    if (!stillOpen && this.exploreMode === 'character' && this.phase === 'playing') {
+      this.renderer.domElement.style.cursor = 'none';
+      this.input.requestPointerLock();
+    }
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  public buyStarterMerchantItem(itemId: string): boolean {
+    if (this.isFreeBuildMode() || !this.player.alive) return false;
+    this.sound.unlock();
+    const res = purchaseStarterMerchantItem(
+      this.player.inventory,
+      this.progressionState.coins,
+      itemId,
+    );
+    if (!res.ok) {
+      this.sound.playBuildInvalid();
+      this.merchantModalStatus = res.message;
+      this.emitHud(true);
+      return false;
+    }
+    this.progressionState = {
+      ...this.progressionState,
+      coins: res.coins,
+    };
+    this.merchantModalStatus = res.message;
+    this.sound.playPickupDrop();
+    this.setTerraformingStatus(res.message, 3.2);
+    this.onInventoryChanged(true);
+    this.syncBodyDataset();
+    this.emitHud(true);
+    return true;
+  }
+
+  private buildStarterQuestHudView(): StarterQuestHudView | null {
+    if (this.isFreeBuildMode()) return null;
+    return {
+      questId: this.progressionState.quest.questId,
+      title: STARTER_QUEST_TITLE,
+      status: this.progressionState.quest.status,
+      rewardCoins: STARTER_QUEST_REWARD_COINS,
+      rewardClaimed: this.progressionState.quest.rewardClaimed,
+      objectiveText: getStarterQuestObjectiveText(this.progressionState.quest.status),
+      giverName: STARTER_QUEST_GIVER_NAME,
+    };
+  }
+
+  private buildQuestDialogueModalSnapshot(): QuestDialogueModalSnapshot | null {
+    if (!this.activeQuestModalOpen || this.isFreeBuildMode()) return null;
+    return {
+      questId: this.progressionState.quest.questId,
+      npcName: STARTER_QUEST_GIVER_NAME,
+      title: STARTER_QUEST_TITLE,
+      status: this.progressionState.quest.status,
+      rewardCoins: STARTER_QUEST_REWARD_COINS,
+      rewardClaimed: this.progressionState.quest.rewardClaimed,
+      objectiveText: getStarterQuestObjectiveText(this.progressionState.quest.status),
+      statusMessage: this.questModalStatus,
+    };
+  }
+
+  private buildMerchantModalSnapshot(): MerchantModalSnapshot | null {
+    if (!this.activeMerchantModalOpen || this.isFreeBuildMode()) return null;
+    const items = getStarterMerchantCatalog().map((entry) => {
+      const def = ITEM_REGISTRY[entry.itemId];
+      const canAfford = this.progressionState.coins >= entry.price;
+      const hasInventorySpace = canFitItemInBackpack(this.player.inventory, entry.itemId, 1);
+      return {
+        itemId: entry.itemId,
+        name: def?.name ?? entry.itemId,
+        iconId: def?.iconId ?? entry.itemId,
+        description: def?.description ?? entry.roleHint,
+        roleHint: entry.roleHint,
+        price: entry.price,
+        canAfford,
+        hasInventorySpace,
+        disabledReason: !canAfford
+          ? `Faltam ${entry.price - this.progressionState.coins} moedas`
+          : !hasInventorySpace
+            ? 'Mochila cheia'
+            : null,
+      };
+    });
+    return {
+      merchantId: STARTER_MERCHANT_ID,
+      merchantName: STARTER_MERCHANT_NAME,
+      playerCoins: this.progressionState.coins,
+      items,
+      statusMessage: this.merchantModalStatus,
+    };
+  }
+
+  private buildWorldQuestMarkers(): readonly WorldQuestMapMarker[] {
+    if (this.isFreeBuildMode() || !this.progressionPlacements) return [];
+    const markers: WorldQuestMapMarker[] = [];
+    const q = this.progressionPlacements.questGiver;
+    if (this.progressionState.quest.status !== 'completed') {
+      markers.push({
+        id: STARTER_QUEST_GIVER_ID,
+        kind: 'quest_giver',
+        label:
+          this.progressionState.quest.status === 'parcel_collected'
+            ? `${STARTER_QUEST_GIVER_NAME} (Entregar)`
+            : STARTER_QUEST_GIVER_NAME,
+        x: q.x,
+        y: q.y,
+        z: q.z,
+      });
+    }
+    const m = this.progressionPlacements.merchant;
+    markers.push({
+      id: STARTER_MERCHANT_ID,
+      kind: 'merchant',
+      label: STARTER_MERCHANT_NAME,
+      x: m.x,
+      y: m.y,
+      z: m.z,
+    });
+    if (this.progressionState.quest.status === 'active') {
+      const p = this.progressionPlacements.parcel;
+      markers.push({
+        id: STARTER_PARCEL_ID,
+        kind: 'quest_parcel',
+        label: STARTER_PARCEL_NAME,
+        x: p.x,
+        y: p.y,
+        z: p.z,
+      });
+    }
+    return markers;
+  }
+
   private resolveCloseBareHandForageCandidate(): ContextualInteractableSelection | null {
     const ray = _raycaster.ray;
     const maxDist = 4.2;
@@ -5108,8 +5638,7 @@ export class WorldEngine {
       this.inventoryOpen ||
       this.mapOpen ||
       this.workbenchSession.active ||
-      Boolean(this.activeDeathBackpackModalId) ||
-      Boolean(this.activeChestModalId) ||
+      this.isAnyCustomModalOpen() ||
       !this.player.alive
     ) {
       return false;
@@ -5118,6 +5647,18 @@ export class WorldEngine {
     const target = this.activeContextualInteractable;
     if (!target) {
       return false;
+    }
+    if (target.kind === 'npc_quest') {
+      this.sound.unlock();
+      return this.openQuestDialogueModal();
+    }
+    if (target.kind === 'npc_merchant') {
+      this.sound.unlock();
+      return this.openMerchantModal();
+    }
+    if (target.kind === 'quest_parcel') {
+      this.sound.unlock();
+      return this.collectStarterQuestParcel();
     }
     if (target.kind === 'death_backpack') {
       this.sound.unlock();
@@ -5169,8 +5710,7 @@ export class WorldEngine {
       this.exploreMode !== 'character' ||
       this.phase !== 'playing' ||
       this.buildingManager.active ||
-      Boolean(this.activeDeathBackpackModalId) ||
-      Boolean(this.activeChestModalId)
+      this.isAnyCustomModalOpen()
     ) {
       return;
     }
@@ -5180,6 +5720,24 @@ export class WorldEngine {
     }
     this.sound.unlock();
     this.updateContextualInteractable();
+    if (this.activeContextualInteractable?.kind === 'npc_quest') {
+      if (this.openQuestDialogueModal()) {
+        return;
+      }
+      return;
+    }
+    if (this.activeContextualInteractable?.kind === 'npc_merchant') {
+      if (this.openMerchantModal()) {
+        return;
+      }
+      return;
+    }
+    if (this.activeContextualInteractable?.kind === 'quest_parcel') {
+      if (this.collectStarterQuestParcel()) {
+        return;
+      }
+      return;
+    }
     if (this.activeContextualInteractable?.kind === 'death_backpack') {
       if (this.openDeathBackpackModal(this.activeContextualInteractable.id)) {
         return;
@@ -5236,18 +5794,33 @@ export class WorldEngine {
   }
 
   private syncHeroFirstPersonVisibility(fpBlend: number, keepArmsVisible = false): void {
+    const savedArmor = this.heroRig.root.userData.lastArmorVisual as
+      | InventoryArmorVisualView
+      | undefined;
+    const applyEquippedShells = (allowShow: boolean): void => {
+      const showChest = allowShow && Boolean(savedArmor?.hasChestArmor);
+      this.heroRig.chestArmorGroup.visible = showChest;
+      for (let i = 0; i < this.heroRig.pauldronMeshes.length; i++) {
+        this.heroRig.pauldronMeshes[i].visible = showChest;
+      }
+      this.heroRig.offHandQuiverGroup.visible =
+        allowShow && Boolean(savedArmor?.hasOffHandQuiver);
+    };
+
     if (keepArmsVisible) {
       this.heroRig.bodyPivot.visible = true;
       const showFullBody = fpBlend < 0.35;
       for (let i = 0; i < this.heroRig.firstPersonBodyParts.length; i++) {
         this.heroRig.firstPersonBodyParts[i].visible = showFullBody;
       }
+      applyEquippedShells(showFullBody);
       this.heroRig.contactShadow.visible = fpBlend < 0.72;
       return;
     }
     for (let i = 0; i < this.heroRig.firstPersonBodyParts.length; i++) {
       this.heroRig.firstPersonBodyParts[i].visible = true;
     }
+    applyEquippedShells(true);
     this.heroRig.headGroup.visible = fpBlend < 0.32;
     this.heroRig.cloak.visible = fpBlend < 0.32;
     this.heroRig.bodyPivot.visible = fpBlend < 0.52;
@@ -5527,13 +6100,15 @@ export class WorldEngine {
 
     if (events.playerSwordSwingStarted) {
       this.sound.playSwordSwing(events.playerSwordSwingStarted);
-      this.animController.triggerSlashArc(
-        this.player.movement.x,
-        this.player.movement.y,
-        this.player.movement.z,
-        this.player.sword.swingYaw,
-        events.playerSwordSwingStarted,
-      );
+      if (getEquippedWeaponDefinition(this.player.inventory)?.category === 'melee') {
+        this.animController.triggerSlashArc(
+          this.player.movement.x,
+          this.player.movement.y,
+          this.player.movement.z,
+          this.player.sword.swingYaw,
+          events.playerSwordSwingStarted,
+        );
+      }
     }
 
     if (
@@ -6429,6 +7004,10 @@ export class WorldEngine {
       'workbenchHover',
       this.workbenchRenderer.getHoveredTarget()?.label ?? 'none',
     );
+    this.setBodyDatasetKey('coins', String(this.progressionState.coins));
+    this.setBodyDatasetKey('questStatus', this.progressionState.quest.status);
+    this.setBodyDatasetKey('questModalOpen', String(this.activeQuestModalOpen));
+    this.setBodyDatasetKey('merchantModalOpen', String(this.activeMerchantModalOpen));
   }
 
   private emitHud(force: boolean): void {
@@ -6529,6 +7108,10 @@ export class WorldEngine {
           }
         : null;
 
+    const starterQuestView = this.buildStarterQuestHudView();
+    const questDialogueModal = this.buildQuestDialogueModalSnapshot();
+    const merchantModal = this.buildMerchantModalSnapshot();
+
     const dirtyKey =
       `${this.phase}|${roundedHp}/${this.player.maxHp}|${this.player.inventory.version}|` +
       `${this.player.inventory.selectedSlotIndex}|${this.inventoryOpen}|${activeZoneLabel}|` +
@@ -6547,6 +7130,9 @@ export class WorldEngine {
       `${workbenchSnap ? `${workbenchSnap.active},${workbenchSnap.phase},${workbenchSnap.recipeBookOpen},${workbenchSnap.bookPageIndex},${workbenchSnap.bookSelectedGuideRecipeId ?? ''},${workbenchSnap.recipeBook?.discoveredCount ?? 0},${workbenchSnap.grabbedItemId ?? ''},${workbenchSnap.operationProgress.toFixed(2)},${workbenchSnap.matchedRecipe?.id ?? ''},${workbenchSnap.outputPending?.itemId ?? ''},${workbenchSnap.hoveredTargetLabel ?? ''},${workbenchSnap.statusMessage ?? ''},${workbenchSnap.campfireFuelHud ? `${workbenchSnap.campfireFuelHud.lit},${workbenchSnap.campfireFuelHud.fuelSecondsRemaining}` : 'cf_none'},${workbenchSnap.workSlots.map((s) => (s ? `${s.itemId}x${s.quantity}` : '_')).join(',')}` : 'wb_none'}|` +
       `${deathBackpackModal ? `${deathBackpackModal.packId}:${deathBackpackModal.entries.map((e) => `${e.itemId}x${e.quantity}`).join(',')}:${deathBackpackModal.statusMessage ?? ''}` : 'dbm_none'}|` +
       `${chestModal ? `${chestModal.chestId}:${chestModal.usedSlots}:${chestModal.statusMessage ?? ''}:${chestModal.slots.map((s) => (s ? `${s.itemId}x${s.quantity}` : '_')).join(',')}` : 'cm_none'}|` +
+      `${this.progressionState.coins}|${starterQuestView?.status ?? 'none'}:${starterQuestView?.rewardClaimed ?? false}|` +
+      `${questDialogueModal ? `${questDialogueModal.status}:${questDialogueModal.statusMessage ?? ''}` : 'qm_none'}|` +
+      `${merchantModal ? `${merchantModal.playerCoins}:${merchantModal.statusMessage ?? ''}:${merchantModal.items.map((it) => `${it.itemId}:${it.canAfford}:${it.hasInventorySpace}`).join(',')}` : 'mm_none'}|` +
       `${activeRespawnAnchor ? `${activeRespawnAnchor.kind}:${activeRespawnAnchor.bedStructureId ?? ''}` : 'ra_starter'}|` +
       `${waterSt.inWater},${waterSt.isSwimming},${waterSt.isUnderwater},${waterSt.pressureHazard},` +
       `${roundedOxygen},${waterSt.waterType},${waterSt.submersionDepth.toFixed(1)}|` +
@@ -6593,6 +7179,7 @@ export class WorldEngine {
       playerHp: roundedHp,
       playerMaxHp: this.player.maxHp,
       playerLevel: getPlayerProgressionLevel(this.player),
+      playerCoins: this.progressionState.coins,
       hotbarSlots: buildHotbarHudView(this.player.inventory),
       selectedHotbarIndex: this.player.inventory.selectedSlotIndex,
       equippedWeaponName: equippedItem?.name ?? null,
@@ -6606,6 +7193,9 @@ export class WorldEngine {
       workbench: workbenchSnap,
       deathBackpackModal,
       chestModal,
+      starterQuest: starterQuestView,
+      questDialogueModal,
+      merchantModal,
       activeRespawnAnchor,
       rangedAim: {
         active: this.rangedAimCam.isActive(),
@@ -6989,8 +7579,17 @@ export class WorldEngine {
     if (!this.isFreeBuildMode()) {
       this.openWorldBuildings.syncStreamingAround(this.buildingManager, focusX, focusZ, 320, 400);
       this.deathBackpackRenderer.sync(this.deathBackpackStore.getPacks(), elapsed);
+      this.starterProgressionRenderer.sync(
+        this.progressionPlacements,
+        this.progressionState.quest.status,
+        elapsed,
+        this.characterSpawned
+          ? { x: this.player.movement.x, z: this.player.movement.z }
+          : null,
+      );
     } else {
       this.deathBackpackRenderer.sync([], elapsed);
+      this.starterProgressionRenderer.sync(null, 'not_started', elapsed, null);
     }
     const bCullT0 = performance.now();
     this.buildingManager.updateVisibility(
@@ -7155,7 +7754,30 @@ export class WorldEngine {
       const yaw = this.player.sword.isAttacking ? this.player.sword.swingYaw : this.player.special.swingYaw;
       const fwdX = Math.sin(yaw);
       const fwdZ = Math.cos(yaw);
-      const weaponDmg = Math.max(18, getEquippedWeaponDefinition(this.player.inventory)?.baseDamage ?? 22);
+      const combatWeapon = getEffectiveCombatWeaponDefinition(this.player.inventory);
+      const activeMeleeStep = this.player.sword.isAttacking
+        ? getActiveComboStep(this.player.sword, combatWeapon?.meleeCombo ?? SWORD_COMBO_STEPS)
+        : null;
+      const equipStats = computeEquippedStatSummary(this.player.inventory);
+      const dmgRes = calculateCombatDamage(
+        {
+          baseDamage: combatWeapon?.baseDamage ?? COMBAT_BALANCE.weapons.unarmed.baseDamage,
+          attackMultiplier: activeMeleeStep ? (activeMeleeStep.damageMultiplier ?? 1.0) : 1.35,
+          attackKind: activeMeleeStep?.attackKind ?? 'special',
+          critChance: combatWeapon?.critChance ?? COMBAT_BALANCE.weapons.unarmed.critChance,
+          critMultiplier: combatWeapon?.critMultiplier ?? COMBAT_BALANCE.weapons.unarmed.critMultiplier,
+          poiseDamage: activeMeleeStep?.poiseDamage ?? 24,
+          knockback: activeMeleeStep?.knockback ?? 4,
+          attackerPos: { x: this.player.movement.x, z: this.player.movement.z },
+          modifiers: {
+            flatDamageBonus: equipStats.attackBonus,
+            critChanceBonus: equipStats.critChanceBonus,
+          },
+        },
+        { armorMitigation: 0, knockbackResistance: 0 },
+      );
+      const weaponDmg = dmgRes.finalDamage;
+      const maxHitDist = activeMeleeStep ? activeMeleeStep.range : 2.85;
 
       for (let i = 0; i < nearby.length; i++) {
         const actor = nearby[i];
@@ -7164,7 +7786,7 @@ export class WorldEngine {
         const dz = actor.z - this.player.movement.z;
         const dist = Math.hypot(dx, dz);
         const sp = FAUNA_CATALOG[actor.speciesId];
-        if (dist > 2.85 + sp.radius) continue;
+        if (dist > maxHitDist + sp.radius) continue;
         const dot = dist > 0.05 ? (dx * fwdX + dz * fwdZ) / dist : 1;
         if (dot < 0.12 && this.player.special.activeKey !== 'x') continue;
         if (Math.abs(actor.y - this.player.movement.y) > 3.2) continue;
@@ -7195,7 +7817,7 @@ export class WorldEngine {
             worldY: actor.y + sp.height + 0.35,
             worldZ: actor.z,
             amount: res.appliedDamage,
-            isCritical: false,
+            isCritical: dmgRes.isCritical,
             isHeavy: res.killed,
             isPlayerHurt: false,
             isBlocked: false,
@@ -7492,6 +8114,8 @@ export class WorldEngine {
         yawDeg,
       ),
       mapMarkers: this.mapSystem.getMarkers(),
+      starterQuest: this.buildStarterQuestHudView(),
+      questMarkers: this.buildWorldQuestMarkers(),
       perf: {
         drawCalls: this.renderer.info.render.calls,
         triangles: this.renderer.info.render.triangles,
@@ -7610,6 +8234,8 @@ export class WorldEngine {
         hotbarIndex: clampOfficialHotbarIndex(this.player.inventory.selectedSlotIndex),
         inventory: serializePlayerInventory(this.player.inventory),
         respawnAnchor: this.activeRespawnAnchor,
+        coins: this.progressionState.coins,
+        starterQuest: this.progressionState.quest,
       },
       undefined,
       this.isFreeBuildMode() ? FREE_BUILD_PLAYER_STORAGE_PREFIX : undefined,
@@ -10835,6 +11461,7 @@ export class WorldEngine {
     this.resourceNodeRenderer.dispose();
     this.workbenchRenderer.dispose();
     this.deathBackpackRenderer.dispose();
+    this.starterProgressionRenderer.dispose();
     this.animController.dispose();
     this.heroRig.dispose();
     this.faunaRenderer.dispose();

@@ -622,6 +622,8 @@ test('11. Non-destructive respawn resolves starter camp or bed anchor and preser
   bStore.upsertPiece(makeBuildingPiece('build_99', 'foundation', 450, 14, 450), true);
   const dStore = new DeathBackpackStore(seed, storage);
   const inv = createInitialInventory(WORLD_EXPLORATION_CONFIG);
+  setInventorySlotDirect(inv, { area: 'backpack', index: 0 }, { itemId: 'stone_pickaxe', quantity: 1 });
+  setInventorySlotDirect(inv, { area: 'backpack', index: 1 }, { itemId: 'coal', quantity: 4 });
   const deathPack = dStore.createFromPlayerDeath(inv, { x: 452, y: 14, z: 452 });
   assert.equal(deathPack.created, true);
 

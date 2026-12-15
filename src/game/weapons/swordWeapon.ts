@@ -41,13 +41,21 @@ export function createSwordAttackState(): SwordAttackState {
   };
 }
 
-export function getActiveComboStep(state: SwordAttackState): SwordComboStep {
-  return SWORD_COMBO_STEPS[state.currentStepIndex] ?? SWORD_COMBO_STEPS[0];
+export function getActiveComboStep(
+  state: SwordAttackState,
+  steps: readonly SwordComboStep[] = SWORD_COMBO_STEPS,
+): SwordComboStep {
+  const activeSteps = steps.length > 0 ? steps : SWORD_COMBO_STEPS;
+  return activeSteps[state.currentStepIndex] ?? activeSteps[0];
 }
 
-export function requestSwordAttack(state: SwordAttackState, aimYaw: number): boolean {
+export function requestSwordAttack(
+  state: SwordAttackState,
+  aimYaw: number,
+  steps: readonly SwordComboStep[] = SWORD_COMBO_STEPS,
+): boolean {
   if (!state.isAttacking) {
-    startSwing(state, state.nextComboStepIndex, aimYaw);
+    startSwing(state, state.nextComboStepIndex, aimYaw, steps);
     return true;
   }
 
@@ -60,9 +68,15 @@ export function requestSwordAttack(state: SwordAttackState, aimYaw: number): boo
   return false;
 }
 
-function startSwing(state: SwordAttackState, stepIndex: number, yaw: number): void {
+function startSwing(
+  state: SwordAttackState,
+  stepIndex: number,
+  yaw: number,
+  steps: readonly SwordComboStep[] = SWORD_COMBO_STEPS,
+): void {
+  const activeSteps = steps.length > 0 ? steps : SWORD_COMBO_STEPS;
   state.isAttacking = true;
-  state.currentStepIndex = stepIndex % SWORD_COMBO_STEPS.length;
+  state.currentStepIndex = stepIndex % activeSteps.length;
   state.phase = 'windup';
   state.phaseElapsed = 0;
   state.hitAppliedThisSwing = false;
@@ -71,9 +85,9 @@ function startSwing(state: SwordAttackState, stepIndex: number, yaw: number): vo
   state.bufferTimer = 0;
   state.swingYaw = yaw;
 
-  const nextIdx = (state.currentStepIndex + 1) % SWORD_COMBO_STEPS.length;
+  const nextIdx = (state.currentStepIndex + 1) % activeSteps.length;
   state.nextComboStepIndex = nextIdx;
-  const step = SWORD_COMBO_STEPS[state.currentStepIndex];
+  const step = activeSteps[state.currentStepIndex];
   state.comboResetTimer = step.comboWindow > 0 ? step.comboWindow : 0;
 }
 
@@ -112,8 +126,10 @@ export function stepSwordAttack(
   state: SwordAttackState,
   dt: number,
   latestAimYaw: number | null = null,
+  steps: readonly SwordComboStep[] = SWORD_COMBO_STEPS,
 ): SwordTickEvents {
-  const step = getActiveComboStep(state);
+  const activeSteps = steps.length > 0 ? steps : SWORD_COMBO_STEPS;
+  const step = getActiveComboStep(state, activeSteps);
   const events: SwordTickEvents = {
     enteredActive: false,
     canCheckHit: false,
@@ -164,11 +180,15 @@ export function stepSwordAttack(
   if (state.phase === 'recovery') {
     // Responsive combo chaining during late recovery while preserving attack-step weight
     const earlyCancelThreshold = step.recovery * 0.65;
-    if (state.bufferedAttack && state.phaseElapsed >= earlyCancelThreshold && step.step < 3) {
+    if (
+      state.bufferedAttack &&
+      state.phaseElapsed >= earlyCancelThreshold &&
+      step.step < activeSteps.length
+    ) {
       const yaw = latestAimYaw ?? state.swingYaw;
-      startSwing(state, state.nextComboStepIndex, yaw);
+      startSwing(state, state.nextComboStepIndex, yaw, activeSteps);
       events.startedComboFollowup = true;
-      events.step = getActiveComboStep(state);
+      events.step = getActiveComboStep(state, activeSteps);
       return events;
     }
 
@@ -179,14 +199,14 @@ export function stepSwordAttack(
       events.finishedSwing = true;
 
       if (state.bufferedAttack) {
-        const nextStep = step.step === 3 ? 0 : state.nextComboStepIndex;
+        const nextStep = step.step >= activeSteps.length ? 0 : state.nextComboStepIndex;
         const yaw = latestAimYaw ?? state.swingYaw;
-        startSwing(state, nextStep, yaw);
+        startSwing(state, nextStep, yaw, activeSteps);
         events.startedComboFollowup = true;
-        events.step = getActiveComboStep(state);
+        events.step = getActiveComboStep(state, activeSteps);
       } else {
         state.comboResetTimer = step.comboWindow;
-        if (step.step === 3) {
+        if (step.step >= activeSteps.length) {
           state.nextComboStepIndex = 0;
           state.comboResetTimer = 0;
         }

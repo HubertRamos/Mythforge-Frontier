@@ -6,6 +6,7 @@ import { PlayerCharacter } from '../character/playerCharacter';
 import { SENTINEL_ATTACKS, SentinelEnemy } from '../enemies/sentinelEnemy';
 import {
   buildCharacterArmorVisualState,
+  getEffectiveCombatWeaponDefinition,
   getEquippedItem,
   getEquippedWeaponDefinition,
 } from '../equipment/equipmentSystem';
@@ -17,7 +18,7 @@ import {
   getActiveSpecialTiming,
   SPECIAL_ATTACK_SPECS,
 } from '../weapons/specialAttacks';
-import { getActiveComboStep } from '../weapons/swordWeapon';
+import { getActiveComboStep, SWORD_COMBO_STEPS } from '../weapons/swordWeapon';
 import { applyArmorVisualState, CharacterRig } from './characterModel';
 import { EnemyRig } from './enemyModel';
 
@@ -1438,7 +1439,11 @@ export class AnimationController {
       }
     } else if (state === 'attack1' || state === 'attack2' || state === 'attack3') {
       const sw = player.sword;
-      const activeStep = getActiveComboStep(sw);
+      const effectiveWeapon = getEffectiveCombatWeaponDefinition(player.inventory);
+      const activeStep = getActiveComboStep(
+        sw,
+        effectiveWeapon?.meleeCombo ?? SWORD_COMBO_STEPS,
+      );
       const step = activeStep.step;
       const windupDur = activeStep.windup;
       const activeDur = activeStep.activeDuration;
@@ -1474,7 +1479,48 @@ export class AnimationController {
         kneeRX = 0.24;
       }
 
-      if (step === 1) {
+      if (!showSword) {
+        // Combate desarmado (combo de 3 socos: direto, cruzado e gancho pesado)
+        const coil = p < 0.3 ? p / 0.3 : 1 - clamp((p - 0.3) / 0.2, 0, 1);
+        const strike = p < 0.3 ? 0 : clamp((p - 0.3) / 0.32, 0, 1);
+        const extend = strike * (1 - clamp((p - 0.72) / 0.28, 0, 0.48));
+        if (step === 1) {
+          spineRotX = 0.14;
+          spineRotY = -0.32 * coil + 0.58 * extend;
+          shRX = -0.78 * coil - 1.48 * extend;
+          shRY = 0.18 * extend;
+          shRZ = -0.08;
+          elRX = -1.55 * coil - 0.14 * extend;
+          shLX = -0.88;
+          shLY = -0.25;
+          elLX = -1.42;
+        } else if (step === 2) {
+          spineRotX = 0.18;
+          spineRotY = 0.36 * coil - 0.64 * extend;
+          shLX = -0.82 * coil - 1.52 * extend;
+          shLY = -0.18 * coil - 0.22 * extend;
+          shLZ = 0.24 * extend;
+          elLX = -1.48 * coil - 0.18 * extend;
+          shRX = -0.9;
+          shRY = 0.24;
+          elRX = -1.42;
+        } else {
+          if (!movingInRecovery) {
+            hipsY = 0.8;
+            hipLX = -0.42 * extend;
+            kneeLX = 0.52 * extend;
+            hipRX = 0.38 * extend;
+          }
+          spineRotX = 0.26 * extend - 0.12 * coil;
+          spineRotY = -0.58 * coil + 0.72 * extend;
+          shRX = -0.52 * coil - 1.62 * extend;
+          shRY = -0.2 * coil + 0.56 * extend;
+          shRZ = -0.38 * extend;
+          elRX = -1.45 * coil - 0.42 * extend;
+          shLX = -0.82;
+          elLX = -1.36;
+        }
+      } else if (step === 1) {
         // Ataque 1: Corte horizontal rápido (lâmina nivelada horizontalmente)
         const swing = p < 0.3 ? -p / 0.3 : (p - 0.3) / 0.7;
         const arc = p < 0.3 ? -1.25 * (p / 0.3) : -1.25 + 2.65 * clamp(swing, 0, 1);

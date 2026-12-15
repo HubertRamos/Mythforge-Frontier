@@ -64,7 +64,7 @@ export const WORLD_EXPLORATION_CONFIG: GameEnvironmentConfig = {
   unlockAllBuildingPieces: false,
   freeEquipmentTesting: false,
   allowSandboxEnemyTools: false,
-  starterTerraformingKit: true,
+  starterTerraformingKit: false,
   experimentalConnectableWalls: true,
 };
 

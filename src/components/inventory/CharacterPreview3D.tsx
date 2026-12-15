@@ -100,16 +100,20 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({ armorVis
     };
     renderFnRef.current = renderPreview;
 
-    applyArmorVisualState(
-      rig,
-      armorVisual,
-      armorVisual.equippedWeaponId === 'oak_longbow' || armorVisual.equippedWeaponId === 'ashwood_bow',
-    );
     const isBow =
       armorVisual.equippedWeaponId === 'oak_longbow' ||
       armorVisual.equippedWeaponId === 'ashwood_bow';
-    rig.swordPivot.visible = !isBow && armorVisual.equippedWeaponId !== 'building_bench';
+    const isSword =
+      armorVisual.equippedWeaponId === 'ironbrand_sword' ||
+      armorVisual.equippedWeaponId === 'runesteel_sword';
+    applyArmorVisualState(rig, armorVisual, isBow, armorVisual.equippedWeaponId);
+    rig.swordPivot.visible = isSword;
     rig.bowPivot.visible = isBow;
+    rig.shovelPivot.visible = false;
+    rig.pickaxePivot.visible = false;
+    rig.axePivot.visible = false;
+    rig.levelerPivot.visible = false;
+    rig.explosivePivot.visible = false;
     renderPreview();
 
     return () => {
@@ -135,9 +139,17 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({ armorVis
     const isBow =
       armorVisual.equippedWeaponId === 'oak_longbow' ||
       armorVisual.equippedWeaponId === 'ashwood_bow';
-    rig.swordPivot.visible = !isBow && armorVisual.equippedWeaponId !== 'building_bench';
+    const isSword =
+      armorVisual.equippedWeaponId === 'ironbrand_sword' ||
+      armorVisual.equippedWeaponId === 'runesteel_sword';
+    rig.swordPivot.visible = isSword;
     rig.bowPivot.visible = isBow;
-    applyArmorVisualState(rig, armorVisual, isBow);
+    rig.shovelPivot.visible = false;
+    rig.pickaxePivot.visible = false;
+    rig.axePivot.visible = false;
+    rig.levelerPivot.visible = false;
+    rig.explosivePivot.visible = false;
+    applyArmorVisualState(rig, armorVisual, isBow, armorVisual.equippedWeaponId);
     renderFnRef.current?.();
   }, [armorVisual]);
 

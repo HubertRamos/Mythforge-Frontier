@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StarterQuestHudView, WorldQuestMapMarker } from '../../game/core/types';
 import { WORLD_HALF_SIZE, WORLD_SIZE } from '../../game/world/worldConfig';
 import {
   MAP_CELL_SIZE,
@@ -20,6 +21,8 @@ export interface WorldMapModalProps {
   telemetry: MapPlayerTelemetry;
   stats: MapExplorationStats;
   markers: readonly MapMarker[];
+  questMarkers?: readonly WorldQuestMapMarker[];
+  starterQuest?: StarterQuestHudView | null;
   initialLayer?: MapLayerMode;
   onClose: () => void;
   onCreateMarker: (input: {
@@ -48,6 +51,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   telemetry,
   stats,
   markers,
+  questMarkers = [],
+  starterQuest = null,
   initialLayer,
   onClose,
   onCreateMarker,
@@ -595,6 +600,57 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       ctx.fillText(mk.name, pt.sx, pt.sy - 15);
     }
 
+    if (layer === 'surface' && questMarkers.length > 0) {
+      const placedLabels: Array<{ x: number; y: number }> = [];
+      for (let qi = 0; qi < questMarkers.length; qi++) {
+        const qm = questMarkers[qi];
+        const pt = worldToScreen(qm.x, qm.z, cssW, cssH);
+        const color =
+          qm.kind === 'quest_parcel'
+            ? '#34d399'
+            : qm.kind === 'merchant'
+              ? '#fbbf24'
+              : '#fde047';
+        const glyph = qm.kind === 'merchant' ? '$' : qm.kind === 'quest_parcel' ? '◆' : '!';
+
+        ctx.fillStyle = '#090e16';
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(pt.sx, pt.sy, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = color;
+        ctx.font = '800 10px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(glyph, pt.sx, pt.sy + 0.5);
+
+        const candidateOffsets = [16, 30, 44, -28];
+        let labelY = pt.sy + 15;
+        for (const off of candidateOffsets) {
+          const testY = pt.sy + off;
+          const collides = placedLabels.some(
+            (p) => Math.abs(p.x - pt.sx) < 92 && Math.abs(p.y - testY) < 13,
+          );
+          if (!collides) {
+            labelY = testY;
+            break;
+          }
+        }
+        placedLabels.push({ x: pt.sx, y: labelY });
+
+        ctx.font = '600 10px Inter, system-ui, sans-serif';
+        const metrics = ctx.measureText(qm.label);
+        const padW = metrics.width + 8;
+        ctx.fillStyle = 'rgba(8, 12, 18, 0.88)';
+        ctx.fillRect(pt.sx - padW / 2, labelY - 7, padW, 13);
+        ctx.fillStyle = color;
+        ctx.fillText(qm.label, pt.sx, labelY);
+      }
+    }
+
     // 5. Target coordinate pin preview
     const tPt = worldToScreen(targetCoords.x, targetCoords.z, cssW, cssH);
     ctx.strokeStyle = 'rgba(250, 204, 21, 0.8)';
@@ -656,6 +712,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     telemetry,
     stats,
     markers,
+    questMarkers,
     targetCoords.x,
     targetCoords.z,
     selectedMarkerId,
@@ -1026,6 +1083,43 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 <span>Sociedades: {stats.discoveredSocietyCount}</span>
               </div>
             </section>
+
+            {starterQuest && (starterQuest.objectiveText || questMarkers.length > 0) && (
+              <section
+                data-testid="map-quest-panel"
+                className="p-2.5 bg-[#111a28] border border-[#c79248]/55 flex flex-col gap-1.5"
+              >
+                <h3 className="text-[11px] font-bold uppercase tracking-wider text-[#f4d799]">
+                  Pedralva · {starterQuest.title}
+                </h3>
+                {starterQuest.objectiveText && (
+                  <p className="text-xs text-[#e2e8f0] leading-snug">
+                    {starterQuest.objectiveText}
+                  </p>
+                )}
+                {questMarkers.length > 0 && (
+                  <div className="flex flex-col gap-1 mt-0.5">
+                    {questMarkers.map((qm) => (
+                      <button
+                        key={qm.id}
+                        type="button"
+                        onClick={() => {
+                          setLayer('surface');
+                          setViewCenter({ x: qm.x, z: qm.z });
+                          setZoom((z) => Math.max(z, 6));
+                        }}
+                        className="flex items-center justify-between px-2 py-1 bg-[#0b121c] hover:bg-[#162336] border border-[#2a3b52] text-[11px] text-left cursor-pointer"
+                      >
+                        <span className="font-semibold text-[#fde047] truncate">{qm.label}</span>
+                        <span className="font-mono text-[10px] text-[#94a3b8] tabular-nums ml-2">
+                          {Math.round(qm.x)}, {Math.round(qm.z)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
 
             {/* Create Marker Form */}
             <section className="p-2.5 bg-[#111a28] border border-[#2a3b52] flex flex-col gap-2">

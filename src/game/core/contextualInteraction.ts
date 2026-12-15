@@ -10,7 +10,17 @@ import { getTerrainHeightAt } from './math';
 import { InteractableDef, TerrainZone, Vec3 } from './types';
 
 export interface ContextualInteractableSelection {
-  kind: 'door' | 'waystone' | 'workbench' | 'forage' | 'death_backpack' | 'chest' | 'bed';
+  kind:
+    | 'door'
+    | 'waystone'
+    | 'workbench'
+    | 'forage'
+    | 'death_backpack'
+    | 'chest'
+    | 'bed'
+    | 'npc_quest'
+    | 'npc_merchant'
+    | 'quest_parcel';
   id: string;
   name: string;
   actionLabel: string;
@@ -25,6 +35,18 @@ export interface ContextualDeathBackpackRef {
   itemCount: number;
 }
 
+export interface ContextualWorldInteractableRef {
+  kind: 'npc_quest' | 'npc_merchant' | 'quest_parcel';
+  id: string;
+  name: string;
+  actionLabel: string;
+  triggerKeyLabel?: string;
+  x: number;
+  y: number;
+  z: number;
+  maxRange?: number;
+}
+
 export interface SelectContextualInteractableInput {
   playerPos: Vec3;
   playerYaw: number;
@@ -34,6 +56,7 @@ export interface SelectContextualInteractableInput {
   waystone: InteractableDef | null;
   workbenches?: readonly WorkbenchStationRecord[];
   deathBackpacks?: readonly ContextualDeathBackpackRef[];
+  worldInteractables?: readonly ContextualWorldInteractableRef[];
   terrainZones: readonly TerrainZone[];
   blocked: boolean;
 }
@@ -70,6 +93,7 @@ export function selectContextualInteractable(
     waystone,
     workbenches,
     deathBackpacks,
+    worldInteractables,
     terrainZones,
   } = input;
   const fwdX = Math.sin(playerYaw);
@@ -231,6 +255,41 @@ export function selectContextualInteractable(
           id: waystone.id,
           name: waystone.name,
           actionLabel: 'Ativar Pedra Rúnica [E]',
+        };
+      }
+    }
+  }
+
+  if (worldInteractables && worldInteractables.length > 0) {
+    for (let i = 0; i < worldInteractables.length; i++) {
+      const wi = worldInteractables[i];
+      const dx = wi.x - playerPos.x;
+      const dz = wi.z - playerPos.z;
+      const horizDist = Math.hypot(dx, dz);
+      const dy = Math.abs(wi.y - playerPos.y);
+      const maxRange = wi.maxRange ?? 3.8;
+      if (horizDist > maxRange || dy > 2.8) continue;
+
+      const dot = horizDist > 0.05 ? (dx * fwdX + dz * fwdZ) / horizDist : 1;
+      let score = horizDist - dot * 0.9 - 0.12;
+      if (aimRayOrigin && aimRayDir) {
+        const ray = rayToPointDistance(aimRayOrigin, aimRayDir, {
+          x: wi.x,
+          y: wi.y + (wi.kind === 'quest_parcel' ? 0.38 : 1.05),
+          z: wi.z,
+        });
+        if (ray.alongDist > 0.1 && ray.perpDist < 1.35) {
+          score -= (1.35 - ray.perpDist) * 1.45;
+        }
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        best = {
+          kind: wi.kind,
+          id: wi.id,
+          name: wi.name,
+          actionLabel: wi.actionLabel,
+          triggerKeyLabel: wi.triggerKeyLabel ?? '[F]',
         };
       }
     }

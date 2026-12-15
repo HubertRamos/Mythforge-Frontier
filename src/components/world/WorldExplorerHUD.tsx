@@ -108,7 +108,7 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
       {/* Top Controls: Top-Right compact bar in Character Mode (stacks below zone badge on <640px), Top-Left in Aerial Mode */}
       <div
         className={`fixed flex flex-wrap items-center gap-1.5 sm:gap-2 pointer-events-auto max-w-[calc(100vw-16px)] ${
-          isCharacterMode ? 'top-10 right-2 sm:top-3 sm:right-3 justify-end' : 'top-2 left-2 sm:top-3 sm:left-3'
+          isCharacterMode ? 'top-11 right-2 sm:top-3 sm:right-3 justify-end' : 'top-2 left-2 sm:top-3 sm:left-3'
         }`}
       >
         {!isCharacterMode && (

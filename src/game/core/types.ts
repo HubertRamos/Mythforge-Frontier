@@ -417,6 +417,56 @@ export interface RespawnAnchorHudView {
   bedStructureId?: string;
 }
 
+export interface StarterQuestHudView {
+  questId: string;
+  title: string;
+  status: 'not_started' | 'active' | 'parcel_collected' | 'completed';
+  rewardClaimed: boolean;
+  rewardCoins: number;
+  objectiveText: string | null;
+  giverName: string;
+}
+
+export interface QuestDialogueModalSnapshot {
+  questId: string;
+  npcName: string;
+  title: string;
+  status: 'not_started' | 'active' | 'parcel_collected' | 'completed';
+  rewardClaimed: boolean;
+  rewardCoins: number;
+  objectiveText: string | null;
+  statusMessage: string | null;
+}
+
+export interface MerchantModalItemView {
+  itemId: string;
+  name: string;
+  iconId: string;
+  description: string;
+  roleHint: string;
+  price: number;
+  canAfford: boolean;
+  hasInventorySpace: boolean;
+  disabledReason: string | null;
+}
+
+export interface MerchantModalSnapshot {
+  merchantId: string;
+  merchantName: string;
+  playerCoins: number;
+  items: readonly MerchantModalItemView[];
+  statusMessage: string | null;
+}
+
+export interface WorldQuestMapMarker {
+  id: string;
+  kind: 'quest_giver' | 'merchant' | 'quest_parcel';
+  label: string;
+  x: number;
+  y?: number;
+  z: number;
+}
+
 export interface HUDStateSnapshot {
   phase: GamePhase;
   environmentMode: 'test_sandbox' | 'campaign';
@@ -424,6 +474,7 @@ export interface HUDStateSnapshot {
   playerHp: number;
   playerMaxHp: number;
   playerLevel: number | null;
+  playerCoins: number;
   hotbarSlots: readonly HotbarSlotHudView[];
   selectedHotbarIndex: number;
   equippedWeaponName: string | null;
@@ -442,7 +493,17 @@ export interface HUDStateSnapshot {
   elapsedSeconds: number;
   damagePopups: readonly DamagePopupHudView[];
   contextualInteractable?: {
-    kind: 'door' | 'waystone' | 'workbench' | 'forage' | 'death_backpack' | 'chest' | 'bed';
+    kind:
+      | 'door'
+      | 'waystone'
+      | 'workbench'
+      | 'forage'
+      | 'death_backpack'
+      | 'chest'
+      | 'bed'
+      | 'npc_quest'
+      | 'npc_merchant'
+      | 'quest_parcel';
     id: string;
     name: string;
     actionLabel: string;
@@ -456,5 +517,8 @@ export interface HUDStateSnapshot {
   deathBackpackModal?: DeathBackpackModalSnapshot | null;
   chestModal?: ChestModalSnapshot | null;
   activeRespawnAnchor?: RespawnAnchorHudView | null;
+  starterQuest?: StarterQuestHudView | null;
+  questDialogueModal?: QuestDialogueModalSnapshot | null;
+  merchantModal?: MerchantModalSnapshot | null;
   persistenceWarning?: string | null;
 }

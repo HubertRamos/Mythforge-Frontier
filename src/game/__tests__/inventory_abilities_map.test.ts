@@ -95,7 +95,9 @@ test('1.2 Item stacking respects category caps, merges compatible items, and nev
   assert.equal(getMaxStackForItem('healing_draught'), 16);
   assert.equal(getMaxStackForItem('iron_helm'), 1);
 
-  // Campaign starts with 4 raw_iron in backpackSlots[2]; adding 70 merges up to 64 + creates 10 overflow
+  // Seed backpackSlots[1] = wood_timber x1 and backpackSlots[2] = raw_iron x4; adding 70 merges up to 64 + creates 10 overflow
+  inv.backpackSlots[1] = { itemId: 'wood_timber', quantity: 1 };
+  inv.backpackSlots[2] = { itemId: 'raw_iron', quantity: 4 };
   const res = addItemToBackpack(inv, 'raw_iron', 70);
   assert.equal(res.added, 70);
   assert.equal(inv.backpackSlots[2]?.quantity, 64);

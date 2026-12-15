@@ -11,6 +11,7 @@ import {
 } from '../enemies/sentinelEnemy';
 import {
   computeEquippedStatSummary,
+  getEffectiveCombatWeaponDefinition,
   getEquippedWeaponDefinition,
 } from '../equipment/equipmentSystem';
 import { DEFAULT_DODGE_CONFIG, isDodgeInvulnerable, WaterSamplerFn } from '../movement/movementSystem';
@@ -253,12 +254,13 @@ export function stepCombatSimulation(
     events.playerSwordSwingStarted = swordTick.step.step;
   }
 
-  // 1. Basic 3-hit sword multi-target hit detection (prevents duplicate hit per enemy per swing)
+  // 1. Basic 3-hit melee (sword or unarmed fists) multi-target hit detection
   if (swordTick.canCheckHit) {
-    const baseDmg = equippedWeapon?.baseDamage ?? swordTick.step.damage;
+    const combatWeapon = equippedWeapon ?? getEffectiveCombatWeaponDefinition(player.inventory);
+    const baseDmg = combatWeapon?.baseDamage ?? swordTick.step.damage;
     const attackMult = swordTick.step.damageMultiplier ?? swordTick.step.damage / Math.max(1, baseDmg);
-    const critChance = equippedWeapon?.critChance ?? COMBAT_BALANCE.weapons.sword.critChance;
-    const critMult = equippedWeapon?.critMultiplier ?? COMBAT_BALANCE.weapons.sword.critMultiplier;
+    const critChance = combatWeapon?.critChance ?? COMBAT_BALANCE.weapons.sword.critChance;
+    const critMult = combatWeapon?.critMultiplier ?? COMBAT_BALANCE.weapons.sword.critMultiplier;
     const poiseDmg = swordTick.step.poiseDamage ?? (swordTick.step.step === 3 ? 2.2 : 1);
     const attackKind = swordTick.step.attackKind ?? (swordTick.step.step === 3 ? 'heavy' : 'light');
 

@@ -38,6 +38,7 @@ import {
   getWeaponDefinition,
   HUNTER_LONGBOW_DEF,
   IRONBRAND_SWORD_DEF,
+  UNARMED_FISTS_DEF,
   WeaponDefinition,
 } from '../weapons/weaponRegistry';
 
@@ -321,111 +322,111 @@ export function createInitialInventory(
   ).fill(null);
   const equipmentSlots = createEmptyEquipmentRecord();
 
-  slots[0] = IRONBRAND_SWORD_ITEM;
-  hotbarStacks[0] = { itemId: IRONBRAND_SWORD_ITEM.id, quantity: 1 };
-  equipmentSlots.mainHand = { itemId: IRONBRAND_SWORD_ITEM.id, quantity: 1 };
+  const isCampaignEmptyStart =
+    environment?.mode === 'campaign' &&
+    !environment?.freeEquipmentTesting &&
+    !environment?.freeBuildMode;
 
-  if (environment?.freeEquipmentTesting) {
-    slots[1] = HUNTER_BOW_ITEM;
-    hotbarStacks[1] = { itemId: HUNTER_BOW_ITEM.id, quantity: 1 };
+  if (!isCampaignEmptyStart) {
+    slots[0] = IRONBRAND_SWORD_ITEM;
+    hotbarStacks[0] = { itemId: IRONBRAND_SWORD_ITEM.id, quantity: 1 };
+    equipmentSlots.mainHand = { itemId: IRONBRAND_SWORD_ITEM.id, quantity: 1 };
 
-    // Test sandbox starter items in backpack so equipping, stacking, splitting, and crafting can be tested right away
-    backpackSlots[0] = { itemId: 'iron_helm', quantity: 1 };
-    backpackSlots[1] = { itemId: 'vanguard_chestplate', quantity: 1 };
-    backpackSlots[2] = { itemId: 'leather_gloves', quantity: 1 };
-    backpackSlots[3] = { itemId: 'iron_greaves', quantity: 1 };
-    backpackSlots[4] = { itemId: 'scout_boots', quantity: 1 };
-    backpackSlots[5] = { itemId: 'vanguard_buckler', quantity: 1 };
-    backpackSlots[6] = { itemId: 'bronze_signet', quantity: 1 };
-    backpackSlots[7] = { itemId: 'sky_amulet', quantity: 1 };
-    backpackSlots[8] = { itemId: 'healing_draught', quantity: 4 };
-    backpackSlots[9] = { itemId: 'hunting_arrows', quantity: 32 };
-    backpackSlots[10] = { itemId: 'raw_iron', quantity: 24 };
-    backpackSlots[11] = { itemId: 'wood_timber', quantity: 32 };
-    backpackSlots[12] = { itemId: 'forged_stone', quantity: 24 };
-    backpackSlots[13] = { itemId: 'arcane_shard', quantity: 12 };
-  } else {
-    // Campaign minimal starter supplies
-    backpackSlots[0] = { itemId: 'healing_draught', quantity: 2 };
-    backpackSlots[1] = { itemId: 'wood_timber', quantity: 6 };
-    backpackSlots[2] = { itemId: 'raw_iron', quantity: 4 };
-  }
+    if (environment?.freeEquipmentTesting) {
+      slots[1] = HUNTER_BOW_ITEM;
+      hotbarStacks[1] = { itemId: HUNTER_BOW_ITEM.id, quantity: 1 };
 
-  if (environment?.starterTerraformingKit) {
-    const shovelDef = getItemDefinition('camp_shovel');
-    const pickDef = getItemDefinition('iron_pickaxe');
-    const levelerDef = getItemDefinition('terrain_leveler');
-    const axeDef = getItemDefinition('woodcutter_axe');
-    const shovelMax = shovelDef?.maxDurability ?? 140;
-    const pickMax = pickDef?.maxDurability ?? 160;
-    const levelerMax = levelerDef?.maxDurability ?? 240;
-    const axeMax = axeDef?.maxDurability ?? 200;
-
-    const isSandboxOrFreeBuild =
-      Boolean(environment?.freeBuildMode) ||
-      environment?.mode === 'test_sandbox' ||
-      Boolean(environment?.freeEquipmentTesting);
-
-    // In Normal World (Espaço 1: Espada, Espaço 2: Picareta, Espaço 7: Mesa de Construção)
-    const pickaxeSlotIndex = !environment?.freeEquipmentTesting ? 1 : 3;
-
-    slots[2] = createEquipmentItemDefFromId('camp_shovel');
-    hotbarStacks[2] = {
-      itemId: 'camp_shovel',
-      quantity: 1,
-      durability: shovelMax,
-      maxDurability: shovelMax,
-    };
-    slots[pickaxeSlotIndex] = createEquipmentItemDefFromId('iron_pickaxe');
-    hotbarStacks[pickaxeSlotIndex] = {
-      itemId: 'iron_pickaxe',
-      quantity: 1,
-      durability: pickMax,
-      maxDurability: pickMax,
-    };
-    slots[4] = createEquipmentItemDefFromId('terrain_leveler');
-    hotbarStacks[4] = {
-      itemId: 'terrain_leveler',
-      quantity: 1,
-      durability: levelerMax,
-      maxDurability: levelerMax,
-    };
-
-    if (environment?.freeBuildMode || !isSandboxOrFreeBuild) {
-      // Both Free Build and Campaign Exploration start with woodcutter_axe for tree & log gathering
-      slots[5] = createEquipmentItemDefFromId('woodcutter_axe');
-      hotbarStacks[5] = {
-        itemId: 'woodcutter_axe',
-        quantity: 1,
-        durability: axeMax,
-        maxDurability: axeMax,
-      };
-    } else {
-      slots[5] = createEquipmentItemDefFromId('blasting_charge');
-      hotbarStacks[5] = {
-        itemId: 'blasting_charge',
-        quantity: 4,
-      };
+      // Test sandbox starter items in backpack so equipping, stacking, splitting, and crafting can be tested right away
+      backpackSlots[0] = { itemId: 'iron_helm', quantity: 1 };
+      backpackSlots[1] = { itemId: 'vanguard_chestplate', quantity: 1 };
+      backpackSlots[2] = { itemId: 'leather_gloves', quantity: 1 };
+      backpackSlots[3] = { itemId: 'iron_greaves', quantity: 1 };
+      backpackSlots[4] = { itemId: 'scout_boots', quantity: 1 };
+      backpackSlots[5] = { itemId: 'vanguard_buckler', quantity: 1 };
+      backpackSlots[6] = { itemId: 'bronze_signet', quantity: 1 };
+      backpackSlots[7] = { itemId: 'sky_amulet', quantity: 1 };
+      backpackSlots[8] = { itemId: 'healing_draught', quantity: 4 };
+      backpackSlots[9] = { itemId: 'hunting_arrows', quantity: 32 };
+      backpackSlots[10] = { itemId: 'raw_iron', quantity: 24 };
+      backpackSlots[11] = { itemId: 'wood_timber', quantity: 32 };
+      backpackSlots[12] = { itemId: 'forged_stone', quantity: 24 };
+      backpackSlots[13] = { itemId: 'arcane_shard', quantity: 12 };
     }
 
-    if (isSandboxOrFreeBuild) {
-      backpackSlots[14] = { itemId: 'earth_soil', quantity: 24 };
-      backpackSlots[15] = { itemId: 'coastal_sand', quantity: 16 };
-      backpackSlots[16] = { itemId: 'river_gravel', quantity: 16 };
-      backpackSlots[17] = {
-        itemId: 'reinforced_shovel',
+    if (environment?.starterTerraformingKit) {
+      const shovelDef = getItemDefinition('camp_shovel');
+      const pickDef = getItemDefinition('iron_pickaxe');
+      const levelerDef = getItemDefinition('terrain_leveler');
+      const axeDef = getItemDefinition('woodcutter_axe');
+      const shovelMax = shovelDef?.maxDurability ?? 140;
+      const pickMax = pickDef?.maxDurability ?? 160;
+      const levelerMax = levelerDef?.maxDurability ?? 240;
+      const axeMax = axeDef?.maxDurability ?? 200;
+
+      const isSandboxOrFreeBuild =
+        Boolean(environment?.freeBuildMode) ||
+        environment?.mode === 'test_sandbox' ||
+        Boolean(environment?.freeEquipmentTesting);
+
+      const pickaxeSlotIndex = !environment?.freeEquipmentTesting ? 1 : 3;
+
+      slots[2] = createEquipmentItemDefFromId('camp_shovel');
+      hotbarStacks[2] = {
+        itemId: 'camp_shovel',
         quantity: 1,
-        durability: 260,
-        maxDurability: 260,
+        durability: shovelMax,
+        maxDurability: shovelMax,
       };
-      backpackSlots[18] = {
-        itemId: 'runesteel_pickaxe',
+      slots[pickaxeSlotIndex] = createEquipmentItemDefFromId('iron_pickaxe');
+      hotbarStacks[pickaxeSlotIndex] = {
+        itemId: 'iron_pickaxe',
         quantity: 1,
-        durability: 320,
-        maxDurability: 320,
+        durability: pickMax,
+        maxDurability: pickMax,
       };
-      if (environment?.freeBuildMode) {
-        backpackSlots[19] = { itemId: 'blasting_charge', quantity: 4 };
+      slots[4] = createEquipmentItemDefFromId('terrain_leveler');
+      hotbarStacks[4] = {
+        itemId: 'terrain_leveler',
+        quantity: 1,
+        durability: levelerMax,
+        maxDurability: levelerMax,
+      };
+
+      if (environment?.freeBuildMode || !isSandboxOrFreeBuild) {
+        slots[5] = createEquipmentItemDefFromId('woodcutter_axe');
+        hotbarStacks[5] = {
+          itemId: 'woodcutter_axe',
+          quantity: 1,
+          durability: axeMax,
+          maxDurability: axeMax,
+        };
+      } else {
+        slots[5] = createEquipmentItemDefFromId('blasting_charge');
+        hotbarStacks[5] = {
+          itemId: 'blasting_charge',
+          quantity: 4,
+        };
+      }
+
+      if (isSandboxOrFreeBuild) {
+        backpackSlots[14] = { itemId: 'earth_soil', quantity: 24 };
+        backpackSlots[15] = { itemId: 'coastal_sand', quantity: 16 };
+        backpackSlots[16] = { itemId: 'river_gravel', quantity: 16 };
+        backpackSlots[17] = {
+          itemId: 'reinforced_shovel',
+          quantity: 1,
+          durability: 260,
+          maxDurability: 260,
+        };
+        backpackSlots[18] = {
+          itemId: 'runesteel_pickaxe',
+          quantity: 1,
+          durability: 320,
+          maxDurability: 320,
+        };
+        if (environment?.freeBuildMode) {
+          backpackSlots[19] = { itemId: 'blasting_charge', quantity: 4 };
+        }
       }
     }
   }
@@ -634,6 +635,18 @@ export function getEquippedWeaponDefinition(
   }
   if (item.kind === 'bow') {
     return HUNTER_LONGBOW_DEF;
+  }
+  return null;
+}
+
+export function getEffectiveCombatWeaponDefinition(
+  inventory: EquipmentInventoryState,
+): WeaponDefinition | null {
+  const equipped = getEquippedWeaponDefinition(inventory);
+  if (equipped) return equipped;
+  const item = getEquippedItem(inventory);
+  if (!item) {
+    return UNARMED_FISTS_DEF;
   }
   return null;
 }

@@ -74,6 +74,20 @@ export const ASHWOOD_BOW_DEF: WeaponDefinition = {
   critChance: COMBAT_BALANCE.weapons.bow.critChance + 0.05,
 };
 
+export const UNARMED_FISTS_DEF: WeaponDefinition = {
+  id: 'unarmed_fists',
+  name: 'Punhos',
+  category: 'melee',
+  equipmentKind: 'weapon',
+  iconId: 'ironbrand_sword',
+  baseDamage: COMBAT_BALANCE.weapons.unarmed.baseDamage,
+  critChance: COMBAT_BALANCE.weapons.unarmed.critChance,
+  critMultiplier: COMBAT_BALANCE.weapons.unarmed.critMultiplier,
+  supportsDefense: false,
+  meleeCombo: COMBAT_BALANCE.weapons.unarmed.steps,
+  specialKeys: [],
+};
+
 export const WEAPON_REGISTRY: Record<string, WeaponDefinition> = {
   [IRONBRAND_SWORD_DEF.id]: IRONBRAND_SWORD_DEF,
   [RUNESTEEL_SWORD_DEF.id]: RUNESTEEL_SWORD_DEF,
