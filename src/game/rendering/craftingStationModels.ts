@@ -512,6 +512,7 @@ function buildCampfireStructure(
     }
   }
 
+  group.userData.flameMeshes = flames;
   return { group, anim: { flames } };
 }
 
@@ -971,12 +972,15 @@ export function animateCraftingStationStructure(
   anim: CraftingStationAnimHandles | undefined,
   elapsed: number,
   seedOffset = 0,
+  lit = true,
 ): void {
   if (!anim) return;
   const t = elapsed + seedOffset;
   if (anim.flames) {
     for (let i = 0; i < anim.flames.length; i++) {
       const f = anim.flames[i];
+      f.visible = lit;
+      if (!lit) continue;
       const phase = t * (6.2 + (i % 3) * 1.1) + i * 1.37;
       f.scale.set(
         0.94 + Math.sin(phase * 1.3) * 0.08,

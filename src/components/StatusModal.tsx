@@ -20,20 +20,38 @@ export const StatusModal: React.FC<StatusModalProps> = ({
 
   const isPaused = hud.phase === 'paused';
   const isVictory = hud.phase === 'victory';
+  const isOpenWorld =
+    hud.environmentLabel === 'Mundo 3D' || hud.environmentLabel === 'Construção Livre';
 
   const title = isPaused
-    ? 'Paused'
+    ? isOpenWorld
+      ? 'Pausado'
+      : 'Paused'
     : isVictory
       ? 'Sentinel Vanquished'
-      : 'Fallen in the Frontier';
+      : isOpenWorld
+        ? 'Você Caiu na Fronteira'
+        : 'Fallen in the Frontier';
 
   const subtitle = isPaused
-    ? hud.environmentLabel === 'Mundo 3D'
-      ? 'Exploração do Mundo 3D pausada'
+    ? isOpenWorld
+      ? hud.environmentLabel === 'Construção Livre'
+        ? 'Modo Construção Livre pausado'
+        : 'Exploração do Mundo 3D pausada'
       : 'Arena simulation halted'
     : isVictory
       ? 'The Forgebane Sentinel has been defeated.'
-      : 'Your adventurer fell before the Sentinel.';
+      : isOpenWorld
+        ? hud.deathBackpackCount && hud.deathBackpackCount > 0
+          ? 'Seus itens ficaram guardados em uma mochila de morte no local da queda. Retorne para recuperá-los.'
+          : 'Você retornará ao acampamento inicial com segurança para continuar sua exploração.'
+        : 'Your adventurer fell before the Sentinel.';
+
+  const primaryActionLabel = isVictory
+    ? 'Fight Again'
+    : isOpenWorld
+      ? 'Renascer no Acampamento'
+      : 'Try Again';
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#0b0f15]/78">
@@ -50,7 +68,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
         <div className="grid grid-cols-3 gap-2.5 mb-6">
           <div className="p-3 bg-[#10151c] border border-[#334155]">
             <div className="text-[10px] uppercase tracking-wider text-[#94a3b8] font-bold">
-              Time
+              {isOpenWorld ? 'Tempo' : 'Time'}
             </div>
             <div className="text-lg font-bold tabular-nums text-[#f4efe6]">
               {hud.elapsedSeconds}s
@@ -58,7 +76,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
           </div>
           <div className="p-3 bg-[#10151c] border border-[#334155]">
             <div className="text-[10px] uppercase tracking-wider text-[#94a3b8] font-bold">
-              Dmg Dealt
+              {isOpenWorld ? 'Dano Causado' : 'Dmg Dealt'}
             </div>
             <div className="text-lg font-bold tabular-nums text-[#7dd3fc]">
               {hud.damageDealt}
@@ -66,7 +84,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
           </div>
           <div className="p-3 bg-[#10151c] border border-[#334155]">
             <div className="text-[10px] uppercase tracking-wider text-[#94a3b8] font-bold">
-              Dmg Taken
+              {isOpenWorld ? 'Dano Sofrido' : 'Dmg Taken'}
             </div>
             <div className="text-lg font-bold tabular-nums text-[#fca5a5]">
               {hud.damageTaken}
@@ -84,7 +102,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
               }}
               className="flex-1 px-5 py-2.5 text-sm font-bold uppercase tracking-wider text-[#141920] bg-[#d4a054] hover:bg-[#e4b468] border border-[#f3d49b] cursor-pointer"
             >
-              Resume
+              {isOpenWorld ? 'Continuar' : 'Resume'}
             </button>
           ) : (
             <button
@@ -96,7 +114,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
               }}
               className="flex-1 px-5 py-2.5 text-sm font-bold uppercase tracking-wider text-[#141920] bg-[#d4a054] hover:bg-[#e4b468] border border-[#f3d49b] cursor-pointer"
             >
-              {isVictory ? 'Fight Again' : 'Try Again'}
+              {primaryActionLabel}
             </button>
           )}
 
@@ -109,7 +127,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
               }}
               className="px-4 py-2.5 text-sm font-bold uppercase tracking-wider text-[#e2e8f0] bg-[#222b37] hover:bg-[#2c3848] border border-[#475569] cursor-pointer"
             >
-              Restart
+              {isOpenWorld ? 'Reiniciar' : 'Restart'}
             </button>
           )}
 
@@ -121,7 +139,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
             }}
             className="px-4 py-2.5 text-sm font-bold uppercase tracking-wider text-[#cbd5e1] bg-[#1b222c] hover:bg-[#252f3d] border border-[#3e4c5e] cursor-pointer"
           >
-            Title
+            {isOpenWorld ? 'Menu Inicial' : 'Title'}
           </button>
         </div>
       </div>

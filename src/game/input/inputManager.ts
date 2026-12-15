@@ -47,6 +47,7 @@ export interface InputCallbacks {
   onWorkbenchRecipeBookToggle?: () => void;
   onWorkbenchBookTurn?: (dir: -1 | 1) => void;
   onWorkbenchBookSelectGuide?: () => void;
+  onCustomModalClose?: () => void;
 }
 
 const MAX_MOUSE_DELTA_PX = 140;
@@ -79,6 +80,7 @@ export class InputManager {
   private catalogOpen = false;
   private inventoryOpen = false;
   private mapOpen = false;
+  private customModalOpen = false;
   private chargingSpecialActive = false;
   private placementCancelled = false;
   private rangedAimActive = false;
@@ -178,7 +180,7 @@ export class InputManager {
   }
 
   public isUiModalOpen(): boolean {
-    return this.catalogOpen || this.inventoryOpen || this.mapOpen;
+    return this.catalogOpen || this.inventoryOpen || this.mapOpen || this.customModalOpen;
   }
 
   public setChargingSpecialActive(active: boolean): void {
@@ -190,11 +192,11 @@ export class InputManager {
   }
 
   public isShiftHeldDown(): boolean {
-    return this.gameActive && !this.inventoryOpen && !this.mapOpen && this.isShiftHeld;
+    return this.gameActive && !this.inventoryOpen && !this.mapOpen && !this.customModalOpen && this.isShiftHeld;
   }
 
   public getSwimVerticalInput(): number {
-    if (!this.gameActive || this.inventoryOpen || this.mapOpen) return 0;
+    if (!this.gameActive || this.inventoryOpen || this.mapOpen || this.customModalOpen) return 0;
     const up = this.keysHeld.has('Space') ? 1 : 0;
     const down =
       this.keysHeld.has('ControlLeft') ||
@@ -217,6 +219,24 @@ export class InputManager {
     this.cursorNdcY = Math.max(-1, Math.min(1, ny));
   }
 
+  public setCustomModalOpen(open: boolean): void {
+    if (this.customModalOpen === open) return;
+    this.customModalOpen = open;
+    if (open) {
+      this.clearHeldInputs();
+      this.setRangedAimActive(false);
+      this.exitPointerLock();
+      this.domElement.style.cursor = 'default';
+    } else if (this.gameActive && !this.catalogOpen && !this.inventoryOpen && !this.mapOpen) {
+      if (this.buildingActive) {
+        this.domElement.style.cursor = 'default';
+      } else {
+        this.domElement.style.cursor = 'none';
+        this.requestPointerLock();
+      }
+    }
+  }
+
   public setInventoryOpen(open: boolean): void {
     if (this.inventoryOpen === open) return;
     this.inventoryOpen = open;
@@ -225,7 +245,7 @@ export class InputManager {
       this.setRangedAimActive(false);
       this.exitPointerLock();
       this.domElement.style.cursor = 'default';
-    } else if (this.gameActive && !this.catalogOpen && !this.mapOpen) {
+    } else if (this.gameActive && !this.catalogOpen && !this.mapOpen && !this.customModalOpen) {
       if (this.buildingActive) {
         this.domElement.style.cursor = 'default';
       } else {
@@ -243,7 +263,7 @@ export class InputManager {
       this.setRangedAimActive(false);
       this.exitPointerLock();
       this.domElement.style.cursor = 'default';
-    } else if (this.gameActive && !this.catalogOpen && !this.inventoryOpen) {
+    } else if (this.gameActive && !this.catalogOpen && !this.inventoryOpen && !this.customModalOpen) {
       if (this.buildingActive) {
         this.domElement.style.cursor = 'default';
       } else {
@@ -716,13 +736,19 @@ export class InputManager {
       return;
     }
 
+    if (e.code === 'Escape' && !e.repeat && this.gameActive && this.customModalOpen) {
+      e.preventDefault();
+      this.callbacks.onCustomModalClose?.();
+      return;
+    }
+
     if (e.code === 'Escape' && !e.repeat && this.gameActive && this.mapOpen) {
       e.preventDefault();
       this.callbacks.onMapClose?.();
       return;
     }
 
-    if (e.code === 'KeyE' && !e.repeat && this.gameActive && !this.mapOpen) {
+    if (e.code === 'KeyE' && !e.repeat && this.gameActive && !this.mapOpen && !this.customModalOpen) {
       e.preventDefault();
       this.callbacks.onInventoryToggle?.();
       return;
@@ -795,7 +821,7 @@ export class InputManager {
       return;
     }
 
-    if (!this.gameActive || this.inventoryOpen || this.mapOpen) return;
+    if (!this.gameActive || this.inventoryOpen || this.mapOpen || this.customModalOpen) return;
 
     if (
       e.code === 'ArrowUp' ||

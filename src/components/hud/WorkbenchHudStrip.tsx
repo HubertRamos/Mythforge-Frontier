@@ -10,6 +10,7 @@ interface WorkbenchHudStripProps {
   onSelectBookGuide: () => void;
   onExecute: () => void;
   onCollect: () => void;
+  onAddCampfireFuel?: (itemId?: string) => void;
   onExit: () => void;
 }
 
@@ -27,6 +28,7 @@ export const WorkbenchHudStrip: React.FC<WorkbenchHudStripProps> = ({
   onSelectBookGuide,
   onExecute,
   onCollect,
+  onAddCampfireFuel,
   onExit,
 }) => {
   if (!workbench.active) return null;
@@ -42,6 +44,8 @@ export const WorkbenchHudStrip: React.FC<WorkbenchHudStripProps> = ({
       workbench.recipeBook?.entries[workbench.bookPageIndex]?.recipeId ===
         workbench.bookSelectedGuideRecipeId,
   );
+  const campfireFuel =
+    workbench.stationType === 'campfire' ? workbench.campfireFuelHud ?? null : null;
 
   return (
     <div
@@ -52,6 +56,40 @@ export const WorkbenchHudStrip: React.FC<WorkbenchHudStripProps> = ({
       <span className="text-[#f4d799] font-bold">
         {workbench.stationName ?? 'Estação de Fabricação'}
       </span>
+
+      {campfireFuel && (
+        <div
+          data-testid="campfire-fuel-hud"
+          className="flex flex-wrap items-center gap-1 px-1.5 py-0.5 bg-[#111822] border border-[#475569]/70"
+        >
+          <span
+            className={`font-bold tabular-nums ${
+              campfireFuel.lit ? 'text-[#fb923c]' : 'text-[#fca5a5]'
+            }`}
+          >
+            {campfireFuel.lit
+              ? `Acesa · ${campfireFuel.fuelSecondsRemaining}s`
+              : 'Apagada · Adicione combustível'}
+          </span>
+          {campfireFuel.validFuels.map((fuel) => (
+            <button
+              key={fuel.itemId}
+              type="button"
+              data-testid={`campfire-add-fuel-${fuel.itemId}`}
+              disabled={fuel.ownedCount <= 0}
+              onClick={() => onAddCampfireFuel?.(fuel.itemId)}
+              title={`Adicionar ${fuel.name} (+${fuel.burnSeconds}s)`}
+              className={`px-1.5 py-0.5 border text-[10px] font-semibold ${
+                fuel.ownedCount > 0
+                  ? 'bg-[#2a1a0e] hover:bg-[#3f2513] border-[#fb923c]/75 text-[#fed7aa] cursor-pointer'
+                  : 'bg-[#101620] border-[#334155]/60 text-[#64748b] cursor-not-allowed'
+              }`}
+            >
+              +{fuel.name} ({fuel.ownedCount})
+            </button>
+          ))}
+        </div>
+      )}
 
       {workbench.recipeBookOpen ? (
         <div className="flex flex-wrap items-center justify-center gap-1.5">

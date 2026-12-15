@@ -754,7 +754,29 @@ export default function App() {
           onWorkbenchSelectBookGuide={() => worldEngineRef.current?.workbenchSelectBookGuide()}
           onWorkbenchExecute={() => worldEngineRef.current?.workbenchTriggerExecute()}
           onWorkbenchCollect={() => worldEngineRef.current?.workbenchTriggerCollect()}
+          onWorkbenchAddCampfireFuel={(itemId) =>
+            worldEngineRef.current?.addCampfireFuelToActiveStation(itemId)
+          }
           onWorkbenchExit={() => worldEngineRef.current?.workbenchExit(true)}
+          onRecoverDeathBackpackEntry={(packId, entryIndex) =>
+            worldEngineRef.current?.recoverDeathBackpackEntry(packId, entryIndex)
+          }
+          onRecoverAllDeathBackpack={(packId) =>
+            worldEngineRef.current?.recoverAllDeathBackpack(packId)
+          }
+          onCloseDeathBackpackModal={() =>
+            worldEngineRef.current?.closeDeathBackpackModal()
+          }
+          onChestMoveSlot={(chestId, from, to) =>
+            worldEngineRef.current?.chestMoveSlot(chestId, from, to)
+          }
+          onChestQuickTransfer={(chestId, from) =>
+            worldEngineRef.current?.chestQuickTransfer(chestId, from)
+          }
+          onChestSplitStack={(chestId, from) =>
+            worldEngineRef.current?.chestSplitStack(chestId, from)
+          }
+          onCloseChestModal={() => worldEngineRef.current?.closeChestModal()}
         />
       )}
 
@@ -772,7 +794,11 @@ export default function App() {
           <StatusModal
             hud={worldHud}
             onResume={() => worldEngineRef.current?.togglePause()}
-            onRestart={() => worldEngineRef.current?.restartCharacter()}
+            onRestart={() =>
+              worldHud.phase === 'gameover'
+                ? worldEngineRef.current?.respawnAfterDeath()
+                : worldEngineRef.current?.restartCharacter()
+            }
             onTitle={handleReturnTitle}
           />
         )}

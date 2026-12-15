@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BUILDING_PIECES } from './buildingCatalog';
+import { BUILDING_PIECES, STATION_PIECE_TO_TYPE } from './buildingCatalog';
+import {
+  buildCraftingStationStructureGroup,
+  CraftingStationPalette,
+  createStationExtendedPalette,
+} from '../rendering/craftingStationModels';
 import {
   BUILDING_BATTLEMENT_HEIGHT,
   BUILDING_CELL_SIZE,
@@ -778,11 +783,58 @@ export function createBuildingModelLibrary(
 
   const paletteCache = new Map<string, BuildingMaterialPalette>();
   const highlightPaletteCache = new Map<string, BuildingMaterialPalette>();
+  const stationPaletteCache = new Map<boolean, CraftingStationPalette>();
   interface MergedPartSpec {
     slot: keyof BuildingMaterialPalette;
     geo: THREE.BufferGeometry;
   }
   const mergedPartsCache = new Map<string, MergedPartSpec[]>();
+
+  function getOrCreateStationPalette(highlighted: boolean): CraftingStationPalette {
+    const existing = stationPaletteCache.get(highlighted);
+    if (existing) return existing;
+    const p = getOrCreatePalette('wood', '#c27d38', highlighted);
+    const makeBaseMat = (hex: number, rough: number, metal: number, extra?: THREE.MeshStandardMaterialParameters) => {
+      const m = new THREE.MeshStandardMaterial({
+        color: hex,
+        roughness: rough,
+        metalness: metal,
+        envMapIntensity: 0.34,
+        ...extra,
+      });
+      if (highlighted) {
+        m.emissive.setHex(0xd97706);
+        m.emissiveIntensity = 0.36;
+      }
+      return trackMat(m);
+    };
+    const built = createStationExtendedPalette(
+      {
+        woodMat: p.plankMat,
+        darkWoodMat: p.timberMat,
+        ironMat: p.ironMat,
+        bronzeMat: p.bronzeMat,
+        stoneMat: p.stoneMat,
+        coalMat: makeBaseMat(0x27272a, 0.92, 0.05),
+        crystalMat: p.crystalMat,
+        copperMat: makeBaseMat(0xb45309, 0.35, 0.72),
+        goldMat: makeBaseMat(0xeab308, 0.28, 0.82),
+        silverMat: makeBaseMat(0xd1d5db, 0.25, 0.85),
+        herbMat: makeBaseMat(0x166534, 0.88, 0.02),
+        leatherMat: makeBaseMat(0x78350f, 0.86, 0.04),
+        emberMat: p.emberMat,
+      },
+      (m) => {
+        if (highlighted && m instanceof THREE.MeshStandardMaterial && m.emissive.getHex() === 0) {
+          m.emissive.setHex(0xd97706);
+          m.emissiveIntensity = 0.28;
+        }
+        return trackMat(m);
+      },
+    );
+    stationPaletteCache.set(highlighted, built);
+    return built;
+  }
 
   function resolvePaletteSlot(
     mat: THREE.Material,
@@ -3370,6 +3422,60 @@ export function createBuildingModelLibrary(
       }
       root.userData.connectableWallSignature = state.signature;
       root.userData.connectableWallProfile = state.profile;
+    } else if (pieceId === 'chest_storage') {
+      // Oak storage chest with arched lid, forged iron straps, corner plates & brass clasp
+      addMesh(root, getBox(1.18, 0.48, 0.74), matOf(palette.plankMat), 0, 0.26, 0, isPreview, 0, 0, 0, 'plankMat');
+      addMesh(root, getBox(1.22, 0.08, 0.78), matOf(palette.timberMat), 0, 0.04, 0, isPreview, 0, 0, 0, 'timberMat');
+      // Curved arched lid built with cylinder half-profile + side caps
+      addMesh(root, getCyl(0.37, 0.37, 1.18, 12), matOf(palette.plankAltMat), 0, 0.5, 0, isPreview, 0, 0, Math.PI * 0.5, 'plankAltMat');
+      addMesh(root, getBox(1.2, 0.07, 0.76), matOf(palette.timberMat), 0, 0.5, 0, isPreview, 0, 0, 0, 'timberMat');
+      for (const sx of [-0.44, 0, 0.44]) {
+        addMesh(root, getBox(0.075, 0.52, 0.77), matOf(palette.ironMat), sx, 0.26, 0, isPreview, 0, 0, 0, 'ironMat');
+        addMesh(root, getCyl(0.39, 0.39, 0.075, 12), matOf(palette.ironMat), sx, 0.5, 0, isPreview, 0, 0, Math.PI * 0.5, 'ironMat');
+      }
+      // Front brass lock plate
+      addMesh(root, getBox(0.18, 0.2, 0.06), matOf(palette.bronzeMat), 0, 0.45, 0.39, isPreview, 0, 0, 0, 'bronzeMat');
+    } else if (pieceId === 'bed_camp') {
+      // Timber camp bed with headboard, slatted base, woven mattress, pillow & blanket
+      for (const sx of [-0.56, 0.56]) {
+        for (const sz of [-0.98, 0.98]) {
+          const postH = sz < 0 ? 0.78 : 0.54;
+          addMesh(root, getBox(0.11, postH, 0.11), matOf(palette.timberMat), sx, postH * 0.5, sz, isPreview, 0, 0, 0, 'timberMat');
+        }
+      }
+      addMesh(root, getBox(1.18, 0.36, 0.1), matOf(palette.plankAltMat), 0, 0.54, -0.98, isPreview, 0, 0, 0, 'plankAltMat');
+      addMesh(root, getBox(1.2, 0.14, 2.02), matOf(palette.timberMat), 0, 0.24, 0, isPreview, 0, 0, 0, 'timberMat');
+      addMesh(root, getBox(1.06, 0.18, 1.84), matOf(palette.plasterMat), 0, 0.39, 0.02, isPreview, 0, 0, 0, 'plasterMat');
+      addMesh(root, getBox(0.92, 0.11, 0.38), matOf(palette.plasterMat), 0, 0.53, -0.66, isPreview, 0.08, 0, 0, 'plasterMat');
+      addMesh(root, getBox(1.1, 0.21, 1.24), matOf(palette.clothMat), 0, 0.41, 0.33, isPreview, 0, 0, 0, 'clothMat');
+    } else if (STATION_PIECE_TO_TYPE[pieceId]) {
+      const stationType = STATION_PIECE_TO_TYPE[pieceId]!;
+      const stPalette = getOrCreateStationPalette(false);
+      const built = buildCraftingStationStructureGroup(stationType, stPalette, trackGeo);
+      const stationEntries = Object.entries(stPalette) as [keyof CraftingStationPalette, THREE.Material][];
+      while (built.group.children.length > 0) {
+        const ch = built.group.children[0];
+        built.group.remove(ch);
+        ch.traverse((sub) => {
+          const mesh = sub as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          if (isPreview) {
+            mesh.material = previewFreeMat;
+          } else {
+            const matched = stationEntries.find(([, mat]) => mat === mesh.material);
+            if (matched) {
+              mesh.userData.stationMatSlot = matched[0];
+            }
+          }
+          mesh.castShadow = !isPreview;
+          mesh.receiveShadow = !isPreview;
+        });
+        root.add(ch);
+      }
+      if (built.group.userData.flameMeshes) {
+        root.userData.flameMeshes = built.group.userData.flameMeshes;
+      }
+      root.userData.isStationGroup = true;
     }
 
     // Store palette keys & material slot references for shared fast highlighting
@@ -3400,7 +3506,7 @@ export function createBuildingModelLibrary(
         });
       }
     }
-    if (!isPreview && !isDynamicConnectableWall) {
+    if (!isPreview && !isDynamicConnectableWall && !root.userData.isStationGroup) {
       bakeDirectMeshChildren(root, cachedPieceKey, palette, false);
       const hinge = root.getObjectByName('DoorHinge');
       if (hinge) {
@@ -4028,9 +4134,17 @@ export function createBuildingModelLibrary(
     const tier = (group.userData.buildingTier as BuildingMaterialTier | undefined) ?? 'wood';
     const accentHex = (group.userData.buildingAccentHex as string | undefined) ?? '#c27d38';
     const targetPalette = getOrCreatePalette(tier, accentHex, highlighted);
+    const stationPalette = group.userData.isStationGroup
+      ? getOrCreateStationPalette(highlighted)
+      : null;
     group.traverse((child) => {
       const mesh = child as THREE.Mesh;
       if (!mesh.isMesh) return;
+      const stationSlot = mesh.userData.stationMatSlot as keyof CraftingStationPalette | undefined;
+      if (stationPalette && stationSlot && stationPalette[stationSlot]) {
+        mesh.material = stationPalette[stationSlot];
+        return;
+      }
       const slot = mesh.userData.paletteSlot as keyof BuildingMaterialPalette | undefined;
       if (slot && targetPalette[slot]) {
         mesh.material = targetPalette[slot];
@@ -4079,6 +4193,7 @@ export function createBuildingModelLibrary(
   function dispose(): void {
     paletteCache.clear();
     highlightPaletteCache.clear();
+    stationPaletteCache.clear();
     mergedPartsCache.clear();
     trackedGeometries.forEach((g) => g.dispose());
     trackedMaterials.forEach((m) => m.dispose());

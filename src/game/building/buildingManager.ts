@@ -3,6 +3,7 @@ import {
   BUILDING_PIECES,
   buildBarHudView,
   DEFAULT_BUILD_BAR_SLOTS,
+  getBuildingPieceMaterialCost,
   isDoorPiece,
   isFortificationWallPiece,
 } from './buildingCatalog';
@@ -18,12 +19,14 @@ import {
   BUILDING_MAX_REACH,
   BuildingHudSnapshot,
   BuildingInstance,
+  BuildingMaterialCostEntry,
   BuildingPieceId,
   BuildingPreviewState,
   BuildingTargetInfo,
   PlacementMode,
   SnapAnchorEvaluation,
 } from './buildingTypes';
+import { ITEM_REGISTRY } from '../inventory/itemRegistry';
 import {
   computeConnectableWallPreviewState,
   computeConnectableWallState,
@@ -201,6 +204,7 @@ export class BuildingManager {
     metal: 0,
     arcane: 0,
   };
+  private itemStockReader: ((itemId: string) => number) | null = null;
 
   // Optional Three.js rendering attachments
   private scene: THREE.Scene | null = null;
@@ -257,6 +261,10 @@ export class BuildingManager {
     return this.environment;
   }
 
+  public setItemStockReader(reader: ((itemId: string) => number) | null): void {
+    this.itemStockReader = reader;
+  }
+
   public setMaterialStock(tier: 'wood' | 'stone' | 'metal' | 'arcane', amount: number): void {
     this.materialPool[tier] = Math.max(0, Math.floor(amount));
   }
@@ -270,7 +278,32 @@ export class BuildingManager {
       return true;
     }
     const pieceDef = BUILDING_PIECES[pieceId];
-    return this.materialPool[pieceDef.materialTier] >= 1;
+    const costs = getBuildingPieceMaterialCost(pieceId);
+    if (this.itemStockReader) {
+      return costs.every((entry) => this.itemStockReader!(entry.itemId) >= entry.quantity);
+    }
+    const totalUnits = costs.reduce((acc, entry) => acc + entry.quantity, 0);
+    return this.materialPool[pieceDef.materialTier] >= Math.max(1, totalUnits);
+  }
+
+  private formatMissingResourcesReason(pieceId: BuildingPieceId): string {
+    const pieceDef = BUILDING_PIECES[pieceId];
+    const costs = getBuildingPieceMaterialCost(pieceId);
+    if (!this.itemStockReader) {
+      return `Sem recursos (${pieceDef.materialTier})`;
+    }
+    const missing = costs
+      .map((entry) => {
+        const have = this.itemStockReader!(entry.itemId);
+        if (have >= entry.quantity) return null;
+        const label = ITEM_REGISTRY[entry.itemId]?.name ?? entry.itemId;
+        return `${entry.quantity - have}× ${label}`;
+      })
+      .filter((s): s is string => Boolean(s));
+    if (missing.length === 0) {
+      return `Sem recursos (${pieceDef.materialTier})`;
+    }
+    return `Sem recursos (${missing.join(', ')})`;
   }
 
   public attachScene(scene: THREE.Scene, modelLib: BuildingModelLibrary): void {
@@ -305,6 +338,13 @@ export class BuildingManager {
 
   public getDoorMeshGroup(id: string): THREE.Group | null {
     return this.placedMeshes.get(id) ?? null;
+  }
+
+  public setPieceVisualVisible(id: string, visible: boolean): void {
+    const group = this.placedMeshes.get(id);
+    if (group) {
+      group.visible = visible;
+    }
   }
 
   public getStructureVersion(): number {
@@ -801,16 +841,26 @@ export class BuildingManager {
     }
 
     if (!this.hasResourcesForPiece(pieceDef.id)) {
-      const reason = `Sem recursos (${pieceDef.materialTier})`;
+      const reason = this.formatMissingResourcesReason(pieceDef.id);
       this.setStatusBanner(reason, 1.8);
       return { placed: false, instance: null, reason };
     }
 
-    if (this.environment.consumeBuildingMaterials && !this.environment.infiniteBuildingResources) {
-      this.materialPool[pieceDef.materialTier] = Math.max(
-        0,
-        this.materialPool[pieceDef.materialTier] - 1,
-      );
+    let paidMaterials: BuildingMaterialCostEntry[] | undefined;
+    if (
+      this.environment.consumeBuildingMaterials &&
+      !this.environment.infiniteBuildingResources &&
+      !this.creativeModeEnabled
+    ) {
+      const costs = getBuildingPieceMaterialCost(pieceDef.id);
+      paidMaterials = costs.map((c) => ({ ...c }));
+      if (!this.itemStockReader) {
+        const totalUnits = costs.reduce((acc, entry) => acc + entry.quantity, 0);
+        this.materialPool[pieceDef.materialTier] = Math.max(
+          0,
+          this.materialPool[pieceDef.materialTier] - Math.max(1, totalUnits),
+        );
+      }
     }
 
     const instance: BuildingInstance = {
@@ -826,6 +876,7 @@ export class BuildingManager {
       supportDepth: recheck.supportDepth,
       stability: recheck.stability,
       isOpen: isDoorPiece(pieceDef.id) ? false : undefined,
+      paidMaterials,
     };
 
     this.structures.push(instance);
@@ -1039,12 +1090,54 @@ export class BuildingManager {
       added++;
     }
     if (added > 0) {
+      this.syncIdCounterFromIds(this.structures.map((s) => s.id));
       if (instances.some((src) => isConnectableWallPiece(src.pieceId) || isConventionalWallForConnectable(src.pieceId))) {
         this.refreshConnectableWallMeshes();
       }
       this.structureVersion++;
     }
     return added;
+  }
+
+  public syncIdCounterFromIds(ids: Iterable<string>): void {
+    let maxNum = 0;
+    for (const id of ids) {
+      if (!id.startsWith('build_')) continue;
+      const num = Number(id.slice(6));
+      if (Number.isInteger(num) && num > maxNum) {
+        maxNum = num;
+      }
+    }
+    if (maxNum >= this.nextIdCounter) {
+      this.nextIdCounter = maxNum + 1;
+    }
+  }
+
+  public unmountIndependentStructuresByIds(ids: ReadonlySet<string>): number {
+    if (ids.size === 0) return 0;
+    let removedCount = 0;
+    let hadWallChange = false;
+    for (let i = this.structures.length - 1; i >= 0; i--) {
+      const s = this.structures[i];
+      if (!s.settlementId && ids.has(s.id)) {
+        const [removed] = this.structures.splice(i, 1);
+        if (isConnectableWallPiece(removed.pieceId) || isConventionalWallForConnectable(removed.pieceId)) {
+          hadWallChange = true;
+        }
+        this.despawnPlacedMesh(removed.id);
+        if (this.targetBuilding?.id === removed.id) {
+          this.targetBuilding = null;
+        }
+        removedCount++;
+      }
+    }
+    if (removedCount > 0) {
+      if (hadWallChange) {
+        this.refreshConnectableWallMeshes();
+      }
+      this.structureVersion++;
+    }
+    return removedCount;
   }
 
   public unmountStructuresBySettlementId(settlementId: string): number {
@@ -1344,6 +1437,14 @@ export class BuildingManager {
       selectedPieceId: pieceId,
       selectedPieceName: pieceDef?.name ?? null,
       selectedPieceCategory: pieceDef?.categoryLabel ?? null,
+      selectedPieceCost: pieceId
+        ? getBuildingPieceMaterialCost(pieceId).map((cost) => ({
+            itemId: cost.itemId,
+            itemName: ITEM_REGISTRY[cost.itemId]?.name ?? cost.itemId,
+            required: cost.quantity,
+            available: this.itemStockReader ? this.itemStockReader(cost.itemId) : 0,
+          }))
+        : undefined,
       heightOffset: this.heightOffset,
       rotationDeg: deg,
       pitchDeg,

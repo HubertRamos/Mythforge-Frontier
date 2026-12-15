@@ -1217,5 +1217,108 @@ export const PieceIcon: React.FC<PieceIconProps> = ({
           <line x1="25" y1="12" x2="26" y2="24" stroke="#f8fafc" strokeWidth="2.2" />
         </svg>
       );
+
+    case 'chest_storage':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Baú de Armazenamento'}>
+          <path d="M5,15 C5,9 31,9 31,15 Z" fill="#9a6432" stroke="#0b1017" strokeWidth="1.4" />
+          <rect x="5" y="15" width="26" height="14" rx="1.5" fill="#7c4d25" stroke="#0b1017" strokeWidth="1.4" />
+          <rect x="9" y="11" width="3" height="18" fill="#475569" stroke="#0b1017" strokeWidth="0.9" />
+          <rect x="24" y="11" width="3" height="18" fill="#475569" stroke="#0b1017" strokeWidth="0.9" />
+          <rect x="15.5" y="14" width="5" height="6" rx="1" fill="#eab308" stroke="#0b1017" strokeWidth="1" />
+        </svg>
+      );
+
+    case 'bed_camp':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Cama de Acampamento'}>
+          <rect x="5" y="11" width="3" height="17" fill="#5b3819" stroke="#0b1017" strokeWidth="1.2" />
+          <rect x="28" y="16" width="3" height="12" fill="#5b3819" stroke="#0b1017" strokeWidth="1.2" />
+          <rect x="7" y="18" width="22" height="5" fill="#e2e8f0" stroke="#0b1017" strokeWidth="1.2" />
+          <rect x="8" y="14" width="7" height="4" rx="1" fill="#f8fafc" stroke="#0b1017" strokeWidth="1" />
+          <rect x="15" y="17.5" width="14" height="5.5" fill="#b45309" stroke="#0b1017" strokeWidth="1.1" />
+          <rect x="6" y="23" width="24" height="3" fill="#7c4d25" stroke="#0b1017" strokeWidth="1.1" />
+        </svg>
+      );
+
+    case 'station_workbench':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Bancada de Artesão 3×3'}>
+          <rect x="5" y="12" width="26" height="4.5" fill="#b67d46" stroke="#0b1017" strokeWidth="1.3" />
+          <rect x="7" y="16.5" width="3.5" height="13" fill="#5b3819" stroke="#0b1017" strokeWidth="1.2" />
+          <rect x="25.5" y="16.5" width="3.5" height="13" fill="#5b3819" stroke="#0b1017" strokeWidth="1.2" />
+          <rect x="12" y="7" width="12" height="5" fill="#475569" stroke="#0b1017" strokeWidth="1.1" />
+          <rect x="13" y="20" width="10" height="3" fill="#7c4d25" stroke="#0b1017" strokeWidth="1" />
+        </svg>
+      );
+
+    case 'station_campfire':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Fogueira de Acampamento'}>
+          <path d="M18,7 C22,12 24,16 21,21 C19.5,23.5 16.5,23.5 15,21 C12,16 14,12 18,7 Z" fill="#f97316" stroke="#0b1017" strokeWidth="1.2" />
+          <path d="M18,13 C20,16 20,19 18,21 C16,19 16,16 18,13 Z" fill="#fde047" />
+          <line x1="8" y1="26" x2="28" y2="23" stroke="#7c4d25" strokeWidth="2.8" strokeLinecap="round" />
+          <line x1="8" y1="23" x2="28" y2="26" stroke="#5b3819" strokeWidth="2.8" strokeLinecap="round" />
+          <circle cx="9" cy="28" r="2.3" fill="#94a3b8" stroke="#0b1017" strokeWidth="1" />
+          <circle cx="18" cy="29" r="2.4" fill="#64748b" stroke="#0b1017" strokeWidth="1" />
+          <circle cx="27" cy="28" r="2.3" fill="#94a3b8" stroke="#0b1017" strokeWidth="1" />
+        </svg>
+      );
+
+    case 'station_forge':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Forja de Fundição'}>
+          <rect x="7" y="13" width="22" height="16" fill="#64748b" stroke="#0b1017" strokeWidth="1.4" />
+          <rect x="13" y="6" width="10" height="7" fill="#475569" stroke="#0b1017" strokeWidth="1.3" />
+          <path d="M12,29 V21 A6,6 0 0 1 24,21 V29 Z" fill="#1e293b" stroke="#0b1017" strokeWidth="1.2" />
+          <circle cx="18" cy="24" r="3.5" fill="#f97316" />
+        </svg>
+      );
+
+    case 'station_alchemy':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Mesa de Alquimia'}>
+          <rect x="5" y="18" width="26" height="4" fill="#7c4d25" stroke="#0b1017" strokeWidth="1.3" />
+          <rect x="8" y="22" width="3" height="8" fill="#5b3819" stroke="#0b1017" strokeWidth="1.1" />
+          <rect x="25" y="22" width="3" height="8" fill="#5b3819" stroke="#0b1017" strokeWidth="1.1" />
+          <path d="M13,9 H17 V12 L20,17.5 H10 L13,12 Z" fill="#38bdf8" stroke="#0b1017" strokeWidth="1.2" />
+          <circle cx="24" cy="14" r="3.5" fill="#34d399" stroke="#0b1017" strokeWidth="1.2" />
+        </svg>
+      );
+
+    case 'station_carpentry':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Bancada de Carpintaria'}>
+          <rect x="5" y="14" width="26" height="4" fill="#b67d46" stroke="#0b1017" strokeWidth="1.3" />
+          <line x1="10" y1="18" x2="7" y2="29" stroke="#5b3819" strokeWidth="2.8" />
+          <line x1="26" y1="18" x2="29" y2="29" stroke="#5b3819" strokeWidth="2.8" />
+          <polygon points="12,8 25,11 24,14 11,11" fill="#cbd5e1" stroke="#0b1017" strokeWidth="1.1" />
+          <rect x="8" y="7" width="4" height="5" fill="#8b5a2b" stroke="#0b1017" strokeWidth="1" />
+        </svg>
+      );
+
+    case 'station_tailoring':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Tear de Alfaiataria'}>
+          <rect x="7" y="7" width="3" height="23" fill="#5b3819" stroke="#0b1017" strokeWidth="1.2" />
+          <rect x="26" y="7" width="3" height="23" fill="#5b3819" stroke="#0b1017" strokeWidth="1.2" />
+          <rect x="6" y="7" width="24" height="3" fill="#7c4d25" stroke="#0b1017" strokeWidth="1.2" />
+          <rect x="11" y="10" width="14" height="14" fill="#7f1d1d" stroke="#0b1017" strokeWidth="1.1" />
+          <line x1="14" y1="10" x2="14" y2="24" stroke="#e2c07d" strokeWidth="1.2" />
+          <line x1="18" y1="10" x2="18" y2="24" stroke="#e2c07d" strokeWidth="1.2" />
+          <line x1="22" y1="10" x2="22" y2="24" stroke="#e2c07d" strokeWidth="1.2" />
+        </svg>
+      );
+
+    case 'station_engineering':
+      return (
+        <svg viewBox="0 0 36 36" className={baseClass} role="img" aria-label={name ?? 'Mesa de Engenharia'}>
+          <rect x="5" y="16" width="26" height="4" fill="#64748b" stroke="#0b1017" strokeWidth="1.3" />
+          <rect x="8" y="20" width="3" height="10" fill="#475569" stroke="#0b1017" strokeWidth="1.1" />
+          <rect x="25" y="20" width="3" height="10" fill="#475569" stroke="#0b1017" strokeWidth="1.1" />
+          <circle cx="15" cy="11" r="4" fill="#d4a054" stroke="#0b1017" strokeWidth="1.2" />
+          <circle cx="23" cy="12" r="3" fill="#94a3b8" stroke="#0b1017" strokeWidth="1.2" />
+        </svg>
+      );
   }
 };

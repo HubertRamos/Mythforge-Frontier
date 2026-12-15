@@ -152,7 +152,7 @@ test('Teste A — Catálogo unificado expõe somente Muralha Medieval (wall_conn
   assert.equal(unifiedList.some((p) => p.id === 'wall_fortress_tall'), false);
 
   // Legacy definitions remain registered internally for showcaseCastle and persisted saves
-  assert.equal(BUILDING_PIECE_LIST.length, 111);
+  assert.equal(BUILDING_PIECE_LIST.length, 120);
   assert.equal(getCatalogPieceList(false).some((p) => p.id === 'wall_connectable'), false);
   assert.equal(getCatalogPieceList(false).some((p) => p.id === 'wall_battlement'), true);
   assert.equal(getCatalogPieceList(false).some((p) => p.id === 'wall_fortress_tall'), true);

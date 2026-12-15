@@ -37,6 +37,7 @@ export interface WorkbenchStationRecord {
   yaw: number;
   chunkX: number;
   chunkZ: number;
+  managedByBuildingManager?: boolean;
 }
 
 export interface WorkbenchWorkSlot {

@@ -118,13 +118,27 @@ export type BuildingPieceId =
   | 'brazier_standing'
   | 'lantern_post'
   | 'gargoyle_corbel'
-  // 10. Componentes Arquitetônicos Especiais (6: 6 novas)
+  // 10. Componentes Arquitetônicos Especiais (6 existentes + 9 funcionais de base)
   | 'market_stall'
   | 'market_counter'
   | 'shop_awning'
   | 'awning_wide'
   | 'fountain_basin'
-  | 'hearth_fireplace';
+  | 'hearth_fireplace'
+  | 'chest_storage'
+  | 'bed_camp'
+  | 'station_workbench'
+  | 'station_campfire'
+  | 'station_forge'
+  | 'station_alchemy'
+  | 'station_carpentry'
+  | 'station_tailoring'
+  | 'station_engineering';
+
+export interface BuildingMaterialCostEntry {
+  itemId: string;
+  quantity: number;
+}
 
 export type BuildingCategory =
   | 'fundacoes'
@@ -238,6 +252,7 @@ export interface BuildingPieceDef {
   categoryLabel: string;
   description: string;
   materialTier: BuildingMaterialTier;
+  materialCost?: readonly BuildingMaterialCostEntry[];
   dimensions: {
     width: number;
     height: number;
@@ -315,6 +330,8 @@ export interface BuildingInstance {
   settlementBuildingId?: string;
   /** Deterministic neighbor-arm topology signature for experimental auto-connecting walls */
   connectableWallSignature?: string;
+  /** Exact resources actually paid by the player when placing this piece (used for accurate refunds) */
+  paidMaterials?: readonly BuildingMaterialCostEntry[];
 }
 
 export interface SnapCandidate {
@@ -400,6 +417,12 @@ export interface BuildingHudSnapshot {
   barSlots: readonly BuildingBarSlotHudView[];
   targetBuilding: BuildingTargetInfo | null;
   statusBanner: string | null;
+  selectedPieceCost?: readonly {
+    itemId: string;
+    itemName: string;
+    required: number;
+    available: number;
+  }[];
 }
 
 export const BUILDING_CELL_SIZE = 3.0;

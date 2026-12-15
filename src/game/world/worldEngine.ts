@@ -3,7 +3,13 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SoundEngine } from '../audio/soundEngine';
 import { BuildingManager } from '../building/buildingManager';
 import { BuildingModelLibrary, createBuildingModelLibrary } from '../building/buildingModels';
-import { BUILDING_PIECES } from '../building/buildingCatalog';
+import {
+  BUILDING_PIECES,
+  getCraftingStationTypeForPiece,
+  isBedPiece,
+  isChestPiece,
+  isCraftingStationPiece,
+} from '../building/buildingCatalog';
 import { raycastBuildingAim } from '../building/buildingRaycast';
 import { BuildingInstance, BuildingPieceId } from '../building/buildingTypes';
 import {
@@ -113,10 +119,13 @@ import {
 } from '../core/contextualInteraction';
 import {
   ArenaBounds,
+  ChestModalSnapshot,
   DamagePopupHudView,
+  DeathBackpackModalSnapshot,
   GamePhase,
   HUDStateSnapshot,
   ObstacleShape,
+  RespawnAnchorHudView,
   SpecialAttackKey,
   TerraformingHudSnapshot,
   TerrainZone,
@@ -126,6 +135,7 @@ import { CRAFTING_OPERATIONS, getWorkbenchRecipeById } from '../crafting/craftin
 import {
   CraftingStationType,
   DEFAULT_WORKBENCH_STATION_TYPE,
+  getCraftingStationDef,
 } from '../crafting/craftingStations';
 import {
   createInitialRecipeDiscoveryState,
@@ -164,11 +174,13 @@ import {
 import { SentinelEnemy } from '../enemies/sentinelEnemy';
 import {
   addItemToBackpack,
+  BUILDING_BENCH_ITEM,
   BUILDING_BENCH_SLOT_INDEX,
   buildCharacterArmorVisualState,
   buildEquippedAbilitiesHudView,
   buildHotbarHudView,
   buildInventoryHudSnapshot,
+  clampOfficialHotbarIndex,
   computeEquippedStatSummary,
   consumeItemFromInventory,
   consumeSelectedHotbarItem,
@@ -182,12 +194,17 @@ import {
   isBuildingToolEquipped,
   isTerraformingToolEquipped,
   moveOrSwapInventorySlots,
+  OFFICIAL_HOTBAR_SLOT_COUNT,
   quickTransferInventorySlot,
+  restorePlayerInventoryFromSerialized,
   selectHotbarSlot,
+  serializePlayerInventory,
+  setInventorySlotDirect,
   splitInventoryStack,
 } from '../equipment/equipmentSystem';
 import { InputManager } from '../input/inputManager';
-import { getItemDefinition } from '../inventory/itemRegistry';
+import { CRAFTING_RECIPES } from '../inventory/craftingRecipes';
+import { getItemDefinition, ITEM_REGISTRY } from '../inventory/itemRegistry';
 import { AnimationController } from '../rendering/animationController';
 import {
   applyArmorVisualState,
@@ -256,6 +273,7 @@ import {
   ResourceNodeDamageTracker,
 } from '../terrain/resourceNodeSystem';
 import { ResourceNodeRenderer } from '../rendering/resourceNodeRenderer';
+import { DeathBackpackRenderer } from '../rendering/deathBackpackRenderer';
 import {
   applyWorkbenchArmIkToRig,
   computeWorkbenchCameraPose,
@@ -330,8 +348,25 @@ import { SettlementStreamingManager } from './settlementStreamer';
 import {
   clearWorldPlayerState,
   loadWorldPlayerState,
-  saveWorldPlayerState,
+  SavedRespawnAnchor,
+  saveWorldPlayerStateWithResult,
 } from './worldPlayerPersistence';
+import { OpenWorldBuildingStore } from './worldBuildingPersistence';
+import {
+  DeathBackpackStore,
+  resolveSafeDeathBackpackPosition,
+} from './deathBackpack';
+import {
+  CHEST_SLOT_COUNT,
+  ChestTransferLocation,
+  OpenWorldChestStore,
+} from './worldChestPersistence';
+import {
+  CampfireStore,
+  COOKING_FUEL_COST_SECONDS,
+  DEFAULT_STARTER_CAMPFIRE_EMBERS_SEC,
+} from './campfireSystem';
+import { resolveOpenWorldRespawnPose } from './worldRespawn';
 
 const WATER_BODY_LABELS: Record<WaterBodyType, string> = {
   none: '',
@@ -615,12 +650,27 @@ export class WorldEngine {
   private readonly terraformingRenderer: WorldTerraformingRenderer;
   private readonly resourceNodeRenderer: ResourceNodeRenderer;
   private readonly workbenchRenderer: WorkbenchRenderer;
+  private readonly deathBackpackRenderer: DeathBackpackRenderer;
+  private openWorldBuildings: OpenWorldBuildingStore;
+  private deathBackpackStore: DeathBackpackStore;
+  private openWorldChests: OpenWorldChestStore;
+  private campfireStore: CampfireStore;
+  private activeDeathBackpackModalId: string | null = null;
+  private deathBackpackModalStatus: string | null = null;
+  private activeChestModalId: string | null = null;
+  private chestModalStatus: string | null = null;
+  private deathHandledForCurrentLife = false;
+  private activeRespawnAnchor: SavedRespawnAnchor | null = null;
+  private persistenceWarningMsg: string | null = null;
   private starterOutcrops: MineralOutcropNode[] = [];
   private biomeOutcrops: MineralOutcropNode[] = [];
   private lastOutcropSyncX = Number.NaN;
   private lastOutcropSyncZ = Number.NaN;
   private readonly removedStarterOutcropIds = new Set<string>();
+  private starterCampWorkbenches: WorkbenchStationRecord[] = [];
   private workbenchStations: WorkbenchStationRecord[] = [];
+  private lastSyncedStationStructureVersion = -1;
+  private hiddenBuildingStationId: string | null = null;
   private readonly workbenchSession: WorkbenchSessionState = createInitialWorkbenchSession();
   private recipeDiscoveryState: RecipeDiscoveryState = createInitialRecipeDiscoveryState('initial');
   private readonly contextualCameraState: ContextualCameraPriorityState =
@@ -944,6 +994,7 @@ export class WorldEngine {
   private readonly boundKeyUp: (e: KeyboardEvent) => void;
   private readonly boundBlur: () => void;
   private readonly boundBeforeUnload: () => void;
+  private readonly boundPageHide: () => void;
 
   private readonly terrainHeightAt = (x: number, z: number, refY: number): number =>
     findVoxelGroundHeight(x, z, refY, 0.36, this.chunkStreamer, 0.65);
@@ -1163,6 +1214,7 @@ export class WorldEngine {
     this.terraformingRenderer = new WorldTerraformingRenderer(this.scene);
     this.resourceNodeRenderer = new ResourceNodeRenderer(this.scene);
     this.workbenchRenderer = new WorkbenchRenderer(this.scene);
+    this.deathBackpackRenderer = new DeathBackpackRenderer(this.scene);
 
     this.heroRig = buildCharacterRig(this.textures.contactShadow, this.textures.metalBrushBump);
     this.heroRig.root.visible = false;
@@ -1174,6 +1226,9 @@ export class WorldEngine {
       maxAniso,
     );
     this.buildingManager = new BuildingManager(this.environmentConfig);
+    this.buildingManager.setItemStockReader((itemId) =>
+      countItemInInventory(this.player.inventory, itemId),
+    );
     this.buildingManager.attachScene(this.scene, this.buildingModels);
     this.settlementStreamer = new SettlementStreamingManager(
       this.world,
@@ -1181,10 +1236,23 @@ export class WorldEngine {
       this.buildingManager,
       this.buildingModels,
     );
+    this.openWorldBuildings = new OpenWorldBuildingStore(this.world.getSeed());
+    this.deathBackpackStore = new DeathBackpackStore(this.world.getSeed());
+    this.openWorldChests = new OpenWorldChestStore(this.world.getSeed());
+    this.campfireStore = new CampfireStore(this.world.getSeed());
     this.animController = new AnimationController(this.scene);
 
     if (this.worldProfile === 'free_build') {
       this.initializeFreeBuildProfile(initialSeed);
+    } else {
+      this.openWorldBuildings.syncStreamingAround(
+        this.buildingManager,
+        initialSpawn.x,
+        initialSpawn.z,
+        320,
+        400,
+        true,
+      );
     }
 
     this.registerWorldMaterialsWithAtmosphere();
@@ -1307,6 +1375,7 @@ export class WorldEngine {
         }
       },
       onWorkbenchBookSelectGuide: () => this.workbenchSelectBookGuide(),
+      onCustomModalClose: () => this.closeActiveBaseModals(),
     });
     this.input.setPhaseState(false, false);
 
@@ -1614,11 +1683,20 @@ export class WorldEngine {
     };
 
     this.boundBeforeUnload = () => {
-      this.saveWorldPlayerPersistence(true);
+      this.saveWorldPlayerPersistence(true, !this.player.alive);
+      if (!this.isFreeBuildMode()) {
+        this.openWorldBuildings.save();
+        this.deathBackpackStore.save();
+        this.openWorldChests.save();
+        this.campfireStore.save();
+      }
       this.mapSystem.flushPersistence();
       this.world.getCivilizations().flushPersistence();
       this.flushTerraformingPersistence();
       this.flushFreeBuildPersistence();
+    };
+    this.boundPageHide = () => {
+      this.boundBeforeUnload();
     };
 
     dom.addEventListener('pointerdown', this.boundPointerDown);
@@ -1629,6 +1707,7 @@ export class WorldEngine {
     window.addEventListener('keyup', this.boundKeyUp);
     window.addEventListener('blur', this.boundBlur);
     window.addEventListener('beforeunload', this.boundBeforeUnload);
+    window.addEventListener('pagehide', this.boundPageHide);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
@@ -1656,11 +1735,18 @@ export class WorldEngine {
     this.isDragging = false;
     this.inventoryOpen = false;
     this.input.setInventoryOpen(false);
+    this.closeActiveBaseModals();
     if (orbit) {
       if (this.workbenchSession.active) {
         this.workbenchExit(true);
       }
-      this.saveWorldPlayerPersistence(true);
+      this.saveWorldPlayerPersistence(true, !this.player.alive);
+      if (!this.isFreeBuildMode()) {
+        this.openWorldBuildings.save();
+        this.deathBackpackStore.save();
+        this.openWorldChests.save();
+        this.campfireStore.save();
+      }
       this.flushFreeBuildPersistence();
       this.mapSystem.flushPersistence();
       this.mapOpen = false;
@@ -1752,22 +1838,35 @@ export class WorldEngine {
       } else {
         this.chunkStreamer.preloadPatchSync(this.player.movement.x, this.player.movement.z, 2);
         this.quadTerrain.refineAroundSync(this.player.movement.x, this.player.movement.z, 44);
+        if (!this.isFreeBuildMode()) {
+          this.openWorldBuildings.syncStreamingAround(
+            this.buildingManager,
+            this.player.movement.x,
+            this.player.movement.z,
+            320,
+            400,
+            true,
+          );
+        }
       }
 
       this.heroRig.root.visible = true;
       this.exploreMode = 'character';
-      this.phase = 'playing';
+      const isAliveAfterSpawn = this.player.alive;
+      this.phase = isAliveAfterSpawn ? 'playing' : 'gameover';
       this.inventoryOpen = false;
       this.input.setInventoryOpen(false);
-      this.input.setPhaseState(false, true);
+      this.input.setPhaseState(false, isAliveAfterSpawn);
       this.syncBuildingInputState();
-      this.input.requestPointerLock();
+      if (isAliveAfterSpawn) {
+        this.input.requestPointerLock();
+      }
       this.clock.getDelta();
       this.syncBodyDataset();
       this.emitHud(true);
       this.emitCreativeHud(true);
     } else {
-      this.saveWorldPlayerPersistence(true);
+      this.saveWorldPlayerPersistence(true, !this.player.alive);
       this.exitRangedAimMode(false);
       this.inventoryOpen = false;
       this.input.setInventoryOpen(false);
@@ -1925,40 +2024,29 @@ export class WorldEngine {
           : null;
       const isStaleOceanSave =
         Boolean(candidateSave && savedGeo && savedWater) &&
+        candidateSave!.alive !== false &&
         savedGeo!.isOcean &&
         savedWater!.hasWater &&
         savedGeo!.elevation < SEA_LEVEL - 4;
       restoredSave = isStaleOceanSave ? null : candidateSave;
 
       if (restoredSave) {
-        spawnX = restoredSave.x;
-        spawnY = restoredSave.y;
-        spawnZ = restoredSave.z;
+        const poseSource =
+          restoredSave.alive === false && restoredSave.deathPosition
+            ? restoredSave.deathPosition
+            : restoredSave;
+        spawnX = poseSource.x;
+        spawnY = poseSource.y;
+        spawnZ = poseSource.z;
         initialYaw = restoredSave.yaw;
         cameraAzimuthDeg = restoredSave.cameraAzimuthDeg;
       } else {
-        const burghPose = resolveSettlementCharacterSpawn(this.world, 'set_pedralva_burgh');
-        const spawnGeo = this.world.sampleAt(burghPose.x, burghPose.z);
-        const spawnWater = this.world.sampleWaterAt(
-          burghPose.x,
-          burghPose.z,
-          0,
-          spawnGeo.elevation,
-        );
-        if (spawnGeo.isOcean || spawnWater.hasWater || spawnGeo.elevation < SEA_LEVEL + 0.5) {
-          const safeSpawn = this.world.findCharacterSpawnPoint();
-          spawnX = safeSpawn.x;
-          spawnY = safeSpawn.y;
-          spawnZ = safeSpawn.z;
-          initialYaw = 0;
-          cameraAzimuthDeg = 0;
-        } else {
-          spawnX = burghPose.x;
-          spawnY = burghPose.y;
-          spawnZ = burghPose.z;
-          initialYaw = burghPose.yaw;
-          cameraAzimuthDeg = burghPose.cameraAzimuthDeg;
-        }
+        const starterPose = resolveOpenWorldRespawnPose(this.world);
+        spawnX = starterPose.x;
+        spawnY = starterPose.y;
+        spawnZ = starterPose.z;
+        initialYaw = starterPose.yaw;
+        cameraAzimuthDeg = starterPose.cameraAzimuthDeg;
       }
     }
 
@@ -1966,14 +2054,24 @@ export class WorldEngine {
     this.chunkStreamer.preloadPatchSync(spawnX, spawnZ, 2, spawnY);
     this.vegetationStreamer.preloadPatchSync(spawnX, spawnZ, 2, true);
     this.settlementStreamer.preloadAroundSync(spawnX, spawnZ, 260);
+    if (!this.isFreeBuildMode()) {
+      this.openWorldBuildings.syncStreamingAround(
+        this.buildingManager,
+        spawnX,
+        spawnZ,
+        320,
+        400,
+        true,
+      );
+    }
     if (spawnY === undefined) {
-      const cityY = this.settlementStreamer.getWalkableHeightAt(
+      const builtOrCityY = this.walkableHeightAt(
         spawnX,
         spawnZ,
         this.world.getElevationAt(spawnX, spawnZ) + 2,
       );
-      if (cityY !== null) {
-        spawnY = cityY;
+      if (Number.isFinite(builtOrCityY)) {
+        spawnY = builtOrCityY;
       }
     }
     this.faunaManager.preloadAround(spawnX, spawnZ, 2);
@@ -1988,6 +2086,31 @@ export class WorldEngine {
     );
     cancelAndExitWorkbenchSession(this.workbenchSession, true);
     this.input.setWorkbenchActive(false);
+    this.activeRespawnAnchor = restoredSave?.respawnAnchor ?? null;
+    this.deathHandledForCurrentLife = false;
+    if (restoredSave) {
+      if (restoredSave.inventory) {
+        restorePlayerInventoryFromSerialized(
+          this.player.inventory,
+          restoredSave.inventory,
+        );
+      } else {
+        selectHotbarSlot(
+          this.player.inventory,
+          clampOfficialHotbarIndex(restoredSave.hotbarIndex),
+        );
+      }
+      syncPlayerEquipmentStats(this.player);
+      if (restoredSave.alive === false) {
+        this.player.alive = false;
+        this.player.hp = 0;
+        this.player.state = 'death';
+        this.deathHandledForCurrentLife = true;
+      } else {
+        this.player.alive = true;
+        this.player.hp = clamp(restoredSave.hp, 1, this.player.maxHp);
+      }
+    }
     this.syncBuildingMaterialPoolFromInventory();
     this.activeRockPropAim = null;
     this.activeOutcropAim = null;
@@ -1996,12 +2119,18 @@ export class WorldEngine {
     this.lastOutcropSyncX = Number.NaN;
     this.lastOutcropSyncZ = Number.NaN;
     if (!this.isFreeBuildMode()) {
-      const refSpawnY = this.player.movement.y;
+      const starterPose =
+        !this.initialInspectCave && !this.initialInspectCity
+          ? resolveOpenWorldRespawnPose(this.world)
+          : null;
+      const campCenterX = starterPose ? starterPose.x : this.player.movement.x;
+      const campCenterZ = starterPose ? starterPose.z : this.player.movement.z;
+      const campRefY = starterPose ? starterPose.y : this.player.movement.y;
       const sampleStarterGroundY = (x: number, z: number): number =>
-        this.walkableHeightAt(x, z, refSpawnY + 4);
+        this.walkableHeightAt(x, z, campRefY + 4);
       const isStarterSpotClear = (cx: number, cz: number, pad: number): boolean => {
         const nearObs: ObstacleShape[] = [];
-        this.settlementStreamer.collectObstaclesNear(cx, cz, pad + 3, refSpawnY, 2.0, nearObs);
+        this.settlementStreamer.collectObstaclesNear(cx, cz, pad + 3, campRefY, 2.0, nearObs);
         for (let i = 0; i < nearObs.length; i++) {
           const ob = nearObs[i];
           if (ob.kind === 'circle') {
@@ -2019,33 +2148,25 @@ export class WorldEngine {
         }
         return true;
       };
-      this.workbenchStations = buildStarterCampStations(
-        this.player.movement.x,
-        this.player.movement.z,
+      this.starterCampWorkbenches = buildStarterCampStations(
+        campCenterX,
+        campCenterZ,
         sampleStarterGroundY,
         isStarterSpotClear,
       );
+      this.rebuildDynamicWorkbenchStations();
       this.starterOutcrops = buildStarterMineralOutcrops(
-        this.player.movement.x,
-        this.player.movement.z,
+        campCenterX,
+        campCenterZ,
         sampleStarterGroundY,
         this.removedStarterOutcropIds,
       ).filter((node) => isStarterSpotClear(node.x, node.z, node.radius + 0.35));
       this.refreshBiomeOutcropsIfNeeded(this.player.movement.x, this.player.movement.z, true);
     } else {
+      this.starterCampWorkbenches = [];
       this.workbenchStations = [];
       this.starterOutcrops = [];
       this.biomeOutcrops = [];
-    }
-    if (restoredSave) {
-      if (
-        restoredSave.hotbarIndex >= 0 &&
-        restoredSave.hotbarIndex < this.player.inventory.hotbarStacks.length
-      ) {
-        selectHotbarSlot(this.player.inventory, restoredSave.hotbarIndex);
-        syncPlayerEquipmentStats(this.player);
-      }
-      this.player.hp = clamp(restoredSave.hp, 1, this.player.maxHp);
     }
     this.quadTerrain.refineAroundSync(this.player.movement.x, this.player.movement.z, 44);
     this.simAccumulator = 0;
@@ -2118,22 +2239,155 @@ export class WorldEngine {
     );
   }
 
+  public respawnAfterDeath(): void {
+    if (this.titleOrbitMode || this.phase !== 'gameover') return;
+    this.sound.unlock();
+    if (this.workbenchSession.active) {
+      this.workbenchExit(true);
+    }
+    this.closeActiveBaseModals();
+    this.inventoryOpen = false;
+    this.input.setInventoryOpen(false);
+    this.mapOpen = false;
+    this.input.setMapOpen(false);
+    this.exitRangedAimMode(false);
+    this.buildingManager.exitBuildMode();
+    cancelActiveWeaponActions(this.player, true);
+
+    if (this.activeRespawnAnchor?.kind === 'bed' && !this.isBedAnchorValid(this.activeRespawnAnchor)) {
+      this.activeRespawnAnchor = null;
+    }
+    const pose = resolveOpenWorldRespawnPose(this.world, {
+      savedAnchor: this.activeRespawnAnchor,
+      validateBedAnchor: (anchor) => this.isBedAnchorValid(anchor),
+    });
+
+    this.chunkStreamer.preloadPatchSync(pose.x, pose.z, 2, pose.y);
+    this.vegetationStreamer.preloadPatchSync(pose.x, pose.z, 2, true);
+    this.settlementStreamer.preloadAroundSync(pose.x, pose.z, 260);
+    if (!this.isFreeBuildMode()) {
+      this.openWorldBuildings.syncStreamingAround(
+        this.buildingManager,
+        pose.x,
+        pose.z,
+        320,
+        400,
+        true,
+      );
+    }
+    this.quadTerrain.refineAroundSync(pose.x, pose.z, 44);
+    this.faunaManager.preloadAround(pose.x, pose.z, 2);
+
+    const resolvedY = this.walkableHeightAt(pose.x, pose.z, pose.y + 2);
+    const safeY = Number.isFinite(resolvedY) ? resolvedY : pose.y;
+
+    this.player.alive = true;
+    this.player.state = 'idle';
+    this.player.deathTimer = 0;
+    this.player.hurtTimer = 0;
+    this.player.hitFlashTimer = 0;
+    this.player.blockFlashTimer = 0;
+    this.player.knockbackVx = 0;
+    this.player.knockbackVz = 0;
+    this.player.defendHeld = false;
+    this.player.isDefending = false;
+    commandSetMoveDirection(this.player, 0, 0);
+
+    const mov = this.player.movement;
+    mov.x = pose.x;
+    mov.z = pose.z;
+    mov.y = safeY;
+    mov.visualY = safeY;
+    mov.groundY = safeY;
+    mov.vx = 0;
+    mov.vy = 0;
+    mov.vz = 0;
+    mov.speed = 0;
+    mov.yaw = pose.yaw;
+    mov.isGrounded = true;
+    mov.isDodging = false;
+    mov.isAirDodging = false;
+    mov.dodgeElapsed = 0;
+    mov.airDashUsedInJump = false;
+    mov.water.inWater = false;
+    mov.water.isSwimming = false;
+    mov.water.isUnderwater = false;
+    mov.water.isDiving = false;
+    mov.water.submersionDepth = 0;
+    mov.water.oxygen = mov.water.maxOxygen;
+    mov.water.isRecoveringOxygen = false;
+    mov.water.drownDamageCooldown = 0;
+    mov.water.pressureDamageCooldown = 0;
+    mov.water.pressureHazard = false;
+
+    setInventorySlotDirect(
+      this.player.inventory,
+      { area: 'hotbar', index: BUILDING_BENCH_SLOT_INDEX },
+      { itemId: BUILDING_BENCH_ITEM.id, quantity: 1 },
+    );
+    syncPlayerEquipmentStats(this.player);
+    this.player.hp = this.player.maxHp;
+    this.syncBuildingMaterialPoolFromInventory();
+    applyArmorVisualState(
+      this.heroRig,
+      buildCharacterArmorVisualState(this.player.inventory),
+      this.isRangedWeaponEquipped(),
+    );
+
+    this.deathHandledForCurrentLife = false;
+    this.activeContextualInteractable = null;
+    this.selectionOutline.setTarget(null, null);
+    this.activeDamagePopups = [];
+    this.projectileWorld = createProjectileWorld();
+
+    this.isoCamera.resetOrientation(pose.cameraAzimuthDeg);
+    this.rangedAimCam.reset(pose.cameraAzimuthDeg);
+    this.cameraEnv.reset(this.isoCamera.getTargetDistance());
+    this.syncHeroFirstPersonVisibility(0);
+    this.animController.updatePlayerRig(this.heroRig, this.player, 0.05);
+    this.animController.updateProjectiles(this.projectileWorld);
+    this.isoCamera.snapToTarget({ x: pose.x, y: safeY, z: pose.z });
+
+    this.heroRig.root.visible = true;
+    this.exploreMode = 'character';
+    this.modeBlend = 1;
+    this.phase = 'playing';
+    this.input.setPhaseState(false, true);
+    this.syncBuildingInputState();
+    this.input.requestPointerLock();
+    this.saveWorldPlayerPersistence(true);
+    this.atmosphere.markShadowDirty();
+    this.recordMapExplorationNow(pose.x, safeY, pose.z, 'character', true);
+    this.syncBodyDataset();
+    this.emitHud(true);
+    this.emitSnapshot(true);
+  }
+
   public restartCharacter(): void {
     if (this.titleOrbitMode) return;
     this.sound.unlock();
     if (this.workbenchSession.active) {
       this.workbenchExit(true);
     }
+    this.closeActiveBaseModals();
     this.inventoryOpen = false;
     this.input.setInventoryOpen(false);
     this.exitRangedAimMode(false);
     this.settlementStreamer.unloadAll();
     this.buildingManager.resetAll();
+    this.activeRespawnAnchor = null;
     clearWorldPlayerState(
       this.world.getSeed(),
       undefined,
       this.isFreeBuildMode() ? FREE_BUILD_PLAYER_STORAGE_PREFIX : undefined,
     );
+    if (!this.isFreeBuildMode()) {
+      this.openWorldBuildings.clearPersisted();
+      this.deathBackpackStore.clearAll();
+      this.openWorldChests.clearAll();
+      this.campfireStore.clearAll();
+      this.deathBackpackRenderer.sync([], 0);
+    }
     this.characterSpawned = false;
     this.spawnCharacterOnValidGround(true);
     this.heroRig.root.visible = true;
@@ -2152,7 +2406,14 @@ export class WorldEngine {
     const clean = newSeed.trim() || DEFAULT_WORLD_SEED;
     if (clean === this.world.getSeed()) return;
 
-    this.saveWorldPlayerPersistence(true);
+    this.closeActiveBaseModals();
+    this.saveWorldPlayerPersistence(true, !this.player.alive);
+    if (!this.isFreeBuildMode()) {
+      this.openWorldBuildings.save();
+      this.deathBackpackStore.save();
+      this.openWorldChests.save();
+      this.campfireStore.save();
+    }
     this.flushFreeBuildPersistence();
     this.mapSystem.flushPersistence();
     this.world.getCivilizations().flushPersistence();
@@ -2171,6 +2432,7 @@ export class WorldEngine {
     this.quadTerrain.dispose();
     this.chunkStreamer.dispose();
     this.buildingManager.resetAll();
+    this.deathBackpackRenderer.sync([], 0);
     this.voxelDamageTracker.clear();
     this.treeDamageTracker.clear();
     this.worldDropManager.clear();
@@ -2185,6 +2447,10 @@ export class WorldEngine {
     this.syncedSettlementLightVersion = -1;
     this.syncedSettlementLightIds.clear();
     this.hydrateWorldPersistence();
+    this.openWorldBuildings.reload(clean);
+    this.deathBackpackStore.reload(clean);
+    this.openWorldChests.reload(clean);
+    this.campfireStore.reload(clean);
     this.mapSystem = new WorldMapSystem(this.world);
     this.inlandWater.rebuild(this.world);
     const nextSpawn = this.isFreeBuildMode()
@@ -2227,6 +2493,15 @@ export class WorldEngine {
 
     if (this.isFreeBuildMode()) {
       this.initializeFreeBuildProfile(clean);
+    } else {
+      this.openWorldBuildings.syncStreamingAround(
+        this.buildingManager,
+        nextSpawn.x,
+        nextSpawn.z,
+        320,
+        400,
+        true,
+      );
     }
 
     this.registerWorldMaterialsWithAtmosphere();
@@ -2241,8 +2516,8 @@ export class WorldEngine {
       this.spawnCharacterOnValidGround();
       this.heroRig.root.visible = true;
       this.modeBlend = 1;
-      this.phase = 'playing';
-      this.input.setPhaseState(false, true);
+      this.phase = this.player.alive ? 'playing' : 'gameover';
+      this.input.setPhaseState(false, this.player.alive);
       this.syncBuildingInputState();
     } else if (this.isFreeBuildMode()) {
       this.heroRig.root.visible = false;
@@ -2397,6 +2672,16 @@ export class WorldEngine {
     this.vegetationStreamer.preloadPatchSync(dest.x, dest.z, 3, true);
     this.settlementStreamer.preloadSettlementSync(dest.settlementId);
     this.settlementStreamer.preloadAroundSync(dest.x, dest.z, 260);
+    if (!this.isFreeBuildMode()) {
+      this.openWorldBuildings.syncStreamingAround(
+        this.buildingManager,
+        dest.x,
+        dest.z,
+        320,
+        400,
+        true,
+      );
+    }
 
     this.cameraController.snapToPose(safePose);
     this.preservedAerialPose = { ...safePose };
@@ -2919,6 +3204,14 @@ export class WorldEngine {
       this.isRangedWeaponEquipped(),
     );
     this.input.setChargingSpecialActive(this.player.special.isCharging);
+    if (
+      this.characterSpawned &&
+      this.player.alive &&
+      !this.initialInspectCave &&
+      !this.initialInspectCity
+    ) {
+      this.saveWorldPlayerPersistence(true);
+    }
     this.syncBodyDataset();
     this.emitHud(true);
   }
@@ -2987,8 +3280,110 @@ export class WorldEngine {
     return best;
   }
 
+  private isBedAnchorValid(anchor: SavedRespawnAnchor | null): boolean {
+    if (!anchor || anchor.kind !== 'bed' || !anchor.bedStructureId) return false;
+    if (this.buildingManager.structures.some((s) => s.id === anchor.bedStructureId && isBedPiece(s.pieceId))) {
+      return true;
+    }
+    return this.openWorldBuildings
+      .getAll()
+      .some((s) => s.id === anchor.bedStructureId && isBedPiece(s.pieceId));
+  }
+
+  private rebuildDynamicWorkbenchStations(): void {
+    const combined: WorkbenchStationRecord[] = [];
+    for (let i = 0; i < this.starterCampWorkbenches.length; i++) {
+      const st = this.starterCampWorkbenches[i];
+      combined.push(st);
+      if (st.stationType === 'campfire' && !this.isFreeBuildMode()) {
+        this.campfireStore.ensureCampfire(st.id, DEFAULT_STARTER_CAMPFIRE_EMBERS_SEC);
+      }
+    }
+    if (!this.isFreeBuildMode()) {
+      for (let i = 0; i < this.buildingManager.structures.length; i++) {
+        const inst = this.buildingManager.structures[i];
+        const stationType = getCraftingStationTypeForPiece(inst.pieceId);
+        if (!stationType) continue;
+        const def = getCraftingStationDef(stationType);
+        combined.push({
+          id: inst.id,
+          name: def.name,
+          stationType,
+          x: inst.position.x,
+          y: inst.position.y,
+          z: inst.position.z,
+          yaw: inst.yaw,
+          chunkX: Math.floor(inst.position.x / 32),
+          chunkZ: Math.floor(inst.position.z / 32),
+          managedByBuildingManager: true,
+        });
+        if (stationType === 'campfire') {
+          this.campfireStore.ensureCampfire(inst.id, 0);
+        }
+      }
+    }
+    this.workbenchStations = combined;
+    this.lastSyncedStationStructureVersion = this.buildingManager.getStructureVersion();
+  }
+
+  private findNearestNearbyStation(
+    stationType: CraftingStationType,
+    range = 4.6,
+  ): WorkbenchStationRecord | null {
+    const px = this.player.movement.x;
+    const py = this.player.movement.y;
+    const pz = this.player.movement.z;
+    let best: WorkbenchStationRecord | null = null;
+    let bestDist = Infinity;
+    for (let i = 0; i < this.workbenchStations.length; i++) {
+      const wb = this.workbenchStations[i];
+      if ((wb.stationType ?? DEFAULT_WORKBENCH_STATION_TYPE) !== stationType) continue;
+      const d = Math.hypot(wb.x - px, wb.z - pz);
+      if (d <= range && Math.abs(wb.y - py) <= 2.6 && d < bestDist) {
+        bestDist = d;
+        best = wb;
+      }
+    }
+    return best;
+  }
+
   public craftInventoryRecipe(recipeId: string): void {
     if (this.exploreMode !== 'character') return;
+    if (this.buildingManager.getStructureVersion() !== this.lastSyncedStationStructureVersion) {
+      this.rebuildDynamicWorkbenchStations();
+    }
+    const recipeDef = CRAFTING_RECIPES.find((r) => r.id === recipeId);
+    let litCampfireStationId: string | null = null;
+    if (
+      recipeDef?.stationType === 'campfire' &&
+      !recipeDef.craftableByHand &&
+      !this.isFreeBuildMode() &&
+      !this.environmentConfig.infiniteBuildingResources
+    ) {
+      const nearCampfire = this.findNearestNearbyStation('campfire', 4.6);
+      if (nearCampfire && !this.campfireStore.canCook(nearCampfire.id)) {
+        const anyLit = this.workbenchStations.find(
+          (wb) =>
+            (wb.stationType ?? DEFAULT_WORKBENCH_STATION_TYPE) === 'campfire' &&
+            Math.hypot(wb.x - this.player.movement.x, wb.z - this.player.movement.z) <= 4.6 &&
+            Math.abs(wb.y - this.player.movement.y) <= 2.6 &&
+            this.campfireStore.canCook(wb.id),
+        );
+        if (!anyLit) {
+          this.sound.unlock();
+          this.sound.playBuildInvalid();
+          this.setTerraformingStatus(
+            'Fogueira apagada! Adicione combustível antes de cozinhar.',
+            2.6,
+          );
+          this.emitHud(true);
+          return;
+        }
+        litCampfireStationId = anyLit.id;
+      } else if (nearCampfire && this.campfireStore.canCook(nearCampfire.id)) {
+        litCampfireStationId = nearCampfire.id;
+      }
+    }
     const nearbyStationTypes = this.isFreeBuildMode()
       ? undefined
       : this.getNearbyCraftingStationTypes();
@@ -3004,6 +3399,9 @@ export class WorldEngine {
         : undefined,
     );
     if (res.crafted) {
+      if (litCampfireStationId) {
+        this.campfireStore.consumeBurnForCooking(litCampfireStationId, COOKING_FUEL_COST_SECONDS);
+      }
       this.sound.unlock();
       this.sound.playInventoryCraft();
       this.onInventoryChanged(false);
@@ -3118,6 +3516,14 @@ export class WorldEngine {
 
     this.input.setChargingSpecialActive(false);
     this.syncBuildingInputState();
+    if (
+      this.characterSpawned &&
+      this.player.alive &&
+      !this.initialInspectCave &&
+      !this.initialInspectCity
+    ) {
+      this.saveWorldPlayerPersistence(true);
+    }
     this.syncBodyDataset();
     this.emitHud(true);
   }
@@ -3230,7 +3636,7 @@ export class WorldEngine {
       this.selectBuildingBarSlot(slotIndex);
       return;
     }
-    if (slotIndex < 7) {
+    if (slotIndex >= 0 && slotIndex < OFFICIAL_HOTBAR_SLOT_COUNT) {
       this.selectHotbarSlotIndex(slotIndex);
     }
   }
@@ -3261,25 +3667,57 @@ export class WorldEngine {
           this.environmentConfig.consumeBuildingMaterials &&
           !this.environmentConfig.infiniteBuildingResources
         ) {
-          const pieceDef = BUILDING_PIECES[res.instance.pieceId];
-          const tierToItemId: Record<'wood' | 'stone' | 'metal' | 'arcane', string> = {
-            wood: 'wood_timber',
-            stone: 'forged_stone',
-            metal: 'raw_iron',
-            arcane: 'arcane_shard',
-          };
-          consumeItemFromInventory(
-            this.player.inventory,
-            tierToItemId[pieceDef.materialTier],
-            1,
-          );
+          const costList =
+            res.instance.paidMaterials && res.instance.paidMaterials.length > 0
+              ? res.instance.paidMaterials
+              : (() => {
+                  const pieceDef = BUILDING_PIECES[res.instance.pieceId];
+                  const tierToItemId: Record<'wood' | 'stone' | 'metal' | 'arcane', string> = {
+                    wood: 'wood_timber',
+                    stone: 'forged_stone',
+                    metal: 'raw_iron',
+                    arcane: 'arcane_shard',
+                  };
+                  return [{ itemId: tierToItemId[pieceDef.materialTier], quantity: 1 }];
+                })();
+          for (let i = 0; i < costList.length; i++) {
+            consumeItemFromInventory(
+              this.player.inventory,
+              costList[i].itemId,
+              costList[i].quantity,
+            );
+          }
           this.onInventoryChanged(false);
+        }
+        if (isChestPiece(res.instance.pieceId)) {
+          this.openWorldChests.ensureChest(
+            res.instance.id,
+            res.instance.position,
+            res.instance.yaw,
+          );
+        } else if (isCraftingStationPiece(res.instance.pieceId)) {
+          if (getCraftingStationTypeForPiece(res.instance.pieceId) === 'campfire') {
+            this.campfireStore.ensureCampfire(res.instance.id, 0);
+          }
+          this.rebuildDynamicWorkbenchStations();
         }
         const attachedSid = this.world
           .getCivilizations()
           .attachPlayerStructureToNearestSettlement(res.instance);
         if (attachedSid) {
           this.world.getCivilizations().saveToStorage();
+        } else {
+          this.openWorldBuildings.upsertPiece(res.instance, false);
+          this.openWorldBuildings.syncModifiedFromLiveStructures(
+            this.buildingManager.structures,
+            false,
+          );
+          const saveRes = this.openWorldBuildings.save();
+          if (!saveRes.ok && saveRes.errorMessage) {
+            this.persistenceWarningMsg = saveRes.errorMessage;
+          } else if (saveRes.ok) {
+            this.persistenceWarningMsg = null;
+          }
         }
       }
       this.sound.playBuildPlace();
@@ -3366,20 +3804,125 @@ export class WorldEngine {
         this.syncUrbanAnalysis();
         this.scheduleFreeBuildPersistence();
       } else {
+        const allRemoved = [res.removed, ...res.collapsed];
+        let inventoryMutated = false;
+        let bedCleared = false;
+        let stationMutated = false;
         const civMgr = this.world.getCivilizations();
         let civMutated = false;
-        if (res.removed.settlementId) {
-          civMutated =
-            civMgr.markSettlementPieceRemoved(res.removed.settlementId, res.removed.id) ||
-            civMutated;
-        }
-        for (const col of res.collapsed) {
-          if (col.settlementId) {
-            civMutated = civMgr.markSettlementPieceRemoved(col.settlementId, col.id) || civMutated;
+        const removedIndependentIds: string[] = [];
+
+        for (let idx = 0; idx < allRemoved.length; idx++) {
+          const inst = allRemoved[idx];
+          if (inst.settlementId) {
+            civMutated =
+              civMgr.markSettlementPieceRemoved(inst.settlementId, inst.id) || civMutated;
+          } else {
+            removedIndependentIds.push(inst.id);
           }
+
+          if (
+            this.environmentConfig.consumeBuildingMaterials &&
+            !this.environmentConfig.infiniteBuildingResources &&
+            !inst.settlementId &&
+            inst.paidMaterials &&
+            inst.paidMaterials.length > 0
+          ) {
+            const refundOverflow: { itemId: string; quantity: number }[] = [];
+            for (const cost of inst.paidMaterials) {
+              const addRes = addItemToBackpack(
+                this.player.inventory,
+                cost.itemId,
+                cost.quantity,
+              );
+              if (addRes.added > 0) inventoryMutated = true;
+              if (addRes.leftover > 0) {
+                refundOverflow.push({ itemId: cost.itemId, quantity: addRes.leftover });
+              }
+            }
+            inst.paidMaterials = undefined;
+            if (refundOverflow.length > 0) {
+              this.deathBackpackStore.createOverflowDrop(refundOverflow, inst.position);
+            }
+          }
+
+          if (isChestPiece(inst.pieceId)) {
+            if (this.activeChestModalId === inst.id) {
+              this.closeChestModal();
+            }
+            const extracted = this.openWorldChests.removeChestAndExtractItems(inst.id);
+            if (extracted.length > 0) {
+              const overflow: typeof extracted = [];
+              for (const stack of extracted) {
+                const addRes = addItemToBackpack(
+                  this.player.inventory,
+                  stack.itemId,
+                  stack.quantity,
+                );
+                if (addRes.added > 0) inventoryMutated = true;
+                if (addRes.leftover > 0) {
+                  overflow.push({
+                    itemId: stack.itemId,
+                    quantity: addRes.leftover,
+                    ...(stack.durability !== undefined ? { durability: stack.durability } : {}),
+                    ...(stack.maxDurability !== undefined
+                      ? { maxDurability: stack.maxDurability }
+                      : {}),
+                  });
+                }
+              }
+              if (overflow.length > 0) {
+                this.deathBackpackStore.createOverflowDrop(overflow, inst.position);
+              }
+            }
+          }
+
+          if (
+            isBedPiece(inst.pieceId) &&
+            this.activeRespawnAnchor?.kind === 'bed' &&
+            this.activeRespawnAnchor.bedStructureId === inst.id
+          ) {
+            this.activeRespawnAnchor = null;
+            bedCleared = true;
+          }
+
+          if (isCraftingStationPiece(inst.pieceId)) {
+            if (this.workbenchSession.active && this.workbenchSession.station?.id === inst.id) {
+              this.workbenchExit(true);
+            }
+            this.campfireStore.removeCampfire(inst.id);
+            stationMutated = true;
+          }
+        }
+
+        if (stationMutated) {
+          this.rebuildDynamicWorkbenchStations();
+        }
+        if (bedCleared) {
+          this.saveWorldPlayerPersistence(true);
+          this.setTerraformingStatus(
+            'Cama removida — respawn restaurado para o Acampamento Inicial.',
+            3.2,
+          );
+        }
+        if (inventoryMutated) {
+          this.onInventoryChanged(false);
         }
         if (civMutated) {
           civMgr.saveToStorage();
+        }
+        if (removedIndependentIds.length > 0) {
+          this.openWorldBuildings.removePiecesByIds(removedIndependentIds, false);
+          this.openWorldBuildings.syncModifiedFromLiveStructures(
+            this.buildingManager.structures,
+            false,
+          );
+          const saveRes = this.openWorldBuildings.save();
+          if (!saveRes.ok && saveRes.errorMessage) {
+            this.persistenceWarningMsg = saveRes.errorMessage;
+          } else if (saveRes.ok) {
+            this.persistenceWarningMsg = null;
+          }
         }
       }
       this.sound.playBuildRemove();
@@ -4095,6 +4638,9 @@ export class WorldEngine {
   }
 
   private updateContextualInteractable(): void {
+    if (this.buildingManager.getStructureVersion() !== this.lastSyncedStationStructureVersion) {
+      this.rebuildDynamicWorkbenchStations();
+    }
     const blocked =
       this.exploreMode !== 'character' ||
       this.phase !== 'playing' ||
@@ -4103,6 +4649,8 @@ export class WorldEngine {
       this.inventoryOpen ||
       this.mapOpen ||
       this.workbenchSession.active ||
+      Boolean(this.activeDeathBackpackModalId) ||
+      Boolean(this.activeChestModalId) ||
       !this.player.alive;
 
     let rayOrigin: { x: number; y: number; z: number } | null = null;
@@ -4134,6 +4682,15 @@ export class WorldEngine {
       structures: this.buildingManager.structures,
       waystone: null,
       workbenches: this.isFreeBuildMode() ? undefined : this.workbenchStations,
+      deathBackpacks: this.isFreeBuildMode()
+        ? undefined
+        : this.deathBackpackStore.getPacks().map((p) => ({
+            id: p.id,
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            itemCount: p.items.reduce((acc, it) => acc + it.quantity, 0),
+          })),
       terrainZones: EMPTY_TERRAIN_ZONES,
       blocked,
     });
@@ -4153,16 +4710,334 @@ export class WorldEngine {
       return;
     }
 
-    this.selectionOutline.setColor(next.kind === 'workbench' ? 0xfbbf24 : 0x7dd3fc);
+    this.selectionOutline.setColor(
+      next.kind === 'workbench' || next.kind === 'death_backpack' || next.kind === 'chest'
+        ? 0xfbbf24
+        : next.kind === 'bed'
+          ? 0x34d399
+          : 0x7dd3fc,
+    );
     if (next.kind === 'workbench') {
       this.selectionOutline.setTarget(
         next.id,
-        this.workbenchRenderer.getStationMeshById(next.id) ??
-          this.workbenchRenderer.getStationWorldMesh(),
+        this.workbenchSession.active
+          ? (this.workbenchRenderer.getStationMeshById(next.id) ??
+            this.workbenchRenderer.getStationWorldMesh())
+          : (this.buildingManager.getDoorMeshGroup(next.id) ??
+            this.workbenchRenderer.getStationMeshById(next.id) ??
+            this.workbenchRenderer.getStationWorldMesh()),
       );
+    } else if (next.kind === 'death_backpack') {
+      this.selectionOutline.setTarget(next.id, this.deathBackpackRenderer.getMeshGroup(next.id));
     } else {
       this.selectionOutline.setTarget(next.id, this.buildingManager.getDoorMeshGroup(next.id));
     }
+  }
+
+  private closeActiveBaseModals(): void {
+    const hadAny =
+      Boolean(this.activeDeathBackpackModalId) || Boolean(this.activeChestModalId);
+    this.activeDeathBackpackModalId = null;
+    this.deathBackpackModalStatus = null;
+    this.activeChestModalId = null;
+    this.chestModalStatus = null;
+    this.input.setCustomModalOpen(false);
+    if (hadAny) {
+      this.renderer.domElement.style.cursor =
+        this.exploreMode === 'character' ? 'none' : 'grab';
+      this.updateContextualInteractable();
+    }
+  }
+
+  public openDeathBackpackModal(packId: string): boolean {
+    if (this.isFreeBuildMode() || !this.player.alive) return false;
+    const pack = this.deathBackpackStore.getPackById(packId);
+    if (!pack || pack.items.length === 0) return false;
+    this.closeActiveBaseModals();
+    this.inventoryOpen = false;
+    this.input.setInventoryOpen(false);
+    this.exitRangedAimMode(true);
+    cancelActiveWeaponActions(this.player, false);
+    commandSetDefending(this.player, false);
+    commandSetMoveDirection(this.player, 0, 0);
+    this.input.setChargingSpecialActive(false);
+    this.activeDeathBackpackModalId = pack.id;
+    this.deathBackpackModalStatus = null;
+    this.input.setCustomModalOpen(true);
+    this.renderer.domElement.style.cursor = 'default';
+    this.sound.playWorkbenchPlace();
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+    return true;
+  }
+
+  public closeDeathBackpackModal(): void {
+    if (!this.activeDeathBackpackModalId) return;
+    this.activeDeathBackpackModalId = null;
+    this.deathBackpackModalStatus = null;
+    this.input.setCustomModalOpen(Boolean(this.activeChestModalId));
+    if (!this.activeChestModalId && this.exploreMode === 'character' && this.phase === 'playing') {
+      this.renderer.domElement.style.cursor = 'none';
+      this.input.requestPointerLock();
+    }
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  public recoverDeathBackpackEntry(packId: string, entryIndex: number): boolean {
+    if (this.isFreeBuildMode() || !this.player.alive) return false;
+    const packBefore = this.deathBackpackStore.getPackById(packId);
+    if (!packBefore) return false;
+    this.sound.unlock();
+    const res = this.deathBackpackStore.recoverEntryFromPack(
+      packId,
+      entryIndex,
+      this.player.inventory,
+    );
+    if (res.recoveredAny) {
+      this.sound.playPickupDrop();
+      this.animController.spawnBurst(
+        packBefore.x,
+        packBefore.y + 0.45,
+        packBefore.z,
+        res.emptied ? 16 : 9,
+        0xfbbf24,
+        3.2,
+      );
+      if (res.emptied) {
+        this.activeDeathBackpackModalId = null;
+        this.deathBackpackModalStatus = null;
+        this.input.setCustomModalOpen(Boolean(this.activeChestModalId));
+        if (!this.activeChestModalId && this.exploreMode === 'character' && this.phase === 'playing') {
+          this.renderer.domElement.style.cursor = 'none';
+          this.input.requestPointerLock();
+        }
+        this.setTerraformingStatus('Mochila de morte totalmente recuperada!', 3.0);
+      } else {
+        this.deathBackpackModalStatus = res.partialBecauseFull
+          ? 'Inventário cheio! Parte da pilha permaneceu na mochila.'
+          : 'Item recolhido para o inventário.';
+      }
+      this.onInventoryChanged(true);
+      this.updateContextualInteractable();
+      this.syncBodyDataset();
+      this.emitHud(true);
+      return true;
+    }
+    if (res.partialBecauseFull) {
+      this.sound.playBuildInvalid();
+      this.deathBackpackModalStatus =
+        'Inventário cheio! Libere espaço antes de pegar este item.';
+      this.emitHud(true);
+    }
+    return false;
+  }
+
+  public recoverAllDeathBackpack(packId: string): boolean {
+    if (this.isFreeBuildMode() || !this.player.alive) return false;
+    const packBefore = this.deathBackpackStore.getPackById(packId);
+    if (!packBefore) return false;
+    this.sound.unlock();
+    const res = this.deathBackpackStore.recoverPackIntoInventory(packId, this.player.inventory);
+    if (res.recoveredAny) {
+      this.sound.playPickupDrop();
+      this.animController.spawnBurst(
+        packBefore.x,
+        packBefore.y + 0.45,
+        packBefore.z,
+        res.emptied ? 16 : 9,
+        0xfbbf24,
+        3.2,
+      );
+      if (res.emptied) {
+        this.activeDeathBackpackModalId = null;
+        this.deathBackpackModalStatus = null;
+        this.input.setCustomModalOpen(Boolean(this.activeChestModalId));
+        if (!this.activeChestModalId && this.exploreMode === 'character' && this.phase === 'playing') {
+          this.renderer.domElement.style.cursor = 'none';
+          this.input.requestPointerLock();
+        }
+        this.setTerraformingStatus('Itens da mochila de morte recuperados!', 3.2);
+      } else {
+        this.deathBackpackModalStatus =
+          'Inventário cheio! Os itens não coletados permaneceram na mochila.';
+        this.setTerraformingStatus(
+          'Inventário cheio! Alguns itens permaneceram na mochila.',
+          3.2,
+        );
+      }
+      this.onInventoryChanged(true);
+      this.updateContextualInteractable();
+      this.syncBodyDataset();
+      this.emitHud(true);
+      return true;
+    }
+    if (res.partialBecauseFull) {
+      this.sound.playBuildInvalid();
+      this.deathBackpackModalStatus =
+        'Inventário cheio! Libere espaço para recuperar os itens restantes.';
+      this.setTerraformingStatus(
+        'Inventário cheio! Libere espaço para recuperar os itens restantes.',
+        3.2,
+      );
+      this.emitHud(true);
+    }
+    return false;
+  }
+
+  public openChestModal(chestId: string): boolean {
+    if (this.isFreeBuildMode() || !this.player.alive) return false;
+    const chestInst = this.buildingManager.structures.find(
+      (s) => s.id === chestId && isChestPiece(s.pieceId),
+    );
+    if (!chestInst) return false;
+    this.openWorldChests.ensureChest(
+      chestInst.id,
+      chestInst.position,
+      chestInst.yaw,
+      BUILDING_PIECES[chestInst.pieceId]?.name ?? 'Baú de Armazenamento',
+    );
+    this.closeActiveBaseModals();
+    this.inventoryOpen = false;
+    this.input.setInventoryOpen(false);
+    this.exitRangedAimMode(true);
+    cancelActiveWeaponActions(this.player, false);
+    commandSetDefending(this.player, false);
+    commandSetMoveDirection(this.player, 0, 0);
+    this.input.setChargingSpecialActive(false);
+    this.activeChestModalId = chestInst.id;
+    this.chestModalStatus = null;
+    this.input.setCustomModalOpen(true);
+    this.renderer.domElement.style.cursor = 'default';
+    this.sound.playDoorToggle();
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+    return true;
+  }
+
+  public closeChestModal(): void {
+    if (!this.activeChestModalId) return;
+    this.activeChestModalId = null;
+    this.chestModalStatus = null;
+    this.input.setCustomModalOpen(Boolean(this.activeDeathBackpackModalId));
+    if (
+      !this.activeDeathBackpackModalId &&
+      this.exploreMode === 'character' &&
+      this.phase === 'playing'
+    ) {
+      this.renderer.domElement.style.cursor = 'none';
+      this.input.requestPointerLock();
+    }
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+  }
+
+  public chestMoveSlot(
+    chestId: string,
+    from: ChestTransferLocation,
+    to: ChestTransferLocation,
+  ): boolean {
+    if (this.isFreeBuildMode()) return false;
+    this.sound.unlock();
+    const res = this.openWorldChests.moveOrSwapSlot(
+      chestId,
+      from,
+      to,
+      this.player.inventory,
+    );
+    if (!res.moved) {
+      this.sound.playBuildInvalid();
+      this.chestModalStatus = res.reason ?? null;
+      this.emitHud(true);
+      return false;
+    }
+    this.sound.playWorkbenchPlace();
+    this.chestModalStatus = null;
+    if (from.area !== 'chest' || to.area !== 'chest') {
+      this.onInventoryChanged(true);
+    } else {
+      this.syncBodyDataset();
+      this.emitHud(true);
+    }
+    return true;
+  }
+
+  public chestQuickTransfer(chestId: string, from: ChestTransferLocation): boolean {
+    if (this.isFreeBuildMode()) return false;
+    this.sound.unlock();
+    const res = this.openWorldChests.quickTransfer(chestId, from, this.player.inventory);
+    if (!res.transferred) {
+      this.sound.playBuildInvalid();
+      this.chestModalStatus = res.reason ?? null;
+      this.emitHud(true);
+      return false;
+    }
+    this.sound.playWorkbenchPlace();
+    this.chestModalStatus = null;
+    this.onInventoryChanged(true);
+    return true;
+  }
+
+  public chestSplitStack(chestId: string, from: ChestTransferLocation): boolean {
+    if (this.isFreeBuildMode()) return false;
+    this.sound.unlock();
+    const res = this.openWorldChests.splitStack(
+      chestId,
+      from,
+      undefined,
+      this.player.inventory,
+    );
+    if (!res.split) {
+      this.sound.playBuildInvalid();
+      this.chestModalStatus = res.reason ?? null;
+      this.emitHud(true);
+      return false;
+    }
+    this.sound.playWorkbenchPlace();
+    this.chestModalStatus = null;
+    if (from.area !== 'chest') {
+      this.onInventoryChanged(false);
+    } else {
+      this.syncBodyDataset();
+      this.emitHud(true);
+    }
+    return true;
+  }
+
+  private bindRespawnBedById(bedId: string): boolean {
+    if (this.isFreeBuildMode() || !this.player.alive) return false;
+    const bed = this.buildingManager.structures.find(
+      (s) => s.id === bedId && isBedPiece(s.pieceId),
+    );
+    if (!bed) return false;
+    this.activeRespawnAnchor = {
+      kind: 'bed',
+      x: bed.position.x,
+      y: bed.position.y,
+      z: bed.position.z,
+      yaw: bed.yaw,
+      bedStructureId: bed.id,
+      label: 'Cama da Base',
+    };
+    this.saveWorldPlayerPersistence(true);
+    this.sound.playBuildSnap();
+    this.animController.spawnBurst(
+      bed.position.x,
+      bed.position.y + 0.55,
+      bed.position.z,
+      10,
+      0x34d399,
+      2.6,
+    );
+    this.setTerraformingStatus('Ponto de respawn definido na Cama da Base!', 3.2);
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+    return true;
   }
 
   private resolveCloseBareHandForageCandidate(): ContextualInteractableSelection | null {
@@ -4233,6 +5108,8 @@ export class WorldEngine {
       this.inventoryOpen ||
       this.mapOpen ||
       this.workbenchSession.active ||
+      Boolean(this.activeDeathBackpackModalId) ||
+      Boolean(this.activeChestModalId) ||
       !this.player.alive
     ) {
       return false;
@@ -4241,6 +5118,18 @@ export class WorldEngine {
     const target = this.activeContextualInteractable;
     if (!target) {
       return false;
+    }
+    if (target.kind === 'death_backpack') {
+      this.sound.unlock();
+      return this.openDeathBackpackModal(target.id);
+    }
+    if (target.kind === 'chest') {
+      this.sound.unlock();
+      return this.openChestModal(target.id);
+    }
+    if (target.kind === 'bed') {
+      this.sound.unlock();
+      return this.bindRespawnBedById(target.id);
     }
     if (target.kind === 'workbench') {
       const station = this.workbenchStations.find((w) => w.id === target.id) ?? null;
@@ -4262,6 +5151,8 @@ export class WorldEngine {
         if (civMgr.setSettlementDoorState(door.settlementId, door.id, Boolean(door.isOpen))) {
           civMgr.saveToStorage();
         }
+      } else if (!this.isFreeBuildMode()) {
+        this.openWorldBuildings.upsertPiece(door, true);
       }
       this.sound.playDoorToggle();
       this.atmosphere.markShadowDirty();
@@ -4274,7 +5165,13 @@ export class WorldEngine {
   }
 
   private handleInteractKey(): void {
-    if (this.exploreMode !== 'character' || this.phase !== 'playing' || this.buildingManager.active) {
+    if (
+      this.exploreMode !== 'character' ||
+      this.phase !== 'playing' ||
+      this.buildingManager.active ||
+      Boolean(this.activeDeathBackpackModalId) ||
+      Boolean(this.activeChestModalId)
+    ) {
       return;
     }
     if (this.workbenchSession.active) {
@@ -4283,6 +5180,24 @@ export class WorldEngine {
     }
     this.sound.unlock();
     this.updateContextualInteractable();
+    if (this.activeContextualInteractable?.kind === 'death_backpack') {
+      if (this.openDeathBackpackModal(this.activeContextualInteractable.id)) {
+        return;
+      }
+      return;
+    }
+    if (this.activeContextualInteractable?.kind === 'chest') {
+      if (this.openChestModal(this.activeContextualInteractable.id)) {
+        return;
+      }
+      return;
+    }
+    if (this.activeContextualInteractable?.kind === 'bed') {
+      if (this.bindRespawnBedById(this.activeContextualInteractable.id)) {
+        return;
+      }
+      return;
+    }
     if (this.activeContextualInteractable?.kind === 'workbench') {
       const station =
         this.workbenchStations.find((w) => w.id === this.activeContextualInteractable?.id) ?? null;
@@ -4305,6 +5220,8 @@ export class WorldEngine {
         if (civMgr.setSettlementDoorState(door.settlementId, door.id, Boolean(door.isOpen))) {
           civMgr.saveToStorage();
         }
+      } else if (!this.isFreeBuildMode()) {
+        this.openWorldBuildings.upsertPiece(door, true);
       }
       this.sound.playDoorToggle();
       this.atmosphere.markShadowDirty();
@@ -4540,10 +5457,7 @@ export class WorldEngine {
           duration: 0.9,
         });
         if (!this.player.alive) {
-          this.phase = 'gameover';
-          this.input.setPhaseState(false, false);
-          this.syncBodyDataset();
-          this.emitHud(true);
+          this.handleOpenWorldPlayerDeath();
         }
       }
     }
@@ -4582,10 +5496,7 @@ export class WorldEngine {
       this.damageTaken += events.playerWaterDamage.damage;
       this.sound.playPlayerHurt();
       if (events.playerWaterDamage.killed) {
-        this.phase = 'gameover';
-        this.input.setPhaseState(false, false);
-        this.syncBodyDataset();
-        this.emitHud(true);
+        this.handleOpenWorldPlayerDeath();
       }
     }
 
@@ -4902,6 +5813,9 @@ export class WorldEngine {
           this.buildingManager.stepTimers(dt);
           const terraformingRealDt = Math.min(0.35, Math.max(dt, frameDeltaMs * 0.001));
           this.stepTerraformingSimulation(terraformingRealDt);
+          if (!this.isFreeBuildMode()) {
+            this.campfireStore.tick(terraformingRealDt);
+          }
 
           if (this.workbenchSession.active || this.workbenchSession.cameraBlend > 0) {
             this.stepWorkbenchFrame(terraformingRealDt);
@@ -5551,6 +6465,70 @@ export class WorldEngine {
       ? undefined
       : this.getNearbyCraftingStationTypes();
 
+    const deathPackCount = this.isFreeBuildMode() ? 0 : this.deathBackpackStore.getPacks().length;
+
+    let deathBackpackModal: DeathBackpackModalSnapshot | null = null;
+    if (this.activeDeathBackpackModalId && !this.isFreeBuildMode()) {
+      const pack = this.deathBackpackStore.getPackById(this.activeDeathBackpackModalId);
+      if (pack && pack.items.length > 0) {
+        deathBackpackModal = {
+          packId: pack.id,
+          x: pack.x,
+          y: pack.y,
+          z: pack.z,
+          floatingOnWater: Boolean(pack.floatingOnWater),
+          entries: pack.items.map((it, idx) => {
+            const def = ITEM_REGISTRY[it.itemId];
+            return {
+              entryIndex: idx,
+              itemId: it.itemId,
+              itemName: def?.name ?? it.itemId,
+              iconId: def?.iconId ?? it.itemId,
+              quantity: it.quantity,
+              ...(it.durability !== undefined ? { durability: it.durability } : {}),
+              ...(it.maxDurability !== undefined ? { maxDurability: it.maxDurability } : {}),
+              sourceArea: it.sourceArea,
+            };
+          }),
+          statusMessage: this.deathBackpackModalStatus,
+        };
+      } else {
+        this.activeDeathBackpackModalId = null;
+        this.deathBackpackModalStatus = null;
+        this.input.setCustomModalOpen(Boolean(this.activeChestModalId));
+      }
+    }
+
+    let chestModal: ChestModalSnapshot | null = null;
+    if (this.activeChestModalId && !this.isFreeBuildMode()) {
+      const chestRec = this.openWorldChests.getChest(this.activeChestModalId);
+      if (chestRec) {
+        chestModal = {
+          chestId: chestRec.id,
+          label: chestRec.label,
+          slots: chestRec.slots,
+          usedSlots: chestRec.slots.reduce((acc, s) => acc + (s ? 1 : 0), 0),
+          capacity: CHEST_SLOT_COUNT,
+          statusMessage: this.chestModalStatus,
+        };
+      } else {
+        this.activeChestModalId = null;
+        this.chestModalStatus = null;
+        this.input.setCustomModalOpen(Boolean(this.activeDeathBackpackModalId));
+      }
+    }
+
+    const activeRespawnAnchor: RespawnAnchorHudView | null =
+      !this.isFreeBuildMode() &&
+      this.activeRespawnAnchor?.kind === 'bed' &&
+      this.isBedAnchorValid(this.activeRespawnAnchor)
+        ? {
+            kind: 'bed',
+            label: this.activeRespawnAnchor.label ?? 'Cama da Base',
+            bedStructureId: this.activeRespawnAnchor.bedStructureId,
+          }
+        : null;
+
     const dirtyKey =
       `${this.phase}|${roundedHp}/${this.player.maxHp}|${this.player.inventory.version}|` +
       `${this.player.inventory.selectedSlotIndex}|${this.inventoryOpen}|${activeZoneLabel}|` +
@@ -5566,9 +6544,13 @@ export class WorldEngine {
       `${buildingSnap.statusBanner ?? ''},${buildingSnap.rotationDeg},${buildingSnap.heightOffset}|` +
       `${this.activeContextualInteractable ? `${this.activeContextualInteractable.id}:${this.activeContextualInteractable.actionLabel}:${this.activeContextualInteractable.triggerKeyLabel ?? ''}` : 'ctx_none'}|` +
       `${terraformingSnap ? `${terraformingSnap.toolKind},${terraformingSnap.targetMaterialLabel ?? ''},${terraformingSnap.targetDamageRatio.toFixed(2)},${terraformingSnap.levelTargetY ?? ''},${terraformingSnap.carriedFillCount},${terraformingSnap.statusMessage ?? ''}` : 'none'}|` +
-      `${workbenchSnap ? `${workbenchSnap.active},${workbenchSnap.phase},${workbenchSnap.recipeBookOpen},${workbenchSnap.bookPageIndex},${workbenchSnap.bookSelectedGuideRecipeId ?? ''},${workbenchSnap.recipeBook?.discoveredCount ?? 0},${workbenchSnap.grabbedItemId ?? ''},${workbenchSnap.operationProgress.toFixed(2)},${workbenchSnap.matchedRecipe?.id ?? ''},${workbenchSnap.outputPending?.itemId ?? ''},${workbenchSnap.hoveredTargetLabel ?? ''},${workbenchSnap.statusMessage ?? ''},${workbenchSnap.workSlots.map((s) => (s ? `${s.itemId}x${s.quantity}` : '_')).join(',')}` : 'wb_none'}|` +
+      `${workbenchSnap ? `${workbenchSnap.active},${workbenchSnap.phase},${workbenchSnap.recipeBookOpen},${workbenchSnap.bookPageIndex},${workbenchSnap.bookSelectedGuideRecipeId ?? ''},${workbenchSnap.recipeBook?.discoveredCount ?? 0},${workbenchSnap.grabbedItemId ?? ''},${workbenchSnap.operationProgress.toFixed(2)},${workbenchSnap.matchedRecipe?.id ?? ''},${workbenchSnap.outputPending?.itemId ?? ''},${workbenchSnap.hoveredTargetLabel ?? ''},${workbenchSnap.statusMessage ?? ''},${workbenchSnap.campfireFuelHud ? `${workbenchSnap.campfireFuelHud.lit},${workbenchSnap.campfireFuelHud.fuelSecondsRemaining}` : 'cf_none'},${workbenchSnap.workSlots.map((s) => (s ? `${s.itemId}x${s.quantity}` : '_')).join(',')}` : 'wb_none'}|` +
+      `${deathBackpackModal ? `${deathBackpackModal.packId}:${deathBackpackModal.entries.map((e) => `${e.itemId}x${e.quantity}`).join(',')}:${deathBackpackModal.statusMessage ?? ''}` : 'dbm_none'}|` +
+      `${chestModal ? `${chestModal.chestId}:${chestModal.usedSlots}:${chestModal.statusMessage ?? ''}:${chestModal.slots.map((s) => (s ? `${s.itemId}x${s.quantity}` : '_')).join(',')}` : 'cm_none'}|` +
+      `${activeRespawnAnchor ? `${activeRespawnAnchor.kind}:${activeRespawnAnchor.bedStructureId ?? ''}` : 'ra_starter'}|` +
       `${waterSt.inWater},${waterSt.isSwimming},${waterSt.isUnderwater},${waterSt.pressureHazard},` +
       `${roundedOxygen},${waterSt.waterType},${waterSt.submersionDepth.toFixed(1)}|` +
+      `${deathPackCount}|${this.persistenceWarningMsg ?? ''}|` +
       `${roundedDealt}|${roundedTaken}|${roundedElapsed}|${this.activeDamagePopups.length}`;
 
     if (!force && dirtyKey === this.lastHudDirtyKey && this.activeDamagePopups.length === 0) {
@@ -5622,6 +6604,9 @@ export class WorldEngine {
       building: buildingSnap,
       terraforming: terraformingSnap,
       workbench: workbenchSnap,
+      deathBackpackModal,
+      chestModal,
+      activeRespawnAnchor,
       rangedAim: {
         active: this.rangedAimCam.isActive(),
         isDrawing: this.player.bow.isDrawing,
@@ -5674,6 +6659,8 @@ export class WorldEngine {
         pressureWarning: waterSt.pressureHazard,
         currentSpeed: Number(waterSt.currentSpeed.toFixed(1)),
       },
+      deathBackpackCount: deathPackCount,
+      persistenceWarning: this.persistenceWarningMsg,
     });
   }
 
@@ -5999,6 +6986,12 @@ export class WorldEngine {
       isCharActive,
       this.visibilitySystem,
     );
+    if (!this.isFreeBuildMode()) {
+      this.openWorldBuildings.syncStreamingAround(this.buildingManager, focusX, focusZ, 320, 400);
+      this.deathBackpackRenderer.sync(this.deathBackpackStore.getPacks(), elapsed);
+    } else {
+      this.deathBackpackRenderer.sync([], elapsed);
+    }
     const bCullT0 = performance.now();
     this.buildingManager.updateVisibility(
       _frustum,
@@ -6527,13 +7520,76 @@ export class WorldEngine {
     });
   }
 
-  private saveWorldPlayerPersistence(force = false): void {
-    if (!this.characterSpawned || !this.player.alive) return;
+  private handleOpenWorldPlayerDeath(): void {
+    if (this.deathHandledForCurrentLife) return;
+    this.deathHandledForCurrentLife = true;
+
+    if (this.workbenchSession.active) {
+      this.workbenchExit(true);
+    }
+    this.closeActiveBaseModals();
+    this.inventoryOpen = false;
+    this.input.setInventoryOpen(false);
+    this.mapOpen = false;
+    this.input.setMapOpen(false);
+    this.exitRangedAimMode(false);
+    this.buildingManager.exitBuildMode();
+    cancelActiveWeaponActions(this.player, true);
+    commandSetDefending(this.player, false);
+    commandSetMoveDirection(this.player, 0, 0);
+    this.input.setChargingSpecialActive(false);
+
+    if (!this.isFreeBuildMode()) {
+      const safePackPos = resolveSafeDeathBackpackPosition(
+        {
+          x: this.player.movement.x,
+          y: this.player.movement.y,
+          z: this.player.movement.z,
+        },
+        (x, z, refY) => this.walkableHeightAt(x, z, refY),
+        (x, z) => {
+          const geo = this.world.sampleAt(x, z);
+          const w = this.world.sampleWaterAt(x, z, this.clock.elapsedTime, geo.elevation);
+          return {
+            hasWater: w.hasWater,
+            surfaceY: w.surfaceY,
+            bedY: w.bedY,
+          };
+        },
+      );
+      this.deathBackpackStore.createFromPlayerDeath(this.player.inventory, safePackPos);
+      syncPlayerEquipmentStats(this.player);
+      this.syncBuildingMaterialPoolFromInventory();
+      applyArmorVisualState(
+        this.heroRig,
+        buildCharacterArmorVisualState(this.player.inventory),
+        this.isRangedWeaponEquipped(),
+      );
+    }
+
+    this.player.alive = false;
+    this.player.hp = 0;
+    this.player.state = 'death';
+    this.saveWorldPlayerPersistence(true, true);
+
+    this.phase = 'gameover';
+    this.input.setPhaseState(false, false);
+    this.syncBuildingInputState();
+    this.updateContextualInteractable();
+    this.syncBodyDataset();
+    this.emitHud(true);
+    this.emitSnapshot(true);
+  }
+
+  private saveWorldPlayerPersistence(force = false, allowDead = false): void {
+    if (!this.characterSpawned) return;
+    if (!this.player.alive && !allowDead) return;
     if (this.initialInspectCave || this.initialInspectCity) return;
     const now = performance.now();
     if (!force && now - this.lastPlayerSaveTime < 1000) return;
     this.lastPlayerSaveTime = now;
-    saveWorldPlayerState(
+
+    const saveRes = saveWorldPlayerStateWithResult(
       this.world.getSeed(),
       {
         x: this.player.movement.x,
@@ -6541,13 +7597,29 @@ export class WorldEngine {
         z: this.player.movement.z,
         yaw: this.player.movement.yaw,
         cameraAzimuthDeg: this.isoCamera.getAzimuthDeg(),
-        hp: this.player.hp,
+        hp: this.player.alive ? this.player.hp : 0,
         maxHp: this.player.maxHp,
-        hotbarIndex: this.player.inventory.selectedSlotIndex,
+        alive: this.player.alive,
+        deathPosition: !this.player.alive
+          ? {
+              x: this.player.movement.x,
+              y: this.player.movement.y,
+              z: this.player.movement.z,
+            }
+          : null,
+        hotbarIndex: clampOfficialHotbarIndex(this.player.inventory.selectedSlotIndex),
+        inventory: serializePlayerInventory(this.player.inventory),
+        respawnAnchor: this.activeRespawnAnchor,
       },
       undefined,
       this.isFreeBuildMode() ? FREE_BUILD_PLAYER_STORAGE_PREFIX : undefined,
     );
+
+    if (!saveRes.ok && saveRes.errorMessage) {
+      this.persistenceWarningMsg = saveRes.errorMessage;
+    } else if (saveRes.ok) {
+      this.persistenceWarningMsg = null;
+    }
   }
 
   private hydrateWorldPersistence(): void {
@@ -7990,6 +9062,7 @@ export class WorldEngine {
     if (this.exploreMode !== 'character' || this.phase !== 'playing' || !this.player.alive) {
       return;
     }
+    this.closeActiveBaseModals();
     this.inventoryOpen = false;
     this.input.setInventoryOpen(false);
     this.exitRangedAimMode(true);
@@ -8004,6 +9077,15 @@ export class WorldEngine {
     this.player.movement.speed = 0;
     this.player.state = 'idle';
     this.input.setChargingSpecialActive(false);
+
+    if (this.hiddenBuildingStationId && this.hiddenBuildingStationId !== station.id) {
+      this.buildingManager.setPieceVisualVisible(this.hiddenBuildingStationId, true);
+      this.hiddenBuildingStationId = null;
+    }
+    if (station.managedByBuildingManager) {
+      this.buildingManager.setPieceVisualVisible(station.id, false);
+      this.hiddenBuildingStationId = station.id;
+    }
 
     enterWorkbenchSession(this.workbenchSession, station);
     this.input.setWorkbenchActive(true);
@@ -8037,6 +9119,24 @@ export class WorldEngine {
   public workbenchTriggerExecute(): void {
     if (!this.workbenchSession.active) return;
     this.sound.unlock();
+    const activeStation = this.workbenchSession.station;
+    if (
+      activeStation &&
+      this.workbenchSession.stationType === 'campfire' &&
+      this.workbenchSession.matchedRecipe &&
+      !this.isFreeBuildMode() &&
+      !this.environmentConfig.infiniteBuildingResources &&
+      !this.campfireStore.canCook(activeStation.id)
+    ) {
+      this.sound.playBuildInvalid();
+      this.workbenchSession.statusMessage =
+        'Fogueira apagada! Adicione Graveto, Casca, Madeira ou Carvão antes de cozinhar.';
+      this.workbenchSession.statusTimer = 3.2;
+      this.workbenchSession.version++;
+      this.syncBodyDataset();
+      this.emitHud(true);
+      return;
+    }
     const res = startWorkbenchCraftingOperation(
       this.workbenchSession,
       this.player.inventory,
@@ -8049,6 +9149,32 @@ export class WorldEngine {
     }
     this.syncBodyDataset();
     this.emitHud(true);
+  }
+
+  public addCampfireFuelToActiveStation(preferredItemId?: string): void {
+    if (!this.workbenchSession.active || !this.workbenchSession.station) return;
+    if (this.workbenchSession.stationType !== 'campfire') return;
+    this.sound.unlock();
+    const res = this.campfireStore.addFuel(
+      this.workbenchSession.station.id,
+      this.player.inventory,
+      preferredItemId,
+      Boolean(this.environmentConfig.infiniteBuildingResources),
+    );
+    if (res.added) {
+      this.sound.playWorkbenchPlace();
+      this.workbenchSession.statusMessage =
+        `Combustível adicionado: ${res.itemName ?? 'Combustível'} (+${res.addedSeconds ?? 0}s).`;
+      this.workbenchSession.statusTimer = 2.4;
+      this.workbenchSession.version++;
+      this.onInventoryChanged(false);
+    } else {
+      this.sound.playBuildInvalid();
+      this.workbenchSession.statusMessage = res.reason ?? 'Sem combustível válido.';
+      this.workbenchSession.statusTimer = 2.6;
+      this.workbenchSession.version++;
+      this.emitHud(true);
+    }
   }
 
   public workbenchTriggerCollect(): void {
@@ -8252,6 +9378,10 @@ export class WorldEngine {
       this.player.inventory,
       Boolean(this.environmentConfig.infiniteBuildingResources),
     );
+    if (this.hiddenBuildingStationId) {
+      this.buildingManager.setPieceVisualVisible(this.hiddenBuildingStationId, true);
+      this.hiddenBuildingStationId = null;
+    }
     this.input.setWorkbenchActive(false);
     this.updateContextualInteractable();
     if (returnedAny) {
@@ -8396,6 +9526,13 @@ export class WorldEngine {
       );
     }
     if (events.craftCompleted && station) {
+      if (
+        station.stationType === 'campfire' &&
+        !this.isFreeBuildMode() &&
+        !this.environmentConfig.infiniteBuildingResources
+      ) {
+        this.campfireStore.consumeBurnForCooking(station.id, COOKING_FUEL_COST_SECONDS);
+      }
       this.sound.playWorkbenchComplete();
       this.animController.spawnBurst(
         station.x,
@@ -8482,12 +9619,24 @@ export class WorldEngine {
         : null,
       hoveredTargetLabel: this.workbenchRenderer.getHoveredTarget()?.label ?? null,
       statusMessage: this.workbenchSession.statusMessage,
+      campfireFuelHud:
+        stationType === 'campfire' &&
+        this.workbenchSession.station &&
+        !this.isFreeBuildMode()
+          ? this.campfireStore.buildHudSnapshot(
+              this.workbenchSession.station.id,
+              this.player.inventory,
+            )
+          : null,
     };
   }
 
   private syncWorldNodesAndWorkbenches(elapsed: number): void {
     if (this.exploreMode === 'character' && this.characterSpawned) {
       this.refreshBiomeOutcropsIfNeeded(this.player.movement.x, this.player.movement.z);
+    }
+    if (this.buildingManager.getStructureVersion() !== this.lastSyncedStationStructureVersion) {
+      this.rebuildDynamicWorkbenchStations();
     }
     const activeItem = getEquippedItem(this.player.inventory);
     const isPickaxe = activeItem?.kind === 'pickaxe';
@@ -8502,6 +9651,23 @@ export class WorldEngine {
       targetDamageRatio,
       validTool,
     );
+
+    const campfireLitById = new Map<string, boolean>();
+    for (let i = 0; i < this.workbenchStations.length; i++) {
+      const st = this.workbenchStations[i];
+      if (st.stationType !== 'campfire') continue;
+      const lit = this.isFreeBuildMode() ? true : this.campfireStore.isLit(st.id);
+      campfireLitById.set(st.id, lit);
+      if (st.managedByBuildingManager) {
+        const meshGroup = this.buildingManager.getDoorMeshGroup(st.id);
+        const flames = meshGroup?.userData?.flameMeshes as THREE.Object3D[] | undefined;
+        if (flames) {
+          for (let f = 0; f < flames.length; f++) {
+            flames[f].visible = lit;
+          }
+        }
+      }
+    }
 
     const targetedStation =
       this.activeContextualInteractable?.kind === 'workbench'
@@ -8528,6 +9694,7 @@ export class WorldEngine {
       elapsed,
       bookSnapshot,
       this.workbenchStations,
+      campfireLitById,
     );
   }
 
@@ -9632,7 +10799,13 @@ export class WorldEngine {
 
   public dispose(): void {
     this.disposed = true;
-    this.saveWorldPlayerPersistence(true);
+    this.saveWorldPlayerPersistence(true, !this.player.alive);
+    if (!this.isFreeBuildMode()) {
+      this.openWorldBuildings.save();
+      this.deathBackpackStore.save();
+      this.openWorldChests.save();
+      this.campfireStore.save();
+    }
     this.flushFreeBuildPersistence();
     this.clearStreetPreviewLine();
     this.mapSystem.flushPersistence();
@@ -9651,6 +10824,7 @@ export class WorldEngine {
     window.removeEventListener('keyup', this.boundKeyUp);
     window.removeEventListener('blur', this.boundBlur);
     window.removeEventListener('beforeunload', this.boundBeforeUnload);
+    window.removeEventListener('pagehide', this.boundPageHide);
 
     this.input.dispose();
     this.sound.dispose();
@@ -9660,6 +10834,7 @@ export class WorldEngine {
     this.terraformingRenderer.dispose();
     this.resourceNodeRenderer.dispose();
     this.workbenchRenderer.dispose();
+    this.deathBackpackRenderer.dispose();
     this.animController.dispose();
     this.heroRig.dispose();
     this.faunaRenderer.dispose();

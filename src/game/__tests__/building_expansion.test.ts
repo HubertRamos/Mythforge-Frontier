@@ -59,12 +59,12 @@ function makeBuildSyncContext(playerPos = { x: 0, y: 0, z: 12 }): BuildingManage
   };
 }
 
-test('E1. Expanded Building Library defines 111 unique modular pieces, adds 11 key architectural pieces, and removes wall_tower_curved (with legacy migration)', () => {
-  assert.equal(BUILDING_CATEGORIES.length, 10);
-  assert.equal(BUILDING_PIECE_LIST.length, 111);
+test('E1. Expanded Building Library defines 120 unique modular pieces, adds 11 key architectural pieces + 9 functional base pieces, and removes wall_tower_curved (with legacy migration)', () => {
+  assert.equal(BUILDING_CATEGORIES.length, 11);
+  assert.equal(BUILDING_PIECE_LIST.length, 120);
 
   const uniqueIds = new Set(BUILDING_PIECE_LIST.map((p) => p.id));
-  assert.equal(uniqueIds.size, 111);
+  assert.equal(uniqueIds.size, 120);
   assert.equal('wall_tower_curved' in BUILDING_PIECES, false);
   assert.equal(uniqueIds.has('wall_tower_curved' as BuildingPieceId), false);
   assert.equal(normalizeLegacyPieceId('wall_tower_curved'), 'wall_stone');

@@ -879,7 +879,7 @@ test('20. Mesa de Construção occupies Hotbar Slot 7, swaps HUD cleanly, and lo
   assert.equal(commandAttack(player), true);
 });
 
-test('21. Building Catalog and 9-slot Building Bar preserve all 8 initial pieces and expose the expanded 111-piece modular library without wall_tower_curved', () => {
+test('21. Building Catalog and 9-slot Building Bar preserve all 8 initial pieces and expose the expanded 120-piece modular library without wall_tower_curved', () => {
   const initialPieces: BuildingPieceId[] = [
     'foundation',
     'pillar',
@@ -890,7 +890,7 @@ test('21. Building Catalog and 9-slot Building Bar preserve all 8 initial pieces
     'stair',
     'roof',
   ];
-  assert.equal(BUILDING_PIECE_LIST.length, 111);
+  assert.equal(BUILDING_PIECE_LIST.length, 120);
   assert.equal('wall_tower_curved' in BUILDING_PIECES, false);
   assert.equal(
     BUILDING_PIECE_LIST.some((p) => (p.id as string) === 'wall_tower_curved'),
@@ -1465,7 +1465,7 @@ test('29. Test Arena environment rules enable infinite building and Bow loadout 
   assert.equal(campaignPlayer.inventory.slots[1], null);
 
   const campaignMgr = new BuildingManager(CAMPAIGN_STANDARD_CONFIG);
-  campaignMgr.setMaterialStock('wood', 1); // Foundation uses 'wood' materialTier
+  campaignMgr.setMaterialStock('wood', 4); // Foundation costs 4 wood_timber units
   campaignMgr.enterBuildMode();
   campaignMgr.selectBarSlot(0);
   campaignMgr.updateAimAndPreview(makeHit(0, 0, 5.5, 6.5, null), ctx);

@@ -1,5 +1,6 @@
 import React from 'react';
 import { BuildingHudSnapshot } from '../../game/building/buildingTypes';
+import { ITEM_REGISTRY } from '../../game/inventory/itemRegistry';
 import { PieceIcon } from './PieceIcon';
 
 interface BuildingBarProps {
@@ -67,6 +68,24 @@ export const BuildingBar: React.FC<BuildingBarProps> = React.memo(({
           {building.rotationDeg}° · Alt {building.heightOffset >= 0 ? '+' : ''}
           {building.heightOffset.toFixed(2)}m
         </span>
+
+        {!building.infiniteResources && building.selectedPieceCost && building.selectedPieceCost.length > 0 && (
+          <span
+            data-testid="building-piece-cost"
+            className="px-1.5 py-0.5 bg-[#121923] border border-[#475569]/80 text-[#e2e8f0] font-medium flex flex-wrap items-center gap-1.5"
+          >
+            {building.selectedPieceCost.map((c, idx) => (
+              <span
+                key={c.itemId}
+                className={c.available >= c.required ? 'text-[#e2e8f0]' : 'text-[#fca5a5]'}
+              >
+                {idx > 0 ? '+ ' : ''}
+                {c.required}× {c.itemName || ITEM_REGISTRY[c.itemId]?.name || c.itemId}{' '}
+                <span className="text-[#94a3b8]">({c.available})</span>
+              </span>
+            ))}
+          </span>
+        )}
 
         {building.infiniteResources && (
           <span

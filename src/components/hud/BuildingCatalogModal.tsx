@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   BUILDING_CATEGORIES,
+  getBuildingPieceMaterialCost,
   getCatalogPieceList,
 } from '../../game/building/buildingCatalog';
 import {
@@ -9,6 +10,7 @@ import {
   BuildingPieceDef,
   BuildingPieceId,
 } from '../../game/building/buildingTypes';
+import { ITEM_REGISTRY } from '../../game/inventory/itemRegistry';
 import { LearnedArchitecturalBlueprint } from '../../game/learning/freeBuildTypes';
 import { PieceIcon } from './PieceIcon';
 
@@ -331,6 +333,18 @@ export const BuildingCatalogModal: React.FC<BuildingCatalogModalProps> = ({
                     <p className="mt-1 text-[11px] leading-snug text-[#94a3b8]">
                       {piece.description}
                     </p>
+                    {!building.infiniteResources && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {getBuildingPieceMaterialCost(piece.id).map((entry) => (
+                          <span
+                            key={entry.itemId}
+                            className="px-1.5 py-0.5 text-[10px] font-semibold bg-[#0c1118] border border-[#334155] text-[#f4d799]"
+                          >
+                            {entry.quantity}× {ITEM_REGISTRY[entry.itemId]?.name ?? entry.itemId}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="mt-3 pt-2 border-t border-[#263140] flex items-center justify-between gap-2 text-[10px] text-[#cbd5e1]">

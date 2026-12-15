@@ -2,10 +2,13 @@ import React from 'react';
 import { BuildingPieceId } from '../../game/building/buildingTypes';
 import { HUDStateSnapshot } from '../../game/core/types';
 import { InventorySlotLocation } from '../../game/equipment/equipmentSystem';
+import { ChestTransferLocation } from '../../game/world/worldChestPersistence';
 import { InventoryModal } from '../inventory/InventoryModal';
 import { AbilityBar } from './AbilityBar';
 import { BuildingBar } from './BuildingBar';
 import { BuildingCatalogModal } from './BuildingCatalogModal';
+import { ChestModal } from './ChestModal';
+import { DeathBackpackModal } from './DeathBackpackModal';
 import { Hotbar } from './Hotbar';
 import { PlayerStatus } from './PlayerStatus';
 import { WorkbenchHudStrip } from './WorkbenchHudStrip';
@@ -35,7 +38,19 @@ interface HUDRootProps {
   onWorkbenchSelectBookGuide?: () => void;
   onWorkbenchExecute?: () => void;
   onWorkbenchCollect?: () => void;
+  onWorkbenchAddCampfireFuel?: (itemId?: string) => void;
   onWorkbenchExit?: () => void;
+  onRecoverDeathBackpackEntry?: (packId: string, entryIndex: number) => void;
+  onRecoverAllDeathBackpack?: (packId: string) => void;
+  onCloseDeathBackpackModal?: () => void;
+  onChestMoveSlot?: (
+    chestId: string,
+    from: ChestTransferLocation,
+    to: ChestTransferLocation,
+  ) => void;
+  onChestQuickTransfer?: (chestId: string, from: ChestTransferLocation) => void;
+  onChestSplitStack?: (chestId: string, from: ChestTransferLocation) => void;
+  onCloseChestModal?: () => void;
 }
 
 /**
@@ -70,11 +85,23 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
   onWorkbenchSelectBookGuide,
   onWorkbenchExecute,
   onWorkbenchCollect,
+  onWorkbenchAddCampfireFuel,
   onWorkbenchExit,
+  onRecoverDeathBackpackEntry,
+  onRecoverAllDeathBackpack,
+  onCloseDeathBackpackModal,
+  onChestMoveSlot,
+  onChestQuickTransfer,
+  onChestSplitStack,
+  onCloseChestModal,
 }) => {
   const inBuildMode = hud.building.active;
   const inWorkbenchMode = Boolean(hud.workbench?.active);
-  const anyModalOpen = hud.building.catalogOpen || hud.inventoryOpen;
+  const anyModalOpen =
+    hud.building.catalogOpen ||
+    hud.inventoryOpen ||
+    Boolean(hud.deathBackpackModal) ||
+    Boolean(hud.chestModal);
   const crosshairStroke = inBuildMode
     ? hud.building.placementCancelled
       ? '#cbd5e1'
@@ -112,16 +139,32 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
           >
             [E] Inventário
           </button>
+          {hud.activeRespawnAnchor?.kind === 'bed' && (
+            <div
+              data-testid="hud-respawn-anchor-badge"
+              className="px-2 py-0.5 sm:px-2.5 sm:py-1 bg-[#0b1017]/84 border border-[#34d399]/65 text-[10px] sm:text-[11px] font-semibold text-[#a7f3d0]"
+            >
+              Respawn: {hud.activeRespawnAnchor.label}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Top-center transient building status toast */}
+      {/* Top-center transient building status or persistence warning toast */}
       {hud.phase === 'playing' && hud.building.statusBanner && (
         <div
           data-testid="building-status-banner"
           className="fixed top-4 left-1/2 -translate-x-1/2 px-3.5 py-1.5 bg-[#0d1219]/92 border border-[#e0b266]/70 text-[#f4d799] text-xs font-semibold shadow-[0_8px_24px_rgba(0,0,0,0.55)]"
         >
           {hud.building.statusBanner}
+        </div>
+      )}
+      {hud.persistenceWarning && (
+        <div
+          data-testid="persistence-warning-banner"
+          className="fixed top-12 left-1/2 -translate-x-1/2 px-3.5 py-1.5 bg-[#1b1012]/94 border border-[#f87171]/75 text-[#fecaca] text-xs font-semibold shadow-[0_8px_24px_rgba(0,0,0,0.55)]"
+        >
+          {hud.persistenceWarning}
         </div>
       )}
 
@@ -278,6 +321,30 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
         />
       )}
 
+      {/* Recoverable Death Backpack Modal */}
+      {hud.phase === 'playing' && hud.deathBackpackModal && (
+        <DeathBackpackModal
+          modal={hud.deathBackpackModal}
+          onRecoverEntry={(packId, entryIndex) =>
+            onRecoverDeathBackpackEntry?.(packId, entryIndex)
+          }
+          onRecoverAll={(packId) => onRecoverAllDeathBackpack?.(packId)}
+          onClose={() => onCloseDeathBackpackModal?.()}
+        />
+      )}
+
+      {/* Buildable Storage Chest Modal */}
+      {hud.phase === 'playing' && hud.chestModal && (
+        <ChestModal
+          chest={hud.chestModal}
+          hud={hud}
+          onMoveSlot={(chestId, from, to) => onChestMoveSlot?.(chestId, from, to)}
+          onQuickTransfer={(chestId, from) => onChestQuickTransfer?.(chestId, from)}
+          onSplitStack={(chestId, from) => onChestSplitStack?.(chestId, from)}
+          onClose={() => onCloseChestModal?.()}
+        />
+      )}
+
       {/* Conditional Aquatic Oxygen & Abyssal Pressure Gauge */}
       {hud.phase === 'playing' &&
         !hud.inventoryOpen &&
@@ -402,6 +469,7 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
               onSelectBookGuide={() => onWorkbenchSelectBookGuide?.()}
               onExecute={() => onWorkbenchExecute?.()}
               onCollect={() => onWorkbenchCollect?.()}
+              onAddCampfireFuel={(itemId) => onWorkbenchAddCampfireFuel?.(itemId)}
               onExit={() => onWorkbenchExit?.()}
             />
           ) : inBuildMode ? (

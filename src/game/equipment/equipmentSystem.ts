@@ -43,8 +43,17 @@ import {
 
 export const HOTBAR_SLOT_COUNT = 9;
 export const VISIBLE_HOTBAR_SLOT_COUNT = 7;
+export const OFFICIAL_HOTBAR_SLOT_COUNT = VISIBLE_HOTBAR_SLOT_COUNT;
 export const BACKPACK_SLOT_COUNT = 27;
 export const BUILDING_BENCH_SLOT_INDEX = 6; // Slot 7 (1-based)
+
+export function clampOfficialHotbarIndex(slotIndex: number): number {
+  if (!Number.isFinite(slotIndex)) return 0;
+  const floored = Math.floor(slotIndex);
+  if (floored < 0) return 0;
+  if (floored >= OFFICIAL_HOTBAR_SLOT_COUNT) return OFFICIAL_HOTBAR_SLOT_COUNT - 1;
+  return floored;
+}
 
 export type { EquipmentKind };
 
@@ -260,10 +269,31 @@ function syncHotbarMirrorFromStack(
   inventory.slots[slotIndex] = createEquipmentItemDefFromId(st.itemId);
 }
 
+function cloneStack(s: InventoryStack | null): InventoryStack | null {
+  if (!s) return null;
+  return {
+    itemId: s.itemId,
+    quantity: s.quantity,
+    ...(s.maxDurability !== undefined
+      ? {
+          durability: s.durability ?? s.maxDurability,
+          maxDurability: s.maxDurability,
+        }
+      : {}),
+  };
+}
+
 function syncMainHandFromActiveHotbar(inventory: EquipmentInventoryState): void {
   const active = inventory.slots[inventory.selectedSlotIndex];
   if (active && (active.weaponCategory === 'melee' || active.weaponCategory === 'ranged')) {
-    inventory.equipmentSlots.mainHand = { itemId: active.id, quantity: 1 };
+    const existing = inventory.equipmentSlots.mainHand;
+    if (existing && existing.itemId === active.id) {
+      return;
+    }
+    const activeStack = inventory.hotbarStacks[inventory.selectedSlotIndex];
+    inventory.equipmentSlots.mainHand = activeStack
+      ? cloneStack(activeStack)
+      : { itemId: active.id, quantity: 1 };
   }
 }
 
@@ -992,7 +1022,8 @@ export function countItemInInventory(inventory: EquipmentInventoryState, itemId:
     const s = inventory.backpackSlots[i];
     if (s && s.itemId === itemId) total += s.quantity;
   }
-  for (let i = 0; i < inventory.hotbarStacks.length; i++) {
+  const officialCount = Math.min(OFFICIAL_HOTBAR_SLOT_COUNT, inventory.hotbarStacks.length);
+  for (let i = 0; i < officialCount; i++) {
     if (i === BUILDING_BENCH_SLOT_INDEX) continue;
     const s = inventory.hotbarStacks[i];
     if (s && s.itemId === itemId) total += s.quantity;
@@ -1019,7 +1050,8 @@ export function consumeItemFromInventory(
       if (s.quantity <= 0) inventory.backpackSlots[i] = null;
     }
   }
-  for (let i = 0; i < inventory.hotbarStacks.length && remaining > 0; i++) {
+  const officialCount = Math.min(OFFICIAL_HOTBAR_SLOT_COUNT, inventory.hotbarStacks.length);
+  for (let i = 0; i < officialCount && remaining > 0; i++) {
     if (i === BUILDING_BENCH_SLOT_INDEX) continue;
     const s = inventory.hotbarStacks[i];
     if (s && s.itemId === itemId) {
@@ -1380,4 +1412,163 @@ export function buildInventoryHudSnapshot(
   cache.snapshotStationsKey = stationsKey;
   return snap;
 }
+
+export interface SerializedPlayerInventory {
+  hotbarIndex: number;
+  hotbarStacks: (InventoryStack | null)[];
+  backpackSlots: (InventoryStack | null)[];
+  equipmentSlots: Record<EquipmentSlotKey, InventoryStack | null>;
+}
+
+export function sanitizeInventoryStack(raw: unknown): InventoryStack | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.itemId !== 'string' || r.itemId.length === 0) return null;
+  const def = getItemDefinition(r.itemId);
+  if (!def) return null;
+  if (typeof r.quantity !== 'number' || !Number.isFinite(r.quantity)) return null;
+  const maxStack = getMaxStackForItem(def.id);
+  const qty = Math.floor(r.quantity);
+  if (qty <= 0) return null;
+  const clampedQty = Math.min(maxStack, qty);
+
+  const out: InventoryStack = {
+    itemId: def.id,
+    quantity: clampedQty,
+  };
+
+  const hasSavedMaxDur =
+    typeof r.maxDurability === 'number' && Number.isFinite(r.maxDurability) && r.maxDurability > 0;
+  const resolvedMaxDur = hasSavedMaxDur
+    ? Math.round(r.maxDurability as number)
+    : def.maxDurability && def.maxDurability > 0
+      ? def.maxDurability
+      : undefined;
+
+  if (resolvedMaxDur !== undefined) {
+    const rawDur =
+      typeof r.durability === 'number' && Number.isFinite(r.durability)
+        ? Math.round(r.durability)
+        : resolvedMaxDur;
+    out.durability = Math.max(1, Math.min(resolvedMaxDur, rawDur));
+    out.maxDurability = resolvedMaxDur;
+  }
+
+  return out;
+}
+
+export function serializePlayerInventory(
+  inventory: EquipmentInventoryState,
+): SerializedPlayerInventory {
+  const hotbarStacks: (InventoryStack | null)[] = new Array<InventoryStack | null>(
+    OFFICIAL_HOTBAR_SLOT_COUNT,
+  ).fill(null);
+  for (let i = 0; i < OFFICIAL_HOTBAR_SLOT_COUNT; i++) {
+    if (i === BUILDING_BENCH_SLOT_INDEX) {
+      hotbarStacks[i] = { itemId: BUILDING_BENCH_ITEM.id, quantity: 1 };
+      continue;
+    }
+    const st = inventory.hotbarStacks[i] ?? (inventory.slots[i] ? { itemId: inventory.slots[i]!.id, quantity: 1 } : null);
+    hotbarStacks[i] = st ? cloneStack(st) : null;
+  }
+
+  const backpackSlots: (InventoryStack | null)[] = new Array<InventoryStack | null>(
+    BACKPACK_SLOT_COUNT,
+  ).fill(null);
+  for (let i = 0; i < BACKPACK_SLOT_COUNT; i++) {
+    backpackSlots[i] = cloneStack(inventory.backpackSlots[i] ?? null);
+  }
+
+  const equipmentSlots = createEmptyEquipmentRecord();
+  for (let i = 0; i < EQUIPMENT_SLOT_KEYS.length; i++) {
+    const key = EQUIPMENT_SLOT_KEYS[i];
+    equipmentSlots[key] = cloneStack(inventory.equipmentSlots[key] ?? null);
+  }
+
+  return {
+    hotbarIndex: clampOfficialHotbarIndex(inventory.selectedSlotIndex),
+    hotbarStacks,
+    backpackSlots,
+    equipmentSlots,
+  };
+}
+
+export function restorePlayerInventoryFromSerialized(
+  inventory: EquipmentInventoryState,
+  serialized: Partial<SerializedPlayerInventory> | null | undefined,
+): void {
+  if (!serialized || typeof serialized !== 'object') return;
+
+  for (let i = 0; i < inventory.hotbarStacks.length; i++) {
+    if (i === BUILDING_BENCH_SLOT_INDEX) {
+      inventory.hotbarStacks[i] = { itemId: BUILDING_BENCH_ITEM.id, quantity: 1 };
+      inventory.slots[i] = BUILDING_BENCH_ITEM;
+    } else if (i < OFFICIAL_HOTBAR_SLOT_COUNT && Array.isArray(serialized.hotbarStacks)) {
+      const clean = sanitizeInventoryStack(serialized.hotbarStacks[i]);
+      inventory.hotbarStacks[i] = clean && clean.itemId !== BUILDING_BENCH_ITEM.id ? clean : null;
+      syncHotbarMirrorFromStack(inventory, i);
+    } else if (i >= OFFICIAL_HOTBAR_SLOT_COUNT) {
+      inventory.hotbarStacks[i] = null;
+      inventory.slots[i] = null;
+    }
+  }
+
+  if (Array.isArray(serialized.backpackSlots)) {
+    for (let i = 0; i < BACKPACK_SLOT_COUNT; i++) {
+      const clean = sanitizeInventoryStack(serialized.backpackSlots[i]);
+      inventory.backpackSlots[i] = clean && clean.itemId !== BUILDING_BENCH_ITEM.id ? clean : null;
+    }
+  }
+
+  if (serialized.equipmentSlots && typeof serialized.equipmentSlots === 'object') {
+    for (let i = 0; i < EQUIPMENT_SLOT_KEYS.length; i++) {
+      const key = EQUIPMENT_SLOT_KEYS[i];
+      const clean = sanitizeInventoryStack(
+        (serialized.equipmentSlots as Record<string, unknown>)[key],
+      );
+      inventory.equipmentSlots[key] =
+        clean && isItemCompatibleWithEquipmentSlot(clean.itemId, key) ? clean : null;
+    }
+  }
+
+  if (typeof serialized.hotbarIndex === 'number' && Number.isFinite(serialized.hotbarIndex)) {
+    inventory.selectedSlotIndex = clampOfficialHotbarIndex(serialized.hotbarIndex);
+  } else {
+    inventory.selectedSlotIndex = clampOfficialHotbarIndex(inventory.selectedSlotIndex);
+  }
+
+  syncMainHandFromActiveHotbar(inventory);
+  inventory.version++;
+}
+
+export function setInventorySlotDirect(
+  inventory: EquipmentInventoryState,
+  loc: InventorySlotLocation,
+  stack: InventoryStack | null,
+): void {
+  if (loc.area === 'hotbar') {
+    if (loc.index < 0 || loc.index >= OFFICIAL_HOTBAR_SLOT_COUNT) return;
+    if (loc.index === BUILDING_BENCH_SLOT_INDEX) {
+      inventory.hotbarStacks[BUILDING_BENCH_SLOT_INDEX] = {
+        itemId: BUILDING_BENCH_ITEM.id,
+        quantity: 1,
+      };
+      inventory.slots[BUILDING_BENCH_SLOT_INDEX] = BUILDING_BENCH_ITEM;
+      return;
+    }
+    inventory.hotbarStacks[loc.index] = stack ? cloneStack(stack) : null;
+    syncHotbarMirrorFromStack(inventory, loc.index);
+    inventory.version++;
+    return;
+  }
+  if (loc.area === 'backpack') {
+    if (loc.index < 0 || loc.index >= BACKPACK_SLOT_COUNT) return;
+    inventory.backpackSlots[loc.index] = stack ? cloneStack(stack) : null;
+    inventory.version++;
+    return;
+  }
+  inventory.equipmentSlots[loc.slotKey] = stack ? cloneStack(stack) : null;
+  inventory.version++;
+}
+
 

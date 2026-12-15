@@ -1,15 +1,28 @@
-import { BUILDING_PIECES, isDoorPiece } from '../building/buildingCatalog';
+import {
+  BUILDING_PIECES,
+  isBedPiece,
+  isChestPiece,
+  isDoorPiece,
+} from '../building/buildingCatalog';
 import { BUILDING_WALL_HEIGHT, BuildingInstance } from '../building/buildingTypes';
 import { WORKBENCH_INTERACT_RANGE, WorkbenchStationRecord } from '../crafting/workbenchSession';
 import { getTerrainHeightAt } from './math';
 import { InteractableDef, TerrainZone, Vec3 } from './types';
 
 export interface ContextualInteractableSelection {
-  kind: 'door' | 'waystone' | 'workbench' | 'forage';
+  kind: 'door' | 'waystone' | 'workbench' | 'forage' | 'death_backpack' | 'chest' | 'bed';
   id: string;
   name: string;
   actionLabel: string;
   triggerKeyLabel?: string;
+}
+
+export interface ContextualDeathBackpackRef {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  itemCount: number;
 }
 
 export interface SelectContextualInteractableInput {
@@ -20,6 +33,7 @@ export interface SelectContextualInteractableInput {
   structures: readonly BuildingInstance[];
   waystone: InteractableDef | null;
   workbenches?: readonly WorkbenchStationRecord[];
+  deathBackpacks?: readonly ContextualDeathBackpackRef[];
   terrainZones: readonly TerrainZone[];
   blocked: boolean;
 }
@@ -39,15 +53,25 @@ function rayToPointDistance(origin: Vec3, dir: Vec3, point: Vec3): { perpDist: n
 }
 
 /**
- * Selects the nearest or camera-aimed contextual interactable (modular door, waystone, or workbench)
- * within reach of the active character.
+ * Selects the nearest or camera-aimed contextual interactable (modular door, waystone, workbench,
+ * or recoverable death backpack) within reach of the active character.
  */
 export function selectContextualInteractable(
   input: SelectContextualInteractableInput,
 ): ContextualInteractableSelection | null {
   if (input.blocked) return null;
 
-  const { playerPos, playerYaw, aimRayOrigin, aimRayDir, structures, waystone, workbenches, terrainZones } = input;
+  const {
+    playerPos,
+    playerYaw,
+    aimRayOrigin,
+    aimRayDir,
+    structures,
+    waystone,
+    workbenches,
+    deathBackpacks,
+    terrainZones,
+  } = input;
   const fwdX = Math.sin(playerYaw);
   const fwdZ = Math.cos(playerYaw);
 
@@ -56,13 +80,17 @@ export function selectContextualInteractable(
 
   for (let i = 0; i < structures.length; i++) {
     const s = structures[i];
-    if (!isDoorPiece(s.pieceId)) continue;
+    const isDoor = isDoorPiece(s.pieceId);
+    const isChest = !isDoor && isChestPiece(s.pieceId);
+    const isBed = !isDoor && !isChest && isBedPiece(s.pieceId);
+    if (!isDoor && !isChest && !isBed) continue;
 
     const dx = s.position.x - playerPos.x;
     const dz = s.position.z - playerPos.z;
     const horizDist = Math.hypot(dx, dz);
     const dy = Math.abs(s.position.y - playerPos.y);
-    if (horizDist > 4.2 || dy > 3.2) continue;
+    const maxDist = isDoor ? 4.2 : 3.8;
+    if (horizDist > maxDist || dy > 3.2) continue;
 
     const dot = horizDist > 0.05 ? (dx * fwdX + dz * fwdZ) / horizDist : 1;
     let score = horizDist - dot * 0.85;
@@ -70,7 +98,7 @@ export function selectContextualInteractable(
     if (aimRayOrigin && aimRayDir) {
       const center: Vec3 = {
         x: s.position.x,
-        y: s.position.y + BUILDING_WALL_HEIGHT * 0.45,
+        y: s.position.y + (isDoor ? BUILDING_WALL_HEIGHT * 0.45 : 0.45),
         z: s.position.z,
       };
       const ray = rayToPointDistance(aimRayOrigin, aimRayDir, center);
@@ -81,13 +109,66 @@ export function selectContextualInteractable(
 
     if (score < bestScore) {
       bestScore = score;
-      const pieceName = BUILDING_PIECES[s.pieceId]?.name ?? 'Porta';
-      best = {
-        kind: 'door',
-        id: s.id,
-        name: pieceName,
-        actionLabel: s.isOpen ? 'Fechar Porta [F]' : 'Abrir Porta [F]',
-      };
+      const pieceName = BUILDING_PIECES[s.pieceId]?.name ?? 'Estrutura';
+      if (isDoor) {
+        best = {
+          kind: 'door',
+          id: s.id,
+          name: pieceName,
+          actionLabel: s.isOpen ? 'Fechar Porta [F]' : 'Abrir Porta [F]',
+        };
+      } else if (isChest) {
+        best = {
+          kind: 'chest',
+          id: s.id,
+          name: pieceName,
+          actionLabel: 'Abrir Baú [F]',
+          triggerKeyLabel: '[F]',
+        };
+      } else {
+        best = {
+          kind: 'bed',
+          id: s.id,
+          name: pieceName,
+          actionLabel: 'Definir Ponto de Respawn [F]',
+          triggerKeyLabel: '[F]',
+        };
+      }
+    }
+  }
+
+  if (deathBackpacks && deathBackpacks.length > 0) {
+    for (let i = 0; i < deathBackpacks.length; i++) {
+      const pack = deathBackpacks[i];
+      if (pack.itemCount <= 0) continue;
+      const dx = pack.x - playerPos.x;
+      const dz = pack.z - playerPos.z;
+      const horizDist = Math.hypot(dx, dz);
+      const dy = Math.abs(pack.y - playerPos.y);
+      if (horizDist > 3.8 || dy > 2.8) continue;
+
+      const dot = horizDist > 0.05 ? (dx * fwdX + dz * fwdZ) / horizDist : 1;
+      let score = horizDist - dot * 0.9 - 0.15;
+      if (aimRayOrigin && aimRayDir) {
+        const ray = rayToPointDistance(aimRayOrigin, aimRayDir, {
+          x: pack.x,
+          y: pack.y + 0.42,
+          z: pack.z,
+        });
+        if (ray.alongDist > 0.1 && ray.perpDist < 1.25) {
+          score -= (1.25 - ray.perpDist) * 1.45;
+        }
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        best = {
+          kind: 'death_backpack',
+          id: pack.id,
+          name: `Mochila de Morte (${pack.itemCount})`,
+          actionLabel: 'Recuperar Itens',
+          triggerKeyLabel: '[F]',
+        };
+      }
     }
   }
 

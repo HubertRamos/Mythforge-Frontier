@@ -28,12 +28,14 @@ import {
   BUILDING_WIDE_STEEP_ROOF_HEIGHT,
   BuildingBarSlotHudView,
   BuildingCategory,
+  BuildingMaterialCostEntry,
   BuildingPieceDef,
   BuildingPieceId,
   MultiAnchorFootprint,
   MultiAnchorLayoutKind,
   SnapSocketDef,
 } from './buildingTypes';
+import { CraftingStationType } from '../crafting/craftingStations';
 import { CONNECTABLE_WALL_PIER_FOOTPRINT } from './connectableWall';
 
 /**
@@ -318,6 +320,52 @@ export function isTrimOrAttachmentPiece(id: BuildingPieceId): boolean {
   return TRIM_ATTACHMENT_PIECE_IDS.includes(id);
 }
 
+export const CHEST_PIECE_IDS: readonly BuildingPieceId[] = ['chest_storage'];
+
+export const BED_PIECE_IDS: readonly BuildingPieceId[] = ['bed_camp'];
+
+export const STATION_PIECE_TO_TYPE: Partial<Record<BuildingPieceId, CraftingStationType>> = {
+  station_workbench: 'workbench_3x3',
+  station_campfire: 'campfire',
+  station_forge: 'forge_hearth',
+  station_alchemy: 'alchemy_table',
+  station_carpentry: 'carpentry_bench',
+  station_tailoring: 'tailoring_loom',
+  station_engineering: 'engineering_bench',
+};
+
+export const CRAFTING_STATION_PIECE_IDS: readonly BuildingPieceId[] = [
+  'station_workbench',
+  'station_campfire',
+  'station_forge',
+  'station_alchemy',
+  'station_carpentry',
+  'station_tailoring',
+  'station_engineering',
+];
+
+export function isChestPiece(id: BuildingPieceId): boolean {
+  return CHEST_PIECE_IDS.includes(id);
+}
+
+export function isBedPiece(id: BuildingPieceId): boolean {
+  return BED_PIECE_IDS.includes(id);
+}
+
+export function isCraftingStationPiece(id: BuildingPieceId): boolean {
+  return Object.prototype.hasOwnProperty.call(STATION_PIECE_TO_TYPE, id);
+}
+
+export function getCraftingStationTypeForPiece(id: BuildingPieceId): CraftingStationType | null {
+  return STATION_PIECE_TO_TYPE[id] ?? null;
+}
+
+const FUNCTIONAL_BASE_PIECE_IDS: readonly BuildingPieceId[] = [
+  'chest_storage',
+  'bed_camp',
+  ...CRAFTING_STATION_PIECE_IDS,
+];
+
 /**
  * Maps deprecated legacy piece IDs from older serialized saves to supported pieces.
  */
@@ -563,6 +611,7 @@ function makeOctagonFoundationSockets(): readonly SnapSocketDef[] {
         'market_counter',
         'fountain_basin',
         'hearth_fireplace',
+        ...FUNCTIONAL_BASE_PIECE_IDS,
         ...PILLAR_PIECE_IDS,
       ],
       localPos: { x: 0, y: F_H, z: 0 },
@@ -670,6 +719,7 @@ function makeOctagonFloorSockets(): readonly SnapSocketDef[] {
         'brazier_standing',
         'lantern_post',
         'hearth_fireplace',
+        ...FUNCTIONAL_BASE_PIECE_IDS,
         'chimney',
       ],
       localPos: { x: 0, y: FL_H, z: 0 },
@@ -845,6 +895,7 @@ function makeFoundationSockets(topHeight: number, stairBaseY: number): readonly 
         'market_counter',
         'fountain_basin',
         'hearth_fireplace',
+        ...FUNCTIONAL_BASE_PIECE_IDS,
         ...PILLAR_PIECE_IDS,
       ],
       localPos: { x: 0, y: topHeight, z: 0 },
@@ -1501,6 +1552,7 @@ function makeFloorSockets(): readonly SnapSocketDef[] {
         'market_stall',
         'market_counter',
         'hearth_fireplace',
+        ...FUNCTIONAL_BASE_PIECE_IDS,
         ...ROOF_PIECE_IDS,
         'chimney',
       ],
@@ -4466,7 +4518,333 @@ export const BUILDING_PIECES: Record<BuildingPieceId, BuildingPieceDef> = {
       { offsetX: 0, offsetY: 1.25, offsetZ: 0, halfWidth: 1.02, halfHeight: 1.25, halfDepth: 0.45 },
     ],
   },
+
+  chest_storage: {
+    id: 'chest_storage',
+    name: 'Baú de Armazenamento',
+    shortName: 'Baú',
+    category: 'especiais',
+    categoryLabel: 'Componentes Especiais',
+    description: 'Arca reforçada de carvalho e ferro com 20 espaços persistentes para guardar itens da base.',
+    materialTier: 'wood',
+    dimensions: { width: 1.28, height: 0.84, depth: 0.82 },
+    supportRole: 'dependent',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: [],
+    colliders: [
+      { offsetX: 0, offsetY: 0.42, offsetZ: 0, halfWidth: 0.6, halfHeight: 0.42, halfDepth: 0.38 },
+    ],
+  },
+
+  bed_camp: {
+    id: 'bed_camp',
+    name: 'Cama de Acampamento',
+    shortName: 'Cama',
+    category: 'especiais',
+    categoryLabel: 'Componentes Especiais',
+    description: 'Leito de madeira e fibra vegetal que vincula o ponto de respawn do jogador nesta base.',
+    materialTier: 'wood',
+    dimensions: { width: 1.26, height: 0.78, depth: 2.16 },
+    supportRole: 'dependent',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: [],
+    colliders: [
+      { offsetX: 0, offsetY: 0.36, offsetZ: 0, halfWidth: 0.58, halfHeight: 0.36, halfDepth: 1.02 },
+    ],
+  },
+
+  station_workbench: {
+    id: 'station_workbench',
+    name: 'Bancada de Artesão 3×3',
+    shortName: 'Bancada 3×3',
+    category: 'especiais',
+    categoryLabel: 'Componentes Especiais',
+    description: 'Bancada completa com grade 3×3 e livro de receitas para ferramentas, armas e armaduras.',
+    materialTier: 'wood',
+    dimensions: { width: 1.82, height: 1.05, depth: 1.16 },
+    supportRole: 'dependent',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: [],
+    colliders: [
+      { offsetX: 0, offsetY: 0.5, offsetZ: 0, halfWidth: 0.86, halfHeight: 0.5, halfDepth: 0.54 },
+    ],
+  },
+
+  station_campfire: {
+    id: 'station_campfire',
+    name: 'Fogueira de Acampamento',
+    shortName: 'Fogueira',
+    category: 'especiais',
+    categoryLabel: 'Componentes Especiais',
+    description: 'Fogueira com grelha de ferro que consome combustível para assar carnes, peixes e rações.',
+    materialTier: 'stone',
+    dimensions: { width: 1.62, height: 1.35, depth: 1.62 },
+    supportRole: 'dependent',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: [],
+    colliders: [
+      { offsetX: 0, offsetY: 0.35, offsetZ: 0, halfWidth: 0.72, halfHeight: 0.35, halfDepth: 0.72 },
+    ],
+  },
+
+  station_forge: {
+    id: 'station_forge',
+    name: 'Forja de Fundição',
+    shortName: 'Forja',
+    category: 'especiais',
+    categoryLabel: 'Componentes Especiais',
+    description: 'Fornalha de alvenaria, fole e bigorna para fundir minérios em lingotes e forjar metais.',
+    materialTier: 'stone',
+    dimensions: { width: 2.05, height: 1.55, depth: 1.32 },
+    supportRole: 'dependent',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: [],
+    colliders: [
+      { offsetX: 0, offsetY: 0.65, offsetZ: 0, halfWidth: 0.96, halfHeight: 0.65, halfDepth: 0.62 },
+    ],
+  },
+
+  station_alchemy: {
+    id: 'station_alchemy',
+    name: 'Mesa de Alquimia',
+    shortName: 'Alquimia',
+    category: 'especiais',
+    categoryLabel: 'Componentes Especiais',
+    description: 'Mesa alquímica com alambique e frascos graduados para elixires, reagentes e bálsamos.',
+    materialTier: 'arcane',
+    dimensions: { width: 1.82, height: 1.38, depth: 1.16 },
+    supportRole: 'dependent',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: [],
+    colliders: [
+      { offsetX: 0, offsetY: 0.52, offsetZ: 0, halfWidth: 0.86, halfHeight: 0.52, halfDepth: 0.54 },
+    ],
+  },
+
+  station_carpentry: {
+    id: 'station_carpentry',
+    name: 'Bancada de Carpintaria',
+    shortName: 'Carpintaria',
+    category: 'especiais',
+    categoryLabel: 'Componentes Especiais',
+    description: 'Cavalete com serrote e gabarito para vigas refinadas, flechas e arcos de caça.',
+    materialTier: 'wood',
+    dimensions: { width: 1.9, height: 1.12, depth: 1.16 },
+    supportRole: 'dependent',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: [],
+    colliders: [
+      { offsetX: 0, offsetY: 0.5, offsetZ: 0, halfWidth: 0.9, halfHeight: 0.5, halfDepth: 0.54 },
+    ],
+  },
+
+  station_tailoring: {
+    id: 'station_tailoring',
+    name: 'Tear de Alfaiataria',
+    shortName: 'Tear',
+    category: 'especiais',
+    categoryLabel: 'Componentes Especiais',
+    description: 'Tear vertical para cordoaria, couro curtido e vestimentas reforçadas.',
+    materialTier: 'wood',
+    dimensions: { width: 1.82, height: 1.62, depth: 1.14 },
+    supportRole: 'dependent',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: [],
+    colliders: [
+      { offsetX: 0, offsetY: 0.68, offsetZ: 0, halfWidth: 0.86, halfHeight: 0.68, halfDepth: 0.52 },
+    ],
+  },
+
+  station_engineering: {
+    id: 'station_engineering',
+    name: 'Mesa de Engenharia',
+    shortName: 'Engenharia',
+    category: 'especiais',
+    categoryLabel: 'Componentes Especiais',
+    description: 'Prancheta de precisão com engrenagens e morsa para cargas explosivas e niveladores.',
+    materialTier: 'metal',
+    dimensions: { width: 1.86, height: 1.24, depth: 1.18 },
+    supportRole: 'dependent',
+    canPlaceOnTerrain: true,
+    rotatesInFreeMode: true,
+    sockets: [],
+    colliders: [
+      { offsetX: 0, offsetY: 0.54, offsetZ: 0, halfWidth: 0.88, halfHeight: 0.54, halfDepth: 0.55 },
+    ],
+  },
 };
+
+const EXPLICIT_MATERIAL_COSTS: Partial<Record<BuildingPieceId, readonly BuildingMaterialCostEntry[]>> = {
+  // 1. Fundações
+  foundation: [{ itemId: 'wood_timber', quantity: 4 }],
+  foundation_stone: [{ itemId: 'forged_stone', quantity: 5 }],
+  foundation_elevated: [{ itemId: 'forged_stone', quantity: 7 }],
+  foundation_octagonal: [{ itemId: 'forged_stone', quantity: 6 }],
+  foundation_bastion: [{ itemId: 'forged_stone', quantity: 6 }, { itemId: 'raw_iron', quantity: 1 }],
+  foundation_plaza: [{ itemId: 'forged_stone', quantity: 5 }],
+
+  // 2. Paredes & Muralhas
+  wall: [{ itemId: 'wood_timber', quantity: 3 }],
+  wall_stone: [{ itemId: 'forged_stone', quantity: 4 }],
+  wall_plaster: [{ itemId: 'wood_timber', quantity: 2 }, { itemId: 'forged_stone', quantity: 2 }],
+  wall_timber_tudor: [{ itemId: 'wood_timber', quantity: 3 }, { itemId: 'forged_stone', quantity: 1 }],
+  half_wall: [{ itemId: 'wood_timber', quantity: 2 }],
+  window_wall: [{ itemId: 'wood_timber', quantity: 3 }],
+  window_wall_wide: [{ itemId: 'wood_timber', quantity: 4 }],
+  wall_arch_window: [{ itemId: 'forged_stone', quantity: 4 }],
+  doorframe: [{ itemId: 'wood_timber', quantity: 3 }],
+  doorframe_double: [{ itemId: 'forged_stone', quantity: 4 }],
+  wall_gable: [{ itemId: 'wood_timber', quantity: 3 }],
+  wall_battlement: [{ itemId: 'forged_stone', quantity: 5 }],
+  wall_connectable: [{ itemId: 'forged_stone', quantity: 5 }],
+  wall_tall_timber: [{ itemId: 'wood_timber', quantity: 5 }],
+  wall_tall_plaster: [{ itemId: 'wood_timber', quantity: 3 }, { itemId: 'forged_stone', quantity: 3 }],
+  wall_tall_stone: [{ itemId: 'forged_stone', quantity: 6 }],
+  window_wall_tall: [{ itemId: 'forged_stone', quantity: 5 }],
+  doorframe_tall: [{ itemId: 'forged_stone', quantity: 5 }],
+  wall_gable_wide: [{ itemId: 'wood_timber', quantity: 5 }],
+  wall_fortress_tall: [{ itemId: 'forged_stone', quantity: 7 }],
+  wall_hall_lancet: [{ itemId: 'forged_stone', quantity: 6 }],
+  wall_storefront_wide: [{ itemId: 'wood_timber', quantity: 6 }, { itemId: 'forged_stone', quantity: 2 }],
+
+  // 3. Portas e Janelas
+  door: [{ itemId: 'wood_timber', quantity: 3 }],
+  door_ornate: [{ itemId: 'wood_timber', quantity: 3 }, { itemId: 'raw_iron', quantity: 1 }],
+  door_double: [{ itemId: 'wood_timber', quantity: 5 }, { itemId: 'raw_iron', quantity: 1 }],
+  door_iron_fortified: [{ itemId: 'wood_timber', quantity: 2 }, { itemId: 'raw_iron', quantity: 3 }],
+  gate_portcullis: [{ itemId: 'raw_iron', quantity: 4 }, { itemId: 'wood_timber', quantity: 2 }],
+  door_tall: [{ itemId: 'wood_timber', quantity: 4 }, { itemId: 'raw_iron', quantity: 1 }],
+  gate_double_grand: [{ itemId: 'wood_timber', quantity: 6 }, { itemId: 'raw_iron', quantity: 3 }],
+  gate_portcullis_grand: [{ itemId: 'raw_iron', quantity: 6 }, { itemId: 'wood_timber', quantity: 2 }],
+  window_small: [{ itemId: 'wood_timber', quantity: 2 }],
+  window_large: [{ itemId: 'wood_timber', quantity: 3 }],
+  window_arched: [{ itemId: 'forged_stone', quantity: 2 }, { itemId: 'wood_timber', quantity: 1 }],
+  window_shuttered: [{ itemId: 'wood_timber', quantity: 2 }],
+  window_lancet: [{ itemId: 'forged_stone', quantity: 3 }],
+  window_rose: [{ itemId: 'forged_stone', quantity: 3 }, { itemId: 'arcane_shard', quantity: 1 }],
+  window_tall_mullioned: [{ itemId: 'forged_stone', quantity: 3 }, { itemId: 'wood_timber', quantity: 2 }],
+  window_rose_grand: [{ itemId: 'forged_stone', quantity: 4 }, { itemId: 'arcane_shard', quantity: 2 }],
+
+  // 4. Telhados
+  roof: [{ itemId: 'wood_timber', quantity: 3 }],
+  roof_steep: [{ itemId: 'wood_timber', quantity: 4 }],
+  roof_gable: [{ itemId: 'wood_timber', quantity: 4 }],
+  roof_corner: [{ itemId: 'wood_timber', quantity: 3 }],
+  roof_hip_inner: [{ itemId: 'wood_timber', quantity: 3 }],
+  roof_ridge: [{ itemId: 'wood_timber', quantity: 2 }],
+  roof_eave: [{ itemId: 'wood_timber', quantity: 2 }],
+  roof_conical: [{ itemId: 'wood_timber', quantity: 4 }],
+  roof_pyramid: [{ itemId: 'wood_timber', quantity: 4 }],
+  roof_octagonal: [{ itemId: 'wood_timber', quantity: 5 }],
+  roof_dormer: [{ itemId: 'wood_timber', quantity: 3 }],
+  roof_spire: [{ itemId: 'forged_stone', quantity: 3 }, { itemId: 'raw_iron', quantity: 1 }],
+  roof_gable_wide: [{ itemId: 'wood_timber', quantity: 6 }],
+  roof_steep_wide: [{ itemId: 'forged_stone', quantity: 4 }, { itemId: 'wood_timber', quantity: 4 }],
+  roof_hip_tall: [{ itemId: 'wood_timber', quantity: 5 }],
+  roof_corner_tall: [{ itemId: 'wood_timber', quantity: 4 }],
+  roof_conical_grand: [{ itemId: 'forged_stone', quantity: 5 }, { itemId: 'wood_timber', quantity: 4 }],
+  roof_cupola_lantern: [{ itemId: 'forged_stone', quantity: 3 }, { itemId: 'wood_timber', quantity: 3 }, { itemId: 'arcane_shard', quantity: 1 }],
+
+  // 5. Pisos
+  floor: [{ itemId: 'wood_timber', quantity: 3 }],
+  floor_stone: [{ itemId: 'forged_stone', quantity: 4 }],
+  floor_cobble: [{ itemId: 'forged_stone', quantity: 3 }],
+  floor_marble: [{ itemId: 'forged_stone', quantity: 4 }, { itemId: 'arcane_shard', quantity: 1 }],
+  floor_grate: [{ itemId: 'raw_iron', quantity: 3 }],
+  floor_trapdoor: [{ itemId: 'wood_timber', quantity: 3 }, { itemId: 'raw_iron', quantity: 1 }],
+  floor_octagonal: [{ itemId: 'wood_timber', quantity: 4 }],
+
+  // 6. Escadas
+  stair: [{ itemId: 'wood_timber', quantity: 3 }],
+  stair_stone: [{ itemId: 'forged_stone', quantity: 4 }],
+  stair_grand: [{ itemId: 'forged_stone', quantity: 4 }, { itemId: 'wood_timber', quantity: 2 }],
+  stair_spiral: [{ itemId: 'wood_timber', quantity: 4 }],
+  stair_tall_hall: [{ itemId: 'wood_timber', quantity: 5 }],
+  stair_ceremonial_wide: [{ itemId: 'forged_stone', quantity: 6 }],
+  stair_spiral_tall: [{ itemId: 'forged_stone', quantity: 5 }, { itemId: 'wood_timber', quantity: 3 }],
+  ladder_wood: [{ itemId: 'wood_timber', quantity: 2 }],
+  ramp_stone: [{ itemId: 'forged_stone', quantity: 4 }],
+  bridge_span: [{ itemId: 'wood_timber', quantity: 5 }, { itemId: 'forged_stone', quantity: 2 }],
+
+  // 7. Varandas
+  balcony: [{ itemId: 'wood_timber', quantity: 3 }],
+  railing: [{ itemId: 'wood_timber', quantity: 2 }],
+  balcony_stone: [{ itemId: 'forged_stone', quantity: 3 }],
+  gallery_overhang: [{ itemId: 'wood_timber', quantity: 4 }],
+  parapet_crenellated: [{ itemId: 'forged_stone', quantity: 3 }],
+  machicolation_parapet: [{ itemId: 'forged_stone', quantity: 4 }],
+
+  // 8. Estruturais
+  pillar: [{ itemId: 'wood_timber', quantity: 2 }],
+  pillar_stone: [{ itemId: 'forged_stone', quantity: 3 }],
+  beam_horizontal: [{ itemId: 'wood_timber', quantity: 2 }],
+  structural_corner: [{ itemId: 'wood_timber', quantity: 3 }],
+  column_ornate: [{ itemId: 'forged_stone', quantity: 4 }],
+  column_marble: [{ itemId: 'forged_stone', quantity: 4 }, { itemId: 'arcane_shard', quantity: 1 }],
+  arch: [{ itemId: 'forged_stone', quantity: 4 }],
+  arch_pointed_gothic: [{ itemId: 'forged_stone', quantity: 4 }],
+  buttress: [{ itemId: 'forged_stone', quantity: 4 }],
+  vault_rib: [{ itemId: 'forged_stone', quantity: 3 }],
+  gatehouse_arch_wide: [{ itemId: 'forged_stone', quantity: 7 }],
+  colonnade_arch_tall: [{ itemId: 'forged_stone', quantity: 5 }],
+  pillar_monumental: [{ itemId: 'forged_stone', quantity: 5 }],
+  vault_hammerbeam: [{ itemId: 'wood_timber', quantity: 5 }],
+
+  // 9. Ornamentais
+  cornice: [{ itemId: 'forged_stone', quantity: 2 }],
+  chimney: [{ itemId: 'forged_stone', quantity: 5 }],
+  facade_ornament: [{ itemId: 'wood_timber', quantity: 2 }, { itemId: 'raw_iron', quantity: 1 }],
+  banner_standard: [{ itemId: 'wood_timber', quantity: 2 }, { itemId: 'plant_fiber', quantity: 2 }],
+  brazier_standing: [{ itemId: 'raw_iron', quantity: 2 }, { itemId: 'coal', quantity: 1 }],
+  lantern_post: [{ itemId: 'raw_iron', quantity: 2 }, { itemId: 'coal', quantity: 1 }],
+  gargoyle_corbel: [{ itemId: 'forged_stone', quantity: 3 }],
+
+  // 10. Especiais & Base Funcional
+  market_stall: [{ itemId: 'wood_timber', quantity: 5 }, { itemId: 'plant_fiber', quantity: 3 }],
+  market_counter: [{ itemId: 'wood_timber', quantity: 4 }],
+  shop_awning: [{ itemId: 'wood_timber', quantity: 2 }, { itemId: 'plant_fiber', quantity: 2 }],
+  awning_wide: [{ itemId: 'wood_timber', quantity: 4 }, { itemId: 'plant_fiber', quantity: 4 }],
+  fountain_basin: [{ itemId: 'forged_stone', quantity: 6 }, { itemId: 'arcane_shard', quantity: 2 }],
+  hearth_fireplace: [{ itemId: 'forged_stone', quantity: 6 }, { itemId: 'coal', quantity: 2 }],
+  chest_storage: [{ itemId: 'wood_timber', quantity: 4 }, { itemId: 'raw_iron', quantity: 1 }],
+  bed_camp: [{ itemId: 'wood_timber', quantity: 4 }, { itemId: 'plant_fiber', quantity: 3 }],
+  station_workbench: [{ itemId: 'wood_timber', quantity: 5 }, { itemId: 'forged_stone', quantity: 2 }],
+  station_campfire: [{ itemId: 'forged_stone', quantity: 4 }, { itemId: 'wood_twigs', quantity: 3 }, { itemId: 'wood_timber', quantity: 2 }],
+  station_forge: [{ itemId: 'forged_stone', quantity: 6 }, { itemId: 'raw_iron', quantity: 3 }, { itemId: 'coal', quantity: 2 }],
+  station_alchemy: [{ itemId: 'wood_timber', quantity: 4 }, { itemId: 'forged_stone', quantity: 3 }, { itemId: 'arcane_shard', quantity: 2 }],
+  station_carpentry: [{ itemId: 'wood_timber', quantity: 5 }, { itemId: 'raw_iron', quantity: 2 }],
+  station_tailoring: [{ itemId: 'wood_timber', quantity: 4 }, { itemId: 'plant_fiber', quantity: 4 }],
+  station_engineering: [{ itemId: 'wood_timber', quantity: 4 }, { itemId: 'raw_iron', quantity: 3 }, { itemId: 'arcane_shard', quantity: 1 }],
+};
+
+const TIER_DEFAULT_ITEM_ID: Record<'wood' | 'stone' | 'metal' | 'arcane', string> = {
+  wood: 'wood_timber',
+  stone: 'forged_stone',
+  metal: 'raw_iron',
+  arcane: 'arcane_shard',
+};
+
+for (const key of Object.keys(BUILDING_PIECES) as BuildingPieceId[]) {
+  const def = BUILDING_PIECES[key];
+  const explicit = EXPLICIT_MATERIAL_COSTS[key];
+  def.materialCost = explicit
+    ? explicit.map((entry) => ({ ...entry }))
+    : [{ itemId: TIER_DEFAULT_ITEM_ID[def.materialTier], quantity: 2 }];
+}
+
+export function getBuildingPieceMaterialCost(pieceId: BuildingPieceId): BuildingMaterialCostEntry[] {
+  const def = BUILDING_PIECES[pieceId];
+  const list = def?.materialCost ?? [{ itemId: TIER_DEFAULT_ITEM_ID[def?.materialTier ?? 'wood'], quantity: 2 }];
+  return list.map((entry) => ({ ...entry }));
+}
 
 export const BUILDING_PIECE_LIST: readonly BuildingPieceDef[] = [
   // 1. Fundações e Estruturas (6)
@@ -4583,13 +4961,22 @@ export const BUILDING_PIECE_LIST: readonly BuildingPieceDef[] = [
   BUILDING_PIECES.brazier_standing,
   BUILDING_PIECES.lantern_post,
   BUILDING_PIECES.gargoyle_corbel,
-  // 10. Componentes Especiais (6)
+  // 10. Componentes Especiais & Base Funcional (15)
   BUILDING_PIECES.market_stall,
   BUILDING_PIECES.market_counter,
   BUILDING_PIECES.shop_awning,
   BUILDING_PIECES.awning_wide,
   BUILDING_PIECES.fountain_basin,
   BUILDING_PIECES.hearth_fireplace,
+  BUILDING_PIECES.chest_storage,
+  BUILDING_PIECES.bed_camp,
+  BUILDING_PIECES.station_workbench,
+  BUILDING_PIECES.station_campfire,
+  BUILDING_PIECES.station_forge,
+  BUILDING_PIECES.station_alchemy,
+  BUILDING_PIECES.station_carpentry,
+  BUILDING_PIECES.station_tailoring,
+  BUILDING_PIECES.station_engineering,
 ];
 
 /**

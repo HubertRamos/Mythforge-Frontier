@@ -1258,12 +1258,15 @@ export class WorkbenchRenderer {
     elapsed: number,
     recipeBookSnapshot?: StationRecipeBookSnapshot | null,
     allStations?: readonly WorkbenchStationRecord[],
+    campfireLitById?: ReadonlyMap<string, boolean>,
   ): void {
-    // Render static meshes for all camp stations other than the active interactive one
+    // Render static meshes for starter/camp stations; player-built stations are rendered by BuildingManager
+    // unless currently active in the interactive 3D workbench session.
     const seenIds = new Set<string>();
     if (allStations) {
       for (let idx = 0; idx < allStations.length; idx++) {
         const st = allStations[idx];
+        if (st.managedByBuildingManager) continue;
         seenIds.add(st.id);
         const staticModel = this.getOrCreateStaticStationModel(st);
         const isActiveHere = Boolean(station && st.id === station.id);
@@ -1271,7 +1274,8 @@ export class WorkbenchRenderer {
         if (!isActiveHere) {
           staticModel.group.position.set(st.x, st.y, st.z);
           staticModel.group.rotation.set(0, st.yaw, 0);
-          animateCraftingStationStructure(staticModel.anim, elapsed, idx * 1.13);
+          const lit = campfireLitById ? (campfireLitById.get(st.id) ?? true) : true;
+          animateCraftingStationStructure(staticModel.anim, elapsed, idx * 1.13, lit);
         }
       }
     }
@@ -1291,6 +1295,17 @@ export class WorkbenchRenderer {
       return;
     }
 
+    // For player-built stations not actively seated, keep interactive overlay hidden so BuildingManager mesh shows
+    if (station.managedByBuildingManager && !session.active) {
+      this.stationGroup.visible = false;
+      this.currentStationId = station.id;
+      this.bookIsOpenInScene = false;
+      if (this.attachedRig) {
+        this.handAttachmentRoot.visible = false;
+      }
+      return;
+    }
+
     this.stationGroup.visible = true;
     this.currentStationId = station.id;
     this.activeStationType = station.stationType ?? session.stationType ?? DEFAULT_WORKBENCH_STATION_TYPE;
@@ -1298,11 +1313,16 @@ export class WorkbenchRenderer {
     this.stationGroup.rotation.set(0, station.yaw, 0);
     this.bookIsOpenInScene = session.active && session.book.open;
 
+    const activeStationLit =
+      this.activeStationType !== 'campfire' ||
+      !campfireLitById ||
+      (campfireLitById.get(station.id) ?? true);
+
     for (const [stType, built] of this.stationStructureGroups.entries()) {
       const isMatch = stType === this.activeStationType;
       built.group.visible = isMatch;
       if (isMatch) {
-        animateCraftingStationStructure(built.anim, elapsed);
+        animateCraftingStationStructure(built.anim, elapsed, 0, activeStationLit);
       }
     }
     const execTarget = this.executeHitbox.userData.wbTarget as { label?: string } | undefined;

@@ -378,6 +378,43 @@ export interface WorkbenchHudSnapshot {
   } | null;
   hoveredTargetLabel: string | null;
   statusMessage: string | null;
+  campfireFuelHud?: import('../world/campfireSystem').CampfireHudSnapshot | null;
+}
+
+export interface DeathBackpackModalEntryView {
+  entryIndex: number;
+  itemId: string;
+  itemName: string;
+  iconId: string;
+  quantity: number;
+  durability?: number;
+  maxDurability?: number;
+  sourceArea: 'backpack' | 'hotbar' | 'equipment';
+}
+
+export interface DeathBackpackModalSnapshot {
+  packId: string;
+  x: number;
+  y: number;
+  z: number;
+  floatingOnWater: boolean;
+  entries: readonly DeathBackpackModalEntryView[];
+  statusMessage: string | null;
+}
+
+export interface ChestModalSnapshot {
+  chestId: string;
+  label: string;
+  slots: readonly (InventoryHudStackView | null)[];
+  usedSlots: number;
+  capacity: number;
+  statusMessage: string | null;
+}
+
+export interface RespawnAnchorHudView {
+  kind: 'starter_camp' | 'bed';
+  label: string;
+  bedStructureId?: string;
 }
 
 export interface HUDStateSnapshot {
@@ -405,7 +442,7 @@ export interface HUDStateSnapshot {
   elapsedSeconds: number;
   damagePopups: readonly DamagePopupHudView[];
   contextualInteractable?: {
-    kind: 'door' | 'waystone' | 'workbench' | 'forage';
+    kind: 'door' | 'waystone' | 'workbench' | 'forage' | 'death_backpack' | 'chest' | 'bed';
     id: string;
     name: string;
     actionLabel: string;
@@ -415,4 +452,9 @@ export interface HUDStateSnapshot {
   aquatic?: AquaticHudSnapshot;
   terraforming?: TerraformingHudSnapshot | null;
   workbench?: WorkbenchHudSnapshot | null;
+  deathBackpackCount?: number;
+  deathBackpackModal?: DeathBackpackModalSnapshot | null;
+  chestModal?: ChestModalSnapshot | null;
+  activeRespawnAnchor?: RespawnAnchorHudView | null;
+  persistenceWarning?: string | null;
 }

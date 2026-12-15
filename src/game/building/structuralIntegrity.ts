@@ -1,6 +1,9 @@
 import {
   BUILDING_PIECES,
   isBalconyPiece,
+  isBedPiece,
+  isChestPiece,
+  isCraftingStationPiece,
   isFloorPiece,
   isFortificationWallPiece,
   isFoundationPiece,
@@ -308,7 +311,10 @@ export function isPieceGroundedOnTerrain(
     pieceId === 'brazier_standing' ||
     pieceId === 'lantern_post' ||
     pieceId === 'banner_standard' ||
-    pieceId === 'hearth_fireplace'
+    pieceId === 'hearth_fireplace' ||
+    isChestPiece(pieceId) ||
+    isBedPiece(pieceId) ||
+    isCraftingStationPiece(pieceId)
   ) {
     return checkPoints.every((pt) => {
       const terrainY = terrainHeightAt
