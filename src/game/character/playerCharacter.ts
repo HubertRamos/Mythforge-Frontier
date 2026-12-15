@@ -210,7 +210,8 @@ export function syncPlayerEquipmentStats(player: PlayerCharacter): void {
   } else {
     player.hp = Math.min(nextMax, player.hp);
   }
-  player.movement.maxMoveSpeed = BASE_MOVE_SPEED * (1 + stats.moveSpeedBonus);
+  player.movement.maxMoveSpeed =
+    BASE_MOVE_SPEED * (1 + stats.moveSpeedBonus) * (player.movement.isSprinting ? 1.25 : 1);
 
   const effectiveWeapon = getEffectiveCombatWeaponDefinition(player.inventory);
   const desiredMaxGuardPoise = effectiveWeapon?.id === 'unarmed_fists' ? 36 : 65;
