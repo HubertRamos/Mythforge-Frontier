@@ -1,5 +1,10 @@
 import * as THREE from 'three';
+import {
+  disposeExternalAssetInstance,
+  externalAssetLoader,
+} from '../assets/externalAssetLoader';
 import { CharacterArmorVisualState } from '../equipment/equipmentSystem';
+import { getItemDefinition } from '../inventory/itemRegistry';
 import {
   buildAllVoxelAdventurerGeometries,
   VOXEL_UNIT_M,
@@ -37,6 +42,7 @@ export interface CharacterRig {
   axePivot: THREE.Group;
   levelerPivot: THREE.Group;
   explosivePivot: THREE.Group;
+  heldExternalItemPivot: THREE.Group;
   bowPivot: THREE.Group;
   bowString: THREE.Mesh;
   bowStaveMat: THREE.MeshStandardMaterial;
@@ -663,6 +669,14 @@ export function buildCharacterRig(
   explosiveFuse.position.set(0, 0.14, 0);
   explosivePivot.add(explosiveFuse);
 
+  // External 3D Asset Pivot in Right Hand (hidden by default unless an item with externalAssetId is active)
+  const heldExternalItemPivot = new THREE.Group();
+  heldExternalItemPivot.name = 'HeldExternalItemPivot';
+  heldExternalItemPivot.position.set(0, -0.265, 0.085);
+  heldExternalItemPivot.rotation.set(1.32, 0, 0);
+  heldExternalItemPivot.visible = false;
+  rightArm.elbow.add(heldExternalItemPivot);
+
   // Bow Pivot attached to Left Hand (hidden unless bow equipped)
   const bowPivot = new THREE.Group();
   bowPivot.position.set(0, -0.27, 0.04);
@@ -858,6 +872,7 @@ export function buildCharacterRig(
     axePivot,
     levelerPivot,
     explosivePivot,
+    heldExternalItemPivot,
     bowPivot,
     bowString,
     bowStaveMat,
@@ -896,10 +911,67 @@ export function buildCharacterRig(
     baseEmissives,
     voxelStats,
     dispose: () => {
+      disposeHeldExternalPivotChildren(heldExternalItemPivot);
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
     },
   };
+}
+
+function disposeHeldExternalPivotChildren(pivot: THREE.Group): void {
+  while (pivot.children.length > 0) {
+    const child = pivot.children[0];
+    pivot.remove(child);
+    disposeExternalAssetInstance(child);
+  }
+  pivot.userData.loadedAssetId = null;
+  pivot.userData.pendingAssetId = null;
+}
+
+export function syncRigHeldExternalItem(
+  rig: CharacterRig,
+  activeItemId: string | null | undefined,
+  onLoaded?: () => void,
+): boolean {
+  const pivot = rig.heldExternalItemPivot;
+  const def = getItemDefinition(activeItemId);
+  const externalId = def?.externalAssetId ?? null;
+
+  if (!externalId) {
+    pivot.visible = false;
+    return false;
+  }
+
+  pivot.visible = true;
+  if (pivot.userData.loadedAssetId === externalId && pivot.children.length > 0) {
+    return true;
+  }
+
+  const syncInstance = externalAssetLoader.instantiateSync(externalId, 'hand');
+  if (syncInstance) {
+    disposeHeldExternalPivotChildren(pivot);
+    pivot.add(syncInstance);
+    pivot.userData.loadedAssetId = externalId;
+    pivot.userData.pendingAssetId = null;
+    onLoaded?.();
+    return true;
+  }
+
+  if (pivot.userData.pendingAssetId !== externalId) {
+    pivot.userData.pendingAssetId = externalId;
+    void externalAssetLoader.loadTemplate(externalId).then(() => {
+      if (pivot.userData.pendingAssetId !== externalId) return;
+      const asyncInstance = externalAssetLoader.instantiateSync(externalId, 'hand');
+      if (asyncInstance) {
+        disposeHeldExternalPivotChildren(pivot);
+        pivot.add(asyncInstance);
+        pivot.userData.loadedAssetId = externalId;
+        pivot.userData.pendingAssetId = null;
+        onLoaded?.();
+      }
+    });
+  }
+  return true;
 }
 
 export function applyArmorVisualState(

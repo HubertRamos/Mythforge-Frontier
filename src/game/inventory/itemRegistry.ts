@@ -158,18 +158,29 @@ export type ItemVisualIconId =
   | 'berry_ration'
   | 'cooked_meat'
   | 'roasted_fish'
-  | 'herbal_salve';
+  | 'herbal_salve'
+  | 'healing_potion_test';
+
+export interface ConfigurableConsumableEffect {
+  kind: 'configurable_heal' | 'heal';
+  configurable: boolean;
+  healAmount: number | null;
+  note?: string;
+}
 
 export interface InventoryItemDefinition {
   id: string;
   name: string;
   category: ItemCategory;
+  subcategory?: string;
   rarity: ItemRarity;
   maxStack: number;
   iconId: ItemVisualIconId;
+  externalAssetId?: string;
   description: string;
   compatibleSlots: readonly EquipmentSlotKey[];
   stats: ItemStats;
+  consumableEffect?: ConfigurableConsumableEffect;
   /** Optional combat/terraforming metadata when item acts as hotbar weapon or tool */
   hotbarKind?: EquipmentKind;
   weaponCategory?: WeaponCategory;
@@ -1145,6 +1156,27 @@ export const ITEM_REGISTRY: Record<string, InventoryItemDefinition> = {
     stats: { healAmount: 48 },
     hotbarKind: 'consumable',
   },
+  healing_potion_test: {
+    id: 'healing_potion_test',
+    name: 'Poção de Cura',
+    category: 'consumable',
+    subcategory: 'potion',
+    rarity: 'comum',
+    maxStack: CATEGORY_DEFAULT_MAX_STACK.consumable,
+    iconId: 'healing_potion_test',
+    externalAssetId: 'healing_potion_test',
+    description:
+      'Frasco alquímico em voxel importado do MYTHFORGE VOXEL STUDIO contendo líquido curativo carmesim. Efeito de cura configurável para definição posterior.',
+    compatibleSlots: [],
+    stats: {},
+    hotbarKind: 'consumable',
+    consumableEffect: {
+      kind: 'configurable_heal',
+      configurable: true,
+      healAmount: null,
+      note: 'Efeito de cura configurável — valor ainda não definido.',
+    },
+  },
 };
 
 export type ResourceCatalogCategory =
@@ -1244,4 +1276,43 @@ export function isItemCompatibleWithEquipmentSlot(
   const def = getItemDefinition(itemId);
   if (!def) return false;
   return def.compatibleSlots.includes(slotKey);
+}
+
+export function resolveConsumableHealAmount(
+  def: InventoryItemDefinition | null | undefined,
+): number | null {
+  if (!def || def.category !== 'consumable') return null;
+  if (def.consumableEffect) {
+    const amt = def.consumableEffect.healAmount;
+    return typeof amt === 'number' && Number.isFinite(amt) && amt > 0 ? amt : null;
+  }
+  const statAmt = def.stats.healAmount;
+  return typeof statAmt === 'number' && Number.isFinite(statAmt) && statAmt > 0 ? statAmt : null;
+}
+
+export function configureConsumableItemEffect(
+  itemId: string,
+  healAmount: number | null,
+): boolean {
+  const def = ITEM_REGISTRY[itemId];
+  if (!def || def.category !== 'consumable') return false;
+  const cleanAmount =
+    typeof healAmount === 'number' && Number.isFinite(healAmount) && healAmount > 0
+      ? Math.round(healAmount)
+      : null;
+  def.consumableEffect = {
+    kind: 'configurable_heal',
+    configurable: true,
+    healAmount: cleanAmount,
+    note:
+      cleanAmount !== null
+        ? `Restaura ${cleanAmount} pontos de vida.`
+        : 'Efeito de cura configurável — valor ainda não definido.',
+  };
+  if (cleanAmount !== null) {
+    def.stats.healAmount = cleanAmount;
+  } else {
+    delete def.stats.healAmount;
+  }
+  return true;
 }

@@ -28,7 +28,7 @@ import {
   getEquippedItem,
   getEquippedWeaponDefinition,
 } from '../equipment/equipmentSystem';
-import { getItemDefinition } from '../inventory/itemRegistry';
+import { getItemDefinition, resolveConsumableHealAmount } from '../inventory/itemRegistry';
 import { VoxelColliderQuery } from '../world/chunkSystem';
 import {
   createMovementState,
@@ -235,13 +235,21 @@ export function healPlayerCharacter(player: PlayerCharacter, amount: number): nu
 export function commandUseEquippedConsumable(player: PlayerCharacter): {
   used: boolean;
   healedAmount: number;
+  unconfiguredEffect?: boolean;
 } {
   const item = getEquippedItem(player.inventory);
   if (!item || item.kind !== 'consumable' || !player.alive) {
     return { used: false, healedAmount: 0 };
   }
   const def = getItemDefinition(item.id);
-  const healAmt = def?.stats.healAmount ?? 0;
+  const healAmt = resolveConsumableHealAmount(def);
+  if (healAmt === null) {
+    return {
+      used: false,
+      healedAmount: 0,
+      unconfiguredEffect: Boolean(def?.consumableEffect?.configurable),
+    };
+  }
   if (healAmt <= 0 || player.hp >= player.maxHp) {
     return { used: false, healedAmount: 0 };
   }

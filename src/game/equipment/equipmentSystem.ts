@@ -355,6 +355,7 @@ export function createInitialInventory(
       backpackSlots[11] = { itemId: 'wood_timber', quantity: 32 };
       backpackSlots[12] = { itemId: 'forged_stone', quantity: 24 };
       backpackSlots[13] = { itemId: 'arcane_shard', quantity: 12 };
+      backpackSlots[20] = { itemId: 'healing_potion_test', quantity: 2 };
     }
 
     if (environment?.starterTerraformingKit) {

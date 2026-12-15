@@ -13,6 +13,7 @@ import {
   EquipmentSlotKey,
   getItemDefinition,
   isItemCompatibleWithEquipmentSlot,
+  resolveConsumableHealAmount,
 } from '../../game/inventory/itemRegistry';
 import {
   canFitItemInBackpack,
@@ -23,6 +24,7 @@ import {
 import { HUDStateSnapshot, InventoryHudStackView } from '../../game/core/types';
 import { ARENA_TEST_ZONES } from '../../game/world/arenaData';
 import { CharacterPreview3D } from './CharacterPreview3D';
+import { ExternalAssetPreview3D } from './ExternalAssetPreview3D';
 import { ItemVisualIcon } from './ItemVisualIcon';
 
 type InventoryModalTab = 'inventory' | 'crafting' | 'building' | 'knowledge';
@@ -508,7 +510,10 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   </div>
 
                   {/* Live 3D Character Preview */}
-                  <CharacterPreview3D armorVisual={hud.inventory.armorVisual} />
+                  <CharacterPreview3D
+                    armorVisual={hud.inventory.armorVisual}
+                    activeHotbarItemId={hud.hotbarSlots[hud.selectedHotbarIndex]?.itemId ?? null}
+                  />
 
                   {/* Weapons & Accessories Column */}
                   <div className="flex flex-col gap-1.5">
@@ -659,9 +664,27 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                       </div>
                     </div>
 
+                    {selectedDef.externalAssetId && (
+                      <ExternalAssetPreview3D
+                        externalAssetId={selectedDef.externalAssetId}
+                        title={selectedDef.name}
+                      />
+                    )}
+
                     <p className="mt-2.5 text-xs text-[#cbd5e1] leading-relaxed">
                       {selectedDef.description}
                     </p>
+
+                    {selectedDef.consumableEffect?.configurable &&
+                      resolveConsumableHealAmount(selectedDef) === null && (
+                        <div
+                          data-testid="inspector-configurable-effect"
+                          className="mt-2.5 px-2.5 py-1.5 bg-[#161f2c] border border-[#c79248]/55 text-[11px] text-[#f4d799]"
+                        >
+                          {selectedDef.consumableEffect.note ??
+                            'Efeito de cura configurável — valor ainda não definido.'}
+                        </div>
+                      )}
 
                     {/* Item Durability & Stats */}
                     {(selectedStack.maxDurability ?? 0) > 0 && (
@@ -746,7 +769,9 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                           className="w-full py-1.5 px-3 text-xs font-bold uppercase tracking-wider bg-[#261d14] hover:bg-[#34271a] border border-[#e0b266] text-[#f4d799] cursor-pointer"
                         >
                           {selectedDef.category === 'consumable'
-                            ? 'Usar Poção'
+                            ? resolveConsumableHealAmount(selectedDef) === null
+                              ? 'Efeito Configurável'
+                              : 'Usar Poção'
                             : selectedLoc.area === 'equipment'
                               ? 'Guardar na Mochila'
                               : 'Equipar Item'}

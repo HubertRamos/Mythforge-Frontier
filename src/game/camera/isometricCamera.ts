@@ -18,6 +18,10 @@ export interface CameraAdaptationInput {
   effectiveTpDistance: number;
 }
 
+const DEFAULT_FP_PITCH_DEG = 4;
+const MIN_FP_PITCH_DEG = -68;
+const MAX_FP_PITCH_DEG = 68;
+
 const _tpPos = new THREE.Vector3();
 const _tpLook = new THREE.Vector3();
 const _fpPos = new THREE.Vector3();
@@ -42,6 +46,8 @@ export class IsometricCameraController {
   private targetAzimuthDeg: number;
   private sensitivityDegPerPx = 0.22;
   private fpBlend = 0;
+  private fpPitchDeg = DEFAULT_FP_PITCH_DEG;
+  private targetFpPitchDeg = DEFAULT_FP_PITCH_DEG;
 
   private focusX = 0;
   private focusY = 0.9;
@@ -87,6 +93,10 @@ export class IsometricCameraController {
     return this.fpBlend;
   }
 
+  public getFirstPersonPitchDeg(): number {
+    return this.fpPitchDeg;
+  }
+
   public isFirstPerson(): boolean {
     return this.fpBlend >= 0.5;
   }
@@ -95,6 +105,8 @@ export class IsometricCameraController {
     this.azimuthDeg = azimuthDeg;
     this.targetAzimuthDeg = azimuthDeg;
     this.fpBlend = 0;
+    this.fpPitchDeg = DEFAULT_FP_PITCH_DEG;
+    this.targetFpPitchDeg = DEFAULT_FP_PITCH_DEG;
     this.distance = this.targetDistance;
     this.syncLens(0);
   }
@@ -113,6 +125,22 @@ export class IsometricCameraController {
     this.targetAzimuthDeg -= deltaX * this.sensitivityDegPerPx;
   }
 
+  /**
+   * Rotates camera horizontally 360 degrees and adjusts vertical pitch when in 1P mode.
+   */
+  public rotateFirstPerson(deltaX: number, deltaY: number): void {
+    if (deltaX !== 0) {
+      this.rotateHorizontal(deltaX);
+    }
+    if (deltaY !== 0 && this.isFirstPerson()) {
+      this.targetFpPitchDeg = clamp(
+        this.targetFpPitchDeg + deltaY * this.sensitivityDegPerPx,
+        MIN_FP_PITCH_DEG,
+        MAX_FP_PITCH_DEG,
+      );
+    }
+  }
+
   public snapToTarget(target: Vec3): void {
     const fwd = this.getGroundForward();
     const forwardOffset = this.distance * 0.175;
@@ -120,6 +148,8 @@ export class IsometricCameraController {
     this.focusY = target.y + 1.0;
     this.focusZ = target.z + fwd.z * forwardOffset;
     this.fpBlend = 0;
+    this.fpPitchDeg = DEFAULT_FP_PITCH_DEG;
+    this.targetFpPitchDeg = DEFAULT_FP_PITCH_DEG;
     this.syncLens(0);
     this.applyCameraTransform(0, target);
   }
@@ -191,6 +221,10 @@ export class IsometricCameraController {
       this.distance = expDamp(this.distance, this.targetDistance, 10, dt);
       this.fpBlend = 0;
     }
+    if (!this.isFirstPerson()) {
+      this.targetFpPitchDeg = DEFAULT_FP_PITCH_DEG;
+    }
+    this.fpPitchDeg = expDamp(this.fpPitchDeg, this.targetFpPitchDeg, 26, dt);
 
     const fwd = this.getGroundForward();
     const forwardOffset = this.distance * 0.175;
@@ -268,7 +302,7 @@ export class IsometricCameraController {
     // First-person eye anchor centered safely inside player collision capsule at eye level
     const fwdX = -Math.sin(azimRad);
     const fwdZ = -Math.cos(azimRad);
-    const fpPitchRad = THREE.MathUtils.degToRad(8.5);
+    const fpPitchRad = THREE.MathUtils.degToRad(this.fpPitchDeg);
     const cosP = Math.cos(fpPitchRad);
     const sinP = Math.sin(fpPitchRad);
 

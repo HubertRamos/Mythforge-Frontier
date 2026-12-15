@@ -19,7 +19,11 @@ import {
   SPECIAL_ATTACK_SPECS,
 } from '../weapons/specialAttacks';
 import { getActiveComboStep, SWORD_COMBO_STEPS } from '../weapons/swordWeapon';
-import { applyArmorVisualState, CharacterRig } from './characterModel';
+import {
+  applyArmorVisualState,
+  CharacterRig,
+  syncRigHeldExternalItem,
+} from './characterModel';
 import { EnemyRig } from './enemyModel';
 
 interface ParticleSlot {
@@ -879,6 +883,7 @@ export class AnimationController {
     rig.axePivot.visible = activeItem?.kind === 'axe';
     rig.levelerPivot.visible = activeItem?.kind === 'leveling_tool';
     rig.explosivePivot.visible = activeItem?.kind === 'explosive';
+    const showExternalHeld = syncRigHeldExternalItem(rig, activeItemId);
     if (
       player.inventory.version !== this.lastRigArmorVersion ||
       showBow !== this.lastRigShowBow ||
@@ -984,6 +989,10 @@ export class AnimationController {
         shRX = -0.14 - breath * 0.03;
         shRZ = -0.2;
         elRX = -0.42;
+      } else if (showExternalHeld) {
+        shRX = -0.34 - breath * 0.02;
+        shRZ = -0.16;
+        elRX = -0.79;
       } else {
         // Unarmed explorer relaxed idle stance matching reference sheet
         shRX = 0.04 - breath * 0.025;
@@ -1041,6 +1050,10 @@ export class AnimationController {
       if (showSword || showBow) {
         shRX = stride * swingAmp * 0.45 * fwdScale - 0.22;
         elRX = -0.62;
+      } else if (showExternalHeld) {
+        shRX = -0.32 + stride * swingAmp * 0.22 * fwdScale;
+        elRX = -0.81;
+        shRZ = -0.16;
       } else {
         // Symmetric athletic arm swing when unarmed
         shRX = stride * swingAmp * (isRun ? 0.92 : 0.76) * fwdScale;

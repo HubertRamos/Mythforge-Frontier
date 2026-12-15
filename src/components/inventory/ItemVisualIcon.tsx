@@ -153,6 +153,18 @@ export const ItemVisualIcon: React.FC<ItemVisualIconProps> = ({
     );
   }
 
+  if (iconId === 'healing_potion_test') {
+    return (
+      <svg viewBox="0 0 36 36" className={`${className} pointer-events-none`} role="img" aria-label={name}>
+        <ellipse cx="18" cy="26" rx="11" ry="4.5" fill="#cbd5e1" stroke="#0b1017" strokeWidth="1.3" />
+        <path d="M7 14 L29 14 L28 24 C28 28, 8 28, 8 24 Z" fill="#f1f5f9" stroke="#0b1017" strokeWidth="1.4" strokeLinejoin="round" />
+        <ellipse cx="18" cy="14" rx="11" ry="4.2" fill="#e2e8f0" stroke="#0b1017" strokeWidth="1.3" />
+        <ellipse cx="18" cy="15.5" rx="7.6" ry="3.0" fill="#b91c1c" stroke="#7f1d1d" strokeWidth="1" />
+        <ellipse cx="15.5" cy="14.9" rx="2.3" ry="0.9" fill="#f87171" opacity="0.7" />
+      </svg>
+    );
+  }
+
   if (iconId === 'hunting_arrows') {
     return (
       <svg viewBox="0 0 36 36" className={`${className} pointer-events-none`} role="img" aria-label={name}>

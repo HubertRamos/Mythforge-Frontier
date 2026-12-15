@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  disposeExternalAssetInstance,
+  externalAssetLoader,
+} from '../assets/externalAssetLoader';
+import { getItemDefinition } from '../inventory/itemRegistry';
 import { WorldResourceDrop } from '../terrain/worldDropSystem';
 import { ConservativeVisibilitySystem } from '../world/visibilityOcclusion';
 
@@ -105,7 +110,13 @@ export class WorldTerraformingRenderer {
   private readonly treeCutBandMat: THREE.MeshBasicMaterial;
 
   private readonly dropGeo: THREE.BufferGeometry;
-  private readonly dropPool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial }> = [];
+  private readonly dropPool: Array<{
+    group: THREE.Group;
+    fallbackMesh: THREE.Mesh;
+    mat: THREE.MeshStandardMaterial;
+    externalInstance: THREE.Group | null;
+    externalAssetId: string | null;
+  }> = [];
   private readonly chargeGeo: THREE.BufferGeometry;
   private readonly fuseGeo: THREE.BufferGeometry;
   private readonly chargePool: Array<{
@@ -261,6 +272,7 @@ export class WorldTerraformingRenderer {
 
     // Sync world drops with Frustum + HZB occlusion culling
     while (this.dropPool.length < drops.length) {
+      const group = new THREE.Group();
       const mat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         emissive: 0x222222,
@@ -268,17 +280,24 @@ export class WorldTerraformingRenderer {
         roughness: 0.42,
         metalness: 0.18,
       });
-      const mesh = new THREE.Mesh(this.dropGeo, mat);
-      mesh.castShadow = true;
-      this.root.add(mesh);
-      this.dropPool.push({ mesh, mat });
+      const fallbackMesh = new THREE.Mesh(this.dropGeo, mat);
+      fallbackMesh.castShadow = true;
+      group.add(fallbackMesh);
+      this.root.add(group);
+      this.dropPool.push({
+        group,
+        fallbackMesh,
+        mat,
+        externalInstance: null,
+        externalAssetId: null,
+      });
     }
     let renderedDrops = 0;
     let culledDrops = 0;
     for (let i = 0; i < this.dropPool.length; i++) {
       const slot = this.dropPool[i];
       if (i >= drops.length) {
-        slot.mesh.visible = false;
+        slot.group.visible = false;
         continue;
       }
       const d = drops[i];
@@ -303,18 +322,50 @@ export class WorldTerraformingRenderer {
         visible = frustum.intersectsSphere(_dropSphere);
       }
       if (!visible) {
-        slot.mesh.visible = false;
+        slot.group.visible = false;
         culledDrops++;
         continue;
       }
       const bob = Math.sin(elapsedSeconds * 3.6 + d.bobPhase) * 0.07;
-      slot.mesh.position.set(d.x, d.y + bob, d.z);
-      slot.mesh.rotation.y = elapsedSeconds * 2.1 + d.bobPhase;
-      const colorHex = DROP_COLOR_MAP[d.itemId] ?? 0xd6d3d1;
-      slot.mat.color.setHex(colorHex);
-      slot.mat.emissive.setHex(colorHex);
-      slot.mat.emissiveIntensity = d.itemId === 'runic_crystal' || d.itemId === 'arcane_shard' ? 0.65 : 0.2;
-      slot.mesh.visible = true;
+      slot.group.position.set(d.x, d.y + bob, d.z);
+      slot.group.rotation.y = elapsedSeconds * 2.1 + d.bobPhase;
+
+      const extAssetId = getItemDefinition(d.itemId)?.externalAssetId ?? null;
+      if (extAssetId) {
+        if (slot.externalAssetId !== extAssetId) {
+          if (slot.externalInstance) {
+            slot.group.remove(slot.externalInstance);
+            disposeExternalAssetInstance(slot.externalInstance);
+            slot.externalInstance = null;
+          }
+          slot.externalAssetId = extAssetId;
+        }
+        if (!slot.externalInstance) {
+          const built = externalAssetLoader.instantiateSync(extAssetId, 'world_drop');
+          if (built) {
+            slot.externalInstance = built;
+            slot.group.add(built);
+          }
+        }
+      } else if (slot.externalInstance) {
+        slot.group.remove(slot.externalInstance);
+        disposeExternalAssetInstance(slot.externalInstance);
+        slot.externalInstance = null;
+        slot.externalAssetId = null;
+      }
+
+      if (slot.externalInstance) {
+        slot.fallbackMesh.visible = false;
+        slot.externalInstance.visible = true;
+      } else {
+        slot.fallbackMesh.visible = true;
+        const colorHex = DROP_COLOR_MAP[d.itemId] ?? 0xd6d3d1;
+        slot.mat.color.setHex(colorHex);
+        slot.mat.emissive.setHex(colorHex);
+        slot.mat.emissiveIntensity =
+          d.itemId === 'runic_crystal' || d.itemId === 'arcane_shard' ? 0.65 : 0.2;
+      }
+      slot.group.visible = true;
       renderedDrops++;
     }
     this.stats.renderedDrops = renderedDrops;
@@ -379,6 +430,10 @@ export class WorldTerraformingRenderer {
     this.fuseGeo.dispose();
     for (const d of this.dropPool) {
       d.mat.dispose();
+      if (d.externalInstance) {
+        disposeExternalAssetInstance(d.externalInstance);
+        d.externalInstance = null;
+      }
     }
     for (const c of this.chargePool) {
       c.bodyMat.dispose();

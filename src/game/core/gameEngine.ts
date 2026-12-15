@@ -98,7 +98,8 @@ import {
   selectHotbarSlot,
   splitInventoryStack,
 } from '../equipment/equipmentSystem';
-import { getItemDefinition } from '../inventory/itemRegistry';
+import { externalAssetLoader } from '../assets/externalAssetLoader';
+import { getItemDefinition, resolveConsumableHealAmount } from '../inventory/itemRegistry';
 import { InputManager } from '../input/inputManager';
 import { AnimationController } from '../rendering/animationController';
 import { ArenaSceneHandles, buildArenaScene } from '../rendering/arenaScene';
@@ -430,6 +431,7 @@ export class GameEngine {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
+    void externalAssetLoader.preloadAll();
 
     this.cameraController = new IsometricCameraController(width / height, undefined, 360);
     this.cameraEnv = new SceneCameraEnvironment(this.cameraController.getTargetDistance());
@@ -1117,8 +1119,8 @@ export class GameEngine {
     }
 
     if (def.category === 'consumable') {
-      const healAmt = def.stats.healAmount ?? 0;
-      if (healAmt > 0 && this.player.hp < this.player.maxHp) {
+      const healAmt = resolveConsumableHealAmount(def);
+      if (healAmt !== null && healAmt > 0 && this.player.hp < this.player.maxHp) {
         if (loc.area === 'hotbar' && this.player.inventory.selectedSlotIndex === loc.index) {
           const used = commandUseEquippedConsumable(this.player);
           if (used.used) {

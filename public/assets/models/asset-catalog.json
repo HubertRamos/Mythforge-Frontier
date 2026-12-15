@@ -1,0 +1,55 @@
+{
+  "schemaVersion": "1.0.0",
+  "assets": [
+    {
+      "id": "healing_potion_test",
+      "name": "Poção de Cura",
+      "category": "items",
+      "subcategory": "consumables",
+      "visualId": "pocao_teste",
+      "originalPath": "/assets/models/items/consumables/healing-potion/pocao_teste.mfs",
+      "convertedPath": "/assets/models/items/consumables/healing-potion/pocao_teste.glb",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "GLB",
+      "sourceSchemaVersion": "1.2.0",
+      "dimensions": {
+        "voxels": {
+          "width": 10,
+          "height": 6,
+          "depth": 10
+        },
+        "meters": {
+          "width": 0.08,
+          "height": 0.048,
+          "depth": 0.08
+        },
+        "voxelSizeMeters": 0.008,
+        "baseUnitCm": 0.8,
+        "unitVoxelCount": 184,
+        "sourceEntryCount": 144
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1.85,
+        "worldDrop": 2.5,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_matte_clay"
+      ],
+      "palette": [
+        "#f1f5f9",
+        "#b91c1c"
+      ],
+      "importDate": "2026-12-15",
+      "version": "1.0.0",
+      "status": "integrated"
+    }
+  ]
+}

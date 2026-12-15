@@ -5,10 +5,12 @@ import {
   applyArmorVisualState,
   buildCharacterRig,
   CharacterRig,
+  syncRigHeldExternalItem,
 } from '../../game/rendering/characterModel';
 
 interface CharacterPreview3DProps {
   armorVisual: CharacterArmorVisualState;
+  activeHotbarItemId?: string | null;
 }
 
 function createSolidTexture(rgba: [number, number, number, number]): THREE.DataTexture {
@@ -23,7 +25,10 @@ function createSolidTexture(rgba: [number, number, number, number]): THREE.DataT
  * Reflects equipped armor, off-hand shield/quiver, and main-hand sword/bow in real time.
  * Uses on-demand rendering to remain lightweight even under software WebGL.
  */
-export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({ armorVisual }) => {
+export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
+  armorVisual,
+  activeHotbarItemId,
+}) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rigRef = useRef<CharacterRig | null>(null);
   const renderFnRef = useRef<(() => void) | null>(null);
@@ -114,6 +119,12 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({ armorVis
     rig.axePivot.visible = false;
     rig.levelerPivot.visible = false;
     rig.explosivePivot.visible = false;
+    const holdsExternal =
+      !isSword &&
+      !isBow &&
+      syncRigHeldExternalItem(rig, activeHotbarItemId, () => renderFnRef.current?.());
+    rig.shoulderR.rotation.set(holdsExternal ? -0.34 : 0, 0, holdsExternal ? -0.16 : 0);
+    rig.elbowR.rotation.set(holdsExternal ? -0.79 : 0, 0, 0);
     renderPreview();
 
     return () => {
@@ -150,8 +161,14 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({ armorVis
     rig.levelerPivot.visible = false;
     rig.explosivePivot.visible = false;
     applyArmorVisualState(rig, armorVisual, isBow, armorVisual.equippedWeaponId);
+    const holdsExternal =
+      !isSword &&
+      !isBow &&
+      syncRigHeldExternalItem(rig, activeHotbarItemId, () => renderFnRef.current?.());
+    rig.shoulderR.rotation.set(holdsExternal ? -0.34 : 0, 0, holdsExternal ? -0.16 : 0);
+    rig.elbowR.rotation.set(holdsExternal ? -0.79 : 0, 0, 0);
     renderFnRef.current?.();
-  }, [armorVisual]);
+  }, [armorVisual, activeHotbarItemId]);
 
   return (
     <div

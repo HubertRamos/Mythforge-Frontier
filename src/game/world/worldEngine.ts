@@ -240,7 +240,12 @@ import {
 } from '../progression/starterProgression';
 import { InputManager } from '../input/inputManager';
 import { CRAFTING_RECIPES } from '../inventory/craftingRecipes';
-import { getItemDefinition, ITEM_REGISTRY } from '../inventory/itemRegistry';
+import { externalAssetLoader } from '../assets/externalAssetLoader';
+import {
+  getItemDefinition,
+  ITEM_REGISTRY,
+  resolveConsumableHealAmount,
+} from '../inventory/itemRegistry';
 import { AnimationController } from '../rendering/animationController';
 import {
   applyArmorVisualState,
@@ -1190,6 +1195,7 @@ export class WorldEngine {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
+    void externalAssetLoader.preloadAll();
 
     this.cameraController = new FreeWorldCameraController(w / h);
     this.cameraController.snapToPose(this.preservedAerialPose);
@@ -1334,6 +1340,11 @@ export class WorldEngine {
       onCameraRotate: (deltaX) => {
         if (this.exploreMode === 'character') {
           this.isoCamera.rotateHorizontal(deltaX);
+        }
+      },
+      onCameraLookDelta: (deltaX, deltaY) => {
+        if (this.exploreMode === 'character') {
+          this.isoCamera.rotateFirstPerson(deltaX, deltaY);
         }
       },
       onLeftClickContextual: () => this.handleLeftClickContextual(),
@@ -3559,7 +3570,14 @@ export class WorldEngine {
     }
 
     if (def.category === 'consumable') {
-      const healAmt = def.stats.healAmount ?? 0;
+      const healAmt = resolveConsumableHealAmount(def);
+      if (healAmt === null) {
+        this.setTerraformingStatus(
+          `${def.name}: efeito ainda configurável (nenhum valor de cura definido).`,
+          2.2,
+        );
+        return;
+      }
       if (healAmt > 0 && this.player.hp < this.player.maxHp) {
         if (loc.area === 'hotbar' && this.player.inventory.selectedSlotIndex === loc.index) {
           const used = commandUseEquippedConsumable(this.player);
@@ -4619,6 +4637,11 @@ export class WorldEngine {
           3.4,
         );
         this.onInventoryChanged(false);
+      } else if (used.unconfiguredEffect) {
+        this.setTerraformingStatus(
+          `${activeSlotItem.name}: efeito ainda configurável (nenhum valor de cura definido).`,
+          2.2,
+        );
       }
       return;
     }
