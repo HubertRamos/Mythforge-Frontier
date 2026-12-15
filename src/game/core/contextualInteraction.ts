@@ -5,10 +5,11 @@ import { getTerrainHeightAt } from './math';
 import { InteractableDef, TerrainZone, Vec3 } from './types';
 
 export interface ContextualInteractableSelection {
-  kind: 'door' | 'waystone' | 'workbench';
+  kind: 'door' | 'waystone' | 'workbench' | 'forage';
   id: string;
   name: string;
   actionLabel: string;
+  triggerKeyLabel?: string;
 }
 
 export interface SelectContextualInteractableInput {
@@ -117,7 +118,7 @@ export function selectContextualInteractable(
           kind: 'workbench',
           id: wb.id,
           name: wb.name,
-          actionLabel: 'Usar Bancada [F]',
+          actionLabel: `Usar ${wb.name} [F]`,
         };
       }
     }

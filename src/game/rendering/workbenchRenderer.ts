@@ -5,9 +5,15 @@ import {
   worldToSpineLocal,
 } from '../crafting/armIkSolver';
 import { CRAFTING_OPERATIONS, getWorkbenchRecipeById } from '../crafting/craftingOperations';
-import { getCraftingStationDef } from '../crafting/craftingStations';
+import {
+  ALL_CRAFTING_STATION_TYPES,
+  CraftingStationType,
+  DEFAULT_WORKBENCH_STATION_TYPE,
+  getCraftingStationDef,
+} from '../crafting/craftingStations';
 import { StationRecipeBookSnapshot } from '../crafting/stationRecipeBook';
 import {
+  isSlotIndexActiveForStation,
   WORKBENCH_GRID_COLS,
   WorkbenchSessionState,
   WorkbenchStationRecord,
@@ -15,6 +21,13 @@ import {
 import { expDamp } from '../core/math';
 import { getItemDefinition } from '../inventory/itemRegistry';
 import { CharacterRig } from './characterModel';
+import {
+  animateCraftingStationStructure,
+  buildCraftingStationStructureGroup,
+  CraftingStationAnimHandles,
+  CraftingStationPalette,
+  createStationExtendedPalette,
+} from './craftingStationModels';
 import {
   BOOK_OPEN_LOCAL,
   BOOK_REST_LOCAL,
@@ -442,8 +455,18 @@ export function applyWorkbenchArmIkToRig(
 export class WorkbenchRenderer {
   private readonly root = new THREE.Group();
   private readonly stationGroup = new THREE.Group();
+  private readonly staticStationsGroup = new THREE.Group();
   private readonly benchMeshGroup = new THREE.Group();
   private readonly interactHitboxes: THREE.Mesh[] = [];
+  private readonly staticStationModels = new Map<
+    string,
+    { group: THREE.Group; stationType: CraftingStationType; anim: CraftingStationAnimHandles }
+  >();
+  private readonly stationStructureGroups = new Map<
+    CraftingStationType,
+    { group: THREE.Group; anim: CraftingStationAnimHandles }
+  >();
+  private readonly staticBookCoverMats = new Map<CraftingStationType, THREE.MeshStandardMaterial>();
 
   private readonly physicalBook: PhysicalRecipeBook3D;
   private readonly recipeBookHighlightRing: THREE.Mesh;
@@ -451,12 +474,15 @@ export class WorkbenchRenderer {
   private bookIsOpenInScene = false;
 
   private readonly slotRings: {
+    pad: THREE.Mesh;
     ring: THREE.Mesh;
     mat: THREE.MeshBasicMaterial;
     guideRing: THREE.Mesh;
     guideMat: THREE.MeshBasicMaterial;
     contentGroup: THREE.Group;
+    hit: THREE.Mesh;
   }[] = [];
+  private readonly executeHitbox: THREE.Mesh;
   private readonly anvilHighlightRing: THREE.Mesh;
   private readonly anvilHighlightMat: THREE.MeshBasicMaterial;
   private readonly outputPedestalGroup = new THREE.Group();
@@ -490,15 +516,19 @@ export class WorkbenchRenderer {
   private readonly leatherMat: THREE.MeshStandardMaterial;
   private readonly emberMat: THREE.MeshStandardMaterial;
   private readonly hitboxMat: THREE.MeshBasicMaterial;
+  private readonly stationPalette: CraftingStationPalette;
 
   private readonly plankGeo: THREE.BufferGeometry;
   private readonly stoneChunkGeo: THREE.BufferGeometry;
   private readonly ironOreGeo: THREE.BufferGeometry;
   private readonly coalChunkGeo: THREE.BufferGeometry;
   private readonly crystalShardGeo: THREE.BufferGeometry;
+  private readonly staticBookCoverGeo: THREE.BufferGeometry;
+  private readonly staticBookPagesGeo: THREE.BufferGeometry;
 
   private activeHoveredTarget: WorkbenchInteractiveHit | null = null;
   private currentStationId: string | null = null;
+  private activeStationType: CraftingStationType = DEFAULT_WORKBENCH_STATION_TYPE;
 
   constructor(scene: THREE.Scene) {
     this.root.name = 'WorkbenchStationsRoot';
@@ -625,6 +655,24 @@ export class WorkbenchRenderer {
       }),
     );
     this.hitboxMat = trackMat(new THREE.MeshBasicMaterial({ visible: false }));
+    this.stationPalette = createStationExtendedPalette(
+      {
+        woodMat: this.woodMat,
+        darkWoodMat: this.darkWoodMat,
+        ironMat: this.ironMat,
+        bronzeMat: this.bronzeMat,
+        stoneMat: this.stoneMat,
+        coalMat: this.coalMat,
+        crystalMat: this.crystalMat,
+        copperMat: this.copperMat,
+        goldMat: this.goldMat,
+        silverMat: this.silverMat,
+        herbMat: this.herbMat,
+        leatherMat: this.leatherMat,
+        emberMat: this.emberMat,
+      },
+      trackMat,
+    );
 
     // Material prop geometries
     this.plankGeo = trackGeo(new THREE.BoxGeometry(0.10, 0.028, 0.05));
@@ -632,9 +680,11 @@ export class WorkbenchRenderer {
     this.ironOreGeo = trackGeo(new THREE.OctahedronGeometry(0.042, 0));
     this.coalChunkGeo = trackGeo(new THREE.DodecahedronGeometry(0.038, 0));
     this.crystalShardGeo = trackGeo(new THREE.ConeGeometry(0.03, 0.095, 5));
+    this.staticBookCoverGeo = trackGeo(new THREE.BoxGeometry(0.228, 0.034, 0.292));
+    this.staticBookPagesGeo = trackGeo(new THREE.BoxGeometry(0.208, 0.022, 0.272));
 
-    // Build physical workbench architecture
-    this.buildBenchFrame(trackGeo, trackMat);
+    // Build all 7 distinct physical station architectures
+    this.buildStationStructures(trackGeo);
 
     // Articulated physical 3D Recipe Book (permanently replaces left tray)
     this.physicalBook = new PhysicalRecipeBook3D(this.darkWoodMat, this.bronzeMat, this.hitboxMat);
@@ -660,7 +710,7 @@ export class WorkbenchRenderer {
 
     this.buildWorkSlots(trackGeo, trackMat);
 
-    // Forging Anvil trigger highlight ring (back-right)
+    // Forging Anvil / Station Execution trigger highlight ring (back-right)
     this.anvilHighlightMat = trackMat(
       new THREE.MeshBasicMaterial({
         color: 0xfbbf24,
@@ -676,26 +726,17 @@ export class WorkbenchRenderer {
     this.anvilHighlightRing.position.set(ANVIL_LOCAL.x, TABLETOP_Y + 0.024, ANVIL_LOCAL.z);
     this.stationGroup.add(this.anvilHighlightRing);
 
-    const anvilHitbox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.30, 0.18, 0.24)), this.hitboxMat);
-    anvilHitbox.position.set(ANVIL_LOCAL.x, TABLETOP_Y + 0.07, ANVIL_LOCAL.z);
-    anvilHitbox.userData.wbTarget = {
+    this.executeHitbox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.30, 0.18, 0.24)), this.hitboxMat);
+    this.executeHitbox.position.set(ANVIL_LOCAL.x, TABLETOP_Y + 0.07, ANVIL_LOCAL.z);
+    this.executeHitbox.userData.wbTarget = {
       kind: 'execute',
       label: 'Executar Fabricação na Bigorna',
       localPos: new THREE.Vector3(ANVIL_LOCAL.x, TABLETOP_Y + 0.06, ANVIL_LOCAL.z),
     };
-    this.stationGroup.add(anvilHitbox);
-    this.interactHitboxes.push(anvilHitbox);
+    this.stationGroup.add(this.executeHitbox);
+    this.interactHitboxes.push(this.executeHitbox);
 
-    // Output Pedestal (front-right)
-    const pedPad = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.115, 0.13, 0.022, 16)), this.stoneMat);
-    pedPad.position.set(OUTPUT_LOCAL.x, TABLETOP_Y + 0.011, OUTPUT_LOCAL.z);
-    pedPad.receiveShadow = true;
-    this.benchMeshGroup.add(pedPad);
-
-    const pedRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.12, 0.01, 6, 18)), this.bronzeMat);
-    pedRim.rotation.x = Math.PI / 2;
-    pedRim.position.set(OUTPUT_LOCAL.x, TABLETOP_Y + 0.022, OUTPUT_LOCAL.z);
-    this.benchMeshGroup.add(pedRim);
+    // Output Pedestal (front-right; visual base pad is built per station in craftingStationModels.ts)
 
     this.outputGlowMat = trackMat(
       new THREE.MeshBasicMaterial({
@@ -744,87 +785,76 @@ export class WorkbenchRenderer {
     this.stationGroup.add(this.benchMeshGroup);
     this.stationGroup.visible = false;
     this.root.add(this.stationGroup);
+    this.root.add(this.staticStationsGroup);
     scene.add(this.root);
 
     this.buildHandAttachments(trackGeo, trackMat);
   }
 
-  private buildBenchFrame(
+  private buildStationStructures(
     trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
-    _trackMat: <T extends THREE.Material>(m: T) => T,
   ): void {
-    // 4 heavy timber legs
-    const legGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.84, 0.11));
-    const legOffsets: Array<[number, number]> = [
-      [-0.66, -0.31],
-      [0.66, -0.31],
-      [-0.66, 0.31],
-      [0.66, 0.31],
-    ];
-    for (const [lx, lz] of legOffsets) {
-      const leg = new THREE.Mesh(legGeo, this.darkWoodMat);
-      leg.position.set(lx, 0.42, lz);
-      leg.castShadow = true;
-      leg.receiveShadow = true;
-      this.benchMeshGroup.add(leg);
+    for (const stType of ALL_CRAFTING_STATION_TYPES) {
+      const built = buildCraftingStationStructureGroup(stType, this.stationPalette, trackGeo);
+      built.group.visible = stType === this.activeStationType;
+      this.benchMeshGroup.add(built.group);
+      this.stationStructureGroups.set(stType, built);
+    }
+  }
+
+  private getStaticBookCoverMat(stationType: CraftingStationType): THREE.MeshStandardMaterial {
+    const existing = this.staticBookCoverMats.get(stationType);
+    if (existing) return existing;
+    const def = getCraftingStationDef(stationType);
+    const mat = new THREE.MeshStandardMaterial({
+      color: def.bookTheme.coverColorHex,
+      roughness: 0.78,
+      metalness: 0.12,
+      envMapIntensity: 0.28,
+    });
+    this.disposablesMat.push(mat);
+    this.staticBookCoverMats.set(stationType, mat);
+    return mat;
+  }
+
+  private getOrCreateStaticStationModel(
+    station: WorkbenchStationRecord,
+  ): { group: THREE.Group; stationType: CraftingStationType; anim: CraftingStationAnimHandles } {
+    const stType = station.stationType ?? DEFAULT_WORKBENCH_STATION_TYPE;
+    const existing = this.staticStationModels.get(station.id);
+    if (existing && existing.stationType === stType) {
+      return existing;
+    }
+    if (existing) {
+      this.staticStationsGroup.remove(existing.group);
+      this.staticStationModels.delete(station.id);
     }
 
-    // Lower crossbars & storage shelf
-    const shelf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.32, 0.04, 0.62)), this.darkWoodMat);
-    shelf.position.set(0, 0.24, 0);
-    shelf.receiveShadow = true;
-    this.benchMeshGroup.add(shelf);
+    const group = new THREE.Group();
+    group.name = `StaticStation_${station.id}`;
 
-    // Heavy Tabletop slab (top sits flush at TABLETOP_Y = 0.905)
-    const tabletop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.56, 0.07, 0.84)), this.woodMat);
-    tabletop.position.set(0, TABLETOP_Y - 0.035, 0);
-    tabletop.castShadow = true;
-    tabletop.receiveShadow = true;
-    this.benchMeshGroup.add(tabletop);
+    const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+      this.disposablesGeo.push(g);
+      return g;
+    };
+    const built = buildCraftingStationStructureGroup(stType, this.stationPalette, trackGeo);
+    group.add(built.group);
 
-    // Central 3×3 inlaid crafting board plate & divider lines
-    const boardPlate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.006, 0.52)), this.darkWoodMat);
-    boardPlate.position.set(0, TABLETOP_Y + 0.002, 0);
-    boardPlate.receiveShadow = true;
-    this.benchMeshGroup.add(boardPlate);
+    // Closed station-colored tome resting on left pedestal/edge
+    const coverMesh = new THREE.Mesh(this.staticBookCoverGeo, this.getStaticBookCoverMat(stType));
+    coverMesh.position.set(BOOK_LOCAL.x, TABLETOP_Y + 0.022, BOOK_LOCAL.z);
+    coverMesh.castShadow = true;
+    coverMesh.receiveShadow = true;
+    group.add(coverMesh);
 
-    const gridBarXGeo = trackGeo(new THREE.BoxGeometry(0.54, 0.008, 0.01));
-    const gridBarZGeo = trackGeo(new THREE.BoxGeometry(0.01, 0.008, 0.50));
-    for (const barZ of [-0.082, 0.082]) {
-      const hBar = new THREE.Mesh(gridBarXGeo, this.bronzeMat);
-      hBar.position.set(0, TABLETOP_Y + 0.005, barZ);
-      this.benchMeshGroup.add(hBar);
-    }
-    for (const barX of [-0.088, 0.088]) {
-      const vBar = new THREE.Mesh(gridBarZGeo, this.bronzeMat);
-      vBar.position.set(barX, TABLETOP_Y + 0.005, 0);
-      this.benchMeshGroup.add(vBar);
-    }
+    const pagesMesh = new THREE.Mesh(this.staticBookPagesGeo, this.stationPalette.linenMat);
+    pagesMesh.position.set(BOOK_LOCAL.x + 0.004, TABLETOP_Y + 0.022, BOOK_LOCAL.z);
+    group.add(pagesMesh);
 
-    // Bronze corner brackets
-    const bracketGeo = trackGeo(new THREE.BoxGeometry(0.1, 0.08, 0.1));
-    for (const [bx, bz] of [
-      [-0.74, -0.38],
-      [0.74, -0.38],
-      [-0.74, 0.38],
-      [0.74, 0.38],
-    ]) {
-      const b = new THREE.Mesh(bracketGeo, this.bronzeMat);
-      b.position.set(bx, TABLETOP_Y - 0.035, bz);
-      this.benchMeshGroup.add(b);
-    }
-
-    // Recessed Iron Forging Anvil Block (back-right)
-    const anvilBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.03, 0.18)), this.stoneMat);
-    anvilBase.position.set(ANVIL_LOCAL.x, TABLETOP_Y + 0.012, ANVIL_LOCAL.z);
-    anvilBase.receiveShadow = true;
-    this.benchMeshGroup.add(anvilBase);
-
-    const anvilTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.035, 0.12)), this.ironMat);
-    anvilTop.position.set(ANVIL_LOCAL.x, TABLETOP_Y + 0.038, ANVIL_LOCAL.z);
-    anvilTop.castShadow = true;
-    anvilTop.receiveShadow = true;
-    this.benchMeshGroup.add(anvilTop);
+    this.staticStationsGroup.add(group);
+    const record = { group, stationType: stType, anim: built.anim };
+    this.staticStationModels.set(station.id, record);
+    return record;
   }
 
   private buildWorkSlots(
@@ -888,7 +918,7 @@ export class WorkbenchRenderer {
       this.stationGroup.add(hit);
       this.interactHitboxes.push(hit);
 
-      this.slotRings.push({ ring, mat, guideRing, guideMat, contentGroup });
+      this.slotRings.push({ pad, ring, mat, guideRing, guideMat, contentGroup, hit });
     });
   }
 
@@ -1116,14 +1146,23 @@ export class WorkbenchRenderer {
     return this.stationGroup;
   }
 
+  public getStationMeshById(stationId: string): THREE.Object3D | null {
+    if (this.currentStationId === stationId && this.stationGroup.visible) {
+      return this.stationGroup;
+    }
+    return this.staticStationModels.get(stationId)?.group ?? this.stationGroup;
+  }
+
   public getRecipeBookWorldPos(station: WorkbenchStationRecord): THREE.Vector3 {
     return benchLocalToWorld(station, BOOK_LOCAL.x, TABLETOP_Y + 0.05, BOOK_LOCAL.z, _localVec.clone());
   }
 
   public getInteractiveTargetsMeta(): ReadonlyArray<{ kind: WorkbenchInteractiveHit['kind']; label: string }> {
     return this.interactHitboxes
-      .map((m) => m.userData.wbTarget as { kind: WorkbenchInteractiveHit['kind']; label: string } | undefined)
-      .filter((t): t is { kind: WorkbenchInteractiveHit['kind']; label: string } => Boolean(t));
+      .map((m) => m.userData.wbTarget as { kind: WorkbenchInteractiveHit['kind']; label: string; slotIndex?: number } | undefined)
+      .filter((t): t is { kind: WorkbenchInteractiveHit['kind']; label: string; slotIndex?: number } =>
+        Boolean(t) && (t!.kind !== 'slot' || isSlotIndexActiveForStation(t!.slotIndex ?? -1, this.activeStationType)),
+      );
   }
 
   public raycastTarget(raycaster: THREE.Raycaster): WorkbenchInteractiveHit | null {
@@ -1151,10 +1190,15 @@ export class WorkbenchRenderer {
       }
     }
 
-    const benchHits = raycaster.intersectObjects(this.interactHitboxes, false);
-    const hits = this.bookIsOpenInScene
-      ? benchHits.filter((h) => h.object !== this.physicalBook.closedHitbox)
-      : benchHits;
+    const activeHitboxes = this.interactHitboxes.filter((h) => {
+      if (this.bookIsOpenInScene && h === this.physicalBook.closedHitbox) return false;
+      const meta = h.userData.wbTarget as { kind?: string; slotIndex?: number } | undefined;
+      if (meta?.kind === 'slot') {
+        return isSlotIndexActiveForStation(meta.slotIndex ?? -1, this.activeStationType);
+      }
+      return true;
+    });
+    const hits = raycaster.intersectObjects(activeHitboxes, false);
     if (hits.length === 0) {
       this.activeHoveredTarget = null;
       return null;
@@ -1186,6 +1230,26 @@ export class WorkbenchRenderer {
     return this.activeHoveredTarget;
   }
 
+  private getExecuteLabelForStation(stationType: CraftingStationType): string {
+    switch (stationType) {
+      case 'campfire':
+        return 'Assar / Preparar na Fogueira';
+      case 'forge_hearth':
+        return 'Fundir / Temperar na Forja';
+      case 'alchemy_table':
+        return 'Destilar na Mesa de Alquimia';
+      case 'carpentry_bench':
+        return 'Entalhar na Carpintaria';
+      case 'tailoring_loom':
+        return 'Costurar / Trançar no Tear';
+      case 'engineering_bench':
+        return 'Montar na Engenharia';
+      case 'workbench_3x3':
+      default:
+        return 'Executar Fabricação na Bigorna';
+    }
+  }
+
   public sync(
     station: WorkbenchStationRecord | null,
     session: WorkbenchSessionState,
@@ -1193,7 +1257,30 @@ export class WorkbenchRenderer {
     rig: CharacterRig | null,
     elapsed: number,
     recipeBookSnapshot?: StationRecipeBookSnapshot | null,
+    allStations?: readonly WorkbenchStationRecord[],
   ): void {
+    // Render static meshes for all camp stations other than the active interactive one
+    const seenIds = new Set<string>();
+    if (allStations) {
+      for (let idx = 0; idx < allStations.length; idx++) {
+        const st = allStations[idx];
+        seenIds.add(st.id);
+        const staticModel = this.getOrCreateStaticStationModel(st);
+        const isActiveHere = Boolean(station && st.id === station.id);
+        staticModel.group.visible = !isActiveHere;
+        if (!isActiveHere) {
+          staticModel.group.position.set(st.x, st.y, st.z);
+          staticModel.group.rotation.set(0, st.yaw, 0);
+          animateCraftingStationStructure(staticModel.anim, elapsed, idx * 1.13);
+        }
+      }
+    }
+    for (const [id, entry] of this.staticStationModels.entries()) {
+      if (!seenIds.has(id)) {
+        entry.group.visible = false;
+      }
+    }
+
     if (!station) {
       this.stationGroup.visible = false;
       this.currentStationId = null;
@@ -1206,15 +1293,28 @@ export class WorkbenchRenderer {
 
     this.stationGroup.visible = true;
     this.currentStationId = station.id;
+    this.activeStationType = station.stationType ?? session.stationType ?? DEFAULT_WORKBENCH_STATION_TYPE;
     this.stationGroup.position.set(station.x, station.y, station.z);
     this.stationGroup.rotation.set(0, station.yaw, 0);
     this.bookIsOpenInScene = session.active && session.book.open;
+
+    for (const [stType, built] of this.stationStructureGroups.entries()) {
+      const isMatch = stType === this.activeStationType;
+      built.group.visible = isMatch;
+      if (isMatch) {
+        animateCraftingStationStructure(built.anim, elapsed);
+      }
+    }
+    const execTarget = this.executeHitbox.userData.wbTarget as { label?: string } | undefined;
+    if (execTarget) {
+      execTarget.label = this.getExecuteLabelForStation(this.activeStationType);
+    }
 
     // Proximity floor highlight when nearby & not yet seated
     this.proximityMat.opacity = !session.active && playerNear ? 0.42 + 0.14 * Math.sin(elapsed * 3.8) : 0;
 
     // Physical 3D Recipe Book articulation & texture refresh
-    const stationDef = getCraftingStationDef(station.stationType ?? session.stationType);
+    const stationDef = getCraftingStationDef(this.activeStationType);
     this.physicalBook.sync(stationDef, session.book, recipeBookSnapshot ?? null, elapsed);
 
     const isBookHovered = session.active && this.activeHoveredTarget?.kind === 'recipe_book';
@@ -1231,15 +1331,29 @@ export class WorkbenchRenderer {
       ? getWorkbenchRecipeById(session.book.selectedGuideRecipeId)
       : null;
 
-    // 3×3 Work slots (+ optional soft guide pattern hint rings when player pinned a guide)
+    // Work slots preserve full 3×3 layout on all stations; campfire hides opaque wood pad so fire glows under grate
     for (let i = 0; i < this.slotRings.length; i++) {
+      const slotActive = isSlotIndexActiveForStation(i, this.activeStationType);
+      const ring = this.slotRings[i];
+      ring.pad.visible = slotActive && this.activeStationType !== 'campfire';
+      ring.ring.visible = slotActive;
+      ring.contentGroup.visible = slotActive;
+      ring.hit.visible = slotActive;
+
+      if (!slotActive) {
+        ring.guideRing.visible = false;
+        ring.guideMat.opacity = 0;
+        this.rebuildSlotContent(i, null, 0);
+        continue;
+      }
+
+      ring.guideRing.visible = true;
       const sl = session.workSlots[i];
       this.rebuildSlotContent(i, sl?.itemId ?? null, sl?.quantity ?? 0);
       const isHovered =
         session.active &&
         this.activeHoveredTarget?.kind === 'slot' &&
         this.activeHoveredTarget.slotIndex === i;
-      const ring = this.slotRings[i];
       if (!session.active) {
         ring.mat.opacity = 0.16;
         ring.mat.color.setHex(0xb8c4d4);
@@ -1328,6 +1442,10 @@ export class WorkbenchRenderer {
 
   public getCurrentStationId(): string | null {
     return this.currentStationId;
+  }
+
+  public getStationStructureGroup(stationType: CraftingStationType): THREE.Group | undefined {
+    return this.stationStructureGroups.get(stationType)?.group;
   }
 
   public getAnvilWorldPos(station: WorkbenchStationRecord): THREE.Vector3 {

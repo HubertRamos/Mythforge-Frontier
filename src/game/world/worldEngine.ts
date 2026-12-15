@@ -139,7 +139,7 @@ import {
   StationRecipeBookSnapshot,
 } from '../crafting/stationRecipeBook';
 import {
-  buildStarterWorkbenchStation,
+  buildStarterCampStations,
   cancelAndExitWorkbenchSession,
   clearWorkbenchGridSlots,
   collectWorkbenchOutput,
@@ -2019,39 +2019,12 @@ export class WorldEngine {
         }
         return true;
       };
-      const rawBench = buildStarterWorkbenchStation(
+      this.workbenchStations = buildStarterCampStations(
         this.player.movement.x,
         this.player.movement.z,
         sampleStarterGroundY,
+        isStarterSpotClear,
       );
-      if (!isStarterSpotClear(rawBench.x, rawBench.z, 1.35)) {
-        const candOffsets = [
-          [0, 3.6],
-          [3.6, 0],
-          [-3.6, 0],
-          [0, -3.6],
-          [4.5, 4.5],
-          [-4.5, 4.5],
-          [-4.5, -4.5],
-        ];
-        for (const [ox, oz] of candOffsets) {
-          const cx = this.player.movement.x + ox;
-          const cz = this.player.movement.z + oz;
-          if (isStarterSpotClear(cx, cz, 1.35)) {
-            rawBench.x = cx;
-            rawBench.z = cz;
-            rawBench.y = sampleStarterGroundY(cx, cz);
-            rawBench.yaw = Math.atan2(
-              this.player.movement.x - cx,
-              this.player.movement.z - cz,
-            );
-            rawBench.chunkX = Math.floor(cx / 16);
-            rawBench.chunkZ = Math.floor(cz / 16);
-            break;
-          }
-        }
-      }
-      this.workbenchStations = [rawBench];
       this.starterOutcrops = buildStarterMineralOutcrops(
         this.player.movement.x,
         this.player.movement.z,
@@ -2980,13 +2953,65 @@ export class WorldEngine {
     }
   }
 
+  private getNearbyCraftingStationTypes(range = 4.6): CraftingStationType[] {
+    if (this.workbenchStations.length === 0) return [];
+    const px = this.player.movement.x;
+    const py = this.player.movement.y;
+    const pz = this.player.movement.z;
+    const found: CraftingStationType[] = [];
+    for (let i = 0; i < this.workbenchStations.length; i++) {
+      const wb = this.workbenchStations[i];
+      if (Math.hypot(wb.x - px, wb.z - pz) <= range && Math.abs(wb.y - py) <= 2.6) {
+        const st = wb.stationType ?? DEFAULT_WORKBENCH_STATION_TYPE;
+        if (!found.includes(st)) {
+          found.push(st);
+        }
+      }
+    }
+    return found;
+  }
+
+  private getNearestWorkbenchStation(x: number, z: number): WorkbenchStationRecord | null {
+    let best: WorkbenchStationRecord | null = null;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < this.workbenchStations.length; i++) {
+      const wb = this.workbenchStations[i];
+      const dx = wb.x - x;
+      const dz = wb.z - z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = wb;
+      }
+    }
+    return best;
+  }
+
   public craftInventoryRecipe(recipeId: string): void {
     if (this.exploreMode !== 'character') return;
-    const res = craftRecipeInInventory(this.player.inventory, recipeId, this.environmentConfig);
+    const nearbyStationTypes = this.isFreeBuildMode()
+      ? undefined
+      : this.getNearbyCraftingStationTypes();
+    const res = craftRecipeInInventory(
+      this.player.inventory,
+      recipeId,
+      this.environmentConfig,
+      nearbyStationTypes !== undefined
+        ? {
+            enforceStationRequirement: !this.environmentConfig.infiniteBuildingResources,
+            availableStationTypes: nearbyStationTypes,
+          }
+        : undefined,
+    );
     if (res.crafted) {
       this.sound.unlock();
       this.sound.playInventoryCraft();
       this.onInventoryChanged(false);
+    } else if (res.reason) {
+      this.sound.unlock();
+      this.sound.playBuildInvalid();
+      this.setTerraformingStatus(res.reason, 2.2);
+      this.emitHud(true);
     }
   }
 
@@ -4113,6 +4138,15 @@ export class WorldEngine {
       blocked,
     });
 
+    if (!next && !blocked && !this.isFreeBuildMode() && rayOrigin && rayDir) {
+      const forageCandidate = this.resolveCloseBareHandForageCandidate();
+      if (forageCandidate) {
+        this.activeContextualInteractable = forageCandidate;
+        this.selectionOutline.setTarget(null, null);
+        return;
+      }
+    }
+
     this.activeContextualInteractable = next;
     if (!next) {
       this.selectionOutline.setTarget(null, null);
@@ -4121,10 +4155,74 @@ export class WorldEngine {
 
     this.selectionOutline.setColor(next.kind === 'workbench' ? 0xfbbf24 : 0x7dd3fc);
     if (next.kind === 'workbench') {
-      this.selectionOutline.setTarget(next.id, this.workbenchRenderer.getStationWorldMesh());
+      this.selectionOutline.setTarget(
+        next.id,
+        this.workbenchRenderer.getStationMeshById(next.id) ??
+          this.workbenchRenderer.getStationWorldMesh(),
+      );
     } else {
       this.selectionOutline.setTarget(next.id, this.buildingManager.getDoorMeshGroup(next.id));
     }
+  }
+
+  private resolveCloseBareHandForageCandidate(): ContextualInteractableSelection | null {
+    const ray = _raycaster.ray;
+    const maxDist = 4.2;
+    const outcropHit = raycastMineralOutcrops(
+      ray.origin.x,
+      ray.origin.y,
+      ray.origin.z,
+      ray.direction.x,
+      ray.direction.y,
+      ray.direction.z,
+      maxDist,
+      this.getCombinedOutcrops(),
+    );
+    if (outcropHit && outcropHit.node.allowBareHand) {
+      const dist = Math.hypot(
+        outcropHit.hitPoint.x - this.player.movement.x,
+        outcropHit.hitPoint.y - (this.player.movement.y + 1.05),
+        outcropHit.hitPoint.z - this.player.movement.z,
+      );
+      if (dist <= 4.1) {
+        return {
+          kind: 'forage',
+          id: outcropHit.node.id,
+          name: outcropHit.node.label,
+          actionLabel: 'Coletar à Mão',
+          triggerKeyLabel: '[F]',
+        };
+      }
+    }
+
+    const forageHit = this.vegetationStreamer.raycastForageableFlora(
+      ray.origin.x,
+      ray.origin.y,
+      ray.origin.z,
+      ray.direction.x,
+      ray.direction.y,
+      ray.direction.z,
+      maxDist,
+    );
+    if (forageHit) {
+      const dist = Math.hypot(
+        forageHit.hitPoint.x - this.player.movement.x,
+        forageHit.hitPoint.y - (this.player.movement.y + 1.05),
+        forageHit.hitPoint.z - this.player.movement.z,
+      );
+      if (dist <= 4.1) {
+        const res = evaluateFloraForageAttempt(forageHit.rec.speciesId, null);
+        return {
+          kind: 'forage',
+          id: forageHit.rec.id,
+          name: res.label,
+          actionLabel: 'Coletar',
+          triggerKeyLabel: '[F]',
+        };
+      }
+    }
+
+    return null;
   }
 
   private handleLeftClickContextual(): boolean {
@@ -5449,10 +5547,14 @@ export class WorldEngine {
 
     const waterSt = this.player.movement.water;
     const roundedOxygen = Math.round(waterSt.oxygen);
+    const nearbyStationTypes = this.isFreeBuildMode()
+      ? undefined
+      : this.getNearbyCraftingStationTypes();
 
     const dirtyKey =
       `${this.phase}|${roundedHp}/${this.player.maxHp}|${this.player.inventory.version}|` +
       `${this.player.inventory.selectedSlotIndex}|${this.inventoryOpen}|${activeZoneLabel}|` +
+      `${nearbyStationTypes ? nearbyStationTypes.join(',') : 'inf'}|` +
       `${this.player.isDefending}|${comboStep}|${bowComboStep}|${this.rangedAimCam.isActive()}|` +
       `${this.player.bow.isDrawing}|${this.player.bow.chargeRatio.toFixed(2)}|` +
       `${this.rangedAimBlocked}|${this.rangedTargetDistance ?? ''}|` +
@@ -5462,7 +5564,7 @@ export class WorldEngine {
       `${buildingSnap.active},${buildingSnap.catalogOpen},${buildingSnap.selectedBarIndex},${buildingSnap.placedCount},` +
       `${buildingSnap.isValidPlacement},${buildingSnap.targetBuilding?.id ?? ''},${buildingSnap.targetBuilding?.isDoorOpen ?? ''},` +
       `${buildingSnap.statusBanner ?? ''},${buildingSnap.rotationDeg},${buildingSnap.heightOffset}|` +
-      `${this.activeContextualInteractable ? `${this.activeContextualInteractable.id}:${this.activeContextualInteractable.actionLabel}` : 'ctx_none'}|` +
+      `${this.activeContextualInteractable ? `${this.activeContextualInteractable.id}:${this.activeContextualInteractable.actionLabel}:${this.activeContextualInteractable.triggerKeyLabel ?? ''}` : 'ctx_none'}|` +
       `${terraformingSnap ? `${terraformingSnap.toolKind},${terraformingSnap.targetMaterialLabel ?? ''},${terraformingSnap.targetDamageRatio.toFixed(2)},${terraformingSnap.levelTargetY ?? ''},${terraformingSnap.carriedFillCount},${terraformingSnap.statusMessage ?? ''}` : 'none'}|` +
       `${workbenchSnap ? `${workbenchSnap.active},${workbenchSnap.phase},${workbenchSnap.recipeBookOpen},${workbenchSnap.bookPageIndex},${workbenchSnap.bookSelectedGuideRecipeId ?? ''},${workbenchSnap.recipeBook?.discoveredCount ?? 0},${workbenchSnap.grabbedItemId ?? ''},${workbenchSnap.operationProgress.toFixed(2)},${workbenchSnap.matchedRecipe?.id ?? ''},${workbenchSnap.outputPending?.itemId ?? ''},${workbenchSnap.hoveredTargetLabel ?? ''},${workbenchSnap.statusMessage ?? ''},${workbenchSnap.workSlots.map((s) => (s ? `${s.itemId}x${s.quantity}` : '_')).join(',')}` : 'wb_none'}|` +
       `${waterSt.inWater},${waterSt.isSwimming},${waterSt.isUnderwater},${waterSt.pressureHazard},` +
@@ -5539,7 +5641,7 @@ export class WorldEngine {
       },
       inventoryOpen: this.inventoryOpen,
       inventoryVersion: this.player.inventory.version,
-      inventory: buildInventoryHudSnapshot(this.player.inventory),
+      inventory: buildInventoryHudSnapshot(this.player.inventory, nearbyStationTypes),
       activeZoneLabel,
       isDefending: this.player.isDefending,
       comboStep,
@@ -5553,6 +5655,7 @@ export class WorldEngine {
             id: this.activeContextualInteractable.id,
             name: this.activeContextualInteractable.name,
             actionLabel: this.activeContextualInteractable.actionLabel,
+            triggerKeyLabel: this.activeContextualInteractable.triggerKeyLabel,
           }
         : null,
       buildingCursorFree: this.buildingManager.active,
@@ -6214,8 +6317,11 @@ export class WorldEngine {
     );
     const refY = this.player?.movement?.y ?? 2;
     this.biomeOutcrops = raw.filter((node) => {
-      if (Math.hypot(node.x - (this.workbenchStations[0]?.x ?? 99999), node.z - (this.workbenchStations[0]?.z ?? 99999)) < 3.5) {
-        return false;
+      for (let i = 0; i < this.workbenchStations.length; i++) {
+        const wb = this.workbenchStations[i];
+        if (Math.hypot(node.x - wb.x, node.z - wb.z) < 2.8) {
+          return false;
+        }
       }
       const nearObs: ObstacleShape[] = [];
       this.settlementStreamer.collectObstaclesNear(node.x, node.z, node.radius + 1.5, refY, 2.5, nearObs);
@@ -6233,16 +6339,32 @@ export class WorldEngine {
     const hasKnife =
       equipped?.kind === 'knife' || countItemInInventory(this.player.inventory, 'foraging_knife') > 0;
     const drops = resolveFaunaKillDrops(speciesId, x, z, hasKnife);
+    const isAquaticSpecies =
+      speciesId === 'river_trout' ||
+      speciesId === 'coral_reef_fish' ||
+      speciesId === 'reef_shark' ||
+      speciesId === 'abyssal_leviathan_ray';
+    const waterSample = isAquaticSpecies
+      ? this.world.sampleWaterAt(x, z, this.clock.elapsedTime)
+      : null;
+    const buoyantWaterY =
+      waterSample && waterSample.hasWater ? waterSample.surfaceY : undefined;
+    const spawnY =
+      buoyantWaterY !== undefined
+        ? Math.max(y + 0.35, buoyantWaterY - 0.1)
+        : Math.max(y + 0.45, this.walkableHeightAt(x, z, y + 3) + 0.35);
+
     for (let i = 0; i < drops.length; i++) {
       const d = drops[i];
       this.worldDropManager.spawnDrop(
         d.itemId,
         d.quantity,
         x,
-        Math.max(y + 0.45, this.walkableHeightAt(x, z, y + 3) + 0.35),
+        spawnY,
         z,
         (i * 1.9) % (Math.PI * 2),
         1.8,
+        buoyantWaterY,
       );
     }
   }
@@ -8381,8 +8503,15 @@ export class WorldEngine {
       validTool,
     );
 
+    const targetedStation =
+      this.activeContextualInteractable?.kind === 'workbench'
+        ? (this.workbenchStations.find((w) => w.id === this.activeContextualInteractable?.id) ??
+          null)
+        : null;
     const activeStation =
       this.workbenchSession.station ??
+      targetedStation ??
+      this.getNearestWorkbenchStation(this.player.movement.x, this.player.movement.z) ??
       (this.workbenchStations.length > 0 ? this.workbenchStations[0] : null);
     const playerNear = this.activeContextualInteractable?.kind === 'workbench';
     const bookSnapshot =
@@ -8398,6 +8527,7 @@ export class WorldEngine {
       this.heroRig,
       elapsed,
       bookSnapshot,
+      this.workbenchStations,
     );
   }
 

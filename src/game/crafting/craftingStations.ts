@@ -1,5 +1,6 @@
 export type CraftingStationType =
   | 'workbench_3x3'
+  | 'campfire'
   | 'forge_hearth'
   | 'alchemy_table'
   | 'carpentry_bench'
@@ -8,6 +9,7 @@ export type CraftingStationType =
 
 export type StationWorkspaceLayoutKind =
   | 'grid_3x3'
+  | 'campfire_hearth'
   | 'smelt_slots'
   | 'infusion_vessel'
   | 'sawhorse'
@@ -16,6 +18,7 @@ export type StationWorkspaceLayoutKind =
 
 export type StationBookEmblemKind =
   | 'anvil_grid'
+  | 'campfire'
   | 'flame'
   | 'alembic'
   | 'saw'
@@ -47,6 +50,16 @@ export interface CraftingStationDefinition {
 
 export const DEFAULT_WORKBENCH_STATION_TYPE: CraftingStationType = 'workbench_3x3';
 
+export const ALL_CRAFTING_STATION_TYPES: readonly CraftingStationType[] = [
+  'workbench_3x3',
+  'campfire',
+  'forge_hearth',
+  'alchemy_table',
+  'carpentry_bench',
+  'tailoring_loom',
+  'engineering_bench',
+];
+
 export const CRAFTING_STATION_REGISTRY: Record<CraftingStationType, CraftingStationDefinition> = {
   workbench_3x3: {
     type: 'workbench_3x3',
@@ -57,7 +70,7 @@ export const CRAFTING_STATION_REGISTRY: Record<CraftingStationType, CraftingStat
     gridCols: 3,
     gridRows: 3,
     description:
-      'Bancada física com grade 3×3 sobre o tampo para montar ferramentas, armas, armaduras e suprimentos.',
+      'Bancada robusta de carvalho e ferro com grade 3×3 para ferramentas de campo, lâminas, escudos e armaduras.',
     defaultToolLabel: 'Martelo e Formão de Bancada',
     recipeBookTitle: 'Livro de Receitas — Bancada de Artesão',
     bookTheme: {
@@ -69,16 +82,37 @@ export const CRAFTING_STATION_REGISTRY: Record<CraftingStationType, CraftingStat
       subtitle: 'Tratado do Artesão de Campo',
     },
   },
+  campfire: {
+    type: 'campfire',
+    name: 'Fogueira de Acampamento',
+    shortName: 'Fogueira',
+    layoutKind: 'campfire_hearth',
+    slotCount: 9,
+    gridCols: 3,
+    gridRows: 3,
+    description:
+      'Braseiro em anel de pedras com lenha, chamas e grelha 3×3 suspensa em tripé para assar carnes, peixes e preparar rações.',
+    defaultToolLabel: 'Espeto e Grelha de Ferro',
+    recipeBookTitle: 'Livro de Receitas — Fogueira de Acampamento',
+    bookTheme: {
+      coverColorHex: 0x5a2b12,
+      spineColorHex: 0x381909,
+      accentColorHex: 0xf59e0b,
+      ribbonColorHex: 0xd97706,
+      emblemKind: 'campfire',
+      subtitle: 'Caderno de Cozinha & Brasa',
+    },
+  },
   forge_hearth: {
     type: 'forge_hearth',
     name: 'Forja de Fundição',
     shortName: 'Forja',
     layoutKind: 'smelt_slots',
-    slotCount: 4,
-    gridCols: 2,
-    gridRows: 2,
+    slotCount: 9,
+    gridCols: 3,
+    gridRows: 3,
     description:
-      'Estação térmica especializada para fundição e têmpera de ligas metálicas (arquitetura própria sem grade 3×3).',
+      'Fornalha de alvenaria e ferro com câmara de combustão, fole e molde 3×3 para fundir minérios e temperar metais.',
     defaultToolLabel: 'Tenaz e Martelo Pesado',
     recipeBookTitle: 'Livro de Receitas — Forja de Fundição',
     bookTheme: {
@@ -95,12 +129,12 @@ export const CRAFTING_STATION_REGISTRY: Record<CraftingStationType, CraftingStat
     name: 'Mesa de Alquimia',
     shortName: 'Alquimia',
     layoutKind: 'infusion_vessel',
-    slotCount: 4,
-    gridCols: 2,
-    gridRows: 2,
+    slotCount: 9,
+    gridCols: 3,
+    gridRows: 3,
     description:
-      'Estação de extração e infusão arcana com recipientes graduados.',
-    defaultToolLabel: 'Almofariz e Cadinho',
+      'Mesa de experimentação com alambique de cobre, frascos graduados e grade 3×3 para extrações e infusões arcanas.',
+    defaultToolLabel: 'Almofariz e Alambique',
     recipeBookTitle: 'Livro de Receitas — Mesa de Alquimia',
     bookTheme: {
       coverColorHex: 0x173547,
@@ -113,14 +147,14 @@ export const CRAFTING_STATION_REGISTRY: Record<CraftingStationType, CraftingStat
   },
   carpentry_bench: {
     type: 'carpentry_bench',
-    name: 'Mesa de Carpintaria',
+    name: 'Bancada de Carpintaria',
     shortName: 'Carpintaria',
     layoutKind: 'sawhorse',
-    slotCount: 6,
+    slotCount: 9,
     gridCols: 3,
-    gridRows: 2,
+    gridRows: 3,
     description:
-      'Estação dedicada ao corte e entalhe estrutural de madeira.',
+      'Bancada sobre cavaletes com gabarito de arcos, serrote, plaina e grade 3×3 para flechas, arcos e madeira estrutural.',
     defaultToolLabel: 'Serrote e Plaina',
     recipeBookTitle: 'Livro de Receitas — Carpintaria',
     bookTheme: {
@@ -129,7 +163,7 @@ export const CRAFTING_STATION_REGISTRY: Record<CraftingStationType, CraftingStat
       accentColorHex: 0xd4a373,
       ribbonColorHex: 0x65a30d,
       emblemKind: 'saw',
-      subtitle: 'Manual de Encaixes & Vigas',
+      subtitle: 'Manual de Arcos & Entalhes',
     },
   },
   tailoring_loom: {
@@ -137,11 +171,11 @@ export const CRAFTING_STATION_REGISTRY: Record<CraftingStationType, CraftingStat
     name: 'Tear de Alfaiataria',
     shortName: 'Tear',
     layoutKind: 'loom_frame',
-    slotCount: 6,
+    slotCount: 9,
     gridCols: 3,
-    gridRows: 2,
+    gridRows: 3,
     description:
-      'Estação têxtil com bastidor para costura de couros, tecidos e vestimentas.',
+      'Estrutura vertical de tear com urdidura esticada, rolos de tecido e grade 3×3 para cordoaria, couros e vestimentas.',
     defaultToolLabel: 'Agulha e Sovelão',
     recipeBookTitle: 'Livro de Receitas — Alfaiataria',
     bookTheme: {
@@ -158,11 +192,11 @@ export const CRAFTING_STATION_REGISTRY: Record<CraftingStationType, CraftingStat
     name: 'Mesa de Engenharia',
     shortName: 'Engenharia',
     layoutKind: 'blueprint_drafting',
-    slotCount: 6,
+    slotCount: 9,
     gridCols: 3,
-    gridRows: 2,
+    gridRows: 3,
     description:
-      'Prancheta técnica dedicada a mecanismos, polias, alavancas e dispositivos de precisão.',
+      'Prancheta metálica de precisão com morsa mecânica, engrenagens de latão e grade 3×3 para dispositivos e ferramentas rúnicas.',
     defaultToolLabel: 'Compasso, Chave e Lima',
     recipeBookTitle: 'Livro de Receitas — Engenharia',
     bookTheme: {

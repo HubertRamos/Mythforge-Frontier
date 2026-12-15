@@ -818,7 +818,25 @@ function selectBiomeOutcropTemplate(
   if (elevation <= SEA_LEVEL - 1.5) return null;
 
   if (elevation <= SEA_LEVEL + 2.2 || biome === 'coastal_dunes') {
-    return roll < 0.6
+    if (roll < 0.35) {
+      return {
+        kind: 'shell_cluster',
+        label: 'Banco de Conchas & Pérolas',
+        radius: 0.74,
+        height: 0.66,
+        maxHealth: 24,
+        requiredTier: 1,
+        allowBareHand: true,
+        particleColorHex: 0xfef08a,
+        drops: [
+          { itemId: 'seashell', quantity: 2 },
+          { itemId: 'river_pearl', quantity: 1 },
+          { itemId: 'coral_fragment', quantity: 1 },
+          { itemId: 'coastal_sand', quantity: 1 },
+        ],
+      };
+    }
+    return roll < 0.65
       ? {
           kind: 'shell_cluster',
           label: 'Banco de Conchas & Calcário',
@@ -851,7 +869,7 @@ function selectBiomeOutcropTemplate(
   }
 
   if (biome === 'volcanic_barren' || volcanic > 0.48) {
-    if (roll < 0.45) {
+    if (roll < 0.42) {
       return {
         kind: 'sulfur_vent',
         label: 'Fissura Sulfurosa Vulcânica',
@@ -863,6 +881,22 @@ function selectBiomeOutcropTemplate(
         drops: [
           { itemId: 'sulfur', quantity: 3 },
           { itemId: 'coal', quantity: 1 },
+        ],
+      };
+    }
+    if (roll >= 0.72) {
+      return {
+        kind: 'sulfur_vent',
+        label: 'Afloramento de Núcleo de Brasa',
+        radius: 0.9,
+        height: 1.04,
+        maxHealth: 56,
+        requiredTier: 1,
+        particleColorHex: 0xf97316,
+        drops: [
+          { itemId: 'ember_core', quantity: 1 },
+          { itemId: 'sulfur', quantity: 2 },
+          { itemId: 'forged_stone', quantity: 1 },
         ],
       };
     }
@@ -1020,7 +1054,7 @@ function selectBiomeOutcropTemplate(
       ],
     };
   }
-  if (roll < 0.88) {
+  if (roll < 0.84) {
     return {
       kind: 'iron_vein',
       label: 'Veio de Ferro Superficial',
@@ -1032,6 +1066,21 @@ function selectBiomeOutcropTemplate(
       drops: [
         { itemId: 'raw_iron', quantity: 3 },
         { itemId: 'coal', quantity: 1 },
+      ],
+    };
+  }
+  if (roll >= 0.92) {
+    return {
+      kind: 'relic_monolith',
+      label: 'Monólito Antigo Eroído',
+      radius: 0.88,
+      height: 1.24,
+      maxHealth: 66,
+      requiredTier: 1,
+      particleColorHex: 0x38bdf8,
+      drops: [
+        { itemId: 'ancient_relic_fragment', quantity: 2 },
+        { itemId: 'forged_stone', quantity: 2 },
       ],
     };
   }

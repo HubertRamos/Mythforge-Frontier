@@ -261,7 +261,7 @@ export interface RecipeDiscoveryState {
 export function getRecipeDiscoveryHint(recipeId: string): string {
   return (
     RECIPE_DISCOVERY_RULES[recipeId]?.hintText ??
-    'Explore novos recursos ou experimente combinações na bancada para revelar esta receita.'
+    'Explore novos recursos ou experimente combinações na estação adequada para revelar esta receita.'
   );
 }
 

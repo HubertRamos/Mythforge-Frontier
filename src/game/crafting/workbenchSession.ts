@@ -16,8 +16,10 @@ import {
   WorkbenchRecipeDef,
 } from './craftingOperations';
 import {
+  ALL_CRAFTING_STATION_TYPES,
   CraftingStationType,
   DEFAULT_WORKBENCH_STATION_TYPE,
+  getCraftingStationDef,
 } from './craftingStations';
 
 export const WORKBENCH_GRID_COLS = 3;
@@ -198,6 +200,17 @@ export function computeWorkbenchStandPose(station: WorkbenchStationRecord): {
   };
 }
 
+export function isSlotIndexActiveForStation(
+  slotIndex: number,
+  stationType: CraftingStationType = DEFAULT_WORKBENCH_STATION_TYPE,
+): boolean {
+  if (slotIndex < 0 || slotIndex >= WORKBENCH_WORK_SLOT_COUNT) return false;
+  const def = getCraftingStationDef(stationType);
+  const r = Math.floor(slotIndex / WORKBENCH_GRID_COLS);
+  const c = slotIndex % WORKBENCH_GRID_COLS;
+  return r < def.gridRows && c < def.gridCols;
+}
+
 /**
  * Computes a deterministic physical workbench station just outside the player's
  * normal-world starting spot on solid ground.
@@ -221,6 +234,89 @@ export function buildStarterWorkbenchStation(
     chunkX: Math.floor(bx / 16),
     chunkZ: Math.floor(bz / 16),
   };
+}
+
+/**
+ * Builds the complete starter camp crafting circle with all 7 specialized stations
+ * arranged naturally in an open, walkable semicircle facing inward toward camp center.
+ */
+export function buildStarterCampStations(
+  spawnX: number,
+  spawnZ: number,
+  terrainHeightAt: (x: number, z: number) => number,
+  isSpotClear?: (x: number, z: number, radius: number) => boolean,
+): WorkbenchStationRecord[] {
+  const primary = buildStarterWorkbenchStation(spawnX, spawnZ, terrainHeightAt);
+  const campCenterX = spawnX + 2.4;
+  const campCenterZ = spawnZ - 1.4;
+
+  // Deterministic offsets forming an ergonomic open workshop ring around starter camp
+  const relativeOffsets: Record<CraftingStationType, { dx: number; dz: number; id: string }> = {
+    workbench_3x3: { dx: 4.2, dz: -3.6, id: 'workbench_starter_camp' },
+    campfire: { dx: 1.5, dz: -3.2, id: 'campfire_starter_camp' },
+    forge_hearth: { dx: 6.8, dz: -2.2, id: 'forge_hearth_starter_camp' },
+    carpentry_bench: { dx: 6.4, dz: 0.7, id: 'carpentry_bench_starter_camp' },
+    tailoring_loom: { dx: 3.9, dz: 2.2, id: 'tailoring_loom_starter_camp' },
+    alchemy_table: { dx: 1.1, dz: 1.8, id: 'alchemy_table_starter_camp' },
+    engineering_bench: { dx: -0.9, dz: -0.6, id: 'engineering_bench_starter_camp' },
+  };
+
+  const placed: WorkbenchStationRecord[] = [];
+  for (const stationType of ALL_CRAFTING_STATION_TYPES) {
+    const def = getCraftingStationDef(stationType);
+    const spec = relativeOffsets[stationType];
+    let sx = spawnX + spec.dx;
+    let sz = spawnZ + spec.dz;
+    let sy = terrainHeightAt(sx, sz);
+
+    const spotValid = (x: number, z: number, y: number): boolean => {
+      if (y <= 0.25) return false;
+      if (isSpotClear && !isSpotClear(x, z, 1.45)) return false;
+      for (const prev of placed) {
+        if (Math.hypot(prev.x - x, prev.z - z) < 2.35) return false;
+      }
+      return true;
+    };
+
+    if (!spotValid(sx, sz, sy) && stationType !== 'workbench_3x3') {
+      outer: for (let rStep = 1; rStep <= 4; rStep++) {
+        const rad = rStep * 1.1;
+        for (let a = 0; a < 12; a++) {
+          const ang = (a / 12) * Math.PI * 2;
+          const tx = spawnX + spec.dx + Math.cos(ang) * rad;
+          const tz = spawnZ + spec.dz + Math.sin(ang) * rad;
+          const ty = terrainHeightAt(tx, tz);
+          if (spotValid(tx, tz, ty)) {
+            sx = tx;
+            sz = tz;
+            sy = ty;
+            break outer;
+          }
+        }
+      }
+    } else if (stationType === 'workbench_3x3') {
+      sx = primary.x;
+      sz = primary.z;
+      sy = primary.y;
+    }
+
+    placed.push({
+      id: spec.id,
+      name: def.name,
+      stationType,
+      x: sx,
+      y: sy,
+      z: sz,
+      yaw:
+        stationType === 'workbench_3x3'
+          ? primary.yaw
+          : Math.atan2(campCenterX - sx, campCenterZ - sz),
+      chunkX: Math.floor(sx / 16),
+      chunkZ: Math.floor(sz / 16),
+    });
+  }
+
+  return placed;
 }
 
 function setWorkbenchStatus(session: WorkbenchSessionState, message: string, duration = 2.6): void {
@@ -400,11 +496,12 @@ export function selectWorkbenchBookGuideRecipe(
       duration: 0.24,
     };
   }
+  const stDef = getCraftingStationDef(session.stationType);
   setWorkbenchStatus(
     session,
     alreadySelected
       ? 'Marca-página de guia removido.'
-      : `Guia fixado: ${recipeName ?? recipeId} — monte os materiais manualmente na grade 3×3.`,
+      : `Guia fixado: ${recipeName ?? recipeId} — monte os materiais manualmente na grade ${stDef.gridCols}×${stDef.gridRows}.`,
     3.2,
   );
   session.version++;
@@ -436,9 +533,10 @@ export function enterWorkbenchSession(
     timer: 0,
     duration: 0.25,
   };
+  const stDef = getCraftingStationDef(session.stationType);
   setWorkbenchStatus(
     session,
-    'Selecione um material na barra rápida [1–6] e pressione [F] para pegar, ou abra o Livro [L].',
+    `${stDef.name}: selecione um material [1–6] e pressione [F] para pegar, ou abra o Livro [L].`,
     3.8,
   );
 }
@@ -545,9 +643,10 @@ export function withdrawMaterialFromHotbarSlot(
     timer: 0,
     duration: 0.22,
   };
+  const stDef = getCraftingStationDef(session.stationType);
   setWorkbenchStatus(
     session,
-    `Segurando ${res.itemName ?? res.itemId} — clique em um ponto da grade 3×3 para posicionar.`,
+    `Segurando ${res.itemName ?? res.itemId} — clique em um ponto da grade ${stDef.gridCols}×${stDef.gridRows} para posicionar.`,
     2.6,
   );
   return { grabbed: true, itemId: res.itemId };
@@ -597,8 +696,7 @@ export function interactWithWorkbenchWorkSlot(
   if (
     !session.active ||
     (session.phase !== 'manipulating' && session.phase !== 'entering') ||
-    slotIndex < 0 ||
-    slotIndex >= WORKBENCH_WORK_SLOT_COUNT
+    !isSlotIndexActiveForStation(slotIndex, session.stationType)
   ) {
     return { changed: false, action: 'rejected', reason: 'Célula indisponível.' };
   }
@@ -708,8 +806,7 @@ export function returnMaterialFromWorkbenchSlot(
   if (
     !session.active ||
     (session.phase !== 'manipulating' && session.phase !== 'entering') ||
-    slotIndex < 0 ||
-    slotIndex >= WORKBENCH_WORK_SLOT_COUNT ||
+    !isSlotIndexActiveForStation(slotIndex, session.stationType) ||
     session.outputPending
   ) {
     return { changed: false };
@@ -784,7 +881,12 @@ export function clearWorkbenchGridSlots(
   session.matchedRecipe = null;
   session.handMotion.mode = 'rest';
   if (hadAnything) {
-    setWorkbenchStatus(session, 'Grade 3×3 limpa — materiais devolvidos à barra rápida.', 2.2);
+    const stDef = getCraftingStationDef(session.stationType);
+    setWorkbenchStatus(
+      session,
+      `Grade ${stDef.gridCols}×${stDef.gridRows} limpa — materiais devolvidos à barra rápida.`,
+      2.2,
+    );
   }
   return hadAnything;
 }
@@ -820,19 +922,21 @@ export function startWorkbenchCraftingOperation(
   }
 
   refreshMatchedRecipe(session);
+  const stDef = getCraftingStationDef(session.stationType);
+  const gridLabel = `${stDef.gridCols}×${stDef.gridRows}`;
   const recipe = session.matchedRecipe;
   if (!recipe) {
     const placedCount = getPlacedWorkSlotCounts(session).size;
     const msg =
       placedCount === 0
-        ? 'Posicione materiais da hotbar na grade 3×3 da bancada primeiro.'
-        : 'Padrão inválido na grade 3×3 — consulte o Livro de Receitas [L].';
+        ? `Posicione materiais da hotbar na grade ${gridLabel} de ${stDef.shortName} primeiro.`
+        : `Padrão inválido na grade ${gridLabel} — consulte o Livro de Receitas [L].`;
     setWorkbenchStatus(session, msg, 2.8);
     return { started: false, reason: msg };
   }
 
   if (!workSlotsSatisfyRecipe(session, recipe)) {
-    const msg = 'Materiais insuficientes na grade 3×3.';
+    const msg = `Materiais insuficientes na grade ${gridLabel}.`;
     setWorkbenchStatus(session, msg);
     return { started: false, reason: msg };
   }
@@ -858,7 +962,7 @@ export function startWorkbenchCraftingOperation(
   session.operationStrikeIndex = 0;
   session.handMotion = {
     mode: 'operate_tool',
-    targetSlotIndex: 4,
+    targetSlotIndex: stDef.gridCols >= 3 && stDef.gridRows >= 3 ? 4 : 0,
     targetItemId: recipe.outputItemId,
     timer: 0,
     duration: opSpec.durationSeconds,

@@ -1,4 +1,5 @@
 import { GameEnvironmentConfig } from '../core/environmentConfig';
+import { CraftingStationType } from '../crafting/craftingStations';
 import { getItemDefinition } from './itemRegistry';
 
 export interface CraftingIngredient {
@@ -8,6 +9,8 @@ export interface CraftingIngredient {
 
 export interface CraftingRecipeDef {
   id: string;
+  stationType: CraftingStationType;
+  craftableByHand?: boolean;
   outputItemId: string;
   outputQuantity: number;
   categoryLabel: 'Materiais' | 'Armaduras' | 'Armas' | 'Ferramentas' | 'Suprimentos';
@@ -29,6 +32,8 @@ export interface CraftingRecipeStatusView {
   infiniteMaterials: boolean;
   canCraft: boolean;
   hasSpaceForOutput: boolean;
+  stationSatisfied?: boolean;
+  requiredStationName?: string;
   ingredients: CraftingIngredientStatus[];
 }
 
@@ -36,6 +41,8 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   // === MATERIAIS & REFINO ===
   {
     id: 'craft_plant_cordage',
+    stationType: 'tailoring_loom',
+    craftableByHand: true,
     outputItemId: 'plant_cordage',
     outputQuantity: 2,
     categoryLabel: 'Materiais',
@@ -43,6 +50,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_vine_cordage',
+    stationType: 'tailoring_loom',
     outputItemId: 'plant_cordage',
     outputQuantity: 3,
     categoryLabel: 'Materiais',
@@ -53,6 +61,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_tanned_leather',
+    stationType: 'tailoring_loom',
     outputItemId: 'tanned_leather',
     outputQuantity: 2,
     categoryLabel: 'Materiais',
@@ -63,6 +72,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_copper_ingot',
+    stationType: 'forge_hearth',
     outputItemId: 'copper_ingot',
     outputQuantity: 2,
     categoryLabel: 'Materiais',
@@ -73,6 +83,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_bronze_ingot',
+    stationType: 'forge_hearth',
     outputItemId: 'bronze_ingot',
     outputQuantity: 2,
     categoryLabel: 'Materiais',
@@ -84,6 +95,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_iron_ingot',
+    stationType: 'forge_hearth',
     outputItemId: 'iron_ingot',
     outputQuantity: 2,
     categoryLabel: 'Materiais',
@@ -94,6 +106,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_silver_ingot',
+    stationType: 'forge_hearth',
     outputItemId: 'silver_ingot',
     outputQuantity: 2,
     categoryLabel: 'Materiais',
@@ -104,6 +117,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_gold_ingot',
+    stationType: 'forge_hearth',
     outputItemId: 'gold_ingot',
     outputQuantity: 2,
     categoryLabel: 'Materiais',
@@ -114,6 +128,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_runesteel_ingot',
+    stationType: 'forge_hearth',
     outputItemId: 'runesteel_ingot',
     outputQuantity: 1,
     categoryLabel: 'Materiais',
@@ -125,6 +140,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_alchemical_reagent',
+    stationType: 'alchemy_table',
     outputItemId: 'alchemical_reagent',
     outputQuantity: 2,
     categoryLabel: 'Materiais',
@@ -137,6 +153,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_arcane_distillate',
+    stationType: 'alchemy_table',
     outputItemId: 'arcane_shard',
     outputQuantity: 2,
     categoryLabel: 'Materiais',
@@ -150,6 +167,8 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   // === FERRAMENTAS ===
   {
     id: 'craft_flint_hatchet',
+    stationType: 'workbench_3x3',
+    craftableByHand: true,
     outputItemId: 'flint_hatchet',
     outputQuantity: 1,
     categoryLabel: 'Ferramentas',
@@ -161,6 +180,8 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_stone_pickaxe',
+    stationType: 'workbench_3x3',
+    craftableByHand: true,
     outputItemId: 'stone_pickaxe',
     outputQuantity: 1,
     categoryLabel: 'Ferramentas',
@@ -172,6 +193,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_foraging_knife',
+    stationType: 'workbench_3x3',
     outputItemId: 'foraging_knife',
     outputQuantity: 1,
     categoryLabel: 'Ferramentas',
@@ -183,6 +205,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_woodcutter_axe',
+    stationType: 'workbench_3x3',
     outputItemId: 'woodcutter_axe',
     outputQuantity: 1,
     categoryLabel: 'Ferramentas',
@@ -193,6 +216,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_camp_shovel',
+    stationType: 'workbench_3x3',
     outputItemId: 'camp_shovel',
     outputQuantity: 1,
     categoryLabel: 'Ferramentas',
@@ -204,6 +228,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_reinforced_shovel',
+    stationType: 'engineering_bench',
     outputItemId: 'reinforced_shovel',
     outputQuantity: 1,
     categoryLabel: 'Ferramentas',
@@ -215,6 +240,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_iron_pickaxe',
+    stationType: 'workbench_3x3',
     outputItemId: 'iron_pickaxe',
     outputQuantity: 1,
     categoryLabel: 'Ferramentas',
@@ -225,6 +251,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_runesteel_pickaxe',
+    stationType: 'engineering_bench',
     outputItemId: 'runesteel_pickaxe',
     outputQuantity: 1,
     categoryLabel: 'Ferramentas',
@@ -236,6 +263,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_terrain_leveler',
+    stationType: 'engineering_bench',
     outputItemId: 'terrain_leveler',
     outputQuantity: 1,
     categoryLabel: 'Ferramentas',
@@ -249,6 +277,8 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   // === SUPRIMENTOS & SOBREVIVÊNCIA ===
   {
     id: 'craft_berry_ration',
+    stationType: 'campfire',
+    craftableByHand: true,
     outputItemId: 'berry_ration',
     outputQuantity: 2,
     categoryLabel: 'Suprimentos',
@@ -259,26 +289,30 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_cooked_meat',
+    stationType: 'campfire',
     outputItemId: 'cooked_meat',
     outputQuantity: 2,
     categoryLabel: 'Suprimentos',
     ingredients: [
       { itemId: 'raw_meat', quantity: 2 },
-      { itemId: 'coal', quantity: 1 },
+      { itemId: 'wood_twigs', quantity: 1 },
     ],
   },
   {
     id: 'craft_roasted_fish',
+    stationType: 'campfire',
     outputItemId: 'roasted_fish',
     outputQuantity: 2,
     categoryLabel: 'Suprimentos',
     ingredients: [
       { itemId: 'raw_fish', quantity: 2 },
       { itemId: 'sea_kelp', quantity: 1 },
+      { itemId: 'wood_twigs', quantity: 1 },
     ],
   },
   {
     id: 'craft_herbal_salve',
+    stationType: 'alchemy_table',
     outputItemId: 'herbal_salve',
     outputQuantity: 2,
     categoryLabel: 'Suprimentos',
@@ -290,6 +324,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_healing_draught',
+    stationType: 'alchemy_table',
     outputItemId: 'healing_draught',
     outputQuantity: 2,
     categoryLabel: 'Suprimentos',
@@ -301,6 +336,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_hunting_arrows',
+    stationType: 'carpentry_bench',
     outputItemId: 'hunting_arrows',
     outputQuantity: 12,
     categoryLabel: 'Suprimentos',
@@ -312,6 +348,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_blasting_charge',
+    stationType: 'engineering_bench',
     outputItemId: 'blasting_charge',
     outputQuantity: 2,
     categoryLabel: 'Suprimentos',
@@ -326,6 +363,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   // === ARMAS ===
   {
     id: 'craft_ironbrand_sword',
+    stationType: 'workbench_3x3',
     outputItemId: 'ironbrand_sword',
     outputQuantity: 1,
     categoryLabel: 'Armas',
@@ -337,6 +375,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_runesteel_sword',
+    stationType: 'workbench_3x3',
     outputItemId: 'runesteel_sword',
     outputQuantity: 1,
     categoryLabel: 'Armas',
@@ -349,6 +388,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_oak_longbow',
+    stationType: 'carpentry_bench',
     outputItemId: 'oak_longbow',
     outputQuantity: 1,
     categoryLabel: 'Armas',
@@ -359,6 +399,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_ashwood_bow',
+    stationType: 'carpentry_bench',
     outputItemId: 'ashwood_bow',
     outputQuantity: 1,
     categoryLabel: 'Armas',
@@ -373,6 +414,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   // === ARMADURAS & ACESSÓRIOS ===
   {
     id: 'craft_iron_helm',
+    stationType: 'workbench_3x3',
     outputItemId: 'iron_helm',
     outputQuantity: 1,
     categoryLabel: 'Armaduras',
@@ -383,6 +425,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_vanguard_chestplate',
+    stationType: 'workbench_3x3',
     outputItemId: 'vanguard_chestplate',
     outputQuantity: 1,
     categoryLabel: 'Armaduras',
@@ -395,6 +438,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_leather_gloves',
+    stationType: 'tailoring_loom',
     outputItemId: 'leather_gloves',
     outputQuantity: 1,
     categoryLabel: 'Armaduras',
@@ -405,6 +449,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_iron_greaves',
+    stationType: 'workbench_3x3',
     outputItemId: 'iron_greaves',
     outputQuantity: 1,
     categoryLabel: 'Armaduras',
@@ -415,6 +460,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_scout_boots',
+    stationType: 'tailoring_loom',
     outputItemId: 'scout_boots',
     outputQuantity: 1,
     categoryLabel: 'Armaduras',
@@ -426,6 +472,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_vanguard_buckler',
+    stationType: 'workbench_3x3',
     outputItemId: 'vanguard_buckler',
     outputQuantity: 1,
     categoryLabel: 'Armaduras',
@@ -437,6 +484,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_hunter_quiver',
+    stationType: 'tailoring_loom',
     outputItemId: 'hunter_quiver',
     outputQuantity: 1,
     categoryLabel: 'Armaduras',
@@ -449,6 +497,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_bronze_signet',
+    stationType: 'forge_hearth',
     outputItemId: 'bronze_signet',
     outputQuantity: 1,
     categoryLabel: 'Armaduras',
@@ -460,6 +509,7 @@ export const CRAFTING_RECIPES: readonly CraftingRecipeDef[] = [
   },
   {
     id: 'craft_sky_amulet',
+    stationType: 'workbench_3x3',
     outputItemId: 'sky_amulet',
     outputQuantity: 1,
     categoryLabel: 'Armaduras',

@@ -11,6 +11,7 @@ import {
 import { WORLD_EXPLORATION_CONFIG } from '../core/environmentConfig';
 import { CRAFTING_OPERATIONS } from '../crafting/craftingOperations';
 import {
+  ALL_CRAFTING_STATION_TYPES,
   CraftingStationType,
   getCraftingStationDef,
 } from '../crafting/craftingStations';
@@ -229,39 +230,48 @@ test('Station-specific Recipe Book is isolated per station, data-driven, strictl
   const ironBefore = countItemInInventory(inv, 'iron_ingot');
   const axesBefore = countItemInInventory(inv, 'woodcutter_axe');
 
-  // All 6 station definitions exist with distinct physical book themes
-  const stations: CraftingStationType[] = [
-    'workbench_3x3',
-    'forge_hearth',
-    'carpentry_bench',
-    'alchemy_table',
-    'tailoring_loom',
-    'engineering_bench',
-  ];
+  // All 7 station definitions exist with distinct physical book themes
+  const stations: CraftingStationType[] = [...ALL_CRAFTING_STATION_TYPES];
   const emblems = new Set(stations.map((st) => getCraftingStationDef(st).bookTheme.emblemKind));
-  assert.equal(emblems.size, 6);
+  assert.equal(emblems.size, 7);
 
-  // Workbench 3x3 book has recipes; forge_hearth & engineering_bench books are cleanly isolated
+  // Each station's 3D book contains strictly its own specialized recipes
   const workbenchBook = buildStationRecipeBookSnapshot('workbench_3x3', inv, false);
+  const campfireBook = buildStationRecipeBookSnapshot('campfire', inv, false);
   const forgeBook = buildStationRecipeBookSnapshot('forge_hearth', inv, false);
+  const loomBook = buildStationRecipeBookSnapshot('tailoring_loom', inv, false);
   const engBook = buildStationRecipeBookSnapshot('engineering_bench', inv, false);
 
   assert.equal(workbenchBook.station.type, 'workbench_3x3');
-  assert.ok(workbenchBook.totalRecipes >= 10);
+  assert.equal(workbenchBook.totalRecipes, 13);
+  assert.equal(campfireBook.station.type, 'campfire');
+  assert.equal(campfireBook.totalRecipes, 3);
   assert.equal(forgeBook.station.type, 'forge_hearth');
-  assert.equal(forgeBook.totalRecipes, 0);
+  assert.equal(forgeBook.totalRecipes, 7);
   assert.equal(engBook.station.type, 'engineering_bench');
-  assert.equal(engBook.totalRecipes, 0);
+  assert.equal(engBook.totalRecipes, 4);
+  assert.equal(
+    forgeBook.entries.some((e) => e.recipeId === 'craft_woodcutter_axe'),
+    false,
+    'Forge book must remain isolated from workbench recipes',
+  );
+  assert.equal(
+    workbenchBook.entries.some((e) => e.recipeId === 'craft_iron_ingot'),
+    false,
+    'Workbench book must remain isolated from forge smelting recipes',
+  );
 
-  // Starter discovered subset leaves advanced recipes gated as undiscovered until trigger material collected
+  // Starter discovered subset leaves advanced engineering recipes gated until trigger material collected
   const discovery = createInitialRecipeDiscoveryState('initial');
-  const lockedSnapshot = buildStationRecipeBookSnapshot(
-    'workbench_3x3',
+  const lockedEngSnapshot = buildStationRecipeBookSnapshot(
+    'engineering_bench',
     inv,
     false,
     discovery.discoveredIds,
   );
-  const lockedPickaxe = lockedSnapshot.entries.find((e) => e.recipeId === 'craft_runesteel_pickaxe');
+  const lockedPickaxe = lockedEngSnapshot.entries.find(
+    (e) => e.recipeId === 'craft_runesteel_pickaxe',
+  );
   assert.ok(lockedPickaxe);
   assert.equal(lockedPickaxe.discovered, false);
   assert.equal(lockedPickaxe.outputName, 'Receita Não Descoberta');
@@ -269,16 +279,16 @@ test('Station-specific Recipe Book is isolated per station, data-driven, strictl
   assert.equal(lockedPickaxe.ingredients.length, 0);
   assert.ok(lockedPickaxe.pattern3x3.every((c) => c.itemId === null));
 
-  // Collecting arcane_shard unlocks runesteel_pickaxe, chestplate, and blasting_charge dynamically
+  // Collecting arcane_shard unlocks runesteel_pickaxe on engineering_bench
   const newlyUnlocked = unlockRecipesTriggeredByItem(discovery, 'arcane_shard');
   assert.ok(newlyUnlocked.includes('craft_runesteel_pickaxe'));
-  const unlockedSnapshot = buildStationRecipeBookSnapshot(
-    'workbench_3x3',
+  const unlockedEngSnapshot = buildStationRecipeBookSnapshot(
+    'engineering_bench',
     inv,
     false,
     discovery.discoveredIds,
   );
-  const unlockedPickaxe = unlockedSnapshot.entries.find(
+  const unlockedPickaxe = unlockedEngSnapshot.entries.find(
     (e) => e.recipeId === 'craft_runesteel_pickaxe',
   );
   assert.equal(unlockedPickaxe?.discovered, true);
@@ -303,17 +313,22 @@ test('Station-specific Recipe Book is isolated per station, data-driven, strictl
   assert.equal(ironIng?.missing, 1);
   assert.equal(ironIng?.satisfied, false);
 
-  // Sew operation ('Costurar') is present and marked for leather gloves & scout boots
+  // Sew operation ('Costurar') lives on tailoring_loom for leather gloves
   assert.equal(CRAFTING_OPERATIONS.sew.label, 'Costurar');
-  const glovesEntry = workbenchBook.entries.find((e) => e.recipeId === 'craft_leather_gloves');
+  const glovesEntry = loomBook.entries.find((e) => e.recipeId === 'craft_leather_gloves');
   assert.equal(glovesEntry?.operationVerb, 'sew');
   assert.equal(glovesEntry?.operationLabel, 'Costurar');
 
-  // Undiscovered recipe gating hides pattern and ingredients
-  const discoveredSubset = new Set(getDefaultDiscoveredRecipeIds('workbench_3x3'));
-  discoveredSubset.delete('craft_runesteel_sword');
-  const gatedBook = buildStationRecipeBookSnapshot('workbench_3x3', inv, false, discoveredSubset);
-  const hiddenEntry = gatedBook.entries.find((e) => e.recipeId === 'craft_runesteel_sword');
+  // Undiscovered recipe gating hides pattern and ingredients on workbench_3x3
+  const discoveredWbSubset = new Set(getDefaultDiscoveredRecipeIds('workbench_3x3'));
+  discoveredWbSubset.delete('craft_runesteel_sword');
+  const gatedWbBook = buildStationRecipeBookSnapshot(
+    'workbench_3x3',
+    inv,
+    false,
+    discoveredWbSubset,
+  );
+  const hiddenEntry = gatedWbBook.entries.find((e) => e.recipeId === 'craft_runesteel_sword');
   assert.ok(hiddenEntry);
   assert.equal(hiddenEntry.discovered, false);
   assert.equal(hiddenEntry.ingredients.length, 0);
@@ -402,13 +417,14 @@ test('Physical 3D Book animates open/close & page turns, swaps raycast targets w
   assert.equal(session.book.currentPageIndex, 0);
 
   // Jumping via category bookmark tab
-  const toolsIdx = bookSnapshot.entries.findIndex((e) => e.categoryLabel === 'Ferramentas');
-  assert.ok(toolsIdx > 0);
-  assert.equal(jumpWorkbenchBookToPage(session, toolsIdx, bookSnapshot.entries.length), true);
+  const firstCat = bookSnapshot.entries[0]?.categoryLabel;
+  const secondCatIdx = bookSnapshot.entries.findIndex((e) => e.categoryLabel !== firstCat);
+  assert.ok(secondCatIdx > 0);
+  assert.equal(jumpWorkbenchBookToPage(session, secondCatIdx, bookSnapshot.entries.length), true);
   for (let i = 0; i < 8; i++) {
     stepWorkbenchSession(session, 0.05, inv, WORLD_EXPLORATION_CONFIG);
   }
-  assert.equal(session.book.currentPageIndex, toolsIdx);
+  assert.equal(session.book.currentPageIndex, secondCatIdx);
 
   // Pinning a guide requires discovered recipe and never auto-crafts or mutates inventory
   const woodBefore = countItemInInventory(inv, 'wood_timber');
@@ -627,6 +643,48 @@ test('Workbench and Recipe Book materials expose controlled roughness/envMapInte
       assert.ok(m.roughness >= 0.85, `Textured book surface roughness should be matte >= 0.85, got ${m.roughness}`);
     }
   }
+
+  // Every one of the 7 crafting stations must have a distinct 3D structural silhouette & full 9 interactive slots
+  const signatures = new Set<string>();
+  const stationHeights = new Map<CraftingStationType, number>();
+  const invCheck = createInitialInventory(WORLD_EXPLORATION_CONFIG);
+  const sessCheck = createInitialWorkbenchSession();
+
+  for (const stType of ALL_CRAFTING_STATION_TYPES) {
+    const structGroup = renderer.getStationStructureGroup(stType);
+    assert.ok(structGroup, `Missing 3D structure group for ${stType}`);
+    let meshCount = 0;
+    structGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) meshCount++;
+    });
+    assert.ok(meshCount >= 12, `Station ${stType} should have rich structural geometry (>=12 meshes), got ${meshCount}`);
+    const box = new THREE.Box3().setFromObject(structGroup);
+    const size = box.getSize(new THREE.Vector3());
+    stationHeights.set(stType, size.y);
+    signatures.add(`${meshCount}:${size.x.toFixed(2)}x${size.y.toFixed(2)}x${size.z.toFixed(2)}`);
+
+    const stRecord = buildStarterWorkbenchStation(0, 0, () => 0);
+    stRecord.id = `check_${stType}`;
+    stRecord.stationType = stType;
+    enterWorkbenchSession(sessCheck, stRecord);
+    const bookSnap = buildStationRecipeBookSnapshot(stType, invCheck, false);
+    renderer.sync(stRecord, sessCheck, true, null, 1.0, bookSnap, [stRecord]);
+    assert.equal(
+      renderer.getInteractiveTargetsMeta().filter((t) => t.kind === 'slot').length,
+      9,
+      `${stType} must expose all 9 interactive 3x3 slots`,
+    );
+  }
+  assert.equal(signatures.size, 7, 'All 7 crafting stations must have structurally distinct 3D silhouettes');
+  assert.ok(
+    (stationHeights.get('forge_hearth') ?? 0) > (stationHeights.get('workbench_3x3') ?? 0) + 0.35,
+    'Forge chimney must tower noticeably taller than standard workbench',
+  );
+  assert.ok(
+    (stationHeights.get('tailoring_loom') ?? 0) > (stationHeights.get('carpentry_bench') ?? 0) + 0.25,
+    'Tailoring loom frame must rise noticeably taller than carpentry bench',
+  );
+
   renderer.dispose();
 
   const neutralCelestial = { eclipseStrength: 0, tintHex: 0x000000, tintStrength: 0 };
@@ -739,7 +797,12 @@ test('Recipe book page painter renders dense recipes at 1536x2048 portrait resol
   addItemToBackpack(inv, 'wood_timber', 4);
   const discovery = createInitialRecipeDiscoveryState('initial');
   unlockRecipesTriggeredByItem(discovery, 'arcane_shard');
-  const snapshot = buildStationRecipeBookSnapshot('workbench_3x3', inv, false, discovery.discoveredIds);
+  const snapshot = buildStationRecipeBookSnapshot(
+    'engineering_bench',
+    inv,
+    false,
+    discovery.discoveredIds,
+  );
   const denseEntry = snapshot.entries.find((e) => e.recipeId === 'craft_runesteel_pickaxe');
   assert.ok(denseEntry && denseEntry.discovered);
   assert.ok(denseEntry.ingredients.length >= 3);

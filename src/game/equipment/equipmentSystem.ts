@@ -10,6 +10,10 @@ import {
   WeaponCategory,
 } from '../core/types';
 import {
+  CraftingStationType,
+  getCraftingStationDef,
+} from '../crafting/craftingStations';
+import {
   buildCraftingIngredientStatuses,
   CraftingRecipeStatusView,
   getCraftingRecipeById,
@@ -1032,14 +1036,22 @@ export function consumeItemFromInventory(
   return true;
 }
 
+export interface InventoryCraftingStationOptions {
+  availableStationTypes?: readonly CraftingStationType[];
+  enforceStationRequirement?: boolean;
+}
+
 export function getCraftingRecipesStatus(
   inventory: EquipmentInventoryState,
   environment?: Pick<GameEnvironmentConfig, 'infiniteBuildingResources'>,
+  options?: InventoryCraftingStationOptions,
 ): CraftingRecipeStatusView[] {
   const infiniteMaterials =
     environment !== undefined
       ? isCraftingInfiniteForEnvironment(environment)
       : inventory.environmentInfiniteCrafting;
+  const availableSet = new Set<CraftingStationType>(options?.availableStationTypes ?? []);
+  const enforceStation = Boolean(options?.enforceStationRequirement) && !infiniteMaterials;
 
   return CRAFTING_RECIPES.map((recipe) => {
     const outDef = getItemDefinition(recipe.outputItemId);
@@ -1054,13 +1066,21 @@ export function getCraftingRecipesStatus(
       recipe.outputQuantity,
     );
     const allSatisfied = ingredients.every((ing) => ing.satisfied);
+    const stationSatisfied =
+      !enforceStation ||
+      Boolean(recipe.craftableByHand) ||
+      availableSet.has(recipe.stationType);
     return {
       recipe,
       outputName: outDef?.name ?? recipe.outputItemId,
       outputDescription: outDef?.description ?? '',
       infiniteMaterials,
-      canCraft: allSatisfied && hasSpaceForOutput,
+      canCraft: allSatisfied && hasSpaceForOutput && stationSatisfied,
       hasSpaceForOutput,
+      stationSatisfied,
+      requiredStationName: recipe.craftableByHand
+        ? 'Em Mãos'
+        : getCraftingStationDef(recipe.stationType).shortName,
       ingredients,
     };
   });
@@ -1070,6 +1090,7 @@ export function craftRecipeInInventory(
   inventory: EquipmentInventoryState,
   recipeId: string,
   environment?: Pick<GameEnvironmentConfig, 'infiniteBuildingResources'>,
+  options?: InventoryCraftingStationOptions,
 ): { crafted: boolean; reason?: string; outputItemId?: string; outputQuantity?: number } {
   const recipe = getCraftingRecipeById(recipeId);
   if (!recipe) {
@@ -1080,6 +1101,17 @@ export function craftRecipeInInventory(
     environment !== undefined
       ? isCraftingInfiniteForEnvironment(environment)
       : inventory.environmentInfiniteCrafting;
+
+  if (!infiniteMaterials && options?.enforceStationRequirement && !recipe.craftableByHand) {
+    const hasStation = Boolean(options.availableStationTypes?.includes(recipe.stationType));
+    if (!hasStation) {
+      const stationDef = getCraftingStationDef(recipe.stationType);
+      return {
+        crafted: false,
+        reason: `Requer aproximação da estação: ${stationDef.name}.`,
+      };
+    }
+  }
 
   if (!canFitItemInBackpack(inventory, recipe.outputItemId, recipe.outputQuantity)) {
     return { crafted: false, reason: 'Mochila sem espaço para o item fabricado.' };
@@ -1121,6 +1153,7 @@ interface InventoryDerivedCache {
   hotbarVersion: number;
   hotbar?: HotbarSlotHudView[];
   snapshotVersion: number;
+  snapshotStationsKey?: string;
   snapshot?: InventoryHudSnapshot;
 }
 
@@ -1134,6 +1167,7 @@ function getDerivedCache(inventory: EquipmentInventoryState): InventoryDerivedCa
       armorVersion: -1,
       hotbarVersion: -1,
       snapshotVersion: -1,
+      snapshotStationsKey: '',
     };
     _inventoryDerivedCache.set(inventory, entry);
   }
@@ -1294,9 +1328,15 @@ export function buildEquippedAbilitiesHudView(
 
 export function buildInventoryHudSnapshot(
   inventory: EquipmentInventoryState,
+  nearbyStationTypes?: readonly CraftingStationType[],
 ): InventoryHudSnapshot {
+  const stationsKey = nearbyStationTypes ? [...nearbyStationTypes].sort().join(',') : '__none__';
   const cache = getDerivedCache(inventory);
-  if (cache.snapshot && cache.snapshotVersion === inventory.version) {
+  if (
+    cache.snapshot &&
+    cache.snapshotVersion === inventory.version &&
+    cache.snapshotStationsKey === stationsKey
+  ) {
     return cache.snapshot;
   }
 
@@ -1333,9 +1373,11 @@ export function buildInventoryHudSnapshot(
     equippedStats: computeEquippedStatSummary(inventory),
     armorVisual: buildCharacterArmorVisualState(inventory),
     environmentInfiniteCrafting: inventory.environmentInfiniteCrafting,
+    ...(nearbyStationTypes !== undefined ? { nearbyStationTypes: [...nearbyStationTypes] } : {}),
   };
   cache.snapshot = snap;
   cache.snapshotVersion = inventory.version;
+  cache.snapshotStationsKey = stationsKey;
   return snap;
 }
 

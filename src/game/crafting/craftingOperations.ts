@@ -2,6 +2,7 @@ import { CRAFTING_RECIPES, CraftingIngredient, CraftingRecipeDef } from '../inve
 import {
   CraftingStationType,
   DEFAULT_WORKBENCH_STATION_TYPE,
+  getCraftingStationDef,
 } from './craftingStations';
 
 export type CraftingOperationVerb =
@@ -87,7 +88,7 @@ export const CRAFTING_OPERATIONS: Record<CraftingOperationVerb, CraftingOperatio
   heat: {
     verb: 'heat',
     label: 'Aquecer',
-    actionPrompt: 'Aquecer e temperar o metal',
+    actionPrompt: 'Aquecer e processar em alta temperatura',
     toolKind: 'forging_hammer',
     requiresOffHandHold: true,
     twoHanded: true,
@@ -201,21 +202,21 @@ const RECIPE_OPERATION_MAP: Record<string, CraftingOperationVerb> = {
 
 const RECIPE_TOOL_MAP: Record<CraftingOperationVerb, string> = {
   hammer: 'Martelo de Forja',
-  heat: 'Martelo e Têmpera de Bigorna',
-  cut: 'Machadinha de Entalhe',
+  heat: 'Tenaz e Braseiro',
+  cut: 'Serrote e Machadinha',
   sew: 'Agulha e Sovelão de Couro',
   fit: 'Mãos de Ajuste e Encaixe',
-  mix: 'Mãos e Almofariz de Bancada',
+  mix: 'Mãos e Almofariz',
   hold: 'Apoio Manual',
   assemble: 'Martelo e Cunha de Montagem',
 };
 
 const RECIPE_PATTERN_MAP: Record<string, Pattern3x3> = {
-  // Materiais & Refino
+  // === TEAR DE ALFAIATARIA (3×2: índices 0..5) ===
   craft_plant_cordage: [
-    null, 'plant_fiber', null,
-    null, 'plant_fiber', null,
-    null, 'plant_fiber', null,
+    'plant_fiber', 'plant_fiber', 'plant_fiber',
+    null, null, null,
+    null, null, null,
   ],
   craft_vine_cordage: [
     'vine_rope', 'dry_thatch', 'vine_rope',
@@ -227,14 +228,31 @@ const RECIPE_PATTERN_MAP: Record<string, Pattern3x3> = {
     null, null, null,
     null, null, null,
   ],
+  craft_leather_gloves: [
+    'tanned_leather', 'plant_cordage', 'tanned_leather',
+    'plant_cordage', 'tanned_leather', null,
+    null, null, null,
+  ],
+  craft_scout_boots: [
+    'tanned_leather', null, 'tanned_leather',
+    'tanned_leather', 'plant_cordage', 'bronze_ingot',
+    null, null, null,
+  ],
+  craft_hunter_quiver: [
+    'bird_feather', 'animal_tendon', 'beast_fang',
+    'tanned_leather', null, 'tanned_leather',
+    null, null, null,
+  ],
+
+  // === FORJA DE FUNDIÇÃO (2×2: índices 0,1,3,4) ===
   craft_copper_ingot: [
     'raw_copper', 'raw_copper', null,
     'coal', null, null,
     null, null, null,
   ],
   craft_bronze_ingot: [
-    'copper_ingot', 'raw_tin', 'copper_ingot',
-    null, 'coal', null,
+    'copper_ingot', 'raw_tin', null,
+    'copper_ingot', 'coal', null,
     null, null, null,
   ],
   craft_iron_ingot: [
@@ -253,22 +271,95 @@ const RECIPE_PATTERN_MAP: Record<string, Pattern3x3> = {
     null, null, null,
   ],
   craft_runesteel_ingot: [
-    'iron_ingot', 'arcane_shard', 'iron_ingot',
-    null, 'silver_ingot', null,
+    'iron_ingot', 'arcane_shard', null,
+    'iron_ingot', 'silver_ingot', null,
     null, null, null,
   ],
+  craft_bronze_signet: [
+    'bronze_ingot', 'ember_core', null,
+    'bronze_ingot', 'silver_ingot', null,
+    null, null, null,
+  ],
+
+  // === MESA DE ALQUIMIA (2×2: índices 0,1,3,4) ===
   craft_alchemical_reagent: [
     'wild_mushroom', 'medicinal_herb', null,
     'tree_resin', 'raw_quartz', null,
     null, null, null,
   ],
   craft_arcane_distillate: [
-    'ancient_relic_fragment', 'amber_fossil', 'abyssal_crystal',
+    'ancient_relic_fragment', 'amber_fossil', null,
+    'abyssal_crystal', null, null,
     null, null, null,
+  ],
+  craft_herbal_salve: [
+    'medicinal_herb', 'tree_resin', null,
+    'medicinal_herb', 'seashell', null,
+    null, null, null,
+  ],
+  craft_healing_draught: [
+    'alchemical_reagent', 'aquatic_lotus', null,
+    'wild_berries', null, null,
     null, null, null,
   ],
 
-  // Ferramentas
+  // === FOGUEIRA DE ACAMPAMENTO (2×2: índices 0,1,3,4) ===
+  craft_berry_ration: [
+    'wild_berries', 'wild_seeds', null,
+    'wild_berries', null, null,
+    null, null, null,
+  ],
+  craft_cooked_meat: [
+    'raw_meat', 'raw_meat', null,
+    'wood_twigs', null, null,
+    null, null, null,
+  ],
+  craft_roasted_fish: [
+    'raw_fish', 'sea_kelp', null,
+    'raw_fish', 'wood_twigs', null,
+    null, null, null,
+  ],
+
+  // === MESA DE CARPINTARIA (3×2: índices 0..5) ===
+  craft_hunting_arrows: [
+    'flint', 'wood_twigs', 'bird_feather',
+    null, 'wood_twigs', 'bird_feather',
+    null, null, null,
+  ],
+  craft_oak_longbow: [
+    'wood_timber', 'wood_timber', 'plant_cordage',
+    null, 'wood_timber', 'plant_cordage',
+    null, null, null,
+  ],
+  craft_ashwood_bow: [
+    'wood_timber', 'horn_antler', 'animal_tendon',
+    'wood_timber', 'copper_ingot', 'animal_tendon',
+    null, null, null,
+  ],
+
+  // === MESA DE ENGENHARIA (3×2: índices 0..5) ===
+  craft_reinforced_shovel: [
+    'iron_ingot', 'bronze_ingot', 'iron_ingot',
+    'wood_timber', 'wood_timber', null,
+    null, null, null,
+  ],
+  craft_runesteel_pickaxe: [
+    'runesteel_ingot', 'arcane_shard', 'runesteel_ingot',
+    'wood_timber', null, 'wood_timber',
+    null, null, null,
+  ],
+  craft_terrain_leveler: [
+    'iron_ingot', 'wood_timber', 'iron_ingot',
+    'forged_stone', 'wood_timber', 'forged_stone',
+    null, null, null,
+  ],
+  craft_blasting_charge: [
+    'sulfur', 'coal', 'sulfur',
+    'forged_stone', 'plant_cordage', null,
+    null, null, null,
+  ],
+
+  // === BANCADA DE ARTESÃO (3×3: índices 0..8) ===
   craft_flint_hatchet: [
     'flint', 'flint', null,
     'wood_twigs', 'plant_fiber', null,
@@ -294,65 +385,11 @@ const RECIPE_PATTERN_MAP: Record<string, Pattern3x3> = {
     'wood_timber', null, null,
     'wood_timber', null, null,
   ],
-  craft_reinforced_shovel: [
-    'iron_ingot', 'bronze_ingot', 'iron_ingot',
-    null, 'wood_timber', null,
-    null, 'wood_timber', null,
-  ],
   craft_iron_pickaxe: [
     'iron_ingot', 'iron_ingot', 'iron_ingot',
     null, 'wood_timber', null,
     null, 'wood_timber', null,
   ],
-  craft_runesteel_pickaxe: [
-    'runesteel_ingot', 'arcane_shard', 'runesteel_ingot',
-    null, 'wood_timber', null,
-    null, 'wood_timber', null,
-  ],
-  craft_terrain_leveler: [
-    null, 'wood_timber', null,
-    'iron_ingot', 'wood_timber', 'iron_ingot',
-    'forged_stone', null, 'forged_stone',
-  ],
-
-  // Suprimentos
-  craft_berry_ration: [
-    'wild_berries', 'wild_seeds', 'wild_berries',
-    null, null, null,
-    null, null, null,
-  ],
-  craft_cooked_meat: [
-    'raw_meat', 'raw_meat', null,
-    'coal', null, null,
-    null, null, null,
-  ],
-  craft_roasted_fish: [
-    'raw_fish', 'sea_kelp', 'raw_fish',
-    null, null, null,
-    null, null, null,
-  ],
-  craft_herbal_salve: [
-    'medicinal_herb', 'tree_resin', 'medicinal_herb',
-    null, 'seashell', null,
-    null, null, null,
-  ],
-  craft_healing_draught: [
-    null, 'aquatic_lotus', null,
-    'wild_berries', 'alchemical_reagent', null,
-    null, null, null,
-  ],
-  craft_hunting_arrows: [
-    null, 'flint', null,
-    null, 'wood_twigs', null,
-    'bird_feather', 'wood_twigs', 'bird_feather',
-  ],
-  craft_blasting_charge: [
-    null, 'plant_cordage', null,
-    'sulfur', 'coal', 'sulfur',
-    null, 'forged_stone', null,
-  ],
-
-  // Armas
   craft_ironbrand_sword: [
     null, 'iron_ingot', null,
     'iron_ingot', 'iron_ingot', null,
@@ -363,18 +400,6 @@ const RECIPE_PATTERN_MAP: Record<string, Pattern3x3> = {
     'arcane_shard', 'runesteel_ingot', 'silver_ingot',
     null, 'tanned_leather', null,
   ],
-  craft_oak_longbow: [
-    null, 'wood_timber', 'plant_cordage',
-    'wood_timber', null, 'plant_cordage',
-    null, 'wood_timber', null,
-  ],
-  craft_ashwood_bow: [
-    null, 'wood_timber', 'animal_tendon',
-    'horn_antler', 'copper_ingot', 'animal_tendon',
-    null, 'wood_timber', null,
-  ],
-
-  // Armaduras & Acessórios
   craft_iron_helm: [
     'iron_ingot', 'tanned_leather', 'iron_ingot',
     'iron_ingot', null, 'iron_ingot',
@@ -385,35 +410,15 @@ const RECIPE_PATTERN_MAP: Record<string, Pattern3x3> = {
     'iron_ingot', 'arcane_shard', 'iron_ingot',
     'iron_ingot', null, 'iron_ingot',
   ],
-  craft_leather_gloves: [
-    'tanned_leather', 'plant_cordage', 'tanned_leather',
-    'plant_cordage', 'tanned_leather', null,
-    null, null, null,
-  ],
   craft_iron_greaves: [
     'tanned_leather', null, 'tanned_leather',
     'iron_ingot', null, 'iron_ingot',
     'iron_ingot', null, 'iron_ingot',
   ],
-  craft_scout_boots: [
-    'tanned_leather', null, 'tanned_leather',
-    'tanned_leather', 'plant_cordage', 'bronze_ingot',
-    null, null, null,
-  ],
   craft_vanguard_buckler: [
     null, 'iron_ingot', null,
     'wood_timber', 'bronze_ingot', 'wood_timber',
     'iron_ingot', null, 'iron_ingot',
-  ],
-  craft_hunter_quiver: [
-    null, 'bird_feather', null,
-    'tanned_leather', 'animal_tendon', 'tanned_leather',
-    null, 'beast_fang', null,
-  ],
-  craft_bronze_signet: [
-    null, 'ember_core', null,
-    'bronze_ingot', null, 'bronze_ingot',
-    null, 'silver_ingot', null,
   ],
   craft_sky_amulet: [
     'gold_ingot', 'raw_quartz', 'gold_ingot',
@@ -422,14 +427,52 @@ const RECIPE_PATTERN_MAP: Record<string, Pattern3x3> = {
   ],
 };
 
-function buildStepsForRecipe(verb: CraftingOperationVerb): readonly RecipeCraftingStepDef[] {
+function getStationPrepDescription(stationType: CraftingStationType): string {
+  switch (stationType) {
+    case 'campfire':
+      return 'Posicionar ingredientes e gravetos na grelha 3×3 sobre as brasas da fogueira.';
+    case 'forge_hearth':
+      return 'Carregar minérios e combustível nos moldes 3×3 junto ao cadinho da forja.';
+    case 'alchemy_table':
+      return 'Distribuir ervas e reagentes na grade 3×3 para mistura no alambique.';
+    case 'carpentry_bench':
+      return 'Alinhar madeiras e cordas nos apoios 3×3 da bancada de carpintaria.';
+    case 'tailoring_loom':
+      return 'Prender couros e fibras na grade 3×3 sob o bastidor do tear.';
+    case 'engineering_bench':
+      return 'Dispor componentes e engrenagens na prancheta técnica 3×3 de engenharia.';
+    default:
+      return 'Posicionar os materiais na grade 3×3 e firmar a peça na bancada.';
+  }
+}
+
+function getStationToolLabel(verb: CraftingOperationVerb, stationType: CraftingStationType): string {
+  if (stationType === 'campfire' && verb === 'heat') {
+    return 'Espeto e Braseiro de Fogueira';
+  }
+  if (stationType === 'forge_hearth' && verb === 'heat') {
+    return 'Tenaz e Fole de Forja';
+  }
+  if (stationType === 'alchemy_table') {
+    return 'Almofariz, Pipeta e Cadinho';
+  }
+  if (stationType === 'engineering_bench') {
+    return 'Lima, Compasso e Chave Técnica';
+  }
+  return RECIPE_TOOL_MAP[verb];
+}
+
+function buildStepsForRecipe(
+  verb: CraftingOperationVerb,
+  stationType: CraftingStationType,
+): readonly RecipeCraftingStepDef[] {
   const main = CRAFTING_OPERATIONS[verb];
   return [
     {
       stepNumber: 1,
       verb: 'hold',
       label: CRAFTING_OPERATIONS.hold.label,
-      description: 'Posicionar os materiais na grade 3×3 e firmar a peça na bancada.',
+      description: getStationPrepDescription(stationType),
     },
     {
       stepNumber: 2,
@@ -450,18 +493,18 @@ export const WORKBENCH_RECIPES: readonly WorkbenchRecipeDef[] = CRAFTING_RECIPES
   const verb = RECIPE_OPERATION_MAP[r.id] ?? 'assemble';
   return {
     id: r.id,
-    stationType: DEFAULT_WORKBENCH_STATION_TYPE,
+    stationType: r.stationType,
     outputItemId: r.outputItemId,
     outputQuantity: r.outputQuantity,
     categoryLabel: r.categoryLabel,
     operationVerb: verb,
-    requiredToolLabel: RECIPE_TOOL_MAP[verb],
+    requiredToolLabel: getStationToolLabel(verb, r.stationType),
     pattern3x3: RECIPE_PATTERN_MAP[r.id] ?? [
       null, null, null,
       null, null, null,
       null, null, null,
     ],
-    craftingSteps: buildStepsForRecipe(verb),
+    craftingSteps: buildStepsForRecipe(verb, r.stationType),
     ingredients: r.ingredients,
   };
 });
@@ -526,10 +569,11 @@ function gridsMatchNormalized(a: NormalizedGrid, b: NormalizedGrid): boolean {
 }
 
 /**
- * Matches a physical 3×3 workbench grid against registered recipes for the given station:
- * - Enforces normalized 3×3 spatial pattern alignment (like a real 3×3 grid, allowing valid sub-region offsets)
+ * Matches a physical station slot grid against registered recipes belonging strictly to `stationType`:
+ * - Enforces station-active grid bounds (`gridCols × gridRows`)
+ * - Enforces normalized spatial pattern alignment (allowing valid sub-region offsets)
  * - Enforces exact total material quantities per ingredient
- * - Rejects arbitrary placements, stray items, or incomplete combinations
+ * - Rejects incompatible station recipes, arbitrary placements, stray items, or incomplete combinations
  */
 export function matchWorkbenchRecipeFromGrid(
   workSlots: readonly ({ itemId: string; quantity: number } | null)[],
@@ -537,12 +581,18 @@ export function matchWorkbenchRecipeFromGrid(
 ): WorkbenchRecipeDef | null {
   if (workSlots.length !== 9) return null;
 
+  const stationDef = getCraftingStationDef(stationType);
   const placedIds: (string | null)[] = new Array<string | null>(9).fill(null);
   const placedCounts = new Map<string, number>();
 
   for (let i = 0; i < 9; i++) {
     const sl = workSlots[i];
     if (sl && sl.quantity > 0) {
+      const r = Math.floor(i / 3);
+      const c = i % 3;
+      if (r >= stationDef.gridRows || c >= stationDef.gridCols) {
+        return null;
+      }
       placedIds[i] = sl.itemId;
       placedCounts.set(sl.itemId, (placedCounts.get(sl.itemId) ?? 0) + sl.quantity);
     }

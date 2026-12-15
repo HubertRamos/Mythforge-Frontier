@@ -314,6 +314,7 @@ export interface InventoryHudSnapshot {
   equippedStats: InventoryStatSummaryView;
   armorVisual: InventoryArmorVisualView;
   environmentInfiniteCrafting: boolean;
+  nearbyStationTypes?: readonly import('../crafting/craftingStations').CraftingStationType[];
 }
 
 export interface AquaticHudSnapshot {
@@ -404,10 +405,11 @@ export interface HUDStateSnapshot {
   elapsedSeconds: number;
   damagePopups: readonly DamagePopupHudView[];
   contextualInteractable?: {
-    kind: 'door' | 'waystone' | 'workbench';
+    kind: 'door' | 'waystone' | 'workbench' | 'forage';
     id: string;
     name: string;
     actionLabel: string;
+    triggerKeyLabel?: string;
   } | null;
   buildingCursorFree?: boolean;
   aquatic?: AquaticHudSnapshot;

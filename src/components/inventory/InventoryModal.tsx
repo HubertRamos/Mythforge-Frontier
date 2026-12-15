@@ -1,5 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ALL_CRAFTING_STATION_TYPES,
+  CraftingStationType,
+  getCraftingStationDef,
+} from '../../game/crafting/craftingStations';
+import {
   buildCraftingIngredientStatuses,
   CRAFTING_RECIPES,
 } from '../../game/inventory/craftingRecipes';
@@ -115,6 +120,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const [craftFilter, setCraftFilter] = useState<
     'Todas' | 'Materiais' | 'Armaduras' | 'Armas' | 'Ferramentas' | 'Suprimentos'
   >('Todas');
+  const [stationFilter, setStationFilter] = useState<'all' | 'hand' | CraftingStationType>('all');
 
   const selectedStack = getStackFromSnapshot(hud, selectedLoc);
   const selectedDef = getItemDefinition(selectedStack?.itemId);
@@ -147,30 +153,52 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
     return false;
   };
 
+  const nearbyStationSet = useMemo(
+    () => new Set<CraftingStationType>(hud.inventory.nearbyStationTypes ?? []),
+    [hud.inventory.nearbyStationTypes],
+  );
+  const enforceStationProximity =
+    !hud.inventory.environmentInfiniteCrafting &&
+    hud.inventory.nearbyStationTypes !== undefined;
+
   const craftingViews = useMemo(() => {
-    const list =
+    const byCat =
       craftFilter === 'Todas'
         ? CRAFTING_RECIPES
         : CRAFTING_RECIPES.filter((r) => r.categoryLabel === craftFilter);
+    const list =
+      stationFilter === 'all'
+        ? byCat
+        : stationFilter === 'hand'
+          ? byCat.filter((r) => Boolean(r.craftableByHand))
+          : byCat.filter((r) => r.stationType === stationFilter);
 
     return list.map((recipe) => {
       const outDef = getItemDefinition(recipe.outputItemId);
+      const stationDef = getCraftingStationDef(recipe.stationType);
       const ingredients = buildCraftingIngredientStatuses(
         recipe,
         countInHudInventory,
         hud.inventory.environmentInfiniteCrafting,
       );
       const hasSpace = canFitOutputInSnapshot(recipe.outputItemId, recipe.outputQuantity);
-      const canCraft = ingredients.every((ing) => ing.satisfied) && hasSpace;
+      const stationSatisfied =
+        !enforceStationProximity ||
+        Boolean(recipe.craftableByHand) ||
+        nearbyStationSet.has(recipe.stationType);
+      const canCraft =
+        ingredients.every((ing) => ing.satisfied) && hasSpace && stationSatisfied;
       return {
         recipe,
         outDef,
+        stationDef,
+        stationSatisfied,
         ingredients,
         hasSpace,
         canCraft,
       };
     });
-  }, [craftFilter, hud.inventoryVersion, hud.inventory]);
+  }, [craftFilter, stationFilter, enforceStationProximity, nearbyStationSet, hud.inventoryVersion, hud.inventory]);
 
   const compareTargetSlot: EquipmentSlotKey | null = useMemo(() => {
     if (!selectedDef || selectedDef.compatibleSlots.length === 0) return null;
@@ -778,6 +806,56 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                 </div>
               </div>
 
+              <div className="flex flex-wrap items-center gap-1.5 mb-3">
+                <button
+                  type="button"
+                  data-testid="craft-station-all"
+                  onClick={() => setStationFilter('all')}
+                  className={`px-2.5 py-0.5 text-[11px] font-bold border cursor-pointer ${
+                    stationFilter === 'all'
+                      ? 'bg-[#1a2736] border-[#7dd3fc] text-[#e0f2fe]'
+                      : 'bg-[#101722] border-[#283548] text-[#94a3b8] hover:text-[#e2e8f0]'
+                  }`}
+                >
+                  Todas Estações
+                </button>
+                <button
+                  type="button"
+                  data-testid="craft-station-hand"
+                  onClick={() => setStationFilter('hand')}
+                  className={`px-2.5 py-0.5 text-[11px] font-bold border cursor-pointer ${
+                    stationFilter === 'hand'
+                      ? 'bg-[#132922] border-[#34d399] text-[#d1fae5]'
+                      : 'bg-[#101722] border-[#283548] text-[#94a3b8] hover:text-[#e2e8f0]'
+                  }`}
+                >
+                  À Mão
+                </button>
+                {ALL_CRAFTING_STATION_TYPES.map((stType) => {
+                  const def = getCraftingStationDef(stType);
+                  const isNear = nearbyStationSet.has(stType);
+                  const isSelected = stationFilter === stType;
+                  return (
+                    <button
+                      key={stType}
+                      type="button"
+                      data-testid={`craft-station-${stType}`}
+                      onClick={() => setStationFilter(stType)}
+                      className={`px-2.5 py-0.5 text-[11px] font-semibold border cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#251d14] border-[#e0b266] text-[#f4d799]'
+                          : isNear
+                            ? 'bg-[#12261e] border-[#34d399]/60 text-[#a7f3d0]'
+                            : 'bg-[#101722] border-[#283548] text-[#94a3b8] hover:text-[#e2e8f0]'
+                      }`}
+                    >
+                      {def.shortName}
+                      {enforceStationProximity && isNear ? ' · Perto' : ''}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 {craftingViews.map((entry) => (
                   <div
@@ -796,12 +874,25 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                             />
                           )}
                         </div>
-                        <div className="min-w-0">
-                          <div className="text-[10px] uppercase tracking-wider text-[#d4a054] font-bold">
-                            {entry.recipe.categoryLabel}
-                            {entry.recipe.outputQuantity > 1
-                              ? ` · x${entry.recipe.outputQuantity}`
-                              : ''}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="text-[10px] uppercase tracking-wider text-[#d4a054] font-bold">
+                              {entry.recipe.categoryLabel}
+                              {entry.recipe.outputQuantity > 1
+                                ? ` · x${entry.recipe.outputQuantity}`
+                                : ''}
+                            </div>
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.5 border ${
+                                entry.stationSatisfied
+                                  ? 'bg-[#12261e] border-[#34d399]/60 text-[#6ee7b7]'
+                                  : 'bg-[#261b12] border-[#f59e0b]/60 text-[#fcd34d]'
+                              }`}
+                            >
+                              {entry.recipe.craftableByHand
+                                ? `À Mão / ${entry.stationDef.shortName}`
+                                : entry.stationDef.shortName}
+                            </span>
                           </div>
                           <h4 className="text-sm font-bold text-[#f8f3ea]">
                             {entry.outDef?.name ?? entry.recipe.outputItemId}
@@ -846,9 +937,11 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                     >
                       {!entry.hasSpace
                         ? 'Mochila Cheia'
-                        : entry.canCraft
-                          ? 'Fabricar'
-                          : 'Materiais Insuficientes'}
+                        : !entry.stationSatisfied
+                          ? `Requer: ${entry.stationDef.shortName}`
+                          : entry.canCraft
+                            ? 'Fabricar'
+                            : 'Materiais Insuficientes'}
                     </button>
                   </div>
                 ))}

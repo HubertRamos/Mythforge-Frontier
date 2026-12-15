@@ -17,12 +17,21 @@ import {
   WORKBENCH_RECIPES,
 } from '../crafting/craftingOperations';
 import {
+  ALL_CRAFTING_STATION_TYPES,
+  getCraftingStationDef,
+} from '../crafting/craftingStations';
+import {
   createInitialRecipeDiscoveryState,
   RECIPE_DISCOVERY_RULES,
   unlockRecipesTriggeredByItem,
 } from '../crafting/recipeDiscovery';
 import { buildStationRecipeBookSnapshot } from '../crafting/stationRecipeBook';
-import { WORKBENCH_CRAFTABLE_MATERIAL_IDS } from '../crafting/workbenchSession';
+import {
+  buildStarterCampStations,
+  isSlotIndexActiveForStation,
+  WORKBENCH_CRAFTABLE_MATERIAL_IDS,
+} from '../crafting/workbenchSession';
+import { WorldDropManager } from '../terrain/worldDropSystem';
 import { FAUNA_CATALOG } from '../fauna/faunaCatalog';
 import {
   FAUNA_DROP_TABLES,
@@ -259,7 +268,7 @@ test('All non-tree vegetation species, rock nodes, geological strata, fauna, and
   const regionOutcrops = buildBiomeMineralOutcropsForRegion(
     0,
     0,
-    180,
+    420,
     () => 4,
     (x, z) => ({
       ecosystem: {
@@ -270,6 +279,28 @@ test('All non-tree vegetation species, rock nodes, geological strata, fauna, and
     1337,
   );
   assert.ok(regionOutcrops.length >= 10, 'Biome outcrop generator should populate mineral outcrops');
+  assert.ok(
+    regionOutcrops.some((n) => n.drops.some((d) => d.itemId === 'river_pearl')),
+    'Coastal outcrops should provide river_pearl drops',
+  );
+  assert.ok(
+    regionOutcrops.some((n) => n.drops.some((d) => d.itemId === 'ember_core')),
+    'Volcanic outcrops should provide ember_core drops',
+  );
+  assert.ok(
+    regionOutcrops.some((n) => n.drops.some((d) => d.itemId === 'ancient_relic_fragment')),
+    'Surface outcrops should provide ancient_relic_fragment drops',
+  );
+
+  // Buoyant water drops stay afloat near water surface instead of sinking to abyssal seafloor
+  const dropMgr = new WorldDropManager();
+  const pearlDrop = dropMgr.spawnDrop('river_pearl', 1, 0, 0.2, 0, 0, 0, 0.0);
+  assert.ok(pearlDrop);
+  for (let i = 0; i < 30; i++) {
+    dropMgr.step(0.05, null, undefined, () => ({ added: 0, leftover: 1 }));
+  }
+  assert.equal(pearlDrop.grounded, true);
+  assert.ok(pearlDrop.y >= -0.15, `Buoyant drop must stay near water surface, got y=${pearlDrop.y}`);
 
   assert.equal(evaluateToolCompatibility(stonePick, getMaterialMiningProfile(5)).allowed, true);
   assert.equal(evaluateToolCompatibility(knifeSpec, getMaterialMiningProfile(2)).allowed, true);
@@ -392,8 +423,59 @@ test('All 40 crafting recipes are coherent, acyclic from raw collectibles, uniqu
     seenNormalizedSignatures.add(sig);
 
     const gridSlots = recipe.pattern3x3.map((id) => (id ? { itemId: id, quantity: 1 } : null));
+    for (let slotIdx = 0; slotIdx < 9; slotIdx++) {
+      if (recipe.pattern3x3[slotIdx]) {
+        assert.equal(
+          isSlotIndexActiveForStation(slotIdx, recipe.stationType),
+          true,
+          `Pattern slot ${slotIdx} for ${recipe.id} exceeds ${recipe.stationType} grid bounds`,
+        );
+      }
+    }
     const matched = matchWorkbenchRecipeFromGrid(gridSlots, recipe.stationType);
-    assert.equal(matched?.id, recipe.id, `3x3 grid match failed for ${recipe.id}`);
+    assert.equal(matched?.id, recipe.id, `Grid match failed for ${recipe.id}`);
+    const wrongStation = ALL_CRAFTING_STATION_TYPES.find((s) => s !== recipe.stationType)!;
+    assert.equal(
+      matchWorkbenchRecipeFromGrid(gridSlots, wrongStation),
+      null,
+      `Recipe ${recipe.id} must NOT craft on wrong station ${wrongStation}`,
+    );
+  }
+
+  // Every crafting station must preserve a full 3x3 (9-slot) crafting grid
+  for (const stType of ALL_CRAFTING_STATION_TYPES) {
+    const def = getCraftingStationDef(stType);
+    assert.equal(def.slotCount, 9, `${stType} must keep 9 slots`);
+    assert.equal(def.gridCols, 3, `${stType} must keep 3 columns`);
+    assert.equal(def.gridRows, 3, `${stType} must keep 3 rows`);
+    for (let idx = 0; idx < 9; idx++) {
+      assert.equal(isSlotIndexActiveForStation(idx, stType), true, `Slot ${idx} must be active on ${stType}`);
+    }
+  }
+
+  // Lower/right cells in 3x3 match specialized station recipes cleanly via pattern normalization while staying station-gated
+  const meatRecipe = WORKBENCH_RECIPES.find((r) => r.id === 'craft_cooked_meat')!;
+  const shiftedMeatGrid = new Array(9).fill(null);
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < 2; c++) {
+      const id = meatRecipe.pattern3x3[r * 3 + c];
+      if (id) shiftedMeatGrid[(r + 1) * 3 + (c + 1)] = { itemId: id, quantity: 1 };
+    }
+  }
+  assert.equal(matchWorkbenchRecipeFromGrid(shiftedMeatGrid, 'campfire')?.id, 'craft_cooked_meat');
+  assert.equal(matchWorkbenchRecipeFromGrid(shiftedMeatGrid, 'workbench_3x3'), null);
+
+  // Starter camp builds all 7 stations spaced apart cleanly
+  const campStations = buildStarterCampStations(0, 0, () => 2.5);
+  assert.equal(campStations.length, 7);
+  assert.equal(new Set(campStations.map((s) => s.stationType)).size, 7);
+  for (let i = 0; i < campStations.length; i++) {
+    for (let j = i + 1; j < campStations.length; j++) {
+      assert.ok(
+        Math.hypot(campStations[i].x - campStations[j].x, campStations[i].z - campStations[j].z) >= 2.3,
+        `Camp stations ${campStations[i].id} and ${campStations[j].id} overlap`,
+      );
+    }
   }
 
   // Discovery rules cover every recipe and unlock multi-trigger recipes properly
@@ -412,23 +494,50 @@ test('All 40 crafting recipes are coherent, acyclic from raw collectibles, uniqu
   );
 });
 
-test('Inventory crafting enforces resource consumption in Normal mode, infinite crafting in Free Build, and overflow protection', () => {
+test('Inventory crafting enforces resource consumption, station proximity gating, infinite Free Build, and overflow protection', () => {
   const normalInv = createInitialInventory(WORLD_EXPLORATION_CONFIG);
   for (let i = 0; i < normalInv.backpackSlots.length; i++) normalInv.backpackSlots[i] = null;
   addItemToBackpack(normalInv, 'wild_berries', 2);
   addItemToBackpack(normalInv, 'wild_seeds', 1);
+  addItemToBackpack(normalInv, 'raw_iron', 2);
+  addItemToBackpack(normalInv, 'coal', 1);
 
-  const craftNormal = craftRecipeInInventory(normalInv, 'craft_berry_ration', WORLD_EXPLORATION_CONFIG);
+  // Hand-craftable ration succeeds anywhere without nearby station
+  const craftNormal = craftRecipeInInventory(
+    normalInv,
+    'craft_berry_ration',
+    WORLD_EXPLORATION_CONFIG,
+    { enforceStationRequirement: true, availableStationTypes: [] },
+  );
   assert.equal(craftNormal.crafted, true);
   assert.equal(countItemInInventory(normalInv, 'berry_ration'), 2);
   assert.equal(countItemInInventory(normalInv, 'wild_berries'), 0);
   assert.equal(countItemInInventory(normalInv, 'wild_seeds'), 0);
 
+  // Forge recipe blocked when forge_hearth is not nearby, succeeds when forge_hearth is nearby
+  const blockedStation = craftRecipeInInventory(
+    normalInv,
+    'craft_iron_ingot',
+    WORLD_EXPLORATION_CONFIG,
+    { enforceStationRequirement: true, availableStationTypes: ['workbench_3x3'] },
+  );
+  assert.equal(blockedStation.crafted, false);
+  assert.ok(blockedStation.reason?.includes('Requer'));
+
+  const allowedStation = craftRecipeInInventory(
+    normalInv,
+    'craft_iron_ingot',
+    WORLD_EXPLORATION_CONFIG,
+    { enforceStationRequirement: true, availableStationTypes: ['forge_hearth'] },
+  );
+  assert.equal(allowedStation.crafted, true);
+  assert.equal(countItemInInventory(normalInv, 'iron_ingot'), 2);
+
   // Crafting second ration fails cleanly when ingredients are gone
   const craftFail = craftRecipeInInventory(normalInv, 'craft_berry_ration', WORLD_EXPLORATION_CONFIG);
   assert.equal(craftFail.crafted, false);
 
-  // Free Build mode crafts without consuming inventory
+  // Free Build mode crafts without consuming inventory or station requirement
   const fbInv = createInitialInventory(FREE_BUILD_CONFIG);
   for (let i = 0; i < fbInv.backpackSlots.length; i++) fbInv.backpackSlots[i] = null;
   const craftFb = craftRecipeInInventory(fbInv, 'craft_sky_amulet', FREE_BUILD_CONFIG);
@@ -443,14 +552,20 @@ test('Inventory crafting enforces resource consumption in Normal mode, infinite 
   assert.equal(blockedFull.crafted, false);
 });
 
-test('Physical 3D Recipe Book renders all 5 category tabs and every recipe page without font <32px or ellipsis truncation', () => {
+test('Physical 3D Recipe Book renders all 5 category tabs and every recipe page across all 7 stations without font <32px or ellipsis truncation', () => {
   assert.equal(BOOK_CATEGORY_TABS[0]?.categoryLabel, 'Materiais');
   assert.equal(BOOK_CATEGORY_TABS.length, 5);
 
   const inv = createInitialInventory(WORLD_EXPLORATION_CONFIG);
   const discovery = createInitialRecipeDiscoveryState('all');
-  const snapshot = buildStationRecipeBookSnapshot('workbench_3x3', inv, false, discovery.discoveredIds);
-  assert.equal(snapshot.totalRecipes, 40);
+  const snapshots = ALL_CRAFTING_STATION_TYPES.map((st) =>
+    buildStationRecipeBookSnapshot(st, inv, false, discovery.discoveredIds),
+  );
+  const totalAcrossAllStations = snapshots.reduce((sum, s) => sum + s.totalRecipes, 0);
+  assert.equal(totalAcrossAllStations, 40);
+  for (const snap of snapshots) {
+    assert.ok(snap.totalRecipes >= 3, `Station ${snap.station.type} should have >=3 recipes`);
+  }
 
   const drawCalls: { text: string; sizePx: number }[] = [];
   const createRec = (): BookSurfaceHandle => {
@@ -507,10 +622,13 @@ test('Physical 3D Recipe Book renders all 5 category tabs and every recipe page 
 
   const left = createRec();
   const right = createRec();
-  snapshot.entries.forEach((entry, idx) => {
-    paintBookLeftPageCanvas(left, snapshot.station, entry, idx, snapshot.totalRecipes, false, false);
-    paintBookRightPageCanvas(right, snapshot.station, entry, idx, snapshot.totalRecipes);
-  });
+  for (const snap of snapshots) {
+    snap.entries.forEach((entry, idx) => {
+      paintBookLeftPageCanvas(left, snap.station, entry, idx, snap.totalRecipes, false, false);
+      paintBookRightPageCanvas(right, snap.station, entry, idx, snap.totalRecipes);
+    });
+  }
+  void getCraftingStationDef;
 
   assert.ok(drawCalls.length >= 200);
   for (const call of drawCalls) {

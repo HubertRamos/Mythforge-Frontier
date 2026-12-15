@@ -50,7 +50,7 @@ export const WorkbenchHudStrip: React.FC<WorkbenchHudStripProps> = ({
       onMouseDown={(e) => e.stopPropagation()}
     >
       <span className="text-[#f4d799] font-bold">
-        {workbench.stationName ?? 'Bancada'}
+        {workbench.stationName ?? 'Estação de Fabricação'}
       </span>
 
       {workbench.recipeBookOpen ? (

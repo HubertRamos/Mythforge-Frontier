@@ -15,6 +15,7 @@ export interface WorldResourceDrop {
   maxAge: number;
   grounded: boolean;
   bobPhase: number;
+  buoyantWaterY?: number;
 }
 
 export interface WorldDropPickupEvent {
@@ -43,6 +44,7 @@ export class WorldDropManager {
     z: number,
     scatterAngle?: number,
     scatterSpeed = 1.6,
+    buoyantWaterY?: number,
   ): WorldResourceDrop | null {
     if (!itemId || quantity <= 0) return null;
 
@@ -57,6 +59,9 @@ export class WorldDropManager {
       ) {
         existing.quantity += quantity;
         existing.age = Math.min(existing.age, 4);
+        if (buoyantWaterY !== undefined) {
+          existing.buoyantWaterY = buoyantWaterY;
+        }
         return existing;
       }
     }
@@ -80,6 +85,7 @@ export class WorldDropManager {
       maxAge: 240,
       grounded: false,
       bobPhase: (this.nextId * 0.7) % (Math.PI * 2),
+      buoyantWaterY,
     };
     this.drops.push(drop);
     return drop;
@@ -111,15 +117,23 @@ export class WorldDropManager {
         d.vx *= Math.max(0, 1 - 3.6 * dt);
         d.vz *= Math.max(0, 1 - 3.6 * dt);
 
-        const groundY = voxelCollider
-          ? findVoxelGroundHeight(d.x, d.z, d.y + 0.4, 0.25, voxelCollider, 0.5)
-          : 0;
-        if (d.y <= groundY + 0.05) {
-          d.y = groundY + 0.05;
+        if (d.buoyantWaterY !== undefined && d.y <= d.buoyantWaterY - 0.12 && d.vy <= 0) {
+          d.y = d.buoyantWaterY - 0.12;
           d.vy = 0;
           d.vx = 0;
           d.vz = 0;
           d.grounded = true;
+        } else {
+          const groundY = voxelCollider
+            ? findVoxelGroundHeight(d.x, d.z, d.y + 0.4, 0.25, voxelCollider, 0.5)
+            : 0;
+          if (d.y <= groundY + 0.05) {
+            d.y = groundY + 0.05;
+            d.vy = 0;
+            d.vx = 0;
+            d.vz = 0;
+            d.grounded = true;
+          }
         }
       }
 

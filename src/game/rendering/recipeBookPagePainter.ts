@@ -215,6 +215,20 @@ function drawStationEmblem(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+  } else if (emblem === 'campfire') {
+    // Crossed firewood logs at base + roaring flame above
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.78, s * 0.56);
+    ctx.lineTo(s * 0.78, s * 0.22);
+    ctx.moveTo(-s * 0.78, s * 0.22);
+    ctx.lineTo(s * 0.78, s * 0.56);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, -s * 0.92);
+    ctx.bezierCurveTo(s * 0.62, -s * 0.35, s * 0.56, s * 0.26, 0, s * 0.36);
+    ctx.bezierCurveTo(-s * 0.56, s * 0.26, -s * 0.62, -s * 0.35, 0, -s * 0.92);
+    ctx.fill();
+    ctx.stroke();
   } else if (emblem === 'flame') {
     ctx.beginPath();
     ctx.moveTo(0, -s * 0.95);
@@ -1498,12 +1512,15 @@ export function paintBookRightPageCanvas(
   const rightPad = 1440;
   const contentW = rightPad - leftPad;
 
+  const cols = Math.max(1, Math.min(3, station.gridCols));
+  const rows = Math.max(1, Math.min(3, station.gridRows));
+
   // 1. Top Header + Close Button
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
   ctx.fillStyle = '#2d190b';
   ctx.font = `700 35px ${UI_FONT}`;
-  ctx.fillText(`${station.shortName.toUpperCase()}  •  GRADE 3×3`, leftPad, 120);
+  ctx.fillText(`${station.shortName.toUpperCase()}  •  GRADE ${cols}×${rows}`, leftPad, 120);
 
   drawRoundedRect(ctx, rightPad - 348, 84, 348, 72, 14);
   ctx.fillStyle = 'rgba(153, 27, 27, 0.14)';
@@ -1516,46 +1533,48 @@ export function paintBookRightPageCanvas(
   ctx.font = `700 33px ${UI_FONT}`;
   ctx.fillText('[L] FECHAR ✕', rightPad - 174, 121);
 
-  // 2. Large Crisp 3×3 Technical Grid
-  const cellSize = 224;
+  // 2. Large Crisp Dynamic Station Grid (2×2, 3×2, or 3×3)
+  const cellSize = rows <= 2 ? 238 : 224;
   const gap = 18;
-  const gridTotal = cellSize * 3 + gap * 2; // 708
-  const gridStartX = Math.round(leftPad + (contentW - gridTotal) * 0.5);
-  const gridStartY = 208;
+  const gridTotalW = cellSize * cols + gap * (cols - 1);
+  const gridTotalH = cellSize * rows + gap * (rows - 1);
+  const gridStartX = Math.round(leftPad + (contentW - gridTotalW) * 0.5);
+  const gridStartY = Math.round(208 + (708 - gridTotalH) * 0.5);
 
-  drawRoundedRect(ctx, gridStartX - 28, gridStartY - 26, gridTotal + 56, gridTotal + 52, 20);
+  drawRoundedRect(ctx, gridStartX - 28, gridStartY - 26, gridTotalW + 56, gridTotalH + 52, 20);
   ctx.fillStyle = 'rgba(202, 174, 122, 0.34)';
   ctx.fill();
   ctx.strokeStyle = 'rgba(34, 18, 8, 0.80)';
   ctx.lineWidth = 5;
   ctx.stroke();
 
-  for (let i = 0; i < 9; i++) {
-    const r = Math.floor(i / 3);
-    const c = i % 3;
-    const cx = gridStartX + c * (cellSize + gap);
-    const cy = gridStartY + r * (cellSize + gap);
-    const cell = entry?.pattern3x3[i];
-    const hasItem = Boolean(entry?.discovered && cell?.itemId);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const slotIdx = r * 3 + c;
+      const cx = gridStartX + c * (cellSize + gap);
+      const cy = gridStartY + r * (cellSize + gap);
+      const cell = entry?.pattern3x3[slotIdx];
+      const hasItem = Boolean(entry?.discovered && cell?.itemId);
 
-    drawRoundedRect(ctx, cx, cy, cellSize, cellSize, 14);
-    ctx.fillStyle = hasItem ? '#fcf5e3' : 'rgba(218, 196, 152, 0.55)';
-    ctx.fill();
-    ctx.strokeStyle = hasItem ? '#1e1007' : 'rgba(56, 34, 18, 0.50)';
-    ctx.lineWidth = hasItem ? 5 : 3;
-    ctx.stroke();
+      drawRoundedRect(ctx, cx, cy, cellSize, cellSize, 14);
+      ctx.fillStyle = hasItem ? '#fcf5e3' : 'rgba(218, 196, 152, 0.55)';
+      ctx.fill();
+      ctx.strokeStyle = hasItem ? '#1e1007' : 'rgba(56, 34, 18, 0.50)';
+      ctx.lineWidth = hasItem ? 5 : 3;
+      ctx.stroke();
 
-    if (entry && !entry.discovered) {
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(54, 32, 16, 0.50)';
-      ctx.font = `700 54px ${UI_FONT}`;
-      ctx.fillText('?', cx + cellSize * 0.5, cy + cellSize * 0.5);
-    } else if (hasItem && cell?.itemId) {
-      drawHandSketchedMaterialIcon(ctx, cell.itemId, cx + cellSize * 0.5, cy + 84, 118);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#110804';
-      ctx.font = `700 38px ${UI_FONT}`;
-      ctx.fillText(shortMaterialLabel(cell.itemId), cx + cellSize * 0.5, cy + cellSize - 38);
+      if (entry && !entry.discovered) {
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(54, 32, 16, 0.50)';
+        ctx.font = `700 54px ${UI_FONT}`;
+        ctx.fillText('?', cx + cellSize * 0.5, cy + cellSize * 0.5);
+      } else if (hasItem && cell?.itemId) {
+        drawHandSketchedMaterialIcon(ctx, cell.itemId, cx + cellSize * 0.5, cy + 84, 118);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#110804';
+        ctx.font = `700 38px ${UI_FONT}`;
+        ctx.fillText(shortMaterialLabel(cell.itemId), cx + cellSize * 0.5, cy + cellSize - 38);
+      }
     }
   }
 
