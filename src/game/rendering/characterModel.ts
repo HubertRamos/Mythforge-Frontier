@@ -7,7 +7,11 @@ export interface CharacterRig {
   hips: THREE.Group;
   spine: THREE.Group;
   headGroup: THREE.Group;
+  torsoMesh: THREE.Mesh;
+  pelvisMesh: THREE.Mesh;
+  buckleMesh: THREE.Mesh;
   cloak: THREE.Mesh;
+  pauldronMeshes: THREE.Mesh[];
   shoulderL: THREE.Group;
   elbowL: THREE.Group;
   shoulderR: THREE.Group;
@@ -907,13 +911,19 @@ export function buildCharacterRig(
   const leftLeg = buildLeg(-1);
   const rightLeg = buildLeg(1);
 
+  const pauldronMeshes = [leftArm.pauldron, rightArm.pauldron];
+
   return {
     root,
     bodyPivot,
     hips,
     spine,
     headGroup,
+    torsoMesh,
+    pelvisMesh,
+    buckleMesh: buckle,
     cloak,
+    pauldronMeshes,
     shoulderL: leftArm.shoulder,
     elbowL: leftArm.elbow,
     shoulderR: rightArm.shoulder,
@@ -1001,6 +1011,9 @@ export function applyArmorVisualState(
   rig.offHandShieldGroup.visible = visual.hasOffHandShield && !bowEquipped;
   rig.offHandQuiverGroup.visible = visual.hasOffHandQuiver;
 
+  rig.root.userData.lastArmorVisual = visual;
+  rig.root.userData.lastBowEquipped = bowEquipped;
+
   if (visual.equippedWeaponId === 'runesteel_sword') {
     rig.swordBladeMat.color.setHex(0xbbe8ff);
   } else {
@@ -1014,3 +1027,58 @@ export function applyArmorVisualState(
   rig.shovelBladeMat.color.setHex(equippedItemId === 'reinforced_shovel' ? 0xd8ecff : 0x9aa8b8);
   rig.pickaxeHeadMat.color.setHex(equippedItemId === 'runesteel_pickaxe' ? 0x9ee8ff : 0xc2ccd6);
 }
+
+export type CharacterFirstPersonMode =
+  | 'third_person'
+  | 'first_person_interior'
+  | 'first_person_workbench';
+
+/**
+ * Selectively toggles hero body parts for 1P interior exploration and 1P workbench crafting:
+ * - Always hides head/hood/helm, torso, chestplate, cloak, quiver, pauldrons, pelvis, and legs when active
+ * - Keeps arms, forearms, gloves, hands, held materials, and tools visible (`shoulderL/R`, `elbowL/R`)
+ */
+export function setCharacterFirstPersonVisibility(
+  rig: CharacterRig,
+  mode: CharacterFirstPersonMode,
+  fpBlend = 0,
+): void {
+  const savedArmor = rig.root.userData.lastArmorVisual as CharacterArmorVisualState | undefined;
+  const savedBow = Boolean(rig.root.userData.lastBowEquipped);
+
+  const hideForWorkbench = mode === 'first_person_workbench' && fpBlend >= 0.08;
+  const hideForInterior = mode === 'first_person_interior' && fpBlend >= 0.28;
+  const hideObstructions = hideForWorkbench || hideForInterior;
+
+  // Never hide bodyPivot/hips/spine/shoulder/elbow so forearms, hands, tools, and held items remain visible
+  rig.bodyPivot.visible = true;
+  rig.headGroup.visible = !hideObstructions;
+  rig.cloak.visible = !hideObstructions;
+  rig.torsoMesh.visible = !hideObstructions;
+  rig.pelvisMesh.visible = !hideObstructions;
+  rig.buckleMesh.visible = !hideObstructions;
+  rig.hipL.visible = !hideObstructions;
+  rig.hipR.visible = !hideObstructions;
+  rig.contactShadow.visible = hideObstructions ? false : fpBlend < 0.72;
+
+  if (hideObstructions) {
+    rig.chestArmorGroup.visible = false;
+    rig.offHandQuiverGroup.visible = false;
+    if (hideForWorkbench) {
+      rig.offHandShieldGroup.visible = false;
+    } else if (savedArmor) {
+      rig.offHandShieldGroup.visible = savedArmor.hasOffHandShield && !savedBow;
+    }
+    for (let i = 0; i < rig.pauldronMeshes.length; i++) {
+      rig.pauldronMeshes[i].visible = false;
+    }
+  } else if (savedArmor) {
+    rig.chestArmorGroup.visible = savedArmor.hasChestArmor;
+    rig.offHandQuiverGroup.visible = savedArmor.hasOffHandQuiver;
+    rig.offHandShieldGroup.visible = savedArmor.hasOffHandShield && !savedBow;
+    for (let i = 0; i < rig.pauldronMeshes.length; i++) {
+      rig.pauldronMeshes[i].visible = savedArmor.hasChestArmor;
+    }
+  }
+}
+

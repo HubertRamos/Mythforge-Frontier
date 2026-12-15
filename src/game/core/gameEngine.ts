@@ -11,6 +11,10 @@ import { raycastBuildingAim } from '../building/buildingRaycast';
 import { buildArenaShowcaseHouses } from '../building/showcaseHouses';
 import { BuildingPieceId } from '../building/buildingTypes';
 import { SceneCameraEnvironment } from '../camera/cameraEnvironment';
+import {
+  clampCameraOutsideSolidStructures,
+  detectPlayerInsideStructure,
+} from '../camera/contextualCamera';
 import { IsometricCameraController } from '../camera/isometricCamera';
 import { RangedAimCameraController } from '../camera/rangedAimCamera';
 import {
@@ -101,7 +105,9 @@ import { SelectionOutlineController } from '../rendering/selectionOutline';
 import {
   applyArmorVisualState,
   buildCharacterRig,
+  CharacterFirstPersonMode,
   CharacterRig,
+  setCharacterFirstPersonVisibility,
 } from '../rendering/characterModel';
 import {
   buildEnemyRig,
@@ -305,6 +311,7 @@ export class GameEngine {
   private readonly cameraController: IsometricCameraController;
   private readonly rangedAimCam = new RangedAimCameraController();
   private readonly cameraEnv: SceneCameraEnvironment;
+  private insideStructureActive = false;
   private readonly textures: ProceduralTextureSet;
   private readonly arena: ArenaSceneHandles;
   private readonly heroRig: CharacterRig;
@@ -491,6 +498,7 @@ export class GameEngine {
 
     this.input = new InputManager(this.renderer.domElement, {
       onCameraRotate: (deltaX) => this.cameraController.rotateHorizontal(deltaX),
+      onCameraLookDelta: (deltaX, deltaY) => this.cameraController.rotateFirstPerson(deltaX, deltaY),
       onAttackPressed: () => this.handleAttack(),
       onAttackReleased: () => this.handleAttackRelease(),
       onRangedCancelPressed: () => this.handleRangedCancel(),
@@ -671,10 +679,11 @@ export class GameEngine {
       'cameraMode',
       this.rangedAimCam.isActive()
         ? 'bow_aim'
-        : this.cameraController.isFirstPerson()
-          ? '1p'
+        : this.insideStructureActive || this.cameraController.isFirstPerson()
+          ? 'first_person_interior'
           : '3p',
     );
+    this.setBodyDatasetKey('cameraInsideStructure', String(this.insideStructureActive));
     this.setBodyDatasetKey('cameraFpBlend', this.cameraController.getFpBlend().toFixed(2));
     this.setBodyDatasetKey('cameraOccluded', String(this.cameraEnv.fader.getActiveFadedCount()));
     this.setBodyDatasetKey('rangedAim', String(this.rangedAimCam.isActive()));
@@ -1439,7 +1448,8 @@ export class GameEngine {
     this.rangedPredictedScreenY = null;
     this.rangedTargetDistance = null;
     this.cameraEnv.reset(this.cameraController.getTargetDistance());
-    this.syncHeroFirstPersonVisibility(0);
+    this.insideStructureActive = false;
+    this.syncHeroFirstPersonVisibility('third_person', 0);
     this.animController.updatePlayerRig(this.heroRig, this.player, 0.05);
     this.animController.updateEnemyRig(this.enemyRig, this.enemy, 0.05);
     for (let i = 0; i < this.practiceTargets.length; i++) {
@@ -1454,11 +1464,8 @@ export class GameEngine {
     });
   }
 
-  private syncHeroFirstPersonVisibility(fpBlend: number): void {
-    this.heroRig.headGroup.visible = fpBlend < 0.32;
-    this.heroRig.cloak.visible = fpBlend < 0.32;
-    this.heroRig.bodyPivot.visible = fpBlend < 0.52;
-    this.heroRig.contactShadow.visible = fpBlend < 0.72;
+  private syncHeroFirstPersonVisibility(mode: CharacterFirstPersonMode, fpBlend: number): void {
+    setCharacterFirstPersonVisibility(this.heroRig, mode, fpBlend);
   }
 
   private handleAttack(): void {
@@ -2196,6 +2203,13 @@ export class GameEngine {
         this._playerFocusPos,
         this.cameraEnv.state.effectiveTpDistance,
       );
+      const structureProbe = detectPlayerInsideStructure(
+        this._playerProbePos,
+        this.buildingManager.structures,
+        this.insideStructureActive,
+      );
+      this.insideStructureActive = structureProbe.inside;
+
       const adaptation = this.cameraEnv.update(
         this.scene,
         this._playerProbePos,
@@ -2205,9 +2219,14 @@ export class GameEngine {
         desiredDist,
         dt,
         TERRAIN_ZONES,
+        undefined,
+        this.insideStructureActive,
       );
 
-      this.syncHeroFirstPersonVisibility(adaptation.fpBlend);
+      this.syncHeroFirstPersonVisibility(
+        this.insideStructureActive || adaptation.fpBlend >= 0.28 ? 'first_person_interior' : 'third_person',
+        adaptation.fpBlend,
+      );
       this.cameraController.updateGameplay(
         dt,
         this._playerFocusPos,
@@ -2235,7 +2254,17 @@ export class GameEngine {
         dt,
         collisionRootsForAim,
       );
-      this.syncHeroFirstPersonVisibility(adaptation.fpBlend * (1 - aimBlend));
+      const effectiveFpBlend = adaptation.fpBlend * (1 - aimBlend);
+      clampCameraOutsideSolidStructures(
+        this.cameraController.camera,
+        this._playerProbePos,
+        this.buildingManager.structures,
+        effectiveFpBlend,
+      );
+      this.syncHeroFirstPersonVisibility(
+        this.insideStructureActive || effectiveFpBlend >= 0.28 ? 'first_person_interior' : 'third_person',
+        effectiveFpBlend,
+      );
 
       if (this.rangedAimCam.isActive()) {
         this.updateCenterAim(true);

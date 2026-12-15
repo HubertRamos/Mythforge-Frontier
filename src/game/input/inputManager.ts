@@ -7,6 +7,7 @@ export interface MoveInputAxes {
 
 export interface InputCallbacks {
   onCameraRotate: (deltaX: number) => void;
+  onCameraLookDelta?: (deltaX: number, deltaY: number) => void;
   onAttackPressed: () => void;
   onAttackReleased?: () => void;
   onRangedCancelPressed?: () => void;
@@ -546,8 +547,12 @@ export class InputManager {
       return;
     }
 
-    if (clampedDx !== 0) {
-      this.callbacks.onCameraRotate(clampedDx);
+    if (clampedDx !== 0 || clampedDy !== 0) {
+      if (this.callbacks.onCameraLookDelta) {
+        this.callbacks.onCameraLookDelta(clampedDx, clampedDy);
+      } else if (clampedDx !== 0) {
+        this.callbacks.onCameraRotate(clampedDx);
+      }
     }
   }
 
