@@ -1,4 +1,11 @@
 import { COMBAT_BALANCE } from '../combat/balanceConfig';
+import {
+  createInitialUnarmedProgressionState,
+  getUnarmedSpecialSpecForSlot,
+  UNARMED_AERIAL_STRIKE_STEP,
+  UNARMED_COUNTER_STRIKE_STEP,
+  UnarmedProgressionState,
+} from '../combat/unarmedTechniques';
 import { GameEnvironmentConfig } from '../core/environmentConfig';
 import { dampAngle, distance2D, isAttackFromFront, resolveCircleObstacles, yawFromDelta } from '../core/math';
 import {
@@ -67,6 +74,7 @@ import {
   cancelSwordAttack,
   createSwordAttackState,
   getActiveComboStep,
+  requestSpecialMeleeComboOverride,
   requestSwordAttack,
   stepSwordAttack,
   SWORD_COMBO_STEPS,
@@ -89,10 +97,18 @@ export interface PlayerCharacter {
   sword: SwordAttackState;
   bow: BowAttackState;
   special: SpecialAttackState;
+  unarmed: UnarmedProgressionState;
   aimTarget3D: Vec3 | null;
   aimRayDir: Vec3 | null;
   defendHeld: boolean;
   isDefending: boolean;
+  guardPoise: number;
+  maxGuardPoise: number;
+  guardHoldTimer: number;
+  guardBreakTimer: number;
+  counterWindowTimer: number;
+  airAttackUsedInAir: boolean;
+  airAttackCooldown: number;
   blockFlashTimer: number;
   hurtTimer: number;
   hitFlashTimer: number;
@@ -123,6 +139,8 @@ export interface PlayerStepResult {
 export interface PlayerDamageResult {
   damaged: boolean;
   blocked: boolean;
+  guardBroken?: boolean;
+  counterWindowGranted?: boolean;
   finalDamage: number;
 }
 
@@ -156,10 +174,18 @@ export function createPlayerCharacter(
     sword: createSwordAttackState(),
     bow: createBowAttackState(),
     special: createSpecialAttackState(),
+    unarmed: createInitialUnarmedProgressionState(),
     aimTarget3D: null,
     aimRayDir: null,
     defendHeld: false,
     isDefending: false,
+    guardPoise: 36,
+    maxGuardPoise: 36,
+    guardHoldTimer: 0,
+    guardBreakTimer: 0,
+    counterWindowTimer: 0,
+    airAttackUsedInAir: false,
+    airAttackCooldown: 0,
     blockFlashTimer: 0,
     hurtTimer: 0,
     hitFlashTimer: 0,
@@ -185,6 +211,17 @@ export function syncPlayerEquipmentStats(player: PlayerCharacter): void {
     player.hp = Math.min(nextMax, player.hp);
   }
   player.movement.maxMoveSpeed = BASE_MOVE_SPEED * (1 + stats.moveSpeedBonus);
+
+  const effectiveWeapon = getEffectiveCombatWeaponDefinition(player.inventory);
+  const desiredMaxGuardPoise = effectiveWeapon?.id === 'unarmed_fists' ? 36 : 65;
+  const prevGuardMax = player.maxGuardPoise;
+  if (prevGuardMax !== desiredMaxGuardPoise) {
+    const wasAtFullPoise = player.guardPoise >= prevGuardMax - 0.01;
+    player.maxGuardPoise = desiredMaxGuardPoise;
+    player.guardPoise = wasAtFullPoise
+      ? desiredMaxGuardPoise
+      : Math.min(desiredMaxGuardPoise, player.guardPoise);
+  }
 }
 
 export function healPlayerCharacter(player: PlayerCharacter, amount: number): number {
@@ -279,17 +316,78 @@ export function commandAttack(player: PlayerCharacter): boolean {
     player.hurtTimer > 0 ||
     player.movement.isDodging ||
     player.movement.water.isSwimming ||
-    (weapon.category !== 'ranged' && !player.movement.isGrounded) ||
-    player.defendHeld ||
-    player.isDefending ||
     player.special.isExecuting
   ) {
     return false;
   }
 
+  const isUnarmed = weapon.id === 'unarmed_fists';
+  const aimYaw = player.movement.aimYaw ?? player.movement.yaw;
+
+  // Timed martial counter-attack on LMB right after blocking (works even while RMB is still held)
+  if (
+    isUnarmed &&
+    player.movement.isGrounded &&
+    player.counterWindowTimer > 0 &&
+    player.guardBreakTimer <= 0 &&
+    !player.sword.isAttacking
+  ) {
+    player.defendHeld = false;
+    player.isDefending = false;
+    player.counterWindowTimer = 0;
+    player.movement.landTimer = 0;
+    player.movement.dashRecoveryTimer = 0;
+    cancelBowAttack(player.bow, true);
+    const started = requestSpecialMeleeComboOverride(
+      player.sword,
+      aimYaw,
+      UNARMED_COUNTER_STRIKE_STEP,
+      { isCounter: true, nextComboStepIndex: 1 },
+    );
+    if (started) {
+      player.state = UNARMED_COUNTER_STRIKE_STEP.stateName;
+    }
+    return started;
+  }
+
+  // Airborne strike: allowed exclusively for unarmed descending kick (once per jump); sword stays grounded-only
+  if (!player.movement.isGrounded) {
+    if (
+      isUnarmed &&
+      !player.airAttackUsedInAir &&
+      player.airAttackCooldown <= 0 &&
+      !player.sword.isAttacking &&
+      !player.defendHeld &&
+      !player.isDefending
+    ) {
+      player.movement.landTimer = 0;
+      player.movement.dashRecoveryTimer = 0;
+      cancelBowAttack(player.bow, true);
+      const started = requestSpecialMeleeComboOverride(
+        player.sword,
+        aimYaw,
+        UNARMED_AERIAL_STRIKE_STEP,
+        { isAerial: true, nextComboStepIndex: 1 },
+      );
+      if (started) {
+        player.airAttackUsedInAir = true;
+        player.airAttackCooldown = 0.42;
+        player.movement.vy = Math.min(player.movement.vy, -3.2);
+        player.state = UNARMED_AERIAL_STRIKE_STEP.stateName;
+      }
+      return started;
+    }
+    if (weapon.category !== 'ranged') {
+      return false;
+    }
+  }
+
+  if (player.defendHeld || player.isDefending) {
+    return false;
+  }
+
   player.movement.landTimer = 0;
   player.movement.dashRecoveryTimer = 0;
-  const aimYaw = player.movement.aimYaw ?? player.movement.yaw;
 
   if (weapon.category === 'melee') {
     cancelBowAttack(player.bow, true);
@@ -335,7 +433,7 @@ export function commandSpecialPress(
   key: SpecialAttackKey,
 ): { started: boolean; isCharging: boolean } {
   if (
-    !equippedItemHasSpecial(player.inventory, key) ||
+    !equippedItemHasSpecial(player.inventory, key, player.unarmed) ||
     !player.alive ||
     player.hurtTimer > 0 ||
     player.movement.isDodging ||
@@ -351,11 +449,17 @@ export function commandSpecialPress(
     return { started: false, isCharging: false };
   }
   const weapon = getEquippedWeaponDefinition(player.inventory);
-  const weaponSet: WeaponSpecialSet = weapon?.category === 'ranged' ? 'bow' : 'sword';
-  if (weaponSet === 'sword' && player.bow.isAttacking && player.bow.phase !== 'recovery') {
+  const weaponSet: WeaponSpecialSet =
+    weapon?.category === 'ranged' ? 'bow' : weapon?.category === 'melee' ? 'sword' : 'unarmed';
+  if ((weaponSet === 'sword' || weaponSet === 'unarmed') && player.bow.isAttacking && player.bow.phase !== 'recovery') {
     return { started: false, isCharging: false };
   }
   if (weaponSet === 'bow' && player.bow.isAttacking && player.bow.phase === 'active') {
+    return { started: false, isCharging: false };
+  }
+  const unarmedSpec =
+    weaponSet === 'unarmed' ? getUnarmedSpecialSpecForSlot(player.unarmed, key) : null;
+  if (weaponSet === 'unarmed' && !unarmedSpec) {
     return { started: false, isCharging: false };
   }
   if (player.sword.isAttacking) {
@@ -374,6 +478,7 @@ export function commandSpecialPress(
     weaponSet,
     player.aimTarget3D,
     player.aimRayDir,
+    unarmedSpec,
   );
   if (res.started) {
     player.state = key === 'z' ? 'specialZ' : key === 'x' ? 'specialX' : 'specialC';
@@ -396,11 +501,11 @@ export function commandCancelSpecialCharge(player: PlayerCharacter): boolean {
 
 /**
  * Executes one of the Special Attacks (Z, X, C) granted by the currently equipped item
- * toward center-screen aim. Respects individual per-weapon cooldowns and never runs two specials simultaneously.
+ * (or unlocked unarmed martial techniques when empty-handed) toward center-screen aim.
  */
 export function commandSpecialAttack(player: PlayerCharacter, key: SpecialAttackKey): boolean {
   if (
-    !equippedItemHasSpecial(player.inventory, key) ||
+    !equippedItemHasSpecial(player.inventory, key, player.unarmed) ||
     !player.alive ||
     player.hurtTimer > 0 ||
     player.movement.isDodging ||
@@ -415,11 +520,17 @@ export function commandSpecialAttack(player: PlayerCharacter, key: SpecialAttack
     return false;
   }
   const weapon = getEquippedWeaponDefinition(player.inventory);
-  const weaponSet: WeaponSpecialSet = weapon?.category === 'ranged' ? 'bow' : 'sword';
-  if (weaponSet === 'sword' && player.bow.isAttacking && player.bow.phase !== 'recovery') {
+  const weaponSet: WeaponSpecialSet =
+    weapon?.category === 'ranged' ? 'bow' : weapon?.category === 'melee' ? 'sword' : 'unarmed';
+  if ((weaponSet === 'sword' || weaponSet === 'unarmed') && player.bow.isAttacking && player.bow.phase !== 'recovery') {
     return false;
   }
   if (weaponSet === 'bow' && player.bow.isAttacking && player.bow.phase === 'active') {
+    return false;
+  }
+  const unarmedSpec =
+    weaponSet === 'unarmed' ? getUnarmedSpecialSpecForSlot(player.unarmed, key) : null;
+  if (weaponSet === 'unarmed' && !unarmedSpec) {
     return false;
   }
   if (player.sword.isAttacking) {
@@ -438,6 +549,8 @@ export function commandSpecialAttack(player: PlayerCharacter, key: SpecialAttack
     weaponSet,
     player.aimTarget3D,
     player.aimRayDir,
+    0.5,
+    unarmedSpec,
   );
   if (started) {
     player.state = key === 'z' ? 'specialZ' : key === 'x' ? 'specialX' : 'specialC';
@@ -446,13 +559,14 @@ export function commandSpecialAttack(player: PlayerCharacter, key: SpecialAttack
 }
 
 /**
- * Holds or releases defensive guard stance (RMB) when the equipped weapon supports defense.
+ * Holds or releases defensive guard stance (RMB) when the active combat style supports defense
+ * (melee weapon guard or unarmed martial arm guard).
  */
 export function commandSetDefending(player: PlayerCharacter, held: boolean): void {
   if (held && player.special.phase === 'charging') {
     commandCancelSpecialCharge(player);
   }
-  const weapon = getEquippedWeaponDefinition(player.inventory);
+  const weapon = getEffectiveCombatWeaponDefinition(player.inventory);
   if (!player.alive || !weapon || !weapon.supportsDefense) {
     player.defendHeld = false;
     player.isDefending = false;
@@ -461,6 +575,7 @@ export function commandSetDefending(player: PlayerCharacter, held: boolean): voi
   player.defendHeld = held;
   if (
     held &&
+    player.guardBreakTimer <= 0 &&
     player.movement.isGrounded &&
     !player.movement.isDodging &&
     player.hurtTimer <= 0 &&
@@ -473,8 +588,11 @@ export function commandSetDefending(player: PlayerCharacter, held: boolean): voi
     if (player.bow.isAttacking) {
       cancelBowAttack(player.bow);
     }
+    if (!player.isDefending) {
+      player.guardHoldTimer = 0;
+    }
     player.isDefending = true;
-  } else if (!held) {
+  } else if (!held || player.guardBreakTimer > 0) {
     player.isDefending = false;
   }
 }
@@ -519,7 +637,11 @@ export function commandDodge(player: PlayerCharacter, overrideDir: Vec2 | null =
 
   const started = tryStartDodge(player.movement, overrideDir, DEFAULT_DODGE_CONFIG);
   if (started) {
+    const hadComboMomentum = player.sword.comboResetTimer > 0 || player.sword.isAttacking;
     cancelSwordAttack(player.sword, false);
+    if (hadComboMomentum) {
+      player.sword.comboResetTimer = Math.max(player.sword.comboResetTimer, 0.72);
+    }
     cancelBowAttack(player.bow);
     cancelSpecialAttack(player.special);
     player.isDefending = false;
@@ -579,28 +701,47 @@ export function applyDamageToPlayer(
   player: PlayerCharacter,
   amount: number,
   attackerPos: Vec2,
+  opts?: { isHeavy?: boolean },
 ): PlayerDamageResult {
   if (!player.alive || isDodgeInvulnerable(player.movement, DEFAULT_DODGE_CONFIG)) {
-    return { damaged: false, blocked: false, finalDamage: 0 };
+    return { damaged: false, blocked: false, guardBroken: false, finalDamage: 0 };
   }
 
   const frontalBlock =
     player.isDefending &&
+    player.guardBreakTimer <= 0 &&
     player.movement.isGrounded &&
     !player.movement.isDodging &&
     isAttackFromFront({ x: player.movement.x, z: player.movement.z }, player.movement.yaw, attackerPos);
 
+  const combatWeapon = getEffectiveCombatWeaponDefinition(player.inventory);
+  const isUnarmed = combatWeapon?.id === 'unarmed_fists';
+  const blockScale = isUnarmed ? 0.4 : 0.2;
+
   const equipStats = computeEquippedStatSummary(player.inventory);
   const armorMitigated = Math.max(1, Math.round(amount * (1 - equipStats.defenseBonus)));
-  const finalDamage = frontalBlock ? Math.max(1, Math.round(armorMitigated * 0.2)) : armorMitigated;
+
+  let guardBroken = false;
+  if (frontalBlock) {
+    const isHeavy = Boolean(opts?.isHeavy) || amount >= 24;
+    const poiseDrain = isHeavy ? amount * 1.45 : amount * 0.85;
+    player.guardPoise = Math.max(0, player.guardPoise - poiseDrain);
+    guardBroken = player.guardPoise <= 0;
+  }
+
+  const finalDamage = guardBroken
+    ? Math.max(1, Math.round(armorMitigated * (isUnarmed ? 0.75 : 0.55)))
+    : frontalBlock
+      ? Math.max(1, Math.round(armorMitigated * blockScale))
+      : armorMitigated;
 
   player.hp = Math.max(0, player.hp - finalDamage);
-  player.hitFlashTimer = frontalBlock ? 0.08 : 0.16;
+  player.hitFlashTimer = frontalBlock && !guardBroken ? 0.08 : 0.16;
 
   const dx = player.movement.x - attackerPos.x;
   const dz = player.movement.z - attackerPos.z;
   const len = Math.max(0.001, Math.hypot(dx, dz));
-  const kbPower = frontalBlock ? 1.6 : 4.4;
+  const kbPower = guardBroken ? 5.2 : frontalBlock ? (isUnarmed ? 2.4 : 1.6) : 4.4;
   player.knockbackVx = (dx / len) * kbPower;
   player.knockbackVz = (dz / len) * kbPower;
 
@@ -609,25 +750,43 @@ export function applyDamageToPlayer(
     player.state = 'death';
     player.deathTimer = 0;
     player.isDefending = false;
+    player.counterWindowTimer = 0;
     cancelSwordAttack(player.sword, true);
     cancelBowAttack(player.bow);
     cancelSpecialAttack(player.special);
     setMoveDirection(player.movement, 0, 0);
-    return { damaged: true, blocked: frontalBlock, finalDamage };
+    return { damaged: true, blocked: frontalBlock && !guardBroken, guardBroken, finalDamage };
   }
 
-  if (frontalBlock) {
+  if (frontalBlock && !guardBroken) {
     player.blockFlashTimer = 0.28;
-    return { damaged: true, blocked: true, finalDamage };
+    if (isUnarmed) {
+      player.counterWindowTimer = player.guardHoldTimer <= 0.32 ? 0.95 : 0.72;
+    }
+    return {
+      damaged: true,
+      blocked: true,
+      guardBroken: false,
+      counterWindowGranted: isUnarmed,
+      finalDamage,
+    };
   }
 
-  // Unblocked hit interrupts cleanly
+  // Unblocked hit or Guard Break interrupts cleanly
   player.isDefending = false;
+  if (guardBroken) {
+    player.defendHeld = false;
+    player.guardBreakTimer = 0.58;
+    player.counterWindowTimer = 0;
+    player.guardPoise = player.maxGuardPoise * 0.5;
+    player.hurtTimer = 0.34;
+  } else {
+    player.hurtTimer = 0.22;
+  }
   cancelSwordAttack(player.sword, false);
   cancelBowAttack(player.bow);
   cancelSpecialAttack(player.special);
-  player.hurtTimer = 0.22;
-  return { damaged: true, blocked: false, finalDamage };
+  return { damaged: true, blocked: false, guardBroken, finalDamage };
 }
 
 export function stepPlayerCharacter(
@@ -684,26 +843,52 @@ export function stepPlayerCharacter(
   if (player.toolWorkTimer > 0) {
     player.toolWorkTimer = Math.max(0, player.toolWorkTimer - dt);
   }
+  if (player.guardBreakTimer > 0) {
+    player.guardBreakTimer = Math.max(0, player.guardBreakTimer - dt);
+  }
+  if (player.counterWindowTimer > 0) {
+    player.counterWindowTimer = Math.max(0, player.counterWindowTimer - dt);
+  }
+  if (player.airAttackCooldown > 0) {
+    player.airAttackCooldown = Math.max(0, player.airAttackCooldown - dt);
+  }
 
   syncPlayerEquipmentStats(player);
 
   const equippedWeapon = getEquippedWeaponDefinition(player.inventory);
   const effectiveWeapon = getEffectiveCombatWeaponDefinition(player.inventory);
+  const desiredMaxGuardPoise = effectiveWeapon?.id === 'unarmed_fists' ? 36 : 65;
+  if (player.maxGuardPoise !== desiredMaxGuardPoise) {
+    player.maxGuardPoise = desiredMaxGuardPoise;
+    player.guardPoise = Math.min(desiredMaxGuardPoise, player.guardPoise);
+  }
+
   syncSpecialWeaponSet(
     player.special,
-    equippedWeapon?.category === 'ranged' ? 'bow' : 'sword',
+    equippedWeapon?.category === 'ranged'
+      ? 'bow'
+      : equippedWeapon?.category === 'melee'
+        ? 'sword'
+        : 'unarmed',
   );
 
-  // Re-evaluate held defense once hurt/dodge/swing/landing finishes
+  // Re-evaluate held defense once hurt/dodge/swing/landing/guardBreak finishes
   player.isDefending =
-    Boolean(equippedWeapon?.supportsDefense) &&
+    Boolean(effectiveWeapon?.supportsDefense) &&
     player.defendHeld &&
+    player.guardBreakTimer <= 0 &&
     player.movement.isGrounded &&
     !player.movement.isDodging &&
     player.hurtTimer <= 0 &&
     !player.sword.isAttacking &&
     !player.bow.isAttacking &&
     !player.special.isExecuting;
+
+  player.guardHoldTimer = player.isDefending ? player.guardHoldTimer + dt : 0;
+  if (player.guardBreakTimer <= 0 && player.guardPoise < player.maxGuardPoise) {
+    const regenRate = player.isDefending ? 6 : 18;
+    player.guardPoise = Math.min(player.maxGuardPoise, player.guardPoise + regenRate * dt);
+  }
 
   // Apply knockback decay
   if (Math.abs(player.knockbackVx) > 0.05 || Math.abs(player.knockbackVz) > 0.05) {
@@ -863,6 +1048,7 @@ export function stepPlayerCharacter(
       const { chargeConfig } = getSpecialActivationConfig(
         player.special.weaponSet,
         player.special.activeKey,
+        player.special.activeUnarmedSpec,
       );
       moveSpeedScale = chargeConfig?.moveScaleWhileCharging ?? 0.56;
       canTurn = true;
@@ -927,6 +1113,16 @@ export function stepPlayerCharacter(
   if (player.movement.water.isSwimming) {
     cancelActiveWeaponActions(player, false);
     player.isDefending = false;
+    player.counterWindowTimer = 0;
+  }
+
+  if (movRes.justLanded && player.sword.isAttacking && player.sword.isAerialAttack && player.sword.phase === 'recovery') {
+    cancelSwordAttack(player.sword, false);
+    player.sword.nextComboStepIndex = 1;
+    player.sword.comboResetTimer = Math.max(player.sword.comboResetTimer, 0.56);
+  }
+  if (movRes.justLanded || (player.movement.isGrounded && !player.sword.isAerialAttack)) {
+    player.airAttackUsedInAir = false;
   }
 
   const oxyTick = stepWaterOxygenAndPressure(player.movement.water, dt);
@@ -967,6 +1163,8 @@ export function stepPlayerCharacter(
         : player.bow.phase === 'active'
           ? 'bowRelease'
           : 'bowRecover';
+  } else if (player.sword.isAttacking && player.sword.isAerialAttack) {
+    player.state = swordEvents.step.stateName;
   } else if (!player.movement.isGrounded) {
     player.state = player.movement.vy > 0.6 ? 'jump' : 'fall';
   } else if (player.hurtTimer > 0) {

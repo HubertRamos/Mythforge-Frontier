@@ -21,6 +21,10 @@ export type CharacterState =
   | 'attack1'
   | 'attack2'
   | 'attack3'
+  | 'attack4'
+  | 'attack5'
+  | 'airAttack'
+  | 'counterAttack'
   | 'bowDraw'
   | 'bowRelease'
   | 'bowRecover'
@@ -158,10 +162,21 @@ export interface BowComboStep {
   moveSpeedScaleDuringDraw: number;
 }
 
+export type UnarmedStrikeKind =
+  | 'punch_right'
+  | 'punch_left'
+  | 'hook'
+  | 'elbow'
+  | 'front_kick'
+  | 'side_kick'
+  | 'aerial_kick'
+  | 'counter';
+
 export interface SwordComboStep {
-  step: 1 | 2 | 3;
+  step: number;
   name: string;
-  stateName: 'attack1' | 'attack2' | 'attack3';
+  stateName: 'attack1' | 'attack2' | 'attack3' | 'attack4' | 'attack5' | 'airAttack' | 'counterAttack';
+  strikeKind?: UnarmedStrikeKind;
   shape: SwordHitboxShape;
   windup: number;
   activeDuration: number;
@@ -176,6 +191,7 @@ export interface SwordComboStep {
   attackKind?: AttackKind;
   knockback: number;
   lungeSpeed: number;
+  interruptsWindup?: boolean;
 }
 
 export interface CameraConfig {
@@ -199,7 +215,12 @@ export type AbilityIconId =
   | 'rupture_wave'
   | 'explosive_arrow'
   | 'arrow_rain'
-  | 'piercing_arrow';
+  | 'piercing_arrow'
+  | 'unarmed_hook'
+  | 'unarmed_spin_kick'
+  | 'unarmed_knee'
+  | 'unarmed_charged_punch'
+  | 'unarmed_body_charge';
 export type EquipmentKind =
   | 'sword'
   | 'bow'
@@ -487,7 +508,10 @@ export interface HUDStateSnapshot {
   inventory: InventoryHudSnapshot;
   activeZoneLabel: string | null;
   isDefending: boolean;
-  comboStep: 0 | 1 | 2 | 3;
+  comboStep: number;
+  unarmedCounterReady?: boolean;
+  unarmedGuardBroken?: boolean;
+  unarmedPracticeHits?: number;
   damageDealt: number;
   damageTaken: number;
   elapsedSeconds: number;

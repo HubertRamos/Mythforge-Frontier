@@ -44,6 +44,7 @@ import {
   spawnProjectile,
   stepProjectiles,
 } from './projectileSystem';
+import { recordUnarmedPracticeHit, UnarmedUnlockResult } from './unarmedTechniques';
 import { VoxelColliderQuery } from '../world/chunkSystem';
 
 export interface CombatDamagePopupTrigger {
@@ -121,6 +122,9 @@ export interface CombatFrameEvents {
   playerWaterExited: boolean;
   playerWaterDamage: { damage: number; reason: 'drowning' | 'pressure'; killed: boolean } | null;
   playerBlocked: { damage: number; hitX: number; hitZ: number } | null;
+  playerGuardBroken?: boolean;
+  playerCounterHit?: boolean;
+  unarmedUnlockedTechniques: UnarmedUnlockResult[];
   enemyWindupStarted: EnemyAttackType | null;
   enemyAttackStarted: EnemyAttackType | null;
   playerHurt: { damage: number; killed: boolean } | null;
@@ -177,6 +181,9 @@ export function stepCombatSimulation(
     playerWaterExited: false,
     playerWaterDamage: null,
     playerBlocked: null,
+    playerGuardBroken: false,
+    playerCounterHit: false,
+    unarmedUnlockedTechniques: [],
     enemyWindupStarted: null,
     enemyAttackStarted: null,
     playerHurt: null,
@@ -254,15 +261,17 @@ export function stepCombatSimulation(
     events.playerSwordSwingStarted = swordTick.step.step;
   }
 
-  // 1. Basic 3-hit melee (sword or unarmed fists) multi-target hit detection
+  // 1. Basic melee (sword 3-hit or unarmed 5-hit/aerial/counter) multi-target hit detection
   if (swordTick.canCheckHit) {
     const combatWeapon = equippedWeapon ?? getEffectiveCombatWeaponDefinition(player.inventory);
+    const isUnarmed = combatWeapon?.id === 'unarmed_fists';
     const baseDmg = combatWeapon?.baseDamage ?? swordTick.step.damage;
     const attackMult = swordTick.step.damageMultiplier ?? swordTick.step.damage / Math.max(1, baseDmg);
     const critChance = combatWeapon?.critChance ?? COMBAT_BALANCE.weapons.sword.critChance;
     const critMult = combatWeapon?.critMultiplier ?? COMBAT_BALANCE.weapons.sword.critMultiplier;
-    const poiseDmg = swordTick.step.poiseDamage ?? (swordTick.step.step === 3 ? 2.2 : 1);
-    const attackKind = swordTick.step.attackKind ?? (swordTick.step.step === 3 ? 'heavy' : 'light');
+    const poiseDmg = swordTick.step.poiseDamage ?? (swordTick.step.step >= 3 ? 2.2 : 1);
+    const attackKind = swordTick.step.attackKind ?? (swordTick.step.step >= 3 ? 'heavy' : 'light');
+    const isHeavyVisual = attackKind === 'heavy' || swordTick.step.step >= 3;
 
     for (let eIdx = 0; eIdx < enemies.length; eIdx++) {
       const enemy = enemies[eIdx];
@@ -290,9 +299,20 @@ export function stepCombatSimulation(
         attackerPos: { x: player.movement.x, z: player.movement.z },
         modifiers: effectiveModifiers,
         suppressCrit: options?.suppressCrits,
+        isUnarmed,
+        interruptOnHit: Boolean(swordTick.step.interruptsWindup),
       });
 
       if (dmgRes.damaged) {
+        if (isUnarmed) {
+          const unlocks = recordUnarmedPracticeHit(player.unarmed, 1);
+          if (unlocks.length > 0) {
+            events.unarmedUnlockedTechniques.push(...unlocks);
+          }
+          if (player.sword.isCounterAttack) {
+            events.playerCounterHit = true;
+          }
+        }
         const hitX = (player.movement.x + enemy.x) * 0.5;
         const hitZ = (player.movement.z + enemy.z) * 0.5;
         events.playerSwordHitEnemy = {
@@ -311,17 +331,17 @@ export function stepCombatSimulation(
           worldZ: enemy.z,
           amount: dmgRes.finalDamage,
           isCritical: dmgRes.isCritical,
-          isHeavy: swordTick.step.step === 3,
+          isHeavy: isHeavyVisual,
           isPlayerHurt: false,
           isBlocked: false,
         });
         events.recommendedHitstop = Math.max(
           events.recommendedHitstop,
-          dmgRes.killed ? 0.065 : swordTick.step.step === 3 ? 0.05 : 0.03,
+          dmgRes.killed ? 0.065 : isHeavyVisual ? 0.05 : 0.03,
         );
         events.recommendedShake = Math.max(
           events.recommendedShake,
-          dmgRes.killed ? 0.55 : swordTick.step.step === 3 ? 0.42 : 0.22,
+          dmgRes.killed ? 0.55 : isHeavyVisual ? 0.42 : 0.22,
         );
       }
     }
@@ -529,11 +549,14 @@ export function stepCombatSimulation(
   // 3. Special Attack melee hit detection across all enemies (Set-tracked multi-target)
   if (specialTick.canCheckMeleeHit && specialTick.spec) {
     const spec = specialTick.spec;
+    const isUnarmedSpecial = player.special.weaponSet === 'unarmed';
+    const unarmedSpec = player.special.activeUnarmedSpec;
     const spMeta = COMBAT_BALANCE.specialMultipliers[spec.key];
     const scaledCharge = computeScaledChargeValues(
-      'sword',
+      player.special.weaponSet,
       spec.key,
       player.special.releaseChargeRatio,
+      unarmedSpec,
     );
     const effectiveSpec =
       scaledCharge.rangeScale === 1
@@ -561,18 +584,26 @@ export function stepCombatSimulation(
       player.special.hitEnemyIds.add(enemy.id);
       const dmgRes = applyDamageToEnemy(enemy, {
         baseDamage: Math.round(spec.damage * scaledCharge.damageScale),
-        attackMultiplier: spMeta.damageMultiplier,
+        attackMultiplier: isUnarmedSpecial ? 1.0 : spMeta.damageMultiplier,
         attackKind: 'special',
-        critChance: spMeta.critChance,
-        critMultiplier: spMeta.critMultiplier,
+        critChance: isUnarmedSpecial ? COMBAT_BALANCE.weapons.unarmed.critChance + 0.04 : spMeta.critChance,
+        critMultiplier: isUnarmedSpecial ? COMBAT_BALANCE.weapons.unarmed.critMultiplier : spMeta.critMultiplier,
         poiseDamage: spec.poiseDamage,
         knockback: spec.knockback,
         attackerPos: { x: player.movement.x, z: player.movement.z },
         modifiers: effectiveModifiers,
         suppressCrit: options?.suppressCrits,
+        isUnarmed: isUnarmedSpecial,
+        interruptOnHit: Boolean(isUnarmedSpecial && unarmedSpec?.interruptsWindup),
       });
 
       if (dmgRes.damaged) {
+        if (isUnarmedSpecial) {
+          const unlocks = recordUnarmedPracticeHit(player.unarmed, 1);
+          if (unlocks.length > 0) {
+            events.unarmedUnlockedTechniques.push(...unlocks);
+          }
+        }
         events.playerSpecialHitEnemy = {
           enemyId: enemy.id,
           key: spec.key,
@@ -700,8 +731,16 @@ export function stepCombatSimulation(
     if (enemyResult.startedAttack) events.enemyAttackStarted = enemyResult.startedAttack;
 
     if (enemyResult.dealtDamage > 0) {
-      const dmgRes = applyDamageToPlayer(player, enemyResult.dealtDamage, { x: enemy.x, z: enemy.z });
+      const dmgRes = applyDamageToPlayer(
+        player,
+        enemyResult.dealtDamage,
+        { x: enemy.x, z: enemy.z },
+        { isHeavy: enemyResult.dealtDamage >= 24 },
+      );
       if (dmgRes.damaged) {
+        if (dmgRes.guardBroken) {
+          events.playerGuardBroken = true;
+        }
         if (dmgRes.blocked) {
           events.playerBlocked = {
             damage: dmgRes.finalDamage,
@@ -731,7 +770,7 @@ export function stepCombatSimulation(
             worldZ: player.movement.z,
             amount: dmgRes.finalDamage,
             isCritical: false,
-            isHeavy: enemyResult.dealtDamage >= 24,
+            isHeavy: enemyResult.dealtDamage >= 24 || Boolean(dmgRes.guardBroken),
             isPlayerHurt: true,
             isBlocked: false,
           });

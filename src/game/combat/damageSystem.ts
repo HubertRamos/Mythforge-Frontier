@@ -29,6 +29,8 @@ export interface DamageCalculationRequest {
   rollValue?: number;
   forceCrit?: boolean;
   suppressCrit?: boolean;
+  isUnarmed?: boolean;
+  interruptOnHit?: boolean;
 }
 
 export interface TargetDefenseProfile {
@@ -36,6 +38,7 @@ export interface TargetDefenseProfile {
   knockbackResistance: number; // 0..0.85
   damageTakenMultiplier?: number;
   isArmoredState?: boolean;
+  unarmedArmorPenalty?: number;
 }
 
 export interface DamageResolution {
@@ -77,14 +80,16 @@ export function calculateCombatDamage(
 
   const armorMitigation = clamp(targetDefense.armorMitigation, 0, 0.85);
   const takenMult = Math.max(0.1, targetDefense.damageTakenMultiplier ?? 1.0);
-  const mitigatedDamage = rawDamage * (1 - armorMitigation) * takenMult;
+  const unarmedPenalty = req.isUnarmed ? clamp(targetDefense.unarmedArmorPenalty ?? 0, 0, 0.65) : 0;
+  const mitigatedDamage = rawDamage * (1 - armorMitigation) * (1 - unarmedPenalty) * takenMult;
   const finalDamage = Math.max(1, Math.round(mitigatedDamage));
 
   const kbResist = clamp(targetDefense.knockbackResistance, 0, 0.85);
   const stateArmorScale = targetDefense.isArmoredState ? 0.35 : 1.0;
   const effectiveKnockback = req.knockback * kbMult * (1 - kbResist) * stateArmorScale;
 
-  const effectivePoiseDamage = req.poiseDamage * poiseMult * (isCritical ? 1.2 : 1.0);
+  const effectivePoiseDamage =
+    req.poiseDamage * poiseMult * (isCritical ? 1.2 : 1.0) * (1 - unarmedPenalty * 0.65);
 
   const reactionBias: HitReactionKind =
     req.attackKind === 'special' || req.attackKind === 'heavy'

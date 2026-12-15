@@ -61,6 +61,11 @@ import { stepCombatSimulation } from '../combat/combatSystem';
 import { calculateCombatDamage } from '../combat/damageSystem';
 import { createProjectileWorld, ProjectileWorld } from '../combat/projectileSystem';
 import {
+  recordUnarmedPracticeHit,
+  sanitizeUnarmedProgressionState,
+  serializeUnarmedProgression,
+} from '../combat/unarmedTechniques';
+import {
   FREE_BUILD_CONFIG,
   GameEnvironmentConfig,
   WORLD_EXPLORATION_CONFIG,
@@ -320,7 +325,11 @@ import {
   predictBowTrajectoryImpact,
 } from '../weapons/bowWeapon';
 import { getActiveComboStep, SWORD_COMBO_STEPS } from '../weapons/swordWeapon';
-import { resolveArrowRainTargetPoint } from '../weapons/specialAttacks';
+import {
+  computeScaledChargeValues,
+  getActiveSpecialSpec,
+  resolveArrowRainTargetPoint,
+} from '../weapons/specialAttacks';
 import { PLAYER_INITIAL_YAW, PLAYER_RADIUS } from './arenaData';
 import {
   ChunkMotionHint,
@@ -2140,6 +2149,7 @@ export class WorldEngine {
       ? sanitizeStarterProgressionSave(restoredSave.coins, restoredSave.starterQuest)
       : createInitialStarterProgressionState();
     if (restoredSave) {
+      this.player.unarmed = sanitizeUnarmedProgressionState(restoredSave.unarmedProgression);
       if (restoredSave.inventory) {
         restorePlayerInventoryFromSerialized(
           this.player.inventory,
@@ -4642,15 +4652,41 @@ export class WorldEngine {
         this.bowChargeMidPlayed = false;
         this.sound.playBowDraw((this.player.bow.currentStepIndex + 1) as 1 | 2 | 3);
       } else {
-        const step = this.player.sword.currentStepIndex + 1;
-        this.sound.playSwordSwing(step);
-        if (getEquippedWeaponDefinition(this.player.inventory)?.category === 'melee') {
+        const equippedMelee = getEquippedWeaponDefinition(this.player.inventory)?.category === 'melee';
+        if (equippedMelee) {
+          const step = this.player.sword.currentStepIndex + 1;
+          this.sound.playSwordSwing(step);
           this.animController.triggerSlashArc(
             this.player.movement.x,
             this.player.movement.y,
             this.player.movement.z,
             this.player.sword.swingYaw,
             step,
+          );
+        } else {
+          const activeStep = getActiveComboStep(
+            this.player.sword,
+            COMBAT_BALANCE.weapons.unarmed.steps,
+          );
+          const isKick =
+            activeStep.strikeKind === 'front_kick' ||
+            activeStep.strikeKind === 'side_kick' ||
+            activeStep.strikeKind === 'aerial_kick';
+          this.sound.playUnarmedSwing(isKick);
+          const kind = this.player.sword.isAerialAttack
+            ? 'aerial'
+            : this.player.sword.isCounterAttack
+              ? 'counter'
+              : isKick
+                ? 'kick'
+                : 'punch';
+          this.animController.triggerUnarmedVfx(
+            kind,
+            this.player.movement.x,
+            this.player.movement.y,
+            this.player.movement.z,
+            this.player.sword.swingYaw,
+            activeStep.step,
           );
         }
       }
@@ -6008,11 +6044,21 @@ export class WorldEngine {
 
     for (let i = 0; i < faunaStep.attacks.length; i++) {
       const atk = faunaStep.attacks[i];
-      const dmgRes = applyDamageToPlayer(this.player, atk.damage, { x: atk.x, z: atk.z });
+      const dmgRes = applyDamageToPlayer(
+        this.player,
+        atk.damage,
+        { x: atk.x, z: atk.z },
+        { isHeavy: atk.damage >= 24 },
+      );
       if (dmgRes.damaged) {
         this.damageTaken += dmgRes.finalDamage;
-        if (dmgRes.blocked) {
+        if (dmgRes.guardBroken) {
+          this.sound.playGuardBreak();
+        } else if (dmgRes.blocked) {
           this.sound.playGuardBlock();
+          if (dmgRes.counterWindowGranted) {
+            this.sound.playCounterParry();
+          }
         } else {
           this.sound.playPlayerHurt();
         }
@@ -6023,7 +6069,7 @@ export class WorldEngine {
           worldZ: this.player.movement.z,
           amount: dmgRes.finalDamage,
           isCritical: false,
-          isHeavy: false,
+          isHeavy: Boolean(dmgRes.guardBroken),
           isPlayerHurt: true,
           isBlocked: dmgRes.blocked,
           age: 0,
@@ -6099,8 +6145,9 @@ export class WorldEngine {
     }
 
     if (events.playerSwordSwingStarted) {
-      this.sound.playSwordSwing(events.playerSwordSwingStarted);
-      if (getEquippedWeaponDefinition(this.player.inventory)?.category === 'melee') {
+      const equippedMelee = getEquippedWeaponDefinition(this.player.inventory)?.category === 'melee';
+      if (equippedMelee) {
+        this.sound.playSwordSwing(events.playerSwordSwingStarted);
         this.animController.triggerSlashArc(
           this.player.movement.x,
           this.player.movement.y,
@@ -6108,7 +6155,37 @@ export class WorldEngine {
           this.player.sword.swingYaw,
           events.playerSwordSwingStarted,
         );
+      } else {
+        const activeStep = getActiveComboStep(
+          this.player.sword,
+          COMBAT_BALANCE.weapons.unarmed.steps,
+        );
+        const isKick =
+          activeStep.strikeKind === 'front_kick' ||
+          activeStep.strikeKind === 'side_kick' ||
+          activeStep.strikeKind === 'aerial_kick';
+        this.sound.playUnarmedSwing(isKick);
+        const kind = this.player.sword.isAerialAttack
+          ? 'aerial'
+          : this.player.sword.isCounterAttack
+            ? 'counter'
+            : isKick
+              ? 'kick'
+              : 'punch';
+        this.animController.triggerUnarmedVfx(
+          kind,
+          this.player.movement.x,
+          this.player.movement.y,
+          this.player.movement.z,
+          this.player.sword.swingYaw,
+          activeStep.step,
+        );
       }
+    }
+
+    if (events.unarmedUnlockedTechniques.length > 0) {
+      this.buildingManager.setStatusBanner(events.unarmedUnlockedTechniques[0].message, 3.4);
+      this.sound.playCounterParry();
     }
 
     if (
@@ -6185,6 +6262,17 @@ export class WorldEngine {
             dir.z,
           );
         }
+      } else if (events.playerSpecialEnteredActiveWeaponSet === 'unarmed') {
+        const style = this.player.special.activeUnarmedSpec?.animationStyle;
+        this.sound.playUnarmedSwing(style === 'spinning_kick' || style === 'knee_strike');
+        this.animController.triggerUnarmedVfx(
+          'special',
+          this.player.movement.x,
+          this.player.movement.y,
+          this.player.movement.z,
+          this.player.special.swingYaw,
+          style,
+        );
       } else {
         this.sound.playSpecialCast(key);
         this.animController.triggerSpecialVfx(
@@ -7020,7 +7108,7 @@ export class WorldEngine {
     const equippedWeapon = getEquippedWeaponDefinition(this.player.inventory);
     const activeZoneLabel = this.resolveWorldZoneLabel();
     const comboStep = this.player.sword.isAttacking
-      ? ((this.player.sword.currentStepIndex + 1) as 1 | 2 | 3)
+      ? this.player.sword.currentStepIndex + 1
       : this.player.bow.isAttacking
         ? getActiveBowComboStep(this.player.bow).step
         : 0;
@@ -7121,6 +7209,8 @@ export class WorldEngine {
       `${this.rangedAimBlocked}|${this.rangedTargetDistance ?? ''}|` +
       `${this.rangedPredictedScreenX?.toFixed(3) ?? ''},${this.rangedPredictedScreenY?.toFixed(3) ?? ''}|` +
       `${cds.z.toFixed(1)},${cds.x.toFixed(1)},${cds.c.toFixed(1)}|` +
+      `${this.player.unarmed.unlockedIds.join(',')},${this.player.unarmed.equippedSlots.z ?? ''},${this.player.unarmed.equippedSlots.x ?? ''},${this.player.unarmed.equippedSlots.c ?? ''}|` +
+      `${this.player.counterWindowTimer > 0},${this.player.guardBreakTimer > 0}|` +
       `${this.player.special.isExecuting},${this.player.special.isCharging},${this.player.special.chargeRatio.toFixed(2)}|` +
       `${buildingSnap.active},${buildingSnap.catalogOpen},${buildingSnap.selectedBarIndex},${buildingSnap.placedCount},` +
       `${buildingSnap.isValidPlacement},${buildingSnap.targetBuilding?.id ?? ''},${buildingSnap.targetBuilding?.isDoorOpen ?? ''},` +
@@ -7187,6 +7277,7 @@ export class WorldEngine {
       equippedAbilities: buildEquippedAbilitiesHudView(
         this.player.inventory,
         this.player.special,
+        this.player.unarmed,
       ),
       building: buildingSnap,
       terraforming: terraformingSnap,
@@ -7219,6 +7310,9 @@ export class WorldEngine {
       inventory: buildInventoryHudSnapshot(this.player.inventory, nearbyStationTypes),
       activeZoneLabel,
       isDefending: this.player.isDefending,
+      unarmedCounterReady: this.player.counterWindowTimer > 0,
+      unarmedGuardBroken: this.player.guardBreakTimer > 0,
+      unarmedPracticeHits: this.player.unarmed.practiceHits,
       comboStep,
       damageDealt: roundedDealt,
       damageTaken: roundedTaken,
@@ -7733,11 +7827,14 @@ export class WorldEngine {
   }
 
   private resolvePlayerCombatAgainstFauna(): void {
-    const swingKey = this.player.sword.isAttacking && this.player.sword.phase === 'active'
-      ? `sword:${this.player.sword.currentStepIndex}:${Math.round(this.player.sword.swingYaw * 100)}`
-      : this.player.special.isExecuting && this.player.special.phase === 'active' && this.player.special.weaponSet === 'sword'
-        ? `spec:${this.player.special.activeKey}`
-        : '';
+    const swingKey =
+      this.player.sword.isAttacking && this.player.sword.phase === 'active'
+        ? `melee:${this.player.sword.isAerialAttack ? 'air' : this.player.sword.isCounterAttack ? 'cnt' : this.player.sword.currentStepIndex}:${Math.round(this.player.sword.swingYaw * 100)}`
+        : this.player.special.isExecuting &&
+            this.player.special.phase === 'active' &&
+            (this.player.special.weaponSet === 'sword' || this.player.special.weaponSet === 'unarmed')
+          ? `spec:${this.player.special.weaponSet}:${this.player.special.activeKey}`
+          : '';
 
     if (swingKey !== this.lastFaunaSwingKey) {
       this.faunaHitThisSwing.clear();
@@ -7755,29 +7852,32 @@ export class WorldEngine {
       const fwdX = Math.sin(yaw);
       const fwdZ = Math.cos(yaw);
       const combatWeapon = getEffectiveCombatWeaponDefinition(this.player.inventory);
+      const isUnarmed = !combatWeapon || combatWeapon.id === 'unarmed_fists';
       const activeMeleeStep = this.player.sword.isAttacking
         ? getActiveComboStep(this.player.sword, combatWeapon?.meleeCombo ?? SWORD_COMBO_STEPS)
         : null;
+      const activeSpecialSpec =
+        !activeMeleeStep && this.player.special.isExecuting
+          ? getActiveSpecialSpec(this.player.special)
+          : null;
+      const scaledSpecial =
+        activeSpecialSpec && this.player.special.activeKey
+          ? computeScaledChargeValues(
+              this.player.special.weaponSet,
+              this.player.special.activeKey,
+              this.player.special.releaseChargeRatio,
+              this.player.special.activeUnarmedSpec,
+            )
+          : null;
       const equipStats = computeEquippedStatSummary(this.player.inventory);
-      const dmgRes = calculateCombatDamage(
-        {
-          baseDamage: combatWeapon?.baseDamage ?? COMBAT_BALANCE.weapons.unarmed.baseDamage,
-          attackMultiplier: activeMeleeStep ? (activeMeleeStep.damageMultiplier ?? 1.0) : 1.35,
-          attackKind: activeMeleeStep?.attackKind ?? 'special',
-          critChance: combatWeapon?.critChance ?? COMBAT_BALANCE.weapons.unarmed.critChance,
-          critMultiplier: combatWeapon?.critMultiplier ?? COMBAT_BALANCE.weapons.unarmed.critMultiplier,
-          poiseDamage: activeMeleeStep?.poiseDamage ?? 24,
-          knockback: activeMeleeStep?.knockback ?? 4,
-          attackerPos: { x: this.player.movement.x, z: this.player.movement.z },
-          modifiers: {
-            flatDamageBonus: equipStats.attackBonus,
-            critChanceBonus: equipStats.critChanceBonus,
-          },
-        },
-        { armorMitigation: 0, knockbackResistance: 0 },
-      );
-      const weaponDmg = dmgRes.finalDamage;
-      const maxHitDist = activeMeleeStep ? activeMeleeStep.range : 2.85;
+      const maxHitDist = activeMeleeStep
+        ? activeMeleeStep.range
+        : activeSpecialSpec && scaledSpecial
+          ? activeSpecialSpec.range * scaledSpecial.rangeScale
+          : 2.85;
+      const isWideSpin =
+        this.player.special.activeKey === 'x' ||
+        this.player.special.activeUnarmedSpec?.animationStyle === 'spinning_kick';
 
       for (let i = 0; i < nearby.length; i++) {
         const actor = nearby[i];
@@ -7788,19 +7888,64 @@ export class WorldEngine {
         const sp = FAUNA_CATALOG[actor.speciesId];
         if (dist > maxHitDist + sp.radius) continue;
         const dot = dist > 0.05 ? (dx * fwdX + dz * fwdZ) / dist : 1;
-        if (dot < 0.12 && this.player.special.activeKey !== 'x') continue;
+        if (dot < 0.12 && !isWideSpin) continue;
         if (Math.abs(actor.y - this.player.movement.y) > 3.2) continue;
+
+        const unarmedArmorPenalty =
+          actor.speciesId === 'ember_golem'
+            ? 0.45
+            : actor.speciesId === 'highland_aurochs'
+              ? 0.35
+              : 0;
+        const dmgRes = calculateCombatDamage(
+          {
+            baseDamage: activeSpecialSpec && scaledSpecial
+              ? Math.round(activeSpecialSpec.damage * scaledSpecial.damageScale)
+              : combatWeapon?.baseDamage ?? COMBAT_BALANCE.weapons.unarmed.baseDamage,
+            attackMultiplier: activeMeleeStep
+              ? activeMeleeStep.damageMultiplier ?? 1.0
+              : isUnarmed
+                ? 1.0
+                : 1.35,
+            attackKind: activeMeleeStep?.attackKind ?? 'special',
+            critChance: combatWeapon?.critChance ?? COMBAT_BALANCE.weapons.unarmed.critChance,
+            critMultiplier:
+              combatWeapon?.critMultiplier ?? COMBAT_BALANCE.weapons.unarmed.critMultiplier,
+            poiseDamage: activeMeleeStep?.poiseDamage ?? activeSpecialSpec?.poiseDamage ?? 24,
+            knockback: activeMeleeStep?.knockback ?? activeSpecialSpec?.knockback ?? 4,
+            attackerPos: { x: this.player.movement.x, z: this.player.movement.z },
+            modifiers: {
+              flatDamageBonus: equipStats.attackBonus,
+              critChanceBonus: equipStats.critChanceBonus,
+            },
+            isUnarmed,
+          },
+          { armorMitigation: 0, knockbackResistance: 0, unarmedArmorPenalty },
+        );
 
         this.faunaHitThisSwing.add(actor.id);
         const res = this.faunaManager.damageActor(
           actor.id,
-          weaponDmg,
+          dmgRes.finalDamage,
           this.player.movement.x,
           this.player.movement.z,
         );
         if (res.hit) {
           this.damageDealt += res.appliedDamage;
-          this.sound.playSwordImpact(res.killed, false);
+          if (isUnarmed) {
+            const heavyHit =
+              res.killed ||
+              activeMeleeStep?.attackKind === 'heavy' ||
+              Boolean(activeSpecialSpec);
+            this.sound.playUnarmedImpact(heavyHit, dmgRes.isCritical);
+            const unlocks = recordUnarmedPracticeHit(this.player.unarmed, 1);
+            if (unlocks.length > 0) {
+              this.buildingManager.setStatusBanner(unlocks[0].message, 3.4);
+              this.sound.playCounterParry();
+            }
+          } else {
+            this.sound.playSwordImpact(res.killed, dmgRes.isCritical);
+          }
           this.animController.spawnBurst(actor.x, actor.y + sp.height * 0.5, actor.z, 9, 0xf59e0b, 3.2);
           this.localLights.emitTransientLight(
             actor.x,
@@ -7818,7 +7963,7 @@ export class WorldEngine {
             worldZ: actor.z,
             amount: res.appliedDamage,
             isCritical: dmgRes.isCritical,
-            isHeavy: res.killed,
+            isHeavy: res.killed || activeMeleeStep?.attackKind === 'heavy',
             isPlayerHurt: false,
             isBlocked: false,
             age: 0,
@@ -8236,6 +8381,7 @@ export class WorldEngine {
         respawnAnchor: this.activeRespawnAnchor,
         coins: this.progressionState.coins,
         starterQuest: this.progressionState.quest,
+        unarmedProgression: serializeUnarmedProgression(this.player.unarmed),
       },
       undefined,
       this.isFreeBuildMode() ? FREE_BUILD_PLAYER_STORAGE_PREFIX : undefined,

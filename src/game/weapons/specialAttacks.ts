@@ -18,10 +18,11 @@ import {
   Vec2,
   Vec3,
 } from '../core/types';
+import { UnarmedSpecialSpec } from '../combat/unarmedTechniques';
 import { raycastVoxelCollider, VoxelColliderQuery } from '../world/chunkSystem';
 import { computeBowOrigin } from './bowWeapon';
 
-export type WeaponSpecialSet = 'sword' | 'bow';
+export type WeaponSpecialSet = 'sword' | 'bow' | 'unarmed';
 
 export interface SpecialAttackSpec {
   key: SpecialAttackKey;
@@ -135,6 +136,7 @@ export interface SpecialActivationConfig {
 export function getSpecialActivationConfig(
   weaponSet: WeaponSpecialSet,
   key: SpecialAttackKey,
+  unarmedSpec?: UnarmedSpecialSpec | null,
 ): SpecialActivationConfig {
   if (weaponSet === 'bow') {
     const b = COMBAT_BALANCE.bowSpecials[key] as {
@@ -144,6 +146,18 @@ export function getSpecialActivationConfig(
     return {
       activationMode: b.activationMode,
       chargeConfig: b.chargeConfig ?? null,
+    };
+  }
+  if (weaponSet === 'unarmed') {
+    if (unarmedSpec) {
+      return {
+        activationMode: unarmedSpec.activationMode,
+        chargeConfig: unarmedSpec.chargeConfig ?? null,
+      };
+    }
+    return {
+      activationMode: 'instant',
+      chargeConfig: null,
     };
   }
   const s = SPECIAL_ATTACK_SPECS[key];
@@ -210,6 +224,7 @@ export interface SpecialAttackState {
   isCharging: boolean;
   weaponSet: WeaponSpecialSet;
   activeKey: SpecialAttackKey | null;
+  activeUnarmedSpec: UnarmedSpecialSpec | null;
   phase: 'idle' | 'charging' | 'windup' | 'active' | 'recovery';
   phaseElapsed: number;
   chargeElapsed: number;
@@ -230,11 +245,13 @@ export interface SpecialAttackState {
 export function createSpecialAttackState(): SpecialAttackState {
   const swordCds: Record<SpecialAttackKey, number> = { z: 0, x: 0, c: 0 };
   const bowCds: Record<SpecialAttackKey, number> = { z: 0, x: 0, c: 0 };
+  const unarmedCds: Record<SpecialAttackKey, number> = { z: 0, x: 0, c: 0 };
   return {
     isExecuting: false,
     isCharging: false,
     weaponSet: 'sword',
     activeKey: null,
+    activeUnarmedSpec: null,
     phase: 'idle',
     phaseElapsed: 0,
     chargeElapsed: 0,
@@ -250,6 +267,7 @@ export function createSpecialAttackState(): SpecialAttackState {
     cooldownsByWeapon: {
       sword: swordCds,
       bow: bowCds,
+      unarmed: unarmedCds,
     },
     wave: null,
     rainZones: [],
@@ -270,6 +288,7 @@ export function computeScaledChargeValues(
   weaponSet: WeaponSpecialSet,
   key: SpecialAttackKey,
   chargeRatio: number,
+  unarmedSpec?: UnarmedSpecialSpec | null,
 ): {
   damageScale: number;
   rangeScale: number;
@@ -277,7 +296,11 @@ export function computeScaledChargeValues(
   durationScale: number;
   speedScale: number;
 } {
-  const { activationMode, chargeConfig } = getSpecialActivationConfig(weaponSet, key);
+  const { activationMode, chargeConfig } = getSpecialActivationConfig(
+    weaponSet,
+    key,
+    unarmedSpec,
+  );
   if (activationMode !== 'chargeable' || !chargeConfig) {
     return {
       damageScale: 1,
@@ -298,7 +321,38 @@ export function computeScaledChargeValues(
 }
 
 export function getActiveSpecialSpec(state: SpecialAttackState): SpecialAttackSpec | null {
-  if (!state.activeKey || state.weaponSet !== 'sword') return null;
+  if (!state.activeKey) return null;
+  if (state.weaponSet === 'unarmed' && state.activeUnarmedSpec) {
+    const u = state.activeUnarmedSpec;
+    return {
+      key: state.activeKey,
+      name: u.name,
+      stateName:
+        state.activeKey === 'z'
+          ? 'specialZ'
+          : state.activeKey === 'x'
+            ? 'specialX'
+            : 'specialC',
+      activationMode: u.activationMode,
+      chargeConfig: u.chargeConfig,
+      hitboxShape: u.hitboxShape,
+      windup: u.windup,
+      activeDuration: u.activeDuration,
+      recovery: u.recovery,
+      cooldown: u.cooldown,
+      range: u.range,
+      halfArcRad: u.halfArcRad,
+      thrustHalfWidth: u.thrustHalfWidth,
+      damage: u.damage,
+      knockback: u.knockback,
+      poiseDamage: u.poiseDamage,
+      windupMoveScale: u.windupMoveScale,
+      recoveryMoveScale: u.recoveryMoveScale,
+      lungeSpeed: u.lungeSpeed,
+      spawnsWave: false,
+    };
+  }
+  if (state.weaponSet !== 'sword') return null;
   return SPECIAL_ATTACK_SPECS[state.activeKey];
 }
 
@@ -325,6 +379,29 @@ export function getActiveSpecialTiming(state: SpecialAttackState): ActiveSpecial
       windupMoveScale: bowSpec.windupMoveScale,
       recoveryMoveScale: bowSpec.recoveryMoveScale,
       lungeSpeed: 0,
+    };
+  }
+  if (state.weaponSet === 'unarmed' && state.activeUnarmedSpec) {
+    const u = state.activeUnarmedSpec;
+    const windup =
+      state.wasReleasedFromCharge && u.activationMode === 'chargeable'
+        ? Math.min(u.windup, 0.1)
+        : u.windup;
+    return {
+      key: state.activeKey,
+      weaponSet: 'unarmed',
+      stateName:
+        state.activeKey === 'z'
+          ? 'specialZ'
+          : state.activeKey === 'x'
+            ? 'specialX'
+            : 'specialC',
+      windup,
+      activeDuration: u.activeDuration,
+      recovery: u.recovery,
+      windupMoveScale: u.windupMoveScale,
+      recoveryMoveScale: u.recoveryMoveScale,
+      lungeSpeed: u.lungeSpeed,
     };
   }
   const swordSpec = SPECIAL_ATTACK_SPECS[state.activeKey];
@@ -387,7 +464,7 @@ export function resolveArrowRainTargetPoint(
 }
 
 export function tickSpecialCooldowns(state: SpecialAttackState, dt: number): void {
-  const sets: readonly WeaponSpecialSet[] = ['sword', 'bow'];
+  const sets: readonly WeaponSpecialSet[] = ['sword', 'bow', 'unarmed'];
   const keys: readonly SpecialAttackKey[] = ['z', 'x', 'c'];
   for (let s = 0; s < sets.length; s++) {
     const cds = state.cooldownsByWeapon[sets[s]];
@@ -407,10 +484,14 @@ export function requestSpecialPress(
   weaponSet: WeaponSpecialSet = 'sword',
   aimTarget3D: Vec3 | null = null,
   aimRayDir: Vec3 | null = null,
+  unarmedSpec: UnarmedSpecialSpec | null = null,
 ): { started: boolean; mode: SpecialActivationMode } {
   const cds = state.cooldownsByWeapon[weaponSet];
-  const { activationMode } = getSpecialActivationConfig(weaponSet, key);
+  const { activationMode } = getSpecialActivationConfig(weaponSet, key, unarmedSpec);
   if (state.isExecuting || cds[key] > 0) {
+    return { started: false, mode: activationMode };
+  }
+  if (weaponSet === 'unarmed' && !unarmedSpec) {
     return { started: false, mode: activationMode };
   }
 
@@ -423,6 +504,7 @@ export function requestSpecialPress(
       aimTarget3D,
       aimRayDir,
       1.0,
+      unarmedSpec,
     );
     return { started, mode: 'instant' };
   }
@@ -432,6 +514,7 @@ export function requestSpecialPress(
   state.isExecuting = true;
   state.isCharging = true;
   state.activeKey = key;
+  state.activeUnarmedSpec = weaponSet === 'unarmed' ? unarmedSpec : null;
   state.phase = 'charging';
   state.phaseElapsed = 0;
   state.chargeElapsed = 0;
@@ -461,7 +544,9 @@ export function releaseSpecialCharge(
   const cdDuration =
     state.weaponSet === 'bow'
       ? COMBAT_BALANCE.bowSpecials[activeKey].cooldown
-      : SPECIAL_ATTACK_SPECS[activeKey].cooldown;
+      : state.weaponSet === 'unarmed' && state.activeUnarmedSpec
+        ? state.activeUnarmedSpec.cooldown
+        : SPECIAL_ATTACK_SPECS[activeKey].cooldown;
 
   state.isCharging = false;
   state.phase = 'windup';
@@ -480,6 +565,7 @@ export function cancelSpecialCharge(state: SpecialAttackState): boolean {
   state.isExecuting = false;
   state.isCharging = false;
   state.activeKey = null;
+  state.activeUnarmedSpec = null;
   state.phase = 'idle';
   state.phaseElapsed = 0;
   state.chargeElapsed = 0;
@@ -499,22 +585,29 @@ export function requestSpecialAttack(
   aimTarget3D: Vec3 | null = null,
   aimRayDir: Vec3 | null = null,
   chargeOverride = 0.5,
+  unarmedSpec: UnarmedSpecialSpec | null = null,
 ): boolean {
   const cds = state.cooldownsByWeapon[weaponSet];
   if (state.isExecuting || cds[key] > 0) {
+    return false;
+  }
+  if (weaponSet === 'unarmed' && !unarmedSpec) {
     return false;
   }
 
   const cdDuration =
     weaponSet === 'bow'
       ? COMBAT_BALANCE.bowSpecials[key].cooldown
-      : SPECIAL_ATTACK_SPECS[key].cooldown;
+      : weaponSet === 'unarmed' && unarmedSpec
+        ? unarmedSpec.cooldown
+        : SPECIAL_ATTACK_SPECS[key].cooldown;
 
   state.weaponSet = weaponSet;
   state.cooldowns = cds;
   state.isExecuting = true;
   state.isCharging = false;
   state.activeKey = key;
+  state.activeUnarmedSpec = weaponSet === 'unarmed' ? unarmedSpec : null;
   state.phase = 'windup';
   state.phaseElapsed = 0;
   state.chargeElapsed = 0;
@@ -534,6 +627,7 @@ export function cancelSpecialAttack(state: SpecialAttackState): void {
   state.isExecuting = false;
   state.isCharging = false;
   state.activeKey = null;
+  state.activeUnarmedSpec = null;
   state.phase = 'idle';
   state.phaseElapsed = 0;
   state.chargeElapsed = 0;
@@ -746,7 +840,11 @@ export function stepSpecialAttack(
       state.aimRayDir = { ...latestAimRayDir };
     }
 
-    const { chargeConfig } = getSpecialActivationConfig(state.weaponSet, state.activeKey);
+    const { chargeConfig } = getSpecialActivationConfig(
+      state.weaponSet,
+      state.activeKey,
+      state.activeUnarmedSpec,
+    );
     const maxTime = Math.max(0.1, chargeConfig?.maxChargeTime ?? 1.0);
     const wasFull = state.isFullCharge;
     state.chargeElapsed += dt;
@@ -783,6 +881,7 @@ export function stepSpecialAttack(
         timing.weaponSet,
         timing.key,
         state.releaseChargeRatio,
+        state.activeUnarmedSpec,
       );
 
       if (timing.weaponSet === 'sword' && spec) {
@@ -938,7 +1037,7 @@ export function stepSpecialAttack(
   }
 
   if (state.phase === 'active') {
-    if (timing.weaponSet === 'sword') {
+    if (timing.weaponSet === 'sword' || timing.weaponSet === 'unarmed') {
       events.canCheckMeleeHit = true;
     }
     if (state.phaseElapsed >= timing.activeDuration) {
@@ -952,6 +1051,7 @@ export function stepSpecialAttack(
       state.isExecuting = false;
       state.isCharging = false;
       state.activeKey = null;
+      state.activeUnarmedSpec = null;
       state.phase = 'idle';
       state.phaseElapsed = 0;
       state.chargeElapsed = 0;

@@ -340,6 +340,26 @@ export const HUDRoot: React.FC<HUDRootProps> = ({
         </div>
       )}
 
+      {/* Unarmed Counter-Attack / Guard-Break Tactical Prompt */}
+      {hud.phase === 'playing' &&
+        !anyModalOpen &&
+        !inBuildMode &&
+        !inWorkbenchMode &&
+        (hud.unarmedCounterReady || hud.unarmedGuardBroken) && (
+          <div
+            data-testid={hud.unarmedGuardBroken ? 'unarmed-guard-broken-prompt' : 'unarmed-counter-ready-prompt'}
+            className={`fixed left-1/2 ${
+              hud.contextualInteractable ? 'top-[calc(50%+54px)]' : 'top-[calc(50%+26px)]'
+            } -translate-x-1/2 px-2.5 py-0.5 bg-[#0b1017]/92 border text-[11px] font-bold uppercase tracking-wide whitespace-nowrap shadow-[0_6px_18px_rgba(0,0,0,0.55)] ${
+              hud.unarmedGuardBroken
+                ? 'border-[#f87171]/80 text-[#fca5a5]'
+                : 'border-[#fde047]/85 text-[#fde047]'
+            }`}
+          >
+            {hud.unarmedGuardBroken ? 'Guarda Quebrada' : 'Contra-Ataque [LMB]'}
+          </div>
+        )}
+
       {/* Building Catalog Modal (Tab when Mesa de Construção is equipped) */}
       {hud.phase === 'playing' && inBuildMode && hud.building.catalogOpen && (
         <BuildingCatalogModal

@@ -194,6 +194,97 @@ export class SoundEngine {
     ring.stop(now + 0.18);
   }
 
+  public playUnarmedSwing(isKick: boolean): void {
+    const ctx = this.ready();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    const startFreq = isKick ? 520 : 880;
+    filter.frequency.setValueAtTime(startFreq, now);
+    filter.frequency.exponentialRampToValueAtTime(isKick ? 190 : 340, now + (isKick ? 0.18 : 0.12));
+    filter.Q.value = 1.5;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.005, now);
+    gain.gain.linearRampToValueAtTime(isKick ? 0.18 : 0.13, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (isKick ? 0.19 : 0.13));
+
+    src.connect(filter).connect(gain).connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.2);
+  }
+
+  public playUnarmedImpact(heavy: boolean, isCritical = false): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(heavy ? 155 : 210, now);
+    osc.frequency.exponentialRampToValueAtTime(44, now + (heavy ? 0.14 : 0.095));
+
+    gain.gain.setValueAtTime(isCritical ? 0.28 : heavy ? 0.23 : 0.17, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.15 : 0.1));
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(isCritical ? 1400 : 950, now);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(heavy ? 0.13 : 0.09, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      src.connect(filter).connect(nGain).connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.09);
+    }
+  }
+
+  public playCounterParry(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(1240, now + 0.09);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  public playGuardBreak(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.28);
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.31);
+  }
+
   public playBowDraw(step: 1 | 2 | 3 = 1): void {
     const ctx = this.ready();
     if (!ctx || !this.noiseBuffer) return;

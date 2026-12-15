@@ -277,6 +277,15 @@ export function applyDamageToEnemy(
 
   let resolution: DamageResolution;
   let resolvedAttackerPos: Vec2;
+  const isUnarmedHit = typeof amountOrRequest !== 'number' && Boolean(amountOrRequest.isUnarmed);
+  const requestsInterrupt =
+    typeof amountOrRequest !== 'number' && Boolean(amountOrRequest.interruptOnHit);
+  const unarmedHeavyPenalty =
+    isUnarmedHit && enemy.weightClass === 'heavy'
+      ? 0.38
+      : isUnarmedHit && enemy.weightClass === 'medium'
+        ? 0.14
+        : 0;
 
   if (typeof amountOrRequest === 'number') {
     resolvedAttackerPos = attackerPos ?? { x: enemy.x, z: enemy.z + 1 };
@@ -304,6 +313,7 @@ export function applyDamageToEnemy(
       armorMitigation: enemy.armorMitigation,
       knockbackResistance: enemy.knockbackResistance,
       isArmoredState: hasArmor,
+      unarmedArmorPenalty: unarmedHeavyPenalty,
     });
   }
 
@@ -335,18 +345,21 @@ export function applyDamageToEnemy(
 
   // Weight-class & poise reaction evaluation:
   // - Heavy enemies with active hyperarmor only break if hit by massive poise damage (>= 3.5, e.g. heavy Special)
+  // - Explicit interrupt techniques (Counter, Knee Strike, Body Charge, Hook) can interrupt unarmored windups cleanly
   // - Normal poise break interrupts current action cleanly into 'hurt' stagger, followed by immunity window
   // - Non-staggering hits still produce brief physical recoil ('flinch') on unarmored or light targets
   const armorBypassed = !hasArmor || resolution.effectivePoiseDamage >= 3.5;
+  const interruptedWindup =
+    requestsInterrupt && !hasArmor && (enemy.state === 'windup' || enemy.state === 'attack');
   enemy.poise -= resolution.effectivePoiseDamage;
 
   let staggered = false;
   let flinched = false;
   let reaction: HitReactionKind = 'none';
 
-  if (armorBypassed && enemy.poise <= 0 && enemy.staggerImmunityTimer <= 0) {
+  if ((armorBypassed && enemy.poise <= 0 && enemy.staggerImmunityTimer <= 0) || interruptedWindup) {
     enemy.state = 'hurt';
-    enemy.stateTimer = enemy.staggerDuration;
+    enemy.stateTimer = interruptedWindup ? Math.max(0.28, enemy.staggerDuration) : enemy.staggerDuration;
     enemy.poise = enemy.maxPoise;
     enemy.staggerImmunityTimer = enemy.staggerImmunityDuration;
     enemy.flinchTimer = enemy.flinchDuration;

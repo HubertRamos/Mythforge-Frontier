@@ -12,17 +12,20 @@ export const SWORD_COMBO_STEPS: readonly SwordComboStep[] = COMBAT_BALANCE.weapo
 
 export interface SwordAttackState {
   isAttacking: boolean;
-  currentStepIndex: number; // 0, 1, 2
+  currentStepIndex: number; // 0..N-1
   phase: 'idle' | 'windup' | 'active' | 'recovery';
   phaseElapsed: number;
   hitAppliedThisSwing: boolean;
   /** Per-swing target registry supporting multi-target cleaves while blocking duplicate hits per swing */
   hitEnemyIds: Set<string>;
   comboResetTimer: number;
-  nextComboStepIndex: number; // 0..2
+  nextComboStepIndex: number; // 0..N-1
   bufferedAttack: boolean;
   bufferTimer: number;
   swingYaw: number;
+  overrideStep: SwordComboStep | null;
+  isAerialAttack: boolean;
+  isCounterAttack: boolean;
 }
 
 export function createSwordAttackState(): SwordAttackState {
@@ -38,6 +41,9 @@ export function createSwordAttackState(): SwordAttackState {
     bufferedAttack: false,
     bufferTimer: 0,
     swingYaw: 0,
+    overrideStep: null,
+    isAerialAttack: false,
+    isCounterAttack: false,
   };
 }
 
@@ -45,6 +51,7 @@ export function getActiveComboStep(
   state: SwordAttackState,
   steps: readonly SwordComboStep[] = SWORD_COMBO_STEPS,
 ): SwordComboStep {
+  if (state.overrideStep) return state.overrideStep;
   const activeSteps = steps.length > 0 ? steps : SWORD_COMBO_STEPS;
   return activeSteps[state.currentStepIndex] ?? activeSteps[0];
 }
@@ -68,6 +75,36 @@ export function requestSwordAttack(
   return false;
 }
 
+export function requestSpecialMeleeComboOverride(
+  state: SwordAttackState,
+  aimYaw: number,
+  customStep: SwordComboStep,
+  opts?: {
+    isAerial?: boolean;
+    isCounter?: boolean;
+    nextComboStepIndex?: number;
+  },
+): boolean {
+  if (state.isAttacking) {
+    return false;
+  }
+  state.isAttacking = true;
+  state.currentStepIndex = 0;
+  state.overrideStep = customStep;
+  state.isAerialAttack = Boolean(opts?.isAerial);
+  state.isCounterAttack = Boolean(opts?.isCounter);
+  state.phase = 'windup';
+  state.phaseElapsed = 0;
+  state.hitAppliedThisSwing = false;
+  state.hitEnemyIds.clear();
+  state.bufferedAttack = false;
+  state.bufferTimer = 0;
+  state.swingYaw = aimYaw;
+  state.nextComboStepIndex = opts?.nextComboStepIndex ?? 1;
+  state.comboResetTimer = customStep.comboWindow > 0 ? customStep.comboWindow : 0;
+  return true;
+}
+
 function startSwing(
   state: SwordAttackState,
   stepIndex: number,
@@ -76,6 +113,9 @@ function startSwing(
 ): void {
   const activeSteps = steps.length > 0 ? steps : SWORD_COMBO_STEPS;
   state.isAttacking = true;
+  state.overrideStep = null;
+  state.isAerialAttack = false;
+  state.isCounterAttack = false;
   state.currentStepIndex = stepIndex % activeSteps.length;
   state.phase = 'windup';
   state.phaseElapsed = 0;
@@ -102,6 +142,9 @@ export function hasSwordHitEnemy(state: SwordAttackState, enemyId: string): bool
 
 export function cancelSwordAttack(state: SwordAttackState, resetCombo = false): void {
   state.isAttacking = false;
+  state.overrideStep = null;
+  state.isAerialAttack = false;
+  state.isCounterAttack = false;
   state.phase = 'idle';
   state.phaseElapsed = 0;
   state.hitAppliedThisSwing = false;
@@ -158,7 +201,7 @@ export function stepSwordAttack(
   state.phaseElapsed += dt;
 
   if (state.phase === 'windup') {
-    // Allow micro-tracking center aim right before blade enters active frame
+    // Allow micro-tracking center aim right before blade/fist enters active frame
     if (latestAimYaw !== null) {
       state.swingYaw = latestAimYaw;
     }
@@ -178,12 +221,13 @@ export function stepSwordAttack(
   }
 
   if (state.phase === 'recovery') {
+    const wasOverride = state.overrideStep !== null;
     // Responsive combo chaining during late recovery while preserving attack-step weight
     const earlyCancelThreshold = step.recovery * 0.65;
     if (
       state.bufferedAttack &&
       state.phaseElapsed >= earlyCancelThreshold &&
-      step.step < activeSteps.length
+      (wasOverride || step.step < activeSteps.length)
     ) {
       const yaw = latestAimYaw ?? state.swingYaw;
       startSwing(state, state.nextComboStepIndex, yaw, activeSteps);
@@ -194,19 +238,22 @@ export function stepSwordAttack(
 
     if (state.phaseElapsed >= step.recovery) {
       state.isAttacking = false;
+      state.overrideStep = null;
+      state.isAerialAttack = false;
+      state.isCounterAttack = false;
       state.phase = 'idle';
       state.phaseElapsed = 0;
       events.finishedSwing = true;
 
       if (state.bufferedAttack) {
-        const nextStep = step.step >= activeSteps.length ? 0 : state.nextComboStepIndex;
+        const nextStep = !wasOverride && step.step >= activeSteps.length ? 0 : state.nextComboStepIndex;
         const yaw = latestAimYaw ?? state.swingYaw;
         startSwing(state, nextStep, yaw, activeSteps);
         events.startedComboFollowup = true;
         events.step = getActiveComboStep(state, activeSteps);
       } else {
         state.comboResetTimer = step.comboWindow;
-        if (step.step >= activeSteps.length) {
+        if (!wasOverride && step.step >= activeSteps.length) {
           state.nextComboStepIndex = 0;
           state.comboResetTimer = 0;
         }

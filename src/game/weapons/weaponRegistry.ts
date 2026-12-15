@@ -22,7 +22,7 @@ export interface WeaponDefinition {
   critChance: number;
   critMultiplier: number;
   supportsDefense: boolean;
-  specialSet?: 'sword' | 'bow';
+  specialSet?: 'sword' | 'bow' | 'unarmed';
   meleeCombo?: readonly SwordComboStep[];
   rangedSpec?: RangedWeaponBalance;
   specialKeys: readonly SpecialAttackKey[];
@@ -83,9 +83,10 @@ export const UNARMED_FISTS_DEF: WeaponDefinition = {
   baseDamage: COMBAT_BALANCE.weapons.unarmed.baseDamage,
   critChance: COMBAT_BALANCE.weapons.unarmed.critChance,
   critMultiplier: COMBAT_BALANCE.weapons.unarmed.critMultiplier,
-  supportsDefense: false,
+  supportsDefense: true,
+  specialSet: 'unarmed',
   meleeCombo: COMBAT_BALANCE.weapons.unarmed.steps,
-  specialKeys: [],
+  specialKeys: ['z', 'x', 'c'],
 };
 
 export const WEAPON_REGISTRY: Record<string, WeaponDefinition> = {

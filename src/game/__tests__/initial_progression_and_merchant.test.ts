@@ -169,14 +169,16 @@ test('Legacy player saves preserve existing tools/weapons/inventory without rese
   assert.equal(restoredProg.quest.rewardClaimed, false);
 });
 
-test('Unarmed fist combat deals real melee damage with combo steps, respects reach/aim, and blocks RMB guard & Z/X/C specials', () => {
+test('Unarmed fist combat deals real melee damage with combo steps, supports RMB arm guard, blocks locked Z/X/C specials, and stays isolated from tools', () => {
   const player = createPlayerCharacter({ x: 0, z: 0 }, 0, 0.42, [], WORLD_EXPLORATION_CONFIG);
   assert.equal(getEquippedItem(player.inventory), null);
   assert.equal(getEquippedWeaponDefinition(player.inventory), null);
   assert.equal(getEffectiveCombatWeaponDefinition(player.inventory)?.id, UNARMED_FISTS_DEF.id);
 
-  // Guard and weapon specials do not trigger unarmed
+  // Unarmed RMB arm guard activates immediately, while locked Z/X/C specials stay unavailable
   commandSetDefending(player, true);
+  assert.equal(player.isDefending, true);
+  commandSetDefending(player, false);
   assert.equal(player.isDefending, false);
   const spec = commandSpecialPress(player, 'z');
   assert.equal(spec.started, false);
@@ -245,9 +247,11 @@ test('Unarmed fist combat deals real melee damage with combo steps, respects rea
     Math.random = origRandom;
   }
 
-  // Holding a non-weapon item in hotbar must NOT fall back to unarmed sword combat
+  // Holding a non-weapon item in hotbar must NOT fall back to unarmed sword combat or unarmed guard
   selectHotbarSlot(player.inventory, BUILDING_BENCH_SLOT_INDEX);
   assert.equal(getEffectiveCombatWeaponDefinition(player.inventory), null);
+  commandSetDefending(player, true);
+  assert.equal(player.isDefending, false);
 });
 
 test('Starter quest places NPCs & parcel on dry Pedralva ground and supports accept, abandon, retake, collect, and single 80-coin payout', () => {

@@ -528,6 +528,7 @@ export class AnimationController {
       this.cleaveArcMesh.position.set(x, y + 1.05, z);
       this.cleaveArcMesh.rotation.set(0, yaw - 0.5, -0.14);
       this.cleaveArcMesh.scale.set(1, 1, 1);
+      this.cleaveArcMat.color.setHex(0xfcd34d);
       this.cleaveDuration = 0.24;
       this.cleaveTimer = this.cleaveDuration;
       this.cleaveArcMesh.visible = true;
@@ -537,10 +538,63 @@ export class AnimationController {
       this.cleaveArcMesh.position.set(x, y + 1.08, z);
       this.cleaveArcMesh.rotation.set(0, yaw, -0.45);
       this.cleaveArcMesh.scale.set(0.95, 0.95, 0.95);
+      this.cleaveArcMat.color.setHex(0x38bdf8);
       this.cleaveDuration = 0.22;
       this.cleaveTimer = this.cleaveDuration;
       this.cleaveArcMesh.visible = true;
       this.spawnBurst(x, y + 0.85, z, 18, 0x38bdf8, 6.4);
+    }
+  }
+
+  public triggerUnarmedVfx(
+    kind: 'punch' | 'kick' | 'aerial' | 'counter' | 'special',
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    stepOrStyle?: number | string,
+  ): void {
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const px = x + fx * 0.95;
+    const pz = z + fz * 0.95;
+    if (kind === 'punch') {
+      const isHook = stepOrStyle === 4;
+      this.spawnBurst(
+        px,
+        y + 1.18,
+        pz,
+        isHook ? 8 : 5,
+        isHook ? 0xfbbf24 : 0xe2e8f0,
+        isHook ? 4.2 : 3.1,
+      );
+    } else if (kind === 'kick') {
+      const isFinisher = stepOrStyle === 5;
+      this.spawnBurst(
+        px,
+        y + 0.92,
+        pz,
+        isFinisher ? 11 : 7,
+        isFinisher ? 0xf59e0b : 0xfef08a,
+        isFinisher ? 5.2 : 4.0,
+      );
+    } else if (kind === 'aerial') {
+      this.spawnBurst(px, y + 0.65, pz, 10, 0xfde047, 5.4);
+    } else if (kind === 'counter') {
+      this.spawnBurst(px, y + 1.15, pz, 14, 0xfef08a, 6.2);
+    } else if (stepOrStyle === 'spinning_kick') {
+      this.cleaveArcMesh.position.set(x, y + 0.88, z);
+      this.cleaveArcMesh.rotation.set(0, yaw - 0.5, 0.08);
+      this.cleaveArcMesh.scale.set(0.84, 0.84, 0.84);
+      this.cleaveArcMat.color.setHex(0xfde047);
+      this.cleaveDuration = 0.22;
+      this.cleaveTimer = this.cleaveDuration;
+      this.cleaveArcMesh.visible = true;
+      this.spawnBurst(x, y + 0.9, z, 14, 0xfbbf24, 5.6);
+    } else if (stepOrStyle === 'charged_punch') {
+      this.spawnBurst(px, y + 1.15, pz, 18, 0xf97316, 6.8);
+    } else {
+      this.spawnBurst(px, y + 1.1, pz, 12, 0xfbbf24, 5.4);
     }
   }
 
@@ -1298,6 +1352,115 @@ export class AnimationController {
           hipRX = 0.3;
           kneeRX = 0.32;
         }
+      } else if (sp.weaponSet === 'unarmed' && sp.activeUnarmedSpec) {
+        const style = sp.activeUnarmedSpec.animationStyle;
+        const wind = p < 0.3 ? p / 0.3 : 1 - clamp((p - 0.3) / 0.2, 0, 1);
+        const strike = p < 0.3 ? 0 : clamp((p - 0.3) / 0.32, 0, 1);
+        const extend = strike * (1 - clamp((p - 0.72) / 0.28, 0, 0.48));
+        if (style === 'powerful_hook') {
+          // Gancho Poderoso: crouched coil -> explosive rising uppercut
+          hipsY = 0.76 + extend * 0.14;
+          spineRotX = 0.26 * wind - 0.16 * extend;
+          spineRotY = -0.62 * wind + 0.82 * extend;
+          shRX = 0.45 * wind - 2.25 * extend;
+          shRY = 0.42 * extend;
+          shRZ = 0.22 * extend - 0.12;
+          elRX = -1.25;
+          shLX = -1.04;
+          shLY = -0.32;
+          elLX = -1.45;
+          hipLX = -0.42;
+          kneeLX = 0.54;
+          hipRX = 0.32;
+          kneeRX = 0.36;
+        } else if (style === 'spinning_kick') {
+          // Chute Giratório: spinning high roundhouse sweep
+          const spin = clamp((p - 0.18) / 0.58, 0, 1);
+          hipsY = 0.88;
+          spineRotX = -0.14 * extend;
+          spineRotY = -0.75 + spin * Math.PI * 1.9;
+          spineRotZ = 0.32 * extend;
+          hipRX = -1.46 * extend;
+          hipRZ = 0.72 * extend;
+          kneeRX = 0.16;
+          ankleRX = 0.34 * extend;
+          hipLX = 0.14;
+          kneeLX = 0.22;
+          shLX = -0.92;
+          shLZ = 0.48;
+          elLX = -1.1;
+          shRX = -0.85;
+          shRZ = -0.48;
+          elRX = -1.1;
+        } else if (style === 'knee_strike') {
+          // Joelhada: rapid close-range knee drive
+          hipsY = 0.86 + extend * 0.06;
+          spineRotX = 0.22 * wind - 0.18 * extend;
+          spineRotY = -0.24 * extend;
+          hipRX = -1.68 * extend + 0.35 * wind;
+          kneeRX = 1.65 * extend + 0.45 * wind;
+          ankleRX = 0.42 * extend;
+          hipLX = 0.28 * extend;
+          kneeLX = 0.24;
+          shLX = -1.18;
+          shLY = -0.28;
+          elLX = -1.38;
+          shRX = -1.18;
+          shRY = 0.28;
+          elRX = -1.38;
+        } else if (style === 'charged_punch') {
+          // Soco Carregado: coiled focus charge -> shattering forward cross punch
+          if (sp.phase === 'charging') {
+            const ch = clamp(0.28 + sp.chargeRatio * 0.72, 0.28, 1);
+            const tremble = sp.isFullCharge ? Math.sin(this.playerIdleTime * 48) * 0.024 : 0;
+            hipsY = 0.8 - ch * 0.06;
+            spineRotX = 0.18 * ch;
+            spineRotY = -0.74 * ch;
+            shRX = 0.52 * ch + tremble;
+            shRZ = -0.18;
+            elRX = -1.68 * ch;
+            shLX = -1.24;
+            shLY = -0.24;
+            elLX = -0.82;
+            hipLX = -0.44;
+            kneeLX = 0.56;
+            hipRX = 0.36;
+            kneeRX = 0.38;
+          } else {
+            hipsY = 0.8;
+            spineRotX = 0.28 * extend;
+            spineRotY = -0.52 * wind + 0.86 * extend;
+            shRX = 0.48 * wind - 1.62 * extend;
+            shRY = 0.16 * extend;
+            shRZ = -0.12;
+            elRX = -1.48 * wind - 0.06 * extend;
+            shLX = -0.78;
+            shLZ = 0.26;
+            elLX = -1.36;
+            hipLX = -0.52 * extend;
+            kneeLX = 0.64 * extend;
+            hipRX = 0.44 * extend;
+            kneeRX = 0.24;
+          }
+        } else {
+          // Investida Corporal: tucked shoulder tackle lunge
+          hipsY = 0.76;
+          spineRotX = 0.44;
+          spineRotY = -0.58 * (p < 0.3 ? 1 : 0.7);
+          spineRotZ = 0.18;
+          shRX = -0.82;
+          shRY = 0.48;
+          shRZ = 0.32;
+          elRX = -1.56;
+          shLX = -0.74;
+          shLZ = 0.28;
+          elLX = -1.42;
+          hipLX = -0.62;
+          kneeLX = 0.84;
+          hipRX = 0.56;
+          kneeRX = 0.36;
+        }
+        cloakRotX = 0.68;
       } else if (state === 'specialZ') {
         // Z — Corte Relâmpago: explosive crouched iai blitz slash
         const strike = p < 0.3 ? 0 : clamp((p - 0.3) / 0.35, 0, 1);
@@ -1492,7 +1655,15 @@ export class AnimationController {
         hipRX = stepKind === 'charged' ? 0.3 : 0.26;
         kneeRX = stepKind === 'charged' ? 0.34 : 0.28;
       }
-    } else if (state === 'attack1' || state === 'attack2' || state === 'attack3') {
+    } else if (
+      state === 'attack1' ||
+      state === 'attack2' ||
+      state === 'attack3' ||
+      state === 'attack4' ||
+      state === 'attack5' ||
+      state === 'airAttack' ||
+      state === 'counterAttack'
+    ) {
       const sw = player.sword;
       const effectiveWeapon = getEffectiveCombatWeaponDefinition(player.inventory);
       const activeStep = getActiveComboStep(
@@ -1511,7 +1682,7 @@ export class AnimationController {
             : 0.75 + clamp(sw.phaseElapsed / recDur, 0, 1) * 0.25;
 
       const movingInRecovery = sw.phase === 'recovery' && mov.speed > 0.35;
-      if (movingInRecovery) {
+      if (movingInRecovery && state !== 'airAttack') {
         const gaitPhase = mov.distanceTraveled * 2.35 * gaitDir;
         const stride = Math.sin(gaitPhase);
         const liftL = Math.max(0, Math.cos(gaitPhase));
@@ -1535,11 +1706,45 @@ export class AnimationController {
       }
 
       if (!showSword) {
-        // Unarmed 3-hit combo: Step 1 right straight punch, Step 2 left cross punch, Step 3 high snap kick ("Chute")
+        // Unarmed martial combo (steps 1-5) + aerial descending kick + defensive counter-attack
         const coil = p < 0.3 ? p / 0.3 : 1 - clamp((p - 0.3) / 0.2, 0, 1);
         const strike = p < 0.3 ? 0 : clamp((p - 0.3) / 0.32, 0, 1);
         const extend = strike * (1 - clamp((p - 0.72) / 0.28, 0, 0.48));
-        if (step === 1) {
+        if (state === 'airAttack') {
+          // Chute Descendente aéreo
+          bodyRotX = 0.28 * extend;
+          hipsY = 0.94;
+          spineRotX = -0.18 * extend;
+          spineRotY = -0.28 * extend;
+          hipRX = -1.52 * extend + 0.35 * coil;
+          kneeRX = 0.14 + 0.9 * coil;
+          ankleRX = 0.38 * extend;
+          hipLX = -0.68;
+          kneeLX = 1.18;
+          ankleLX = -0.25;
+          shLX = -0.96;
+          shLZ = 0.44;
+          elLX = -1.1;
+          shRX = -0.78;
+          shRZ = -0.44;
+          elRX = -1.1;
+        } else if (state === 'counterAttack') {
+          // Contra-Ataque Corporal: fast counter-palm / cross lunge
+          hipsY = 0.81;
+          spineRotX = 0.24 * extend;
+          spineRotY = -0.46 * coil + 0.72 * extend;
+          shRX = -0.52 * coil - 1.58 * extend;
+          shRY = 0.22 * extend;
+          shRZ = -0.1;
+          elRX = -1.45 * coil - 0.06 * extend;
+          shLX = -0.98;
+          shLY = -0.34;
+          shLZ = 0.18;
+          elLX = -1.42;
+          hipLX = -0.46 * extend;
+          kneeLX = 0.58 * extend;
+          hipRX = 0.38 * extend;
+        } else if (step === 1) {
           spineRotX = 0.16;
           spineRotY = -0.34 * coil + 0.56 * extend;
           shRX = -0.75 * coil - 1.52 * extend;
@@ -1561,8 +1766,8 @@ export class AnimationController {
           shRY = 0.24;
           shRZ = -0.16;
           elRX = -1.46;
-        } else {
-          // Step 3: Athletic Forward/Diagonal Kick ("Chute") matching reference sheet
+        } else if (step === 3) {
+          // Step 3: Chute Frontal ("Chute")
           if (!movingInRecovery) {
             hipsY = 0.86;
             hipLX = 0.16 * extend - 0.15 * coil;
@@ -1583,6 +1788,39 @@ export class AnimationController {
           shRY = 0.22;
           shRZ = -0.28;
           elRX = -1.36;
+        } else if (step === 4) {
+          // Step 4: Cotovelada / Gancho curto ascendente
+          hipsY = 0.82;
+          spineRotX = 0.2 * extend;
+          spineRotY = -0.42 * coil + 0.76 * extend;
+          shRX = -0.55 * coil - 1.36 * extend;
+          shRY = 0.72 * extend;
+          shRZ = 0.32 * extend;
+          elRX = -1.56;
+          shLX = -1.02;
+          shLY = -0.28;
+          shLZ = 0.16;
+          elLX = -1.48;
+        } else {
+          // Step 5: Chute Lateral Finalizador
+          if (!movingInRecovery) {
+            hipsY = 0.85;
+            hipLX = 0.12 * extend;
+            kneeLX = 0.22;
+            hipRX = 0.24 * coil - 1.18 * extend;
+            hipRZ = 0.98 * extend;
+            kneeRX = 1.05 * coil + 0.14 * extend;
+            ankleRX = 0.32 * extend;
+          }
+          spineRotX = -0.12 * extend;
+          spineRotY = -0.95 * extend + 0.25 * coil;
+          spineRotZ = 0.42 * extend;
+          shLX = -0.94;
+          shLZ = 0.38;
+          elLX = -1.28;
+          shRX = -0.82;
+          shRZ = -0.38;
+          elRX = -1.28;
         }
       } else if (step === 1) {
         // Ataque 1: Corte horizontal rápido (lâmina nivelada horizontalmente)
@@ -1721,7 +1959,12 @@ export class AnimationController {
     const blend =
       state === 'dodge' || state === 'airDodge'
         ? 30
-        : state.startsWith('special') || state.startsWith('attack') || state === 'defend' || state === 'toolWork'
+        : state.startsWith('special') ||
+            state.startsWith('attack') ||
+            state === 'airAttack' ||
+            state === 'counterAttack' ||
+            state === 'defend' ||
+            state === 'toolWork'
           ? 28
           : 16;
     rig.bodyPivot.rotation.x = expDamp(rig.bodyPivot.rotation.x, bodyRotX, blend, dt);

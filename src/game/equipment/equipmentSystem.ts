@@ -35,6 +35,10 @@ import {
   WeaponSpecialSet,
 } from '../weapons/specialAttacks';
 import {
+  getEquippedUnarmedSpecialForSlot,
+  UnarmedProgressionState,
+} from '../combat/unarmedTechniques';
+import {
   getWeaponDefinition,
   HUNTER_LONGBOW_DEF,
   IRONBRAND_SWORD_DEF,
@@ -1286,9 +1290,12 @@ export function buildCharacterArmorVisualState(
 export function equippedItemHasSpecial(
   inventory: EquipmentInventoryState,
   key: SpecialAttackKey,
+  unarmed?: UnarmedProgressionState,
 ): boolean {
   const item = getEquippedItem(inventory);
-  if (!item) return false;
+  if (!item) {
+    return unarmed ? Boolean(getEquippedUnarmedSpecialForSlot(unarmed, key)) : false;
+  }
   return item.specialAbilities.some((ab) => ab.key === key);
 }
 
@@ -1326,9 +1333,53 @@ export function buildHotbarHudView(inventory: EquipmentInventoryState): HotbarSl
 export function buildEquippedAbilitiesHudView(
   inventory: EquipmentInventoryState,
   specialState: SpecialAttackState,
+  unarmed?: UnarmedProgressionState,
 ): EquippedAbilityHudView[] {
   const item = getEquippedItem(inventory);
-  if (!item || item.specialAbilities.length === 0) {
+  if (!item) {
+    if (!unarmed) return [];
+    const cooldownMap = specialState.cooldownsByWeapon.unarmed;
+    const views: EquippedAbilityHudView[] = [];
+    for (const key of ['z', 'x', 'c'] as const) {
+      const tech = getEquippedUnarmedSpecialForSlot(unarmed, key);
+      if (!tech || !tech.specialSpec) continue;
+      const spec = tech.specialSpec;
+      const rawRemaining = cooldownMap[key] ?? 0;
+      const cooldownRemaining = Math.max(0, Number(rawRemaining.toFixed(1)));
+      const maxCooldown = Math.max(0.1, spec.cooldown);
+      const cooldownRatio = Math.min(1, Math.max(0, rawRemaining / maxCooldown));
+      const activationCfg = getSpecialActivationConfig('unarmed', key, spec);
+      const isThisCharging =
+        specialState.isExecuting &&
+        specialState.isCharging &&
+        specialState.weaponSet === 'unarmed' &&
+        specialState.activeKey === key;
+      const isThisActive =
+        specialState.isExecuting &&
+        !specialState.isCharging &&
+        specialState.weaponSet === 'unarmed' &&
+        specialState.activeKey === key;
+
+      views.push({
+        id: spec.id,
+        key,
+        name: spec.name,
+        iconId: spec.iconId,
+        activationMode: activationCfg.activationMode,
+        cooldownRemaining,
+        maxCooldown,
+        cooldownRatio,
+        isReady: rawRemaining <= 0.04 && !isThisCharging,
+        isActive: isThisActive,
+        isCharging: isThisCharging,
+        chargeRatio: isThisCharging ? specialState.chargeRatio : 0,
+        isFullCharge: isThisCharging && specialState.isFullCharge,
+      });
+    }
+    return views;
+  }
+
+  if (item.specialAbilities.length === 0) {
     return [];
   }
 

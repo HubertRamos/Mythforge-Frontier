@@ -128,6 +128,102 @@ const AbilityIconSvg: React.FC<{ iconId: AbilityIconId; ready: boolean }> = ({ i
     );
   }
 
+  if (iconId === 'unarmed_hook') {
+    return (
+      <svg
+        viewBox="0 0 32 32"
+        className={`w-[70%] h-[70%] pointer-events-none ${opacityClass}`}
+        aria-hidden="true"
+      >
+        <path
+          d="M9 26 C8 19, 10 14, 15 11 L13 7 L22 7 L22 14 L18 12 C14.5 14.5, 13.5 18.5, 14 25 Z"
+          fill="#fbbf24"
+          stroke="#0a0f16"
+          strokeWidth="1.4"
+          strokeLinejoin="round"
+        />
+        <rect x="17" y="13" width="8" height="7" rx="1.5" fill="#f8fafc" stroke="#0a0f16" strokeWidth="1.2" />
+      </svg>
+    );
+  }
+
+  if (iconId === 'unarmed_spin_kick') {
+    return (
+      <svg
+        viewBox="0 0 32 32"
+        className={`w-[70%] h-[70%] pointer-events-none ${opacityClass}`}
+        aria-hidden="true"
+      >
+        <path
+          d="M6 17 C6 10, 12 6, 20 7 C24 7.5, 26.5 10, 26 13 C22 10.5, 14 10, 11 15"
+          fill="none"
+          stroke="#fde047"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+        />
+        <path d="M22 13 L27 14 L25 9 Z" fill="#fde047" />
+        <path d="M12 24 L25 17" stroke="#f8fafc" strokeWidth="3.2" strokeLinecap="round" />
+        <rect x="22" y="14" width="5" height="4" rx="1" fill="#d97706" stroke="#0a0f16" strokeWidth="1" />
+      </svg>
+    );
+  }
+
+  if (iconId === 'unarmed_knee') {
+    return (
+      <svg
+        viewBox="0 0 32 32"
+        className={`w-[70%] h-[70%] pointer-events-none ${opacityClass}`}
+        aria-hidden="true"
+      >
+        <path
+          d="M8 25 L16 14 L24 22"
+          fill="none"
+          stroke="#f8fafc"
+          strokeWidth="3.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <circle cx="16" cy="13" r="3" fill="#fbbf24" stroke="#0a0f16" strokeWidth="1.2" />
+        <path d="M20 7 L26 11 M21 12 L27 14" stroke="#fde047" strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (iconId === 'unarmed_charged_punch') {
+    return (
+      <svg
+        viewBox="0 0 32 32"
+        className={`w-[70%] h-[70%] pointer-events-none ${opacityClass}`}
+        aria-hidden="true"
+      >
+        <circle cx="19" cy="15" r="8" fill="#f97316" fillOpacity="0.32" stroke="#fde047" strokeWidth="1.4" />
+        <path d="M5 17 L15 17" stroke="#fbbf24" strokeWidth="2.4" strokeLinecap="round" />
+        <rect x="14" y="11" width="11" height="9" rx="2" fill="#f8fafc" stroke="#0a0f16" strokeWidth="1.4" />
+        <path d="M18 11 L18 20 M21 11 L21 20" stroke="#94a3b8" strokeWidth="1.1" />
+      </svg>
+    );
+  }
+
+  if (iconId === 'unarmed_body_charge') {
+    return (
+      <svg
+        viewBox="0 0 32 32"
+        className={`w-[70%] h-[70%] pointer-events-none ${opacityClass}`}
+        aria-hidden="true"
+      >
+        <path d="M5 12 L13 12 M4 17 L11 17 M6 22 L14 22" stroke="#fbbf24" strokeWidth="2" strokeLinecap="round" />
+        <path
+          d="M14 9 L25 14 L22 23 L13 21 Z"
+          fill="#f8fafc"
+          stroke="#0a0f16"
+          strokeWidth="1.4"
+          strokeLinejoin="round"
+        />
+        <path d="M22 11 L28 15 L24 21" fill="none" stroke="#f97316" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
   return (
     <svg
       viewBox="0 0 32 32"

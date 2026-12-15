@@ -23,6 +23,10 @@ import {
   sanitizeStarterQuestState,
   SerializedStarterQuestState,
 } from '../progression/starterProgression';
+import {
+  sanitizeUnarmedProgressionState,
+  SerializedUnarmedProgressionState,
+} from '../combat/unarmedTechniques';
 
 export const WORLD_PLAYER_STORAGE_PREFIX = 'mythforge_world_player_v1:';
 export const WORLD_PLAYER_SAVE_VERSION = 2;
@@ -64,6 +68,7 @@ export interface SavedWorldPlayerState {
   respawnAnchor?: SavedRespawnAnchor | null;
   coins?: number;
   starterQuest?: SerializedStarterQuestState;
+  unarmedProgression?: SerializedUnarmedProgressionState;
   savedAt: number;
 }
 
@@ -332,6 +337,7 @@ function normalizeAndMigratePlayerSave(
       respawnAnchor: sanitizeRespawnAnchor(r.respawnAnchor),
       coins: sanitizeCoinsValue(r.coins),
       starterQuest: sanitizeStarterQuestState(r.starterQuest),
+      unarmedProgression: sanitizeUnarmedProgressionState(r.unarmedProgression),
       savedAt: typeof r.savedAt === 'number' && Number.isFinite(r.savedAt) ? r.savedAt : Date.now(),
     };
     return { state, migratedFromV1: false };
@@ -405,6 +411,9 @@ export function saveWorldPlayerStateWithResult(
     coins: sanitizeCoinsValue(state.coins),
     ...(state.starterQuest
       ? { starterQuest: sanitizeStarterQuestState(state.starterQuest) }
+      : {}),
+    ...(state.unarmedProgression
+      ? { unarmedProgression: sanitizeUnarmedProgressionState(state.unarmedProgression) }
       : {}),
     savedAt: state.savedAt ?? Date.now(),
   };
