@@ -1,18 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { externalAssetLoader } from '../../game/assets/externalAssetLoader';
 import {
-  CHARACTER_EYE_COLORS,
-  CHARACTER_EYE_STYLES,
-  CHARACTER_EYEBROW_STYLES,
-  CHARACTER_FACE_SHAPES,
-  CHARACTER_FACIAL_DETAILS,
-  CHARACTER_HAIR_COLORS,
-  CHARACTER_HAIR_STYLES,
-  CHARACTER_MOUTH_STYLES,
-  CHARACTER_NOSE_STYLES,
-  CHARACTER_SKIN_TONES,
+  externalAssetLoader,
+  MfsAssetLoadStatus,
+} from '../../game/assets/externalAssetLoader';
+import {
   CharacterAppearanceConfig,
   cloneCharacterAppearance,
   computeScaledPlayerMetrics,
@@ -23,6 +16,11 @@ import {
   MIN_PROPORTION_SCALE,
   sanitizeBodyScale,
 } from '../../game/character/characterAppearance';
+import {
+  CharacterAssetManifest,
+  getActiveCharacterAssetManifest,
+  loadCharacterAssetManifest,
+} from '../../game/character/characterAssetRegistry';
 import {
   applyCharacterAppearance,
   buildCharacterRig,
@@ -117,12 +115,40 @@ const CAMERA_PRESETS: Record<
   },
 };
 
+function renderMfsStatusBadge(status: MfsAssetLoadStatus): { label: string; className: string } {
+  if (status === 'loaded') {
+    return {
+      label: 'MFS Carregado',
+      className: 'text-[#86efac] bg-[#122b1e] border-[#2f6b47]',
+    };
+  }
+  if (status === 'loading') {
+    return {
+      label: 'Carregando .mfs',
+      className: 'text-[#7dd3fc] bg-[#132638] border-[#2b587a]',
+    };
+  }
+  if (status === 'missing') {
+    return {
+      label: 'Arquivo .mfs Pendente',
+      className: 'text-[#f3d49b] bg-[#2a2114] border-[#785a2a]',
+    };
+  }
+  return {
+    label: 'Formato .mfs',
+    className: 'text-[#cbd5e1] bg-[#17212e] border-[#39485c]',
+  };
+}
+
 export const CharacterCreatorScreen: React.FC<CharacterCreatorScreenProps> = ({
   worldSeed,
   initialAppearance,
   onConfirm,
   onBack,
 }) => {
+  const [manifest, setManifest] = useState<CharacterAssetManifest>(() =>
+    getActiveCharacterAssetManifest(),
+  );
   const [appearance, setAppearance] = useState<CharacterAppearanceConfig>(() =>
     cloneCharacterAppearance(initialAppearance ?? createDefaultCharacterAppearance()),
   );
@@ -130,7 +156,11 @@ export const CharacterCreatorScreen: React.FC<CharacterCreatorScreenProps> = ({
   const [activeCameraPreset, setActiveCameraPreset] = useState<CreatorCameraPresetId>('full');
   const [previewPose, setPreviewPose] = useState<'idle' | 'walk'>('idle');
   const [webGlAvailable, setWebGlAvailable] = useState(true);
-  const [modelSource, setModelSource] = useState<'mfs' | 'procedural_fallback'>('procedural_fallback');
+  const [modelSource, setModelSource] = useState<'mfs' | 'procedural_fallback'>(
+    'procedural_fallback',
+  );
+  const [hairStatus, setHairStatus] = useState<MfsAssetLoadStatus>('idle');
+  const [faceStatus, setFaceStatus] = useState<MfsAssetLoadStatus>('idle');
 
   const viewportHostRef = useRef<HTMLDivElement | null>(null);
   const rigRef = useRef<CharacterRig | null>(null);
@@ -169,6 +199,21 @@ export const CharacterCreatorScreen: React.FC<CharacterCreatorScreenProps> = ({
     orbitRef.current.targetDistance = cfg.distance;
     orbitRef.current.targetFocusHeightFactor = cfg.focusHeightFactor;
   };
+
+  useEffect(() => {
+    let active = true;
+    void loadCharacterAssetManifest().then((loaded) => {
+      if (!active) return;
+      setManifest(loaded);
+      const rig = rigRef.current;
+      if (rig) {
+        applyCharacterAppearance(rig, appearanceRef.current);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const host = viewportHostRef.current;
@@ -263,13 +308,31 @@ export const CharacterCreatorScreen: React.FC<CharacterCreatorScreenProps> = ({
     scene.add(ring);
 
     void externalAssetLoader.preloadAll();
+    const syncAttachmentStatuses = (targetRig: CharacterRig) => {
+      setHairStatus(
+        targetRig.hairSocket.children.length > 0
+          ? 'loaded'
+          : targetRig.attachmentStatuses.hair,
+      );
+      setFaceStatus(
+        targetRig.faceSocket.children.length > 0
+          ? 'loaded'
+          : targetRig.attachmentStatuses.face,
+      );
+    };
+
     const rig = buildCharacterRig(shadowTex, bumpTex, {
       appearance: appearanceRef.current,
       onMfsModelApplied: (updatedRig) => {
         setModelSource(updatedRig.modelSource);
+        syncAttachmentStatuses(updatedRig);
+      },
+      onAppearanceUpdated: (updatedRig) => {
+        syncAttachmentStatuses(updatedRig);
       },
     });
     setModelSource(rig.modelSource);
+    syncAttachmentStatuses(rig);
     rig.contactShadow.visible = true;
     scene.add(rig.root);
     rigRef.current = rig;
@@ -389,31 +452,24 @@ export const CharacterCreatorScreen: React.FC<CharacterCreatorScreenProps> = ({
     applyCharacterAppearance(rig, appearance);
   }, [appearance]);
 
-  const handleHairStyleSelect = (styleId: CharacterAppearanceConfig['hair']['styleId']) => {
+  const handleHairSelect = (styleId: string) => {
     setAppearance((prev) => ({
       ...prev,
-      hair: { ...prev.hair, styleId },
+      hair: { styleId },
     }));
   };
 
-  const handleHairColorSelect = (colorHex: string) => {
+  const handleFaceSelect = (styleId: string) => {
     setAppearance((prev) => ({
       ...prev,
-      hair: { ...prev.hair, colorHex },
+      face: { styleId },
     }));
   };
 
-  const handleSkinToneSelect = (skinToneId: CharacterAppearanceConfig['skinToneId']) => {
+  const handleBodySelect = (baseBodyId: string) => {
     setAppearance((prev) => ({
       ...prev,
-      skinToneId,
-    }));
-  };
-
-  const updateFace = (patch: Partial<CharacterAppearanceConfig['face']>) => {
-    setAppearance((prev) => ({
-      ...prev,
-      face: { ...prev.face, ...patch },
+      baseBodyId,
     }));
   };
 
@@ -424,42 +480,21 @@ export const CharacterCreatorScreen: React.FC<CharacterCreatorScreenProps> = ({
     }));
   };
 
-  const handleRandomize = () => {
-    const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)];
-    const randHeight = Number((0.92 + Math.random() * 0.18).toFixed(2));
-    const randProp = Number((0.93 + Math.random() * 0.15).toFixed(2));
-    setAppearance((prev) => ({
-      ...prev,
-      skinToneId: pick(CHARACTER_SKIN_TONES).id,
-      hair: {
-        styleId: pick(CHARACTER_HAIR_STYLES).id,
-        colorHex: pick(CHARACTER_HAIR_COLORS).hex,
-      },
-      face: {
-        faceShape: pick(CHARACTER_FACE_SHAPES).id,
-        eyeStyle: pick(CHARACTER_EYE_STYLES).id,
-        eyeColorHex: pick(CHARACTER_EYE_COLORS).hex,
-        eyebrowStyle: pick(CHARACTER_EYEBROW_STYLES).id,
-        noseStyle: pick(CHARACTER_NOSE_STYLES).id,
-        mouthStyle: pick(CHARACTER_MOUTH_STYLES).id,
-        facialDetail: pick(CHARACTER_FACIAL_DETAILS).id,
-      },
-      bodyScale: sanitizeBodyScale({
-        heightScale: randHeight,
-        proportionScale: randProp,
-      }),
-    }));
-  };
-
   const handleResetAll = () => {
     setAppearance(createDefaultCharacterAppearance());
   };
+
+  const hairBadge = renderMfsStatusBadge(hairStatus);
+  const faceBadge = renderMfsStatusBadge(faceStatus);
 
   return (
     <div
       data-testid="character-creator-screen"
       data-model-source={modelSource}
       data-hair-style={appearance.hair.styleId}
+      data-face-style={appearance.face.styleId}
+      data-hair-status={hairStatus}
+      data-face-status={faceStatus}
       data-height-scale={appearance.bodyScale.heightScale.toFixed(2)}
       data-proportion-scale={appearance.bodyScale.proportionScale.toFixed(2)}
       className="fixed inset-0 z-30 flex flex-col bg-[#0b1017] text-[#e2e8f0] select-none"
@@ -543,8 +578,9 @@ export const CharacterCreatorScreen: React.FC<CharacterCreatorScreenProps> = ({
           {/* Top-Left Metrics Strip */}
           <div className="pointer-events-none absolute top-4 left-4 px-3 py-2 bg-[#0e1620]/90 border border-[#314054] text-xs space-y-0.5">
             <div className="font-semibold text-[#f4efe6]">
-              Altura: <span className="text-[#d4a054]">{metrics.visualHeightMeters.toFixed(2)} m</span>{' '}
-              · Porte:{' '}
+              Altura:{' '}
+              <span className="text-[#d4a054]">{metrics.visualHeightMeters.toFixed(2)} m</span> ·
+              Porte:{' '}
               <span className="text-[#7dd3fc]">
                 {Math.round(appearance.bodyScale.proportionScale * 100)}%
               </span>
@@ -626,28 +662,151 @@ export const CharacterCreatorScreen: React.FC<CharacterCreatorScreenProps> = ({
           <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-5">
             {activeTab === 'hair' && (
               <>
-                <div>
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] mb-2.5">
-                    Estilo de Cabelo
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-[#cbd5e1]">
+                    Modelo de Cabelo (.mfs)
                   </h2>
-                  <div className="grid grid-cols-2 gap-2">
-                    {CHARACTER_HAIR_STYLES.map((style) => {
-                      const active = appearance.hair.styleId === style.id;
+                  <span
+                    className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide border ${hairBadge.className}`}
+                  >
+                    {hairBadge.label}
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {manifest.hair.map((entry) => {
+                    const active = appearance.hair.styleId === entry.id;
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        data-testid={`hair-style-${entry.id}`}
+                        onClick={() => handleHairSelect(entry.id)}
+                        className={`w-full p-3 text-left border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#262016] border-[#d4a054] text-[#f8efe0]'
+                            : 'bg-[#151e2a] border-[#2e3c4e] text-[#cbd5e1] hover:border-[#4b5f78]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold">{entry.name}</span>
+                          <span className="text-[10px] font-mono text-[#94a3b8]">{entry.id}</span>
+                        </div>
+                        <div className="text-[11px] text-[#94a3b8] mt-1 leading-snug">
+                          {entry.description}
+                        </div>
+                        <div className="text-[10px] font-mono text-[#7dd3fc] mt-1.5 break-all">
+                          public{entry.path}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="p-3.5 bg-[#0e151f] border border-[#283546] text-xs text-[#94a3b8] space-y-1.5">
+                  <div className="font-bold text-[#cbd5e1] uppercase tracking-wide text-[11px]">
+                    Encaixe Modular (hairSocket)
+                  </div>
+                  <p className="leading-relaxed">
+                    Exporte seu modelo no MYTHFORGE VOXEL STUDIO em formato{' '}
+                    <span className="font-mono text-[#cbd5e1]">.mfs</span> para{' '}
+                    <span className="font-mono text-[#d4a054]">
+                      public/assets/models/characters/player/hair/base_hair.mfs
+                    </span>
+                    . O cabelo acompanha automaticamente cabeça, animações e escala corporal.
+                  </p>
+                </div>
+              </>
+            )}
+
+            {activeTab === 'face' && (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-[#cbd5e1]">
+                    Modelo de Rosto (.mfs)
+                  </h2>
+                  <span
+                    className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide border ${faceBadge.className}`}
+                  >
+                    {faceBadge.label}
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {manifest.face.map((entry) => {
+                    const active = appearance.face.styleId === entry.id;
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        data-testid={`face-style-${entry.id}`}
+                        onClick={() => handleFaceSelect(entry.id)}
+                        className={`w-full p-3 text-left border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#262016] border-[#d4a054] text-[#f8efe0]'
+                            : 'bg-[#151e2a] border-[#2e3c4e] text-[#cbd5e1] hover:border-[#4b5f78]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold">{entry.name}</span>
+                          <span className="text-[10px] font-mono text-[#94a3b8]">{entry.id}</span>
+                        </div>
+                        <div className="text-[11px] text-[#94a3b8] mt-1 leading-snug">
+                          {entry.description}
+                        </div>
+                        <div className="text-[10px] font-mono text-[#7dd3fc] mt-1.5 break-all">
+                          public{entry.path}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="p-3.5 bg-[#0e151f] border border-[#283546] text-xs text-[#94a3b8] space-y-1.5">
+                  <div className="font-bold text-[#cbd5e1] uppercase tracking-wide text-[11px]">
+                    Encaixe Frontal (faceSocket)
+                  </div>
+                  <p className="leading-relaxed">
+                    Exporte seu modelo no MYTHFORGE VOXEL STUDIO em formato{' '}
+                    <span className="font-mono text-[#cbd5e1]">.mfs</span> para{' '}
+                    <span className="font-mono text-[#d4a054]">
+                      public/assets/models/characters/player/face/base_face.mfs
+                    </span>
+                    . A face encaixa alinhada à frente da cabeça e segue a escala do personagem.
+                  </p>
+                </div>
+              </>
+            )}
+
+            {activeTab === 'body' && (
+              <>
+                <div>
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] mb-2">
+                    Corpo Base (.mfs)
+                  </h2>
+                  <div className="space-y-2">
+                    {manifest.bodies.map((entry) => {
+                      const active = appearance.baseBodyId === entry.id;
                       return (
                         <button
-                          key={style.id}
+                          key={entry.id}
                           type="button"
-                          data-testid={`hair-style-${style.id}`}
-                          onClick={() => handleHairStyleSelect(style.id)}
-                          className={`p-2.5 text-left border transition-colors cursor-pointer ${
+                          data-testid={`body-model-${entry.id}`}
+                          onClick={() => handleBodySelect(entry.id)}
+                          className={`w-full p-3 text-left border transition-colors cursor-pointer ${
                             active
                               ? 'bg-[#262016] border-[#d4a054] text-[#f8efe0]'
                               : 'bg-[#151e2a] border-[#2e3c4e] text-[#cbd5e1] hover:border-[#4b5f78]'
                           }`}
                         >
-                          <div className="text-xs font-bold">{style.label}</div>
-                          <div className="text-[11px] text-[#94a3b8] mt-0.5 leading-snug">
-                            {style.description}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold">{entry.name}</span>
+                            <span className="text-[10px] font-mono text-[#86efac]">
+                              {modelSource === 'mfs' ? 'MFS Ativo' : 'Fallback'}
+                            </span>
+                          </div>
+                          <div className="text-[10px] font-mono text-[#7dd3fc] mt-1 break-all">
+                            public{entry.path}
                           </div>
                         </button>
                       );
@@ -655,265 +814,6 @@ export const CharacterCreatorScreen: React.FC<CharacterCreatorScreenProps> = ({
                   </div>
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between mb-2.5">
-                    <h2 className="text-xs font-bold uppercase tracking-wider text-[#cbd5e1]">
-                      Cor do Cabelo
-                    </h2>
-                    {appearance.hair.styleId === 'none' && (
-                      <span className="text-[11px] text-[#94a3b8]">
-                        Ativo ao escolher um corte
-                      </span>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {CHARACTER_HAIR_COLORS.map((swatch) => {
-                      const active =
-                        appearance.hair.colorHex.toLowerCase() === swatch.hex.toLowerCase();
-                      return (
-                        <button
-                          key={swatch.id}
-                          type="button"
-                          data-testid={`hair-color-${swatch.id}`}
-                          onClick={() => handleHairColorSelect(swatch.hex)}
-                          className={`flex items-center gap-2 px-2.5 py-2 border text-left transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#232b38] border-[#d4a054] text-[#f8fafc]'
-                              : 'bg-[#151e2a] border-[#2e3c4e] text-[#cbd5e1] hover:border-[#4b5f78]'
-                          }`}
-                        >
-                          <span
-                            className="w-4 h-4 shrink-0 border border-[#0b1017]"
-                            style={{ backgroundColor: swatch.hex }}
-                          />
-                          <span className="text-[11px] font-medium truncate">{swatch.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </>
-            )}
-
-            {activeTab === 'face' && (
-              <>
-                <div>
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] mb-2">
-                    Tom de Pele
-                  </h2>
-                  <div className="grid grid-cols-3 gap-2">
-                    {CHARACTER_SKIN_TONES.map((tone) => {
-                      const active = appearance.skinToneId === tone.id;
-                      return (
-                        <button
-                          key={tone.id}
-                          type="button"
-                          data-testid={`skin-tone-${tone.id}`}
-                          onClick={() => handleSkinToneSelect(tone.id)}
-                          className={`flex items-center gap-2 px-2.5 py-2 border text-left transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#232b38] border-[#d4a054] text-[#f8fafc]'
-                              : 'bg-[#151e2a] border-[#2e3c4e] text-[#cbd5e1] hover:border-[#4b5f78]'
-                          }`}
-                        >
-                          <span
-                            className="w-4 h-4 shrink-0 border border-[#0b1017]"
-                            style={{ backgroundColor: tone.baseHex }}
-                          />
-                          <span className="text-[11px] font-medium truncate">{tone.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div>
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] mb-2">
-                    Formato do Rosto
-                  </h2>
-                  <div className="grid grid-cols-2 gap-2">
-                    {CHARACTER_FACE_SHAPES.map((opt) => {
-                      const active = appearance.face.faceShape === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          data-testid={`face-shape-${opt.id}`}
-                          onClick={() => updateFace({ faceShape: opt.id })}
-                          className={`px-3 py-2 text-xs font-semibold border text-left transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#262016] border-[#d4a054] text-[#f8efe0]'
-                              : 'bg-[#151e2a] border-[#2e3c4e] text-[#cbd5e1] hover:border-[#4b5f78]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div>
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] mb-2">
-                    Olhos e Cor da Íris
-                  </h2>
-                  <div className="grid grid-cols-2 gap-2 mb-2.5">
-                    {CHARACTER_EYE_STYLES.map((opt) => {
-                      const active = appearance.face.eyeStyle === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          data-testid={`eye-style-${opt.id}`}
-                          onClick={() => updateFace({ eyeStyle: opt.id })}
-                          className={`px-3 py-2 text-xs font-semibold border text-left transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#262016] border-[#d4a054] text-[#f8efe0]'
-                              : 'bg-[#151e2a] border-[#2e3c4e] text-[#cbd5e1] hover:border-[#4b5f78]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {CHARACTER_EYE_COLORS.map((swatch) => {
-                      const active =
-                        appearance.face.eyeColorHex.toLowerCase() === swatch.hex.toLowerCase();
-                      return (
-                        <button
-                          key={swatch.id}
-                          type="button"
-                          data-testid={`eye-color-${swatch.id}`}
-                          onClick={() => updateFace({ eyeColorHex: swatch.hex })}
-                          className={`flex items-center gap-2 px-2.5 py-1.5 border text-left transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#232b38] border-[#d4a054] text-[#f8fafc]'
-                              : 'bg-[#151e2a] border-[#2e3c4e] text-[#cbd5e1] hover:border-[#4b5f78]'
-                          }`}
-                        >
-                          <span
-                            className="w-3.5 h-3.5 shrink-0 border border-[#0b1017]"
-                            style={{ backgroundColor: swatch.hex }}
-                          />
-                          <span className="text-[11px] truncate">{swatch.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div>
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] mb-2">
-                    Sobrancelhas
-                  </h2>
-                  <div className="grid grid-cols-2 gap-2">
-                    {CHARACTER_EYEBROW_STYLES.map((opt) => {
-                      const active = appearance.face.eyebrowStyle === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          data-testid={`eyebrow-style-${opt.id}`}
-                          onClick={() => updateFace({ eyebrowStyle: opt.id })}
-                          className={`px-3 py-2 text-xs font-semibold border text-left transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#262016] border-[#d4a054] text-[#f8efe0]'
-                              : 'bg-[#151e2a] border-[#2e3c4e] text-[#cbd5e1] hover:border-[#4b5f78]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <h2 className="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] mb-2">
-                      Nariz
-                    </h2>
-                    <div className="flex flex-col gap-1.5">
-                      {CHARACTER_NOSE_STYLES.map((opt) => {
-                        const active = appearance.face.noseStyle === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            data-testid={`nose-style-${opt.id}`}
-                            onClick={() => updateFace({ noseStyle: opt.id })}
-                            className={`px-3 py-1.5 text-xs font-semibold border text-left transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[#262016] border-[#d4a054] text-[#f8efe0]'
-                                : 'bg-[#151e2a] border-[#2e3c4e] text-[#cbd5e1] hover:border-[#4b5f78]'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div>
-                    <h2 className="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] mb-2">
-                      Boca
-                    </h2>
-                    <div className="flex flex-col gap-1.5">
-                      {CHARACTER_MOUTH_STYLES.map((opt) => {
-                        const active = appearance.face.mouthStyle === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            data-testid={`mouth-style-${opt.id}`}
-                            onClick={() => updateFace({ mouthStyle: opt.id })}
-                            className={`px-3 py-1.5 text-xs font-semibold border text-left transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[#262016] border-[#d4a054] text-[#f8efe0]'
-                                : 'bg-[#151e2a] border-[#2e3c4e] text-[#cbd5e1] hover:border-[#4b5f78]'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-[#cbd5e1] mb-2">
-                    Detalhes Faciais
-                  </h2>
-                  <div className="grid grid-cols-2 gap-2">
-                    {CHARACTER_FACIAL_DETAILS.map((opt) => {
-                      const active = appearance.face.facialDetail === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          data-testid={`facial-detail-${opt.id}`}
-                          onClick={() => updateFace({ facialDetail: opt.id })}
-                          className={`px-3 py-2 text-xs font-semibold border text-left transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#262016] border-[#d4a054] text-[#f8efe0]'
-                              : 'bg-[#151e2a] border-[#2e3c4e] text-[#cbd5e1] hover:border-[#4b5f78]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </>
-            )}
-
-            {activeTab === 'body' && (
-              <>
                 <div className="p-4 bg-[#151e2a] border border-[#2e3c4e] space-y-3">
                   <div className="flex items-center justify-between">
                     <label
@@ -923,7 +823,8 @@ export const CharacterCreatorScreen: React.FC<CharacterCreatorScreenProps> = ({
                       Altura Corporal
                     </label>
                     <span className="text-xs font-mono font-bold text-[#d4a054]">
-                      {appearance.bodyScale.heightScale.toFixed(2)}x ({metrics.visualHeightMeters.toFixed(2)} m)
+                      {appearance.bodyScale.heightScale.toFixed(2)}x (
+                      {metrics.visualHeightMeters.toFixed(2)} m)
                     </span>
                   </div>
                   <input
@@ -1009,8 +910,8 @@ export const CharacterCreatorScreen: React.FC<CharacterCreatorScreenProps> = ({
                     Ajuste Proporcional Sincronizado
                   </div>
                   <p className="leading-relaxed">
-                    Os pés permanecem alinhados ao solo e a altura da câmera, colisão física e passagem
-                    por portas adaptam-se automaticamente à sua escala.
+                    Os pés permanecem alinhados ao solo e a altura da câmera, colisão física e
+                    passagem por portas adaptam-se automaticamente à sua escala.
                   </p>
                 </div>
               </>
@@ -1018,22 +919,14 @@ export const CharacterCreatorScreen: React.FC<CharacterCreatorScreenProps> = ({
           </div>
 
           {/* Panel Footer */}
-          <footer className="px-5 py-3 border-t border-[#2b3748] bg-[#0d131b] flex items-center justify-between gap-2 shrink-0">
+          <footer className="px-5 py-3 border-t border-[#2b3748] bg-[#0d131b] flex items-center justify-end gap-2 shrink-0">
             <button
               type="button"
               data-testid="creator-reset-btn"
               onClick={handleResetAll}
-              className="px-3 py-2 text-xs font-bold uppercase tracking-wider text-[#cbd5e1] bg-[#16202d] hover:bg-[#1f2c3d] border border-[#3a4a60] transition-colors cursor-pointer"
+              className="px-3.5 py-2 text-xs font-bold uppercase tracking-wider text-[#cbd5e1] bg-[#16202d] hover:bg-[#1f2c3d] border border-[#3a4a60] transition-colors cursor-pointer"
             >
               Redefinir Padrão
-            </button>
-            <button
-              type="button"
-              data-testid="creator-randomize-btn"
-              onClick={handleRandomize}
-              className="px-3 py-2 text-xs font-bold uppercase tracking-wider text-[#7dd3fc] bg-[#112333] hover:bg-[#183146] border border-[#34698a] transition-colors cursor-pointer"
-            >
-              Aleatorizar
             </button>
           </footer>
         </aside>

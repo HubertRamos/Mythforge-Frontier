@@ -4,6 +4,7 @@ import {
   CharacterAppearanceConfig,
   createDefaultCharacterAppearance,
 } from '../../game/character/characterAppearance';
+import { loadCharacterAssetManifest } from '../../game/character/characterAssetRegistry';
 import { CharacterArmorVisualState } from '../../game/equipment/equipmentSystem';
 import {
   applyArmorVisualState,
@@ -101,12 +102,26 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
       targetRig.elbowL.rotation.set(-0.14, 0, 0);
     };
 
+    void loadCharacterAssetManifest().then(() => {
+      const currentRig = rigRef.current;
+      if (currentRig) {
+        applyCharacterAppearance(
+          currentRig,
+          appearanceRef.current ?? createDefaultCharacterAppearance(),
+        );
+        renderFnRef.current?.();
+      }
+    });
+
     const rig = buildCharacterRig(shadowTex, bumpTex, {
       appearance: appearanceRef.current ?? createDefaultCharacterAppearance(),
       onMfsModelApplied: (updatedRig) => {
         setModelSource(updatedRig.modelSource);
         const holdingExt = updatedRig.heldExternalItemPivot.visible;
         applyPreviewPose(updatedRig, holdingExt);
+        renderFnRef.current?.();
+      },
+      onAppearanceUpdated: () => {
         renderFnRef.current?.();
       },
     });
@@ -225,6 +240,7 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
       data-testid="inventory-character-preview"
       data-model-source={modelSource}
       data-hair-style={appearance?.hair.styleId ?? 'default'}
+      data-face-style={appearance?.face.styleId ?? 'default'}
       data-height-scale={appearance?.bodyScale.heightScale.toFixed(2) ?? '1.00'}
       data-head-armor={String(armorVisual.hasHeadArmor)}
       data-chest-armor={String(armorVisual.hasChestArmor)}

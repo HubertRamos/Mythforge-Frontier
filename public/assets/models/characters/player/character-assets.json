@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "1.0.0",
+  "characterFolder": "/assets/models/characters/player",
+  "headReferenceVoxels": {
+    "width": 6,
+    "height": 6,
+    "depth": 6,
+    "baseUnitCm": 0.8,
+    "worldVoxelSizeMeters": 0.0675
+  },
+  "bodies": [
+    {
+      "id": "player_player_modelo",
+      "name": "Corpo Base (Novo Humanoide)",
+      "description": "Corpo articulado oficial do jogador exportado do MYTHFORGE VOXEL STUDIO.",
+      "path": "/assets/models/characters/player/base/body/player_modelo.mfs",
+      "format": "MYTHFORGE_MFS",
+      "status": "integrated"
+    }
+  ],
+  "hair": [
+    {
+      "id": "base_hair",
+      "name": "Cabelo Base",
+      "description": "Modelo-base de cabelo (.mfs) encaixado no topo da cabeça do personagem.",
+      "path": "/assets/models/characters/player/hair/base_hair.mfs",
+      "format": "MYTHFORGE_MFS",
+      "attachment": {
+        "socket": "hairSocket",
+        "pivotMode": "bottom-center",
+        "scaleMode": "studio_to_character",
+        "scale": 1,
+        "offset": { "x": 0, "y": 0, "z": 0 },
+        "rotationDeg": { "x": 0, "y": 0, "z": 0 }
+      }
+    }
+  ],
+  "face": [
+    {
+      "id": "base_face",
+      "name": "Rosto Base",
+      "description": "Modelo-base de rosto (.mfs) alinhado à face frontal da cabeça do personagem.",
+      "path": "/assets/models/characters/player/face/base_face.mfs",
+      "format": "MYTHFORGE_MFS",
+      "attachment": {
+        "socket": "faceSocket",
+        "pivotMode": "bottom-back",
+        "scaleMode": "studio_to_character",
+        "scale": 1,
+        "offset": { "x": 0, "y": 0, "z": 0 },
+        "rotationDeg": { "x": 0, "y": 0, "z": 0 }
+      }
+    }
+  ],
+  "equipment": []
+}

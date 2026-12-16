@@ -52,37 +52,37 @@
       "status": "integrated"
     },
     {
-      "id": "player_teste_modelo",
+      "id": "player_player_modelo",
       "name": "Novo Humanoide (Jogador)",
       "category": "characters",
       "subcategory": "general",
-      "visualId": "teste-modelo",
-      "originalPath": "/assets/models/characters/player/teste-modelo.mfs",
-      "convertedPath": "/assets/models/characters/player/teste-modelo.mfs",
+      "visualId": "player_modelo",
+      "originalPath": "/assets/models/characters/player/base/body/player_modelo.mfs",
+      "convertedPath": "/assets/models/characters/player/base/body/player_modelo.mfs",
       "sourceFormat": "MYTHFORGE_MFS",
       "convertedFormat": "MFS_RIG",
       "sourceSchemaVersion": "1.4.0",
       "dimensions": {
         "voxels": {
-          "width": 30,
-          "height": 27,
-          "depth": 5
+          "width": 28,
+          "height": 28,
+          "depth": 8
         },
         "meters": {
-          "width": 0.24,
-          "height": 0.216,
-          "depth": 0.04
+          "width": 0.224,
+          "height": 0.224,
+          "depth": 0.064
         },
         "voxelSizeMeters": 0.008,
         "baseUnitCm": 0.8,
-        "unitVoxelCount": 424,
-        "sourceEntryCount": 19
+        "unitVoxelCount": 1068,
+        "sourceEntryCount": 79
       },
       "scale": {
         "native": 1,
         "hand": 1,
         "worldDrop": 1,
-        "preview": 8.75
+        "preview": 8.4375
       },
       "orientationDeg": {
         "x": 0,
@@ -95,16 +95,18 @@
       ],
       "palette": [
         "#292524",
-        "#334155",
-        "#3f4c63",
-        "#475569",
+        "#3f3f46",
+        "#8f6543",
+        "#eab308",
+        "#3d1f0a",
+        "#582f0e",
         "#c49d7d",
         "#d6b394"
       ],
       "importDate": "2026-12-16",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "integrated",
-      "notes": "Personagem oficial jogável importado do MYTHFORGE VOXEL STUDIO em formato .mfs v1.4.0 com hierarquia articulada de 26 juntas e 3 âncoras."
+      "notes": "Novo modelo oficial jogável importado do MYTHFORGE VOXEL STUDIO em formato .mfs v1.4.0 com hierarquia articulada de 26 juntas, túnica/cinto e 3 âncoras."
     }
   ]
 }

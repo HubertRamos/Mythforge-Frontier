@@ -7,6 +7,7 @@ import { compileMfsToObject3D } from './mfsGeometryCompiler';
 import { parseMfsText } from './mfsParser';
 
 export type ExternalAssetRenderContext = 'native' | 'hand' | 'world_drop' | 'preview';
+export type MfsAssetLoadStatus = 'idle' | 'loading' | 'loaded' | 'missing';
 
 export function resolveScaleForContext(
   record: ExternalAssetRecord,
@@ -82,6 +83,7 @@ class ExternalAssetLoader {
   private readonly templateSyncCache = new Map<string, THREE.Group>();
   private readonly parsedMfsPromises = new Map<string, Promise<ParsedMfsAsset | null>>();
   private readonly parsedMfsSyncCache = new Map<string, ParsedMfsAsset>();
+  private readonly parsedMfsStatus = new Map<string, MfsAssetLoadStatus>();
   private gltfLoader: GLTFLoader | null = null;
 
   private getGltfLoader(): GLTFLoader {
@@ -119,18 +121,28 @@ class ExternalAssetLoader {
     const key = record ? record.id : idOrVisualId;
     this.parsedMfsSyncCache.set(key, parsed);
     this.parsedMfsPromises.set(key, Promise.resolve(parsed));
+    this.parsedMfsStatus.set(key, 'loaded');
+  }
+
+  public getParsedMfsStatus(idOrVisualId: string): MfsAssetLoadStatus {
+    const record = this.resolveRecord(idOrVisualId);
+    const key = record ? record.id : idOrVisualId;
+    if (this.parsedMfsSyncCache.has(key)) return 'loaded';
+    return this.parsedMfsStatus.get(key) ?? 'idle';
   }
 
   public clearParsedMfsCache(idOrVisualId?: string): void {
     if (!idOrVisualId) {
       this.parsedMfsSyncCache.clear();
       this.parsedMfsPromises.clear();
+      this.parsedMfsStatus.clear();
       return;
     }
     const record = this.resolveRecord(idOrVisualId);
     const key = record ? record.id : idOrVisualId;
     this.parsedMfsSyncCache.delete(key);
     this.parsedMfsPromises.delete(key);
+    this.parsedMfsStatus.delete(key);
   }
 
   public async loadParsedMfs(
@@ -140,7 +152,10 @@ class ExternalAssetLoader {
     const record = this.resolveRecord(idOrVisualId);
     const key = record ? record.id : idOrVisualId;
     const cached = this.parsedMfsSyncCache.get(key);
-    if (cached) return cached;
+    if (cached) {
+      this.parsedMfsStatus.set(key, 'loaded');
+      return cached;
+    }
 
     const existingPromise = this.parsedMfsPromises.get(key);
     if (existingPromise) return existingPromise;
@@ -150,18 +165,28 @@ class ExternalAssetLoader {
       return null;
     }
 
+    this.parsedMfsStatus.set(key, 'loading');
     const promise = fetch(url)
       .then((res) => {
         if (!res.ok) return null;
+        const ct = res.headers.get('content-type') ?? '';
+        if (ct.includes('text/html')) return null;
         return res.text();
       })
       .then((text) => {
-        if (!text) return null;
+        if (!text) {
+          this.parsedMfsStatus.set(key, 'missing');
+          return null;
+        }
         const parsed = parseMfsText(text);
         this.parsedMfsSyncCache.set(key, parsed);
+        this.parsedMfsStatus.set(key, 'loaded');
         return parsed;
       })
-      .catch(() => null);
+      .catch(() => {
+        this.parsedMfsStatus.set(key, 'missing');
+        return null;
+      });
 
     this.parsedMfsPromises.set(key, promise);
     return promise;

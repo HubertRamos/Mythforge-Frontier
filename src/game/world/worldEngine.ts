@@ -41,6 +41,7 @@ import {
   loadCharacterAppearanceForSeed,
   saveCharacterAppearanceForSeed,
 } from '../character/characterAppearancePersistence';
+import { loadCharacterAssetManifest } from '../character/characterAssetRegistry';
 import {
   applyDamageToPlayer,
   applyPlayerAppearance,
@@ -1300,6 +1301,16 @@ export class WorldEngine {
         this.renderer.domElement.dataset.playerModelSource = rig.modelSource;
         this.renderer.domElement.dataset.playerModelAsset = rig.modelAssetId ?? '';
       },
+      onAppearanceUpdated: (rig) => {
+        if (this.atmosphere) {
+          this.atmosphere.registerObjectMaterials(rig.root);
+        }
+      },
+    });
+    void loadCharacterAssetManifest().then(() => {
+      if (!this.disposed) {
+        applyCharacterAppearance(this.heroRig, this.playerAppearance);
+      }
     });
     this.renderer.domElement.dataset.playerModelSource = this.heroRig.modelSource;
     this.renderer.domElement.dataset.playerModelAsset = this.heroRig.modelAssetId ?? '';

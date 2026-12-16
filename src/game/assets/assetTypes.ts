@@ -18,6 +18,10 @@ export type OfficialAssetSubcategory =
 export const OFFICIAL_ASSET_DIRECTORIES: readonly string[] = [
   'characters',
   'characters/player',
+  'characters/player/base/body',
+  'characters/player/face',
+  'characters/player/hair',
+  'characters/player/equipment',
   'creatures',
   'weapons',
   'tools',

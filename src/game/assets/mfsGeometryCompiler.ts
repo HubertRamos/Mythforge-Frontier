@@ -15,6 +15,8 @@ export interface MfsCompileOptions {
   receiveShadow?: boolean;
   /** Force bottom-center grounding at y = 0 even if source minY != 0 (default false preserves source pivot). */
   forceBottomCenterPivot?: boolean;
+  /** Optional explicit voxel-space pivot subtracted from voxel corners (takes precedence over forceBottomCenterPivot). */
+  customPivotVoxel?: { x: number; y: number; z: number };
 }
 
 interface FaceSpec {
@@ -197,7 +199,11 @@ export function compileMfsToObject3D(
   let offsetX = 0;
   let offsetY = 0;
   let offsetZ = 0;
-  if (opts.forceBottomCenterPivot) {
+  if (opts.customPivotVoxel) {
+    offsetX = -opts.customPivotVoxel.x;
+    offsetY = -opts.customPivotVoxel.y;
+    offsetZ = -opts.customPivotVoxel.z;
+  } else if (opts.forceBottomCenterPivot) {
     const centerVx = (parsed.boundsVoxels.minX + parsed.boundsVoxels.maxX + 1) * 0.5;
     const centerVz = (parsed.boundsVoxels.minZ + parsed.boundsVoxels.maxZ + 1) * 0.5;
     offsetX = -centerVx;

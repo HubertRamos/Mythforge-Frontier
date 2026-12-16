@@ -41,6 +41,7 @@ import {
 } from '../character/playerCharacter';
 import { serializeCharacterAppearance } from '../character/characterAppearance';
 import { loadActiveCharacterAppearance } from '../character/characterAppearancePersistence';
+import { loadCharacterAssetManifest } from '../character/characterAssetRegistry';
 import { COMBAT_BALANCE } from '../combat/balanceConfig';
 import { stepCombatSimulation } from '../combat/combatSystem';
 import { createProjectileWorld, ProjectileWorld } from '../combat/projectileSystem';
@@ -108,6 +109,7 @@ import { ArenaSceneHandles, buildArenaScene } from '../rendering/arenaScene';
 import { SelectionOutlineController } from '../rendering/selectionOutline';
 import {
   applyArmorVisualState,
+  applyCharacterAppearance,
   buildCharacterRig,
   CharacterFirstPersonMode,
   CharacterRig,
@@ -434,6 +436,11 @@ export class GameEngine {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
     void externalAssetLoader.preloadAll();
+    void loadCharacterAssetManifest().then(() => {
+      if (!this.disposed && this.heroRig) {
+        applyCharacterAppearance(this.heroRig, this.player.appearance);
+      }
+    });
 
     this.cameraController = new IsometricCameraController(width / height, undefined, 360);
     this.cameraEnv = new SceneCameraEnvironment(this.cameraController.getTargetDistance());

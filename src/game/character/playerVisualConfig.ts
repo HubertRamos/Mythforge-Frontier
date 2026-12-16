@@ -72,20 +72,20 @@ export interface PlayerVisualModelConfig {
  * without modifying movement, camera, combat, inventory, or physics code.
  */
 export const ACTIVE_PLAYER_VISUAL_CONFIG: PlayerVisualModelConfig = {
-  assetId: 'player_teste_modelo',
-  displayName: 'Novo Humanoide (teste-modelo.mfs)',
-  modelPath: '/assets/models/characters/player/teste-modelo.mfs',
+  assetId: 'player_player_modelo',
+  displayName: 'Novo Humanoide (player_modelo.mfs)',
+  modelPath: '/assets/models/characters/player/base/body/player_modelo.mfs',
   loaderKind: 'mfs_character',
   targetHeightMeters: 1.89,
-  voxelSizeMeters: 0.07,
-  referenceScale: 8.75,
+  voxelSizeMeters: 0.0675,
+  referenceScale: 8.4375,
   orientationDeg: { x: 0, y: 0, z: 0 },
   originMode: 'bottom-center',
   armBindPoseMode: 't_pose_to_down',
   skeletonProfile: 'mythforge_humanoid_biped_v1',
   // CharacterRig places L limbs at -X (bow/shield) and R limbs at +X (sword/tools),
   // matching AnimationController and WorkbenchRenderer IK.
-  // In teste-modelo.mfs (facing +Z, bilaterally symmetric), -X components are labeled
+  // In player_modelo.mfs (facing +Z, bilaterally symmetric), -X components are labeled
   // `hum_right_*` and +X components are labeled `hum_left_*`, so mapping by local side
   // keeps exact visual symmetry and 100% compatibility with all existing rig systems.
   componentMapping: {

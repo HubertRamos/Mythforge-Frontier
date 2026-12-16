@@ -3,22 +3,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import * as THREE from 'three';
+import { externalAssetLoader } from '../assets/externalAssetLoader';
 import { parseMfsText } from '../assets/mfsParser';
 import {
-  CHARACTER_EYE_COLORS,
-  CHARACTER_EYE_STYLES,
-  CHARACTER_EYEBROW_STYLES,
-  CHARACTER_FACE_SHAPES,
-  CHARACTER_FACIAL_DETAILS,
-  CHARACTER_HAIR_COLORS,
-  CHARACTER_HAIR_STYLES,
-  CHARACTER_MOUTH_STYLES,
-  CHARACTER_NOSE_STYLES,
-  CHARACTER_SKIN_TONES,
+  areCharacterAppearancesEqual,
+  CHARACTER_APPEARANCE_VERSION,
   CharacterAppearanceConfig,
   computeScaledPlayerMetrics,
   createDefaultCharacterAppearance,
   createNpcAppearancePreset,
+  DEFAULT_BASE_BODY_ID,
+  DEFAULT_BASE_FACE_ID,
+  DEFAULT_BASE_HAIR_ID,
   MAX_HEIGHT_SCALE,
   MAX_PROPORTION_SCALE,
   MIN_HEIGHT_SCALE,
@@ -34,6 +30,14 @@ import {
   loadCharacterAppearanceForSeed,
   saveCharacterAppearanceForSeed,
 } from '../character/characterAppearancePersistence';
+import {
+  createDefaultCharacterAssetManifest,
+  getCharacterAssetCacheKey,
+  listCharacterAssets,
+  parseCharacterAssetManifest,
+  resetCharacterAssetManifestCache,
+  setCharacterAssetManifestForTesting,
+} from '../character/characterAssetRegistry';
 import { applyPlayerAppearance, createPlayerCharacter } from '../character/playerCharacter';
 import { ACTIVE_PLAYER_VISUAL_CONFIG } from '../character/playerVisualConfig';
 import { WORLD_EXPLORATION_CONFIG } from '../core/environmentConfig';
@@ -49,11 +53,16 @@ import { PLAYER_RADIUS } from '../world/arenaData';
 import { VoxelColliderQuery } from '../world/chunkSystem';
 import { loadWorldPlayerState, saveWorldPlayerStateWithResult } from '../world/worldPlayerPersistence';
 
+const PLAYER_MODELS_DIR = path.join(
+  process.cwd(),
+  'public/assets/models/characters/player',
+);
 const CANONICAL_MFS_PATH = path.join(
   process.cwd(),
   'public',
   ACTIVE_PLAYER_VISUAL_CONFIG.modelPath.replace(/^\/+/, ''),
 );
+const CHARACTER_MANIFEST_PATH = path.join(PLAYER_MODELS_DIR, 'character-assets.json');
 
 function createMemoryStorage(): CharacterAppearanceStorageAdapter {
   const map = new Map<string, string>();
@@ -66,6 +75,41 @@ function createMemoryStorage(): CharacterAppearanceStorageAdapter {
       map.delete(k);
     },
   };
+}
+
+function createSyntheticMfsText(options: {
+  id: string;
+  voxels: Array<{ x: number; y: number; z: number; w?: number; h?: number; d?: number; color: string }>;
+}): string {
+  return JSON.stringify({
+    format: 'MYTHFORGE_MFS',
+    version: '1.4.0',
+    assetType: 'prop',
+    voxelUnit: 1,
+    spatialUnit: { baseUnitCm: 0.8 },
+    transform: { scale: 1, pivot: { x: 0, y: 0, z: 0 } },
+    metadata: {
+      id: options.id,
+      materials: {
+        mat_default: {
+          id: 'mat_default',
+          name: 'Default',
+          roughness: 0.72,
+          metalness: 0.04,
+        },
+      },
+    },
+    voxels: options.voxels.map((v) => ({
+      x: v.x,
+      y: v.y,
+      z: v.z,
+      w: v.w ?? 1,
+      h: v.h ?? 1,
+      d: v.d ?? 1,
+      color: v.color,
+      materialId: 'mat_default',
+    })),
+  });
 }
 
 function assertCardinalNormals(obj: THREE.Object3D): number {
@@ -87,116 +131,189 @@ function assertCardinalNormals(obj: THREE.Object3D): number {
   return meshCount;
 }
 
-test('Hair styles (all 6 including none) mount modularly to hairSocket, preserve cardinal normals, and hide under helmets', () => {
-  const raw = fs.readFileSync(CANONICAL_MFS_PATH, 'utf8');
-  const parsed = parseMfsText(raw);
-  const tex = new THREE.Texture();
-  const rig = buildCharacterRig(tex, tex, { parsedMfs: parsed });
-
-  for (const styleSpec of CHARACTER_HAIR_STYLES) {
-    const cfg = createDefaultCharacterAppearance();
-    cfg.hair = { styleId: styleSpec.id, colorHex: CHARACTER_HAIR_COLORS[2].hex };
-    applyCharacterAppearance(rig, cfg);
-
-    if (styleSpec.id === 'none') {
-      assert.equal(rig.hairSocket.children.length, 0);
-      assert.equal(rig.hairSocket.visible, false);
-    } else {
-      assert.ok(
-        rig.hairSocket.children.length >= 1,
-        `Hair style ${styleSpec.id} must attach geometry to hairSocket`,
-      );
-      assert.equal(rig.hairSocket.visible, true);
-      assert.ok(assertCardinalNormals(rig.hairSocket) >= 1);
-    }
-  }
-
-  // Helmet equips -> hides hairSocket to avoid clipping; unequipping restores it
-  const styledCfg = createDefaultCharacterAppearance();
-  styledCfg.hair.styleId = 'long_flowing';
-  applyCharacterAppearance(rig, styledCfg);
-  assert.equal(rig.hairSocket.visible, true);
-
-  applyArmorVisualState(
-    rig,
-    {
-      hasHeadArmor: true,
-      hasChestArmor: false,
-      hasGlovesArmor: false,
-      hasLegsArmor: false,
-      hasBootsArmor: false,
-      hasOffHandShield: false,
-      hasOffHandQuiver: false,
-      equippedWeaponId: null,
-    },
-    false,
+test('Character asset folder hierarchy and manifest keep exactly 1 base body, 1 base hair, 1 base face, and reserved equipment folder', () => {
+  assert.ok(fs.existsSync(CANONICAL_MFS_PATH), 'Base body player_modelo.mfs must exist in base/body/');
+  assert.ok(fs.existsSync(path.join(PLAYER_MODELS_DIR, 'face/.gitkeep')), 'face/ directory must exist');
+  assert.ok(fs.existsSync(path.join(PLAYER_MODELS_DIR, 'hair/.gitkeep')), 'hair/ directory must exist');
+  assert.ok(
+    fs.existsSync(path.join(PLAYER_MODELS_DIR, 'equipment/.gitkeep')),
+    'equipment/ directory must exist',
   );
-  assert.equal(rig.hairSocket.visible, false, 'Helmet must hide hairSocket');
+  assert.ok(fs.existsSync(CHARACTER_MANIFEST_PATH), 'character-assets.json manifest must exist');
 
-  applyArmorVisualState(
-    rig,
-    {
-      hasHeadArmor: false,
-      hasChestArmor: false,
-      hasGlovesArmor: false,
-      hasLegsArmor: false,
-      hasBootsArmor: false,
-      hasOffHandShield: false,
-      hasOffHandQuiver: false,
-      equippedWeaponId: null,
-    },
-    false,
-  );
-  assert.equal(rig.hairSocket.visible, true, 'Removing helmet must restore hairSocket');
+  const rawManifest = JSON.parse(fs.readFileSync(CHARACTER_MANIFEST_PATH, 'utf8'));
+  const manifest = parseCharacterAssetManifest(rawManifest);
 
-  rig.dispose();
-  tex.dispose();
+  assert.equal(manifest.bodies.length, 1);
+  assert.equal(manifest.bodies[0].id, DEFAULT_BASE_BODY_ID);
+  assert.equal(manifest.bodies[0].path, '/assets/models/characters/player/base/body/player_modelo.mfs');
+
+  assert.equal(manifest.hair.length, 1);
+  assert.equal(manifest.hair[0].id, DEFAULT_BASE_HAIR_ID);
+  assert.equal(manifest.hair[0].path, '/assets/models/characters/player/hair/base_hair.mfs');
+
+  assert.equal(manifest.face.length, 1);
+  assert.equal(manifest.face[0].id, DEFAULT_BASE_FACE_ID);
+  assert.equal(manifest.face[0].path, '/assets/models/characters/player/face/base_face.mfs');
+
+  assert.equal(manifest.equipment.length, 0);
+
+  resetCharacterAssetManifestCache();
+  assert.equal(listCharacterAssets('bodies').length, 1);
+  assert.equal(listCharacterAssets('hair').length, 1);
+  assert.equal(listCharacterAssets('face').length, 1);
 });
 
-test('All face shapes, eyes, eyebrows, noses, mouths, details, and skin tones apply cleanly without altering tunic colors', () => {
-  const raw = fs.readFileSync(CANONICAL_MFS_PATH, 'utf8');
-  const parsed = parseMfsText(raw);
+test('Unified MFS attachment pipeline mounts base hair and base face onto head sockets, supports helmets/1P/animations, and handles missing files cleanly', () => {
+  const rawBody = fs.readFileSync(CANONICAL_MFS_PATH, 'utf8');
+  const parsedBody = parseMfsText(rawBody);
   const tex = new THREE.Texture();
-  const rig = buildCharacterRig(tex, tex, { parsedMfs: parsed });
 
-  const torsoColAttr = rig.torsoMesh.geometry.getAttribute('color');
-  const torsoInitialSnapshot = Array.from(torsoColAttr.array as Float32Array);
+  try {
+    externalAssetLoader.clearParsedMfsCache();
+    resetCharacterAssetManifestCache();
 
-  for (let i = 0; i < CHARACTER_FACE_SHAPES.length; i++) {
-    const cfg = createDefaultCharacterAppearance();
-    cfg.skinToneId = CHARACTER_SKIN_TONES[i % CHARACTER_SKIN_TONES.length].id;
-    cfg.face = {
-      faceShape: CHARACTER_FACE_SHAPES[i].id,
-      eyeStyle: CHARACTER_EYE_STYLES[i % CHARACTER_EYE_STYLES.length].id,
-      eyeColorHex: CHARACTER_EYE_COLORS[i % CHARACTER_EYE_COLORS.length].hex,
-      eyebrowStyle: CHARACTER_EYEBROW_STYLES[i % CHARACTER_EYEBROW_STYLES.length].id,
-      noseStyle: CHARACTER_NOSE_STYLES[i % CHARACTER_NOSE_STYLES.length].id,
-      mouthStyle: CHARACTER_MOUTH_STYLES[i % CHARACTER_MOUTH_STYLES.length].id,
-      facialDetail: CHARACTER_FACIAL_DETAILS[i % CHARACTER_FACIAL_DETAILS.length].id,
-    };
-    applyCharacterAppearance(rig, cfg);
+    // 1. Missing hair/face .mfs assets must not crash and must leave sockets empty & hidden
+    const rigMissing = buildCharacterRig(tex, tex, {
+      parsedMfs: parsedBody,
+      appearance: createDefaultCharacterAppearance(),
+    });
+    assert.equal(rigMissing.modelSource, 'mfs');
+    assert.equal(rigMissing.hairSocket.children.length, 0);
+    assert.equal(rigMissing.faceSocket.children.length, 0);
+    assert.equal(rigMissing.hairSocket.visible, false);
+    assert.equal(rigMissing.faceSocket.visible, false);
+    assert.ok(rigMissing.attachmentStatuses.hair === 'loading' || rigMissing.attachmentStatuses.hair === 'missing');
+    assert.ok(rigMissing.attachmentStatuses.face === 'loading' || rigMissing.attachmentStatuses.face === 'missing');
+    rigMissing.dispose();
 
-    assert.ok(rig.faceSocket.children.length >= 1, 'Face mesh must be mounted in faceSocket');
+    // 2. Register real parsed MFS assets (representing user-exported base_hair.mfs & base_face.mfs)
+    const hairMfs = parseMfsText(
+      createSyntheticMfsText({
+        id: 'base_hair',
+        voxels: [
+          { x: -3, y: 0, z: -2, w: 6, h: 2, d: 4, color: '#4b3322' },
+          { x: -3, y: -1, z: 1, w: 6, h: 1, d: 1, color: '#3b2618' },
+        ],
+      }),
+    );
+    const faceMfs = parseMfsText(
+      createSyntheticMfsText({
+        id: 'base_face',
+        voxels: [
+          { x: -2, y: 2, z: 0, w: 1, h: 1, d: 1, color: '#1e293b' },
+          { x: 1, y: 2, z: 0, w: 1, h: 1, d: 1, color: '#1e293b' },
+          { x: -1, y: 1, z: 0, w: 2, h: 1, d: 1, color: '#b46b5c' },
+        ],
+      }),
+    );
+
+    externalAssetLoader.registerParsedMfs(
+      getCharacterAssetCacheKey('hair', DEFAULT_BASE_HAIR_ID),
+      hairMfs,
+    );
+    externalAssetLoader.registerParsedMfs(
+      getCharacterAssetCacheKey('face', DEFAULT_BASE_FACE_ID),
+      faceMfs,
+    );
+
+    const rig = buildCharacterRig(tex, tex, {
+      parsedMfs: parsedBody,
+      appearance: createDefaultCharacterAppearance(),
+    });
+
+    assert.equal(rig.attachmentStatuses.hair, 'loaded');
+    assert.equal(rig.attachmentStatuses.face, 'loaded');
+    assert.equal(rig.hairSocket.parent, rig.headGroup);
+    assert.equal(rig.faceSocket.parent, rig.headGroup);
+    assert.ok(rig.hairSocket.children.length >= 1, 'base_hair MFS must mount to hairSocket');
+    assert.ok(rig.faceSocket.children.length >= 1, 'base_face MFS must mount to faceSocket');
+    assert.equal(rig.hairSocket.visible, true);
+    assert.equal(rig.faceSocket.visible, true);
+    assert.ok(assertCardinalNormals(rig.hairSocket) >= 1);
     assert.ok(assertCardinalNormals(rig.faceSocket) >= 1);
+
+    // Verify face sits flush on front of head (+Z) without sinking behind faceSocket origin
+    rig.root.updateMatrixWorld(true);
+    const faceBox = new THREE.Box3().setFromObject(rig.faceSocket);
+    assert.ok(
+      faceBox.min.z >= rig.headBoundsLocal.maxZ - 0.005,
+      `bottom-back face pivot should sit flush on front head plane z=${rig.headBoundsLocal.maxZ}, got minZ=${faceBox.min.z}`,
+    );
+
+    // Verify helmet equips -> hides hairSocket cleanly, unequipping restores it
+    applyArmorVisualState(
+      rig,
+      {
+        hasHeadArmor: true,
+        hasChestArmor: false,
+        hasGlovesArmor: false,
+        hasLegsArmor: false,
+        hasBootsArmor: false,
+        hasOffHandShield: false,
+        hasOffHandQuiver: false,
+        equippedWeaponId: null,
+      },
+      false,
+    );
+    assert.equal(rig.hairSocket.visible, false, 'Helmet must hide hairSocket');
+
+    applyArmorVisualState(
+      rig,
+      {
+        hasHeadArmor: false,
+        hasChestArmor: false,
+        hasGlovesArmor: false,
+        hasLegsArmor: false,
+        hasBootsArmor: false,
+        hasOffHandShield: false,
+        hasOffHandQuiver: false,
+        equippedWeaponId: null,
+      },
+      false,
+    );
+    assert.equal(rig.hairSocket.visible, true, 'Removing helmet must restore hairSocket');
+
+    // Verify 1P workbench mode hides headGroup & attachments cleanly
+    setCharacterFirstPersonVisibility(rig, 'first_person_workbench', 1.0);
+    assert.equal(rig.headGroup.visible, false);
+    setCharacterFirstPersonVisibility(rig, 'third_person', 0);
+    assert.equal(rig.headGroup.visible, true);
+    assert.equal(rig.hairSocket.visible, true);
+    assert.equal(rig.faceSocket.visible, true);
+
+    // Verify adding a future hair/face MFS via manifest loads codelessly via the exact same path
+    const customManifest = createDefaultCharacterAssetManifest();
+    customManifest.hair.push({
+      id: 'ranger_hood_hair',
+      name: 'Cabelo Teste Futuro',
+      description: 'Teste modular via manifesto.',
+      category: 'hair',
+      path: '/assets/models/characters/player/hair/ranger_hood_hair.mfs',
+      format: 'MYTHFORGE_MFS',
+    });
+    setCharacterAssetManifestForTesting(customManifest);
+    externalAssetLoader.registerParsedMfs(
+      getCharacterAssetCacheKey('hair', 'ranger_hood_hair'),
+      parseMfsText(
+        createSyntheticMfsText({
+          id: 'ranger_hood_hair',
+          voxels: [{ x: -2, y: 0, z: -1, w: 4, h: 3, d: 2, color: '#8a5a36' }],
+        }),
+      ),
+    );
+    const futureCfg = createDefaultCharacterAppearance();
+    futureCfg.hair.styleId = 'ranger_hood_hair';
+    applyCharacterAppearance(rig, futureCfg);
+    assert.equal(rig.activeAppearance?.hair.styleId, 'ranger_hood_hair');
+    assert.equal(rig.hairSocket.children[0].name, 'Hero_Hair_ranger_hood_hair');
+
+    rig.dispose();
+  } finally {
+    externalAssetLoader.clearParsedMfsCache();
+    resetCharacterAssetManifestCache();
+    tex.dispose();
   }
-
-  // Verify non-skin starter outfit (torso tunic) colors remained completely untouched
-  const torsoAfterSnapshot = Array.from(
-    rig.torsoMesh.geometry.getAttribute('color').array as Float32Array,
-  );
-  assert.deepEqual(torsoAfterSnapshot, torsoInitialSnapshot);
-
-  // Verify procedural fallback rig also supports appearance cleanly
-  const fallbackRig = buildCharacterRig(tex, tex, {
-    appearance: createDefaultCharacterAppearance(),
-  });
-  assert.equal(fallbackRig.modelSource, 'procedural_fallback');
-  assert.ok(fallbackRig.faceSocket.children.length >= 1);
-  assert.ok(fallbackRig.hairSocket.children.length >= 1);
-
-  fallbackRig.dispose();
-  rig.dispose();
-  tex.dispose();
 });
 
 test('Body scale clamps safely, preserves ground contact (y=0) across animations, and syncs collider + ceiling clearance + cameras', () => {
@@ -224,7 +341,6 @@ test('Body scale clamps safely, preserves ground contact (y=0) across animations
   assert.ok(tallMetrics.focusHeight > shortMetrics.focusHeight);
   assert.ok(tallMetrics.colliderRadius > shortMetrics.colliderRadius);
 
-  // Ground contact test across animations on MFS rig
   const raw = fs.readFileSync(CANONICAL_MFS_PATH, 'utf8');
   const parsed = parseMfsText(raw);
   const tex = new THREE.Texture();
@@ -282,7 +398,6 @@ test('Body scale clamps safely, preserves ground contact (y=0) across animations
     }
   }
 
-  // Also verify min heightScale (0.88) keeps feet flush at y=0 in idle
   applyCharacterAppearance(rig, shortAppearance);
   applyPlayerAppearance(player, shortAppearance, PLAYER_RADIUS);
   player.state = 'idle';
@@ -295,16 +410,7 @@ test('Body scale clamps safely, preserves ground contact (y=0) across animations
     `Short scaled character feet must remain flush at y=0, got minY=${shortIdleBox.min.y.toFixed(3)}`,
   );
 
-  // Verify 1P interior/workbench visibility hides headGroup + hairSocket + faceSocket cleanly
-  setCharacterFirstPersonVisibility(rig, 'first_person_workbench', 1.0);
-  assert.equal(rig.headGroup.visible, false);
-  setCharacterFirstPersonVisibility(rig, 'third_person', 0);
-  assert.equal(rig.headGroup.visible, true);
-  assert.equal(rig.hairSocket.visible, true);
-  assert.equal(rig.faceSocket.visible, true);
-
-  // Verify ceiling clearance check prevents tall character entering low 2.00m doorway while allowing short character
-  // Floor solid at y=-1 (top=0), low ceiling solid at y=2 (blocks y in [2..3))
+  // Verify ceiling clearance check prevents tall character entering low doorway while allowing short character
   const lowDoorwayCollider: VoxelColliderQuery = {
     isSolidVoxel: (_vx: number, vy: number, vz: number) => {
       if (vy < 0) return true;
@@ -328,7 +434,6 @@ test('Body scale clamps safely, preserves ground contact (y=0) across animations
     undefined,
     tallMetrics.standingHeight,
   );
-  // standingHeight = 2.109 -> probeY = 2.069 hits voxel at vy=2!
   assert.ok(tallMove.z < 0.65, `Tall character should be blocked by y=2 ceiling, got z=${tallMove.z}`);
 
   const shortMove = resolveHorizontalWorldStep(
@@ -345,10 +450,8 @@ test('Body scale clamps safely, preserves ground contact (y=0) across animations
     undefined,
     shortMetrics.standingHeight,
   );
-  // standingHeight = 1.628 -> fits smoothly under y=2 ceiling!
   assert.ok(shortMove.z > 0.75, `Short character should fit under y=2 ceiling, got z=${shortMove.z}`);
 
-  // Runtime player appearance update synchronizes metrics cleanly
   applyPlayerAppearance(player, shortAppearance, PLAYER_RADIUS);
   assert.equal(player.standingHeight, shortMetrics.standingHeight);
   assert.equal(player.movement.radius, shortMetrics.colliderRadius);
@@ -358,22 +461,13 @@ test('Body scale clamps safely, preserves ground contact (y=0) across animations
   tex.dispose();
 });
 
-test('Appearance persistence (per-seed + active + SavedWorldPlayerState) and NPC reuse work cleanly', () => {
+test('Appearance persistence, legacy v1 migration, SavedWorldPlayerState roundtrip, and NPC preset reuse work cleanly', () => {
   const storage = createMemoryStorage();
   const custom: CharacterAppearanceConfig = {
-    version: 1,
-    baseBodyId: 'player_teste_modelo',
-    skinToneId: 'terracotta_bronze',
-    hair: { styleId: 'braided_crown', colorHex: CHARACTER_HAIR_COLORS[3].hex },
-    face: {
-      faceShape: 'angular_warden',
-      eyeStyle: 'sharp',
-      eyeColorHex: CHARACTER_EYE_COLORS[4].hex,
-      eyebrowStyle: 'stern',
-      noseStyle: 'aquiline',
-      mouthStyle: 'confident_smirk',
-      facialDetail: 'war_paint',
-    },
+    version: CHARACTER_APPEARANCE_VERSION,
+    baseBodyId: DEFAULT_BASE_BODY_ID,
+    hair: { styleId: DEFAULT_BASE_HAIR_ID },
+    face: { styleId: DEFAULT_BASE_FACE_ID },
     bodyScale: { heightScale: 1.09, proportionScale: 1.06 },
     starterOutfitId: 'wanderer_starter',
   };
@@ -383,8 +477,24 @@ test('Appearance persistence (per-seed + active + SavedWorldPlayerState) and NPC
   assert.equal(hasCharacterAppearanceForSeed('seed-alpha', storage), true);
 
   const loaded = loadCharacterAppearanceForSeed('seed-alpha', storage);
-  assert.deepEqual(loaded, serializeCharacterAppearance(custom));
-  assert.deepEqual(loadActiveCharacterAppearance(storage), serializeCharacterAppearance(custom));
+  assert.ok(loaded && areCharacterAppearancesEqual(loaded, serializeCharacterAppearance(custom)));
+  const active = loadActiveCharacterAppearance(storage);
+  assert.ok(active && areCharacterAppearancesEqual(active, serializeCharacterAppearance(custom)));
+
+  // Legacy v1 save (from deleted provisional options) migrates safely onto base_hair/base_face preserving bodyScale
+  const migrated = sanitizeCharacterAppearance({
+    version: 1,
+    baseBodyId: 'player_teste_modelo',
+    skinToneId: 'terracotta_bronze',
+    hair: { styleId: 'braided_crown', colorHex: '#2f1f14' },
+    face: { faceShape: 'angular_warden', eyeStyle: 'sharp' },
+    bodyScale: { heightScale: 1.11, proportionScale: 0.94 },
+  });
+  assert.equal(migrated.version, CHARACTER_APPEARANCE_VERSION);
+  assert.equal(migrated.baseBodyId, DEFAULT_BASE_BODY_ID);
+  assert.equal(migrated.hair.styleId, DEFAULT_BASE_HAIR_ID);
+  assert.equal(migrated.face.styleId, DEFAULT_BASE_FACE_ID);
+  assert.deepEqual(migrated.bodyScale, { heightScale: 1.11, proportionScale: 0.94 });
 
   // World player save roundtrip includes appearance
   const saveRes = saveWorldPlayerStateWithResult(
@@ -410,15 +520,14 @@ test('Appearance persistence (per-seed + active + SavedWorldPlayerState) and NPC
   clearCharacterAppearanceForSeed('seed-alpha', storage);
   assert.equal(hasCharacterAppearanceForSeed('seed-alpha', storage), false);
 
-  // NPC reuse via createNpcAppearancePreset + applyCharacterAppearance
+  // NPC preset reuse produces valid modular appearance referencing registered base assets
   const tex = new THREE.Texture();
   const npcRig = buildCharacterRig(tex, tex);
-  const npcPreset = createNpcAppearancePreset('guard', { skinToneId: 'deep_ebony' });
+  const npcPreset = createNpcAppearancePreset('guard');
   applyCharacterAppearance(npcRig, npcPreset);
-  assert.equal(npcRig.activeAppearance?.skinToneId, 'deep_ebony');
-  assert.equal(npcRig.activeAppearance?.hair.styleId, 'cropped_crest');
-  assert.ok(npcRig.hairSocket.children.length >= 1);
-  assert.ok(npcRig.faceSocket.children.length >= 1);
+  assert.equal(npcRig.activeAppearance?.hair.styleId, DEFAULT_BASE_HAIR_ID);
+  assert.equal(npcRig.activeAppearance?.face.styleId, DEFAULT_BASE_FACE_ID);
+  assert.deepEqual(npcRig.activeAppearance?.bodyScale, { heightScale: 1.06, proportionScale: 1.08 });
 
   npcRig.dispose();
   tex.dispose();

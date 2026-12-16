@@ -26,7 +26,6 @@ import { compileMfsCharacterRigData } from '../rendering/mfsCharacterRigBuilder'
 import { PLAYER_RADIUS } from '../world/arenaData';
 
 const ROOT_DIR = process.cwd();
-const ROOT_MFS_PATH = path.join(ROOT_DIR, 'teste-modelo.mfs');
 const CANONICAL_MFS_PATH = path.join(
   ROOT_DIR,
   'public',
@@ -43,28 +42,19 @@ function isEffectivelyVisible(obj: THREE.Object3D): boolean {
   return true;
 }
 
-test('Canonical player teste-modelo.mfs is organized under public/assets/models/characters/player and untouched byte-for-byte', () => {
+test('Canonical player player_modelo.mfs is organized under public/assets/models/characters/player/base/body and registered', () => {
   assert.ok(
     OFFICIAL_ASSET_DIRECTORIES.includes('characters/player'),
     'OFFICIAL_ASSET_DIRECTORIES must include characters/player',
   );
-  assert.ok(fs.existsSync(ROOT_MFS_PATH), 'Original root teste-modelo.mfs must remain preserved');
   assert.ok(
     fs.existsSync(CANONICAL_MFS_PATH),
     `Canonical player model must exist at ${CANONICAL_MFS_PATH}`,
   );
 
-  const origBuf = fs.readFileSync(ROOT_MFS_PATH);
-  const canonicalBuf = fs.readFileSync(CANONICAL_MFS_PATH);
-  assert.equal(
-    Buffer.compare(origBuf, canonicalBuf),
-    0,
-    'Canonical teste-modelo.mfs must be byte-for-byte identical to original file',
-  );
-
   const byId = getExternalAssetById(ACTIVE_PLAYER_VISUAL_CONFIG.assetId);
-  const byVisual = getExternalAssetByVisualId('teste-modelo');
-  assert.ok(byId, 'player_teste_modelo must be registered in EXTERNAL_ASSET_REGISTRY');
+  const byVisual = getExternalAssetByVisualId('player_modelo');
+  assert.ok(byId, 'player_player_modelo must be registered in EXTERNAL_ASSET_REGISTRY');
   assert.equal(byId?.id, byVisual?.id);
   assert.equal(byId?.originalPath, ACTIVE_PLAYER_VISUAL_CONFIG.modelPath);
   assert.equal(byId?.category, 'characters');
@@ -76,22 +66,22 @@ test('Canonical player teste-modelo.mfs is organized under public/assets/models/
     assets: Array<{ id: string; originalPath: string }>;
   };
   const catalogEntry = catalog.assets.find((a) => a.id === ACTIVE_PLAYER_VISUAL_CONFIG.assetId);
-  assert.ok(catalogEntry, 'asset-catalog.json must include player_teste_modelo');
+  assert.ok(catalogEntry, 'asset-catalog.json must include player_player_modelo');
   assert.equal(catalogEntry?.originalPath, ACTIVE_PLAYER_VISUAL_CONFIG.modelPath);
 });
 
-test('parseMfsText decodes MFS v1.4.0 geometry, groups, skeleton, joints, anchors, colliders, and materials of teste-modelo.mfs', () => {
+test('parseMfsText decodes MFS v1.4.0 geometry, groups, skeleton, joints, anchors, colliders, and materials of player_modelo.mfs', () => {
   const raw = fs.readFileSync(CANONICAL_MFS_PATH, 'utf8');
   const parsed = parseMfsText(raw);
 
   assert.equal(parsed.format, 'MYTHFORGE_MFS');
   assert.equal(parsed.version, '1.4.0');
   assert.equal(parsed.assetType, 'character');
-  assert.equal(parsed.sourceBoxCount, 19);
-  assert.equal(parsed.expandedVoxels.length, 424);
-  assert.equal(parsed.boundsVoxels.width, 30);
-  assert.equal(parsed.boundsVoxels.height, 27);
-  assert.equal(parsed.boundsVoxels.depth, 5);
+  assert.equal(parsed.sourceBoxCount, 79);
+  assert.equal(parsed.expandedVoxels.length, 1068);
+  assert.equal(parsed.boundsVoxels.width, 28);
+  assert.equal(parsed.boundsVoxels.height, 28);
+  assert.equal(parsed.boundsVoxels.depth, 8);
   assert.equal(parsed.boundsVoxels.minY, 0);
   assert.equal(parsed.groups.length, 26);
   assert.equal(parsed.joints.length, 26);
@@ -101,18 +91,18 @@ test('parseMfsText decodes MFS v1.4.0 geometry, groups, skeleton, joints, anchor
   assert.equal(parsed.colliders.length, 1);
   assert.equal(parsed.animations.length, 0);
   assert.equal(parsed.categoryData?.rigProfile, 'biped');
-  assert.equal(parsed.categoryData?.baseHeightVoxels, 27);
+  assert.equal(parsed.categoryData?.baseHeightVoxels, 28);
   assert.ok(
     parsed.expandedVoxels.every((v) => typeof v.jointComponentId === 'string' && v.jointComponentId.length > 0),
-    'Every expanded voxel in teste-modelo.mfs must preserve jointComponentId',
+    'Every expanded voxel in player_modelo.mfs must preserve jointComponentId',
   );
 });
 
 test('ACTIVE_PLAYER_VISUAL_CONFIG centralizes model path, scale, orientation, skeleton, and collider alignment', () => {
-  assert.equal(ACTIVE_PLAYER_VISUAL_CONFIG.assetId, 'player_teste_modelo');
+  assert.equal(ACTIVE_PLAYER_VISUAL_CONFIG.assetId, 'player_player_modelo');
   assert.equal(
     ACTIVE_PLAYER_VISUAL_CONFIG.modelPath,
-    '/assets/models/characters/player/teste-modelo.mfs',
+    '/assets/models/characters/player/base/body/player_modelo.mfs',
   );
   assert.equal(ACTIVE_PLAYER_VISUAL_CONFIG.loaderKind, 'mfs_character');
   assert.equal(ACTIVE_PLAYER_VISUAL_CONFIG.originMode, 'bottom-center');
@@ -142,10 +132,10 @@ test('Compiled MFS player rig mounts flush at y=0, scales to ~1.89m, converts T-
   const parsed = parseMfsText(raw);
   const compiled = compileMfsCharacterRigData(parsed, ACTIVE_PLAYER_VISUAL_CONFIG);
 
-  assert.equal(compiled.stats.totalVoxels, 424);
+  assert.equal(compiled.stats.totalVoxels, 1068);
   assert.equal(compiled.stats.baseMeshCount, 13);
   assert.ok(Math.abs(compiled.targetHeightMeters - 1.89) < 1e-4);
-  assert.ok(Math.abs(compiled.baseHipsY - 0.84) < 1e-4);
+  assert.ok(Math.abs(compiled.baseHipsY - 0.675) < 1e-4);
   compiled.dispose();
 
   const tex = new THREE.Texture();
@@ -154,7 +144,7 @@ test('Compiled MFS player rig mounts flush at y=0, scales to ~1.89m, converts T-
   assert.equal(rig.modelSource, 'mfs');
   assert.equal(rig.modelAssetId, ACTIVE_PLAYER_VISUAL_CONFIG.assetId);
   assert.equal(rig.root.userData.characterModelSource, 'mfs');
-  assert.equal(rig.voxelStats.totalVoxels, 424);
+  assert.equal(rig.voxelStats.totalVoxels, 1068);
   assert.equal(rig.voxelStats.baseMeshCount, 13);
   assert.equal(rig.buckleMesh.visible, false, 'Procedural buckle must stay hidden on MFS rig');
 
@@ -225,7 +215,7 @@ test('buildCharacterRig automatically mounts cached MFS player model via externa
     const rig = buildCharacterRig(tex, tex);
     assert.equal(rig.modelSource, 'mfs');
     assert.equal(rig.modelAssetId, ACTIVE_PLAYER_VISUAL_CONFIG.assetId);
-    assert.equal(rig.voxelStats.totalVoxels, 424);
+    assert.equal(rig.voxelStats.totalVoxels, 1068);
     rig.dispose();
   } finally {
     externalAssetLoader.clearParsedMfsCache(ACTIVE_PLAYER_VISUAL_CONFIG.assetId);
