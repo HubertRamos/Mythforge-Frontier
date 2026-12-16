@@ -418,7 +418,7 @@ export function applyWorkbenchArmIkToRig(
 
   const blend = 20;
   rig.bodyPivot.rotation.x = expDamp(rig.bodyPivot.rotation.x, 0, blend, dt);
-  rig.hips.position.y = expDamp(rig.hips.position.y, hipsY, blend, dt);
+  rig.hips.position.y = expDamp(rig.hips.position.y, hipsY * (rig.baseHipsY / 0.9), blend, dt);
   rig.hips.rotation.x = expDamp(rig.hips.rotation.x, 0, blend, dt);
   rig.hips.rotation.z = expDamp(rig.hips.rotation.z, 0, blend, dt);
   rig.spine.rotation.x = expDamp(rig.spine.rotation.x, spineRotX, blend, dt);

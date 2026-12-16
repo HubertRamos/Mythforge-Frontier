@@ -439,7 +439,14 @@ export class GameEngine {
     this.textures = createProceduralTextures(maxAniso);
 
     this.arena = buildArenaScene(this.scene, this.textures, this.isSoftwareGl);
-    this.heroRig = buildCharacterRig(this.textures.contactShadow, this.textures.metalBrushBump);
+    this.heroRig = buildCharacterRig(this.textures.contactShadow, this.textures.metalBrushBump, {
+      onMfsModelApplied: (rig) => {
+        this.renderer.domElement.dataset.playerModelSource = rig.modelSource;
+        this.renderer.domElement.dataset.playerModelAsset = rig.modelAssetId ?? '';
+      },
+    });
+    this.renderer.domElement.dataset.playerModelSource = this.heroRig.modelSource;
+    this.renderer.domElement.dataset.playerModelAsset = this.heroRig.modelAssetId ?? '';
     this.scene.add(this.heroRig.root);
 
     this.buildingModels = createBuildingModelLibrary(

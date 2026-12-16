@@ -18,6 +18,7 @@ import {
   DEFAULT_TEST_ARENA_CONFIG,
   FREE_BUILD_CONFIG,
 } from './game/core/environmentConfig';
+import { externalAssetLoader } from './game/assets/externalAssetLoader';
 import { GameEngine } from './game/core/gameEngine';
 import { HUDStateSnapshot } from './game/core/types';
 import {
@@ -298,6 +299,10 @@ export default function App() {
 
   const engineMode: 'arena' | 'free_build' | 'world' =
     experience === 'arena' ? 'arena' : experience === 'free_build' ? 'free_build' : 'world';
+
+  useEffect(() => {
+    void externalAssetLoader.preloadAll();
+  }, []);
 
   useEffect(() => {
     const mountEl = canvasMountRef.current;

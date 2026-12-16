@@ -17,6 +17,7 @@ export type OfficialAssetSubcategory =
 
 export const OFFICIAL_ASSET_DIRECTORIES: readonly string[] = [
   'characters',
+  'characters/player',
   'creatures',
   'weapons',
   'tools',
@@ -51,6 +52,73 @@ export interface MfsMaterialDef {
   emissiveIntensity: number;
 }
 
+export interface MfsGroupDef {
+  id: string;
+  name: string;
+  parentId: string | null;
+  visible?: boolean;
+  locked?: boolean;
+  role?: string;
+  jointComponentId?: string;
+}
+
+export interface MfsRotationRange {
+  min: number;
+  max: number;
+}
+
+export interface MfsJointDef {
+  id: string;
+  name: string;
+  parentJointId: string | null;
+  componentId?: string;
+  pivot: MfsVec3;
+  orientation: MfsVec3;
+  enabledAxes?: { x: boolean; y: boolean; z: boolean };
+  rotationLimits?: {
+    x?: MfsRotationRange;
+    y?: MfsRotationRange;
+    z?: MfsRotationRange;
+  };
+}
+
+export interface MfsSkeletonDef {
+  rootJointId: string | null;
+  joints: MfsJointDef[];
+}
+
+export interface MfsAnchorDef {
+  id: string;
+  kind: string;
+  label?: string;
+  position: MfsVec3;
+  rotation: MfsVec3;
+  direction: MfsVec3;
+  parentComponentId?: string;
+}
+
+export interface MfsColliderDef {
+  id: string;
+  shape: string;
+  center: MfsVec3;
+  size: MfsVec3;
+}
+
+export interface MfsCategoryData {
+  rigProfile?: string;
+  baseHeightVoxels?: number;
+  prepareJoints?: boolean;
+  [key: string]: unknown;
+}
+
+export interface MfsAnimationClipDef {
+  id?: string;
+  name: string;
+  duration?: number;
+  loop?: boolean;
+  tracks?: unknown[];
+}
+
 export interface MfsVoxelBox {
   id?: string;
   x: number;
@@ -62,6 +130,9 @@ export interface MfsVoxelBox {
   color: string;
   materialId?: string;
   layerId?: string;
+  groupId?: string;
+  jointComponentId?: string;
+  baseBodyId?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -73,11 +144,14 @@ export interface MfsExpandedVoxel {
   colorString: string;
   materialId: string;
   layerId: string;
+  groupId?: string;
+  jointComponentId?: string;
 }
 
 export interface MfsDocument {
   format: string;
   version: string;
+  projectId?: string;
   projectName?: string;
   assetType?: string;
   voxelUnit?: number;
@@ -92,6 +166,8 @@ export interface MfsDocument {
     scale?: number;
   };
   metadata?: {
+    targetGame?: string;
+    symmetryX?: boolean;
     materials?: MfsMaterialDef[] | Record<string, MfsMaterialDef>;
     layers?: Array<{
       id: string;
@@ -99,6 +175,13 @@ export interface MfsDocument {
       visible?: boolean;
       locked?: boolean;
     }>;
+    groups?: MfsGroupDef[];
+    joints?: MfsJointDef[];
+    skeleton?: MfsSkeletonDef;
+    anchors?: MfsAnchorDef[];
+    colliders?: MfsColliderDef[];
+    animations?: MfsAnimationClipDef[];
+    categoryData?: MfsCategoryData;
   };
   voxels: MfsVoxelBox[];
 }
@@ -138,6 +221,13 @@ export interface ParsedMfsAsset {
   };
   paletteHex: string[];
   materialIds: string[];
+  groups: MfsGroupDef[];
+  joints: MfsJointDef[];
+  skeleton: MfsSkeletonDef | null;
+  anchors: MfsAnchorDef[];
+  colliders: MfsColliderDef[];
+  animations: MfsAnimationClipDef[];
+  categoryData: MfsCategoryData | null;
 }
 
 export interface ExternalAssetDimensions {
@@ -165,7 +255,7 @@ export interface ExternalAssetRecord {
   originalPath: string;
   convertedPath: string;
   sourceFormat: 'MYTHFORGE_MFS';
-  convertedFormat: 'GLB';
+  convertedFormat: 'GLB' | 'MFS_RIG';
   sourceSchemaVersion: string;
   dimensions: ExternalAssetDimensions;
   scale: ExternalAssetScaleProfile;

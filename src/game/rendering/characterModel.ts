@@ -1,10 +1,19 @@
 import * as THREE from 'three';
+import { ParsedMfsAsset } from '../assets/assetTypes';
 import {
   disposeExternalAssetInstance,
   externalAssetLoader,
 } from '../assets/externalAssetLoader';
+import {
+  ACTIVE_PLAYER_VISUAL_CONFIG,
+  PlayerVisualModelConfig,
+} from '../character/playerVisualConfig';
 import { CharacterArmorVisualState } from '../equipment/equipmentSystem';
 import { getItemDefinition } from '../inventory/itemRegistry';
+import {
+  CompiledMfsCharacterRigData,
+  compileMfsCharacterRigData,
+} from './mfsCharacterRigBuilder';
 import {
   buildAllVoxelAdventurerGeometries,
   VOXEL_UNIT_M,
@@ -15,6 +24,19 @@ export interface CharacterVoxelStats {
   exposedFaces: number;
   triangleCount: number;
   baseMeshCount: number;
+}
+
+export type CharacterModelSource = 'mfs' | 'procedural_fallback';
+
+export interface BuildCharacterRigOptions {
+  /** Pre-parsed MFS asset to apply synchronously on construction. */
+  parsedMfs?: ParsedMfsAsset | null;
+  /** Override visual config (defaults to ACTIVE_PLAYER_VISUAL_CONFIG). */
+  visualConfig?: PlayerVisualModelConfig;
+  /** Skip automatic browser fetch of the active MFS player model (keeps procedural fallback). */
+  disableAutoMfsLoad?: boolean;
+  /** Invoked when the MFS model finishes applying (e.g. to trigger on-demand preview re-render). */
+  onMfsModelApplied?: (rig: CharacterRig) => void;
 }
 
 export interface CharacterRig {
@@ -69,18 +91,29 @@ export interface CharacterRig {
   hitFlashMaterials: THREE.MeshStandardMaterial[];
   baseEmissives: THREE.Color[];
   voxelStats: CharacterVoxelStats;
+  /** Authoritative rest height of hips above y = 0.000m (0.90m procedural, ~0.84m MFS humanoid). */
+  baseHipsY: number;
+  /** Active visual model source backing this rig. */
+  modelSource: CharacterModelSource;
+  /** Registered assetId when backed by an external MFS model. */
+  modelAssetId: string | null;
+  /** Swap the rig's articulated meshes & skeleton pivots in-place to a parsed MFS character. */
+  applyMfsCharacter: (parsed: ParsedMfsAsset, config?: PlayerVisualModelConfig) => void;
   dispose: () => void;
 }
 
 /**
- * Builds the articulated Real-3D Voxel Adventurer rig with face-culled cubic geometry,
- * hierarchical rigid joints (hips, spine, head, shoulders, elbows, thighs, knees, ankles),
- * empty bare hands, cream V-neck laced shirt, dark belt with brass buckle, and cuffed boots.
+ * Builds the articulated Real-3D Voxel Player rig with hierarchical rigid joints
+ * (hips, spine, head, shoulders, elbows, thighs, knees, ankles) and equipment sockets.
+ * Automatically mounts the official MFS character (`ACTIVE_PLAYER_VISUAL_CONFIG`)
+ * whenever cached or running in the browser, keeping the procedural voxel rig as
+ * an immediate zero-stall fallback.
  * Root origin sits flush at bottom-center (y = 0.000m).
  */
 export function buildCharacterRig(
   contactShadowTexture: THREE.Texture,
   metalBump: THREE.Texture,
+  options?: BuildCharacterRigOptions,
 ): CharacterRig {
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -171,16 +204,14 @@ export function buildCharacterRig(
     }),
   );
 
-  const hitFlashMaterials = [
+  const equipmentFlashMaterials = [leatherMat, steelMat, bronzeMat, bowStaveMat];
+  const hitFlashMaterials: THREE.MeshStandardMaterial[] = [
     voxelMatteMat,
     voxelLeatherMat,
     voxelBrassMat,
-    leatherMat,
-    steelMat,
-    bronzeMat,
-    bowStaveMat,
+    ...equipmentFlashMaterials,
   ];
-  const baseEmissives = hitFlashMaterials.map((m) => m.emissive.clone());
+  const baseEmissives: THREE.Color[] = hitFlashMaterials.map((m) => m.emissive.clone());
 
   const sculpted = buildAllVoxelAdventurerGeometries();
   const trackCompiled = (res: { geometry: THREE.BufferGeometry }) => trackGeo(res.geometry);
@@ -213,6 +244,8 @@ export function buildCharacterRig(
   root.userData.cameraIgnore = true;
   root.userData.voxelUnitM = VOXEL_UNIT_M;
   root.userData.voxelStats = voxelStats;
+  root.userData.characterModelSource = 'procedural_fallback';
+  root.userData.characterModelAssetId = null;
 
   // Soft radial contact shadow flush at y = 0.02
   const shadowGeo = trackGeo(new THREE.PlaneGeometry(1.3, 1.3));
@@ -235,17 +268,19 @@ export function buildCharacterRig(
   bodyPivot.position.set(0, 0, 0);
   root.add(bodyPivot);
 
-  // Hips at pelvis height (0.90m)
+  // Hips at pelvis height (0.90m procedural, 0.84m MFS humanoid)
   const hips = new THREE.Group();
   hips.position.set(0, 0.9, 0);
   bodyPivot.add(hips);
 
   const pelvisMesh = new THREE.Mesh(trackCompiled(sculpted.pelvis), voxelMaterials);
+  pelvisMesh.name = 'HeroPelvisMesh';
   pelvisMesh.castShadow = true;
   pelvisMesh.receiveShadow = true;
   hips.add(pelvisMesh);
 
   const buckle = new THREE.Mesh(trackCompiled(sculpted.buckle), voxelMaterials);
+  buckle.name = 'HeroBuckleMesh';
   buckle.castShadow = true;
   buckle.receiveShadow = true;
   hips.add(buckle);
@@ -256,6 +291,7 @@ export function buildCharacterRig(
   hips.add(spine);
 
   const torsoMesh = new THREE.Mesh(trackCompiled(sculpted.torso), voxelMaterials);
+  torsoMesh.name = 'HeroTorsoMesh';
   torsoMesh.castShadow = true;
   torsoMesh.receiveShadow = true;
   spine.add(torsoMesh);
@@ -320,6 +356,7 @@ export function buildCharacterRig(
   spine.add(headGroup);
 
   const headMesh = new THREE.Mesh(trackCompiled(sculpted.head), voxelMaterials);
+  headMesh.name = 'HeroHeadMesh';
   headMesh.castShadow = true;
   headMesh.receiveShadow = true;
   headGroup.add(headMesh);
@@ -352,25 +389,33 @@ export function buildCharacterRig(
     pauldron.visible = false;
     shoulder.add(pauldron);
 
+    const upperArmBind = new THREE.Group();
+    shoulder.add(upperArmBind);
+
     const upperArm = new THREE.Mesh(
       trackCompiled(side < 0 ? sculpted.upperArmL : sculpted.upperArmR),
       voxelMaterials,
     );
+    upperArm.name = side < 0 ? 'HeroUpperArmLMesh' : 'HeroUpperArmRMesh';
     upperArm.castShadow = true;
     upperArm.receiveShadow = true;
-    shoulder.add(upperArm);
+    upperArmBind.add(upperArm);
 
     const elbow = new THREE.Group();
     elbow.position.set(0, -0.3, 0);
     shoulder.add(elbow);
 
+    const forearmBind = new THREE.Group();
+    elbow.add(forearmBind);
+
     const forearm = new THREE.Mesh(
       trackCompiled(side < 0 ? sculpted.forearmL : sculpted.forearmR),
       voxelMaterials,
     );
+    forearm.name = side < 0 ? 'HeroForearmLMesh' : 'HeroForearmRMesh';
     forearm.castShadow = true;
     forearm.receiveShadow = true;
-    elbow.add(forearm);
+    forearmBind.add(forearm);
 
     const gloveGrp = new THREE.Group();
     gloveGrp.visible = false;
@@ -384,7 +429,7 @@ export function buildCharacterRig(
     gloveMesh.castShadow = true;
     gloveGrp.add(gloveMesh);
 
-    return { shoulder, elbow, pauldron };
+    return { shoulder, elbow, pauldron, upperArmBind, upperArm, forearmBind, forearm };
   };
 
   const leftArm = buildArm(-1);
@@ -779,6 +824,7 @@ export function buildCharacterRig(
       trackCompiled(side < 0 ? sculpted.thighL : sculpted.thighR),
       voxelMaterials,
     );
+    thigh.name = side < 0 ? 'HeroThighLMesh' : 'HeroThighRMesh';
     thigh.castShadow = true;
     thigh.receiveShadow = true;
     hip.add(thigh);
@@ -803,6 +849,7 @@ export function buildCharacterRig(
       trackCompiled(side < 0 ? sculpted.calfBootUpperL : sculpted.calfBootUpperR),
       voxelMaterials,
     );
+    calfBootUpper.name = side < 0 ? 'HeroCalfLMesh' : 'HeroCalfRMesh';
     calfBootUpper.castShadow = true;
     calfBootUpper.receiveShadow = true;
     knee.add(calfBootUpper);
@@ -815,6 +862,7 @@ export function buildCharacterRig(
       trackCompiled(side < 0 ? sculpted.footBootLowerL : sculpted.footBootLowerR),
       voxelMaterials,
     );
+    footBootLower.name = side < 0 ? 'HeroFootLMesh' : 'HeroFootRMesh';
     footBootLower.castShadow = true;
     footBootLower.receiveShadow = true;
     ankle.add(footBootLower);
@@ -839,15 +887,17 @@ export function buildCharacterRig(
     bootArmorLower.castShadow = true;
     bootArmorGrp.add(bootArmorLower);
 
-    return { hip, knee, ankle };
+    return { hip, knee, ankle, thigh, calfBootUpper, footBootLower };
   };
 
   const leftLeg = buildLeg(-1);
   const rightLeg = buildLeg(1);
 
   const pauldronMeshes = [leftArm.pauldron, rightArm.pauldron];
+  let activeMfsCompiled: CompiledMfsCharacterRigData | null = null;
+  let isDisposed = false;
 
-  return {
+  const rig: CharacterRig = {
     root,
     bodyPivot,
     hips,
@@ -910,12 +960,197 @@ export function buildCharacterRig(
     hitFlashMaterials,
     baseEmissives,
     voxelStats,
+    baseHipsY: 0.9,
+    modelSource: 'procedural_fallback',
+    modelAssetId: null,
+    applyMfsCharacter: (
+      parsed: ParsedMfsAsset,
+      config: PlayerVisualModelConfig = options?.visualConfig ?? ACTIVE_PLAYER_VISUAL_CONFIG,
+    ) => {
+      if (isDisposed) return;
+      const compiled = compileMfsCharacterRigData(parsed, config);
+      if (activeMfsCompiled) {
+        activeMfsCompiled.dispose();
+      }
+      activeMfsCompiled = compiled;
+
+      // Update skeletal joint offsets to match the compiled MFS humanoid
+      hips.position.set(
+        compiled.jointOffsets.hips.x,
+        compiled.jointOffsets.hips.y,
+        compiled.jointOffsets.hips.z,
+      );
+      spine.position.set(
+        compiled.jointOffsets.spine.x,
+        compiled.jointOffsets.spine.y,
+        compiled.jointOffsets.spine.z,
+      );
+      headGroup.position.set(
+        compiled.jointOffsets.head.x,
+        compiled.jointOffsets.head.y,
+        compiled.jointOffsets.head.z,
+      );
+      leftArm.shoulder.position.set(
+        compiled.jointOffsets.shoulderL.x,
+        compiled.jointOffsets.shoulderL.y,
+        compiled.jointOffsets.shoulderL.z,
+      );
+      leftArm.elbow.position.set(
+        compiled.jointOffsets.elbowL.x,
+        compiled.jointOffsets.elbowL.y,
+        compiled.jointOffsets.elbowL.z,
+      );
+      rightArm.shoulder.position.set(
+        compiled.jointOffsets.shoulderR.x,
+        compiled.jointOffsets.shoulderR.y,
+        compiled.jointOffsets.shoulderR.z,
+      );
+      rightArm.elbow.position.set(
+        compiled.jointOffsets.elbowR.x,
+        compiled.jointOffsets.elbowR.y,
+        compiled.jointOffsets.elbowR.z,
+      );
+      leftLeg.hip.position.set(
+        compiled.jointOffsets.hipL.x,
+        compiled.jointOffsets.hipL.y,
+        compiled.jointOffsets.hipL.z,
+      );
+      leftLeg.knee.position.set(
+        compiled.jointOffsets.kneeL.x,
+        compiled.jointOffsets.kneeL.y,
+        compiled.jointOffsets.kneeL.z,
+      );
+      leftLeg.ankle.position.set(
+        compiled.jointOffsets.ankleL.x,
+        compiled.jointOffsets.ankleL.y,
+        compiled.jointOffsets.ankleL.z,
+      );
+      rightLeg.hip.position.set(
+        compiled.jointOffsets.hipR.x,
+        compiled.jointOffsets.hipR.y,
+        compiled.jointOffsets.hipR.z,
+      );
+      rightLeg.knee.position.set(
+        compiled.jointOffsets.kneeR.x,
+        compiled.jointOffsets.kneeR.y,
+        compiled.jointOffsets.kneeR.z,
+      );
+      rightLeg.ankle.position.set(
+        compiled.jointOffsets.ankleR.x,
+        compiled.jointOffsets.ankleR.y,
+        compiled.jointOffsets.ankleR.z,
+      );
+
+      // Apply non-destructive T-pose -> hanging-arm bind-pose wrapper rotations
+      leftArm.upperArmBind.rotation.set(0, 0, compiled.armBindRotationZ.left);
+      leftArm.forearmBind.rotation.set(0, 0, compiled.armBindRotationZ.left);
+      rightArm.upperArmBind.rotation.set(0, 0, compiled.armBindRotationZ.right);
+      rightArm.forearmBind.rotation.set(0, 0, compiled.armBindRotationZ.right);
+
+      // Align hand & back attachment sockets with MFS anchors
+      const rh = compiled.handAttachmentOffset.rightHand;
+      const lh = compiled.handAttachmentOffset.leftHand;
+      const bm = compiled.handAttachmentOffset.backMount;
+      swordPivot.position.set(rh.x, rh.y, rh.z);
+      shovelPivot.position.set(rh.x, rh.y, rh.z);
+      pickaxePivot.position.set(rh.x, rh.y, rh.z);
+      axePivot.position.set(rh.x, rh.y, rh.z);
+      levelerPivot.position.set(rh.x, rh.y, rh.z);
+      explosivePivot.position.set(rh.x, rh.y - 0.01, rh.z + 0.02);
+      heldExternalItemPivot.position.set(rh.x, rh.y + 0.01, rh.z + 0.055);
+      bowPivot.position.set(lh.x, lh.y, lh.z);
+      offHandShieldGroup.position.set(-0.08, lh.y * 0.52, 0.04);
+      offHandQuiverGroup.position.set(bm.x - 0.14, bm.y + 0.12, bm.z);
+
+      // Swap articulated base body meshes to compiled MFS parts
+      const mats = compiled.materials;
+      pelvisMesh.geometry = compiled.parts.pelvis.geometry;
+      pelvisMesh.material = mats;
+      buckle.visible = false;
+      const buckleIdx = rig.firstPersonBodyParts.indexOf(buckle);
+      if (buckleIdx >= 0) {
+        rig.firstPersonBodyParts.splice(buckleIdx, 1);
+      }
+      torsoMesh.geometry = compiled.parts.torso.geometry;
+      torsoMesh.material = mats;
+      headMesh.geometry = compiled.parts.head.geometry;
+      headMesh.material = mats;
+      leftArm.upperArm.geometry = compiled.parts.upperArmL.geometry;
+      leftArm.upperArm.material = mats;
+      leftArm.forearm.geometry = compiled.parts.forearmL.geometry;
+      leftArm.forearm.material = mats;
+      rightArm.upperArm.geometry = compiled.parts.upperArmR.geometry;
+      rightArm.upperArm.material = mats;
+      rightArm.forearm.geometry = compiled.parts.forearmR.geometry;
+      rightArm.forearm.material = mats;
+      leftLeg.thigh.geometry = compiled.parts.upperLegL.geometry;
+      leftLeg.thigh.material = mats;
+      leftLeg.calfBootUpper.geometry = compiled.parts.lowerLegL.geometry;
+      leftLeg.calfBootUpper.material = mats;
+      leftLeg.footBootLower.geometry = compiled.parts.footL.geometry;
+      leftLeg.footBootLower.material = mats;
+      rightLeg.thigh.geometry = compiled.parts.upperLegR.geometry;
+      rightLeg.thigh.material = mats;
+      rightLeg.calfBootUpper.geometry = compiled.parts.lowerLegR.geometry;
+      rightLeg.calfBootUpper.material = mats;
+      rightLeg.footBootLower.geometry = compiled.parts.footR.geometry;
+      rightLeg.footBootLower.material = mats;
+
+      // Update hit flash materials & base emissives in place
+      hitFlashMaterials.length = 0;
+      hitFlashMaterials.push(...mats, ...equipmentFlashMaterials);
+      baseEmissives.length = 0;
+      for (let i = 0; i < hitFlashMaterials.length; i++) {
+        baseEmissives.push(hitFlashMaterials[i].emissive.clone());
+      }
+
+      // Apply optional configured initial orientation correction
+      bodyPivot.rotation.y = THREE.MathUtils.degToRad(config.orientationDeg.y);
+
+      rig.baseHipsY = compiled.baseHipsY;
+      rig.modelSource = 'mfs';
+      rig.modelAssetId = config.assetId;
+      rig.voxelStats = compiled.stats;
+      root.userData.voxelUnitM = compiled.voxelSizeMeters;
+      root.userData.voxelStats = compiled.stats;
+      root.userData.characterModelSource = 'mfs';
+      root.userData.characterModelAssetId = config.assetId;
+      root.userData.characterModelPath = config.modelPath;
+
+      options?.onMfsModelApplied?.(rig);
+    },
     dispose: () => {
+      isDisposed = true;
       disposeHeldExternalPivotChildren(heldExternalItemPivot);
+      if (activeMfsCompiled) {
+        activeMfsCompiled.dispose();
+        activeMfsCompiled = null;
+      }
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
     },
   };
+
+  // Apply official MFS player model synchronously if provided/cached, or preload in browser
+  const activeConfig = options?.visualConfig ?? ACTIVE_PLAYER_VISUAL_CONFIG;
+  if (options?.parsedMfs) {
+    rig.applyMfsCharacter(options.parsedMfs, activeConfig);
+  } else if (!options?.disableAutoMfsLoad && activeConfig.loaderKind === 'mfs_character') {
+    const cached = externalAssetLoader.getCachedParsedMfsSync(activeConfig.assetId);
+    if (cached) {
+      rig.applyMfsCharacter(cached, activeConfig);
+    } else if (typeof window !== 'undefined' && typeof fetch === 'function') {
+      void externalAssetLoader
+        .loadParsedMfs(activeConfig.assetId, activeConfig.modelPath)
+        .then((parsed) => {
+          if (!isDisposed && parsed) {
+            rig.applyMfsCharacter(parsed, activeConfig);
+          }
+        });
+    }
+  }
+
+  return rig;
 }
 
 function disposeHeldExternalPivotChildren(pivot: THREE.Group): void {
@@ -1051,7 +1286,7 @@ export function setCharacterFirstPersonVisibility(
   rig.cloak.visible = !hideObstructions;
   rig.torsoMesh.visible = !hideObstructions;
   rig.pelvisMesh.visible = !hideObstructions;
-  rig.buckleMesh.visible = !hideObstructions;
+  rig.buckleMesh.visible = !hideObstructions && rig.modelSource !== 'mfs';
   rig.hipL.visible = !hideObstructions;
   rig.hipR.visible = !hideObstructions;
   rig.contactShadow.visible = hideObstructions ? false : fpBlend < 0.72;

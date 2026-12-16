@@ -40,6 +40,41 @@ export const EXTERNAL_ASSET_REGISTRY: Record<string, ExternalAssetRecord> = {
     notes:
       'Primeiro modelo 3D externo importado do MYTHFORGE VOXEL STUDIO (cálice branco translúcido com líquido vermelho de cura).',
   },
+  player_teste_modelo: {
+    id: 'player_teste_modelo',
+    name: 'Novo Humanoide (Jogador)',
+    category: 'characters',
+    subcategory: 'general',
+    visualId: 'teste-modelo',
+    originalPath: '/assets/models/characters/player/teste-modelo.mfs',
+    convertedPath: '/assets/models/characters/player/teste-modelo.mfs',
+    sourceFormat: 'MYTHFORGE_MFS',
+    convertedFormat: 'MFS_RIG',
+    sourceSchemaVersion: '1.4.0',
+    dimensions: {
+      voxels: { width: 30, height: 27, depth: 5 },
+      meters: { width: 0.24, height: 0.216, depth: 0.04 },
+      voxelSizeMeters: 0.008,
+      baseUnitCm: 0.8,
+      unitVoxelCount: 424,
+      sourceEntryCount: 19,
+    },
+    scale: {
+      native: 1,
+      hand: 1,
+      worldDrop: 1,
+      preview: 8.75,
+    },
+    orientationDeg: { x: 0, y: 0, z: 0 },
+    pivotMode: 'bottom-center',
+    materials: ['mat_matte_clay'],
+    palette: ['#292524', '#334155', '#3f4c63', '#475569', '#c49d7d', '#d6b394'],
+    importDate: '2026-12-16',
+    version: '1.0.0',
+    status: 'integrated',
+    notes:
+      'Personagem oficial jogável importado do MYTHFORGE VOXEL STUDIO em formato .mfs v1.4.0 com hierarquia articulada de 26 juntas e 3 âncoras.',
+  },
 };
 
 export function upsertExternalAssetRecord(

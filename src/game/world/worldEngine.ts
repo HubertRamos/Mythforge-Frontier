@@ -1274,7 +1274,17 @@ export class WorldEngine {
     this.deathBackpackRenderer = new DeathBackpackRenderer(this.scene);
     this.starterProgressionRenderer = new StarterProgressionRenderer(this.scene);
 
-    this.heroRig = buildCharacterRig(this.textures.contactShadow, this.textures.metalBrushBump);
+    this.heroRig = buildCharacterRig(this.textures.contactShadow, this.textures.metalBrushBump, {
+      onMfsModelApplied: (rig) => {
+        if (this.atmosphere) {
+          this.atmosphere.registerObjectMaterials(rig.root);
+        }
+        this.renderer.domElement.dataset.playerModelSource = rig.modelSource;
+        this.renderer.domElement.dataset.playerModelAsset = rig.modelAssetId ?? '';
+      },
+    });
+    this.renderer.domElement.dataset.playerModelSource = this.heroRig.modelSource;
+    this.renderer.domElement.dataset.playerModelAsset = this.heroRig.modelAssetId ?? '';
     this.heroRig.root.visible = false;
     this.scene.add(this.heroRig.root);
 

@@ -1,7 +1,7 @@
 {
   "format": "MYTHFORGE_MFS",
   "version": "1.4.0",
-  "projectId": "fdff9d7c-de9e-431e-aaad-40a6bd9004d2",
+  "projectId": "6dcefc17-3a4f-47f7-9076-d492ad07cc03",
   "projectName": "Novo Humanoide",
   "assetType": "character",
   "voxelUnit": 1,
@@ -9,8 +9,8 @@
     "baseUnitCm": 0.8,
     "label": "0,8 cm"
   },
-  "createdAt": "2026-12-16T03:13:15.608Z",
-  "updatedAt": "2026-12-16T03:13:53.182Z",
+  "createdAt": "2026-12-16T14:21:55.130Z",
+  "updatedAt": "2026-12-16T15:17:28.520Z",
   "transform": {
     "origin": {
       "x": 0,
@@ -31,26 +31,41 @@
   },
   "voxels": [
     {
-      "id": "blk_mxpk2lw9_2_566c",
-      "x": -3,
+      "id": "blk_mxq90j23_1_v6ci",
+      "x": -4,
       "y": 0,
       "z": -1,
-      "w": 2,
+      "w": 3,
       "h": 2,
       "d": 4,
       "color": "#292524",
       "materialId": "mat_matte_clay",
       "groupId": "grp_hum_right_foot",
       "layerId": "layer_main",
-      "jointComponentId": "hum_right_foot",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
+      "baseBodyId": "bb_humanoid_robust_mxq7yn7l_ii3k",
+      "jointComponentId": "hum_right_foot"
     },
     {
-      "id": "blk_mxpk2lw9_1_r4k7",
+      "id": "blk_mxq90ow9_2_gq3i",
+      "x": -4,
+      "y": 2,
+      "z": -1,
+      "w": 3,
+      "h": 5,
+      "d": 3,
+      "color": "#3f4c63",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hum_right_lower_leg",
+      "layerId": "layer_main",
+      "baseBodyId": "bb_humanoid_robust_mxq7yn7l_ii3k",
+      "jointComponentId": "hum_right_lower_leg"
+    },
+    {
+      "id": "blk_mxq7yn7l_k_reus",
       "x": 1,
       "y": 0,
       "z": -1,
-      "w": 2,
+      "w": 3,
       "h": 2,
       "d": 4,
       "color": "#292524",
@@ -58,239 +73,273 @@
       "groupId": "grp_hum_left_foot",
       "layerId": "layer_main",
       "jointComponentId": "hum_left_foot",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
+      "baseBodyId": "bb_humanoid_robust_mxq7yn7l_ii3k"
     },
     {
-      "id": "blk_mxpk2lw9_4_o1rr",
-      "x": -3,
-      "y": 2,
-      "z": -1,
-      "w": 2,
-      "h": 5,
-      "d": 2,
-      "color": "#3f4c63",
-      "materialId": "mat_matte_clay",
-      "groupId": "grp_hum_right_lower_leg",
-      "layerId": "layer_main",
-      "jointComponentId": "hum_right_lower_leg",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
-    },
-    {
-      "id": "blk_mxpk2lw9_3_ki2j",
+      "id": "blk_mxq7yn7l_m_g89a",
       "x": 1,
       "y": 2,
       "z": -1,
-      "w": 2,
+      "w": 3,
       "h": 5,
-      "d": 2,
+      "d": 3,
       "color": "#3f4c63",
       "materialId": "mat_matte_clay",
       "groupId": "grp_hum_left_lower_leg",
       "layerId": "layer_main",
       "jointComponentId": "hum_left_lower_leg",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
+      "baseBodyId": "bb_humanoid_robust_mxq7yn7l_ii3k"
     },
     {
-      "id": "blk_mxpk2lw9_6_ziww",
-      "x": -3,
+      "id": "blk_mxq90zz2_3_e8kg",
+      "x": -4,
       "y": 7,
       "z": -1,
-      "w": 2,
-      "h": 5,
-      "d": 2,
-      "color": "#3f4c63",
+      "w": 3,
+      "h": 3,
+      "d": 3,
+      "color": "#f59e0b",
       "materialId": "mat_matte_clay",
       "groupId": "grp_hum_right_upper_leg",
       "layerId": "layer_main",
-      "jointComponentId": "hum_right_upper_leg",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
+      "jointComponentId": "hum_right_upper_leg"
     },
     {
-      "id": "blk_mxpk2lw9_5_apnr",
+      "id": "blk_mxq8chhn_1q_a87v",
       "x": 1,
       "y": 7,
       "z": -1,
-      "w": 2,
-      "h": 5,
-      "d": 2,
-      "color": "#3f4c63",
+      "w": 3,
+      "h": 3,
+      "d": 3,
+      "color": "#f59e0b",
       "materialId": "mat_matte_clay",
       "groupId": "grp_hum_left_upper_leg",
       "layerId": "layer_main",
-      "jointComponentId": "hum_left_upper_leg",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
+      "jointComponentId": "hum_left_upper_leg"
     },
     {
-      "id": "blk_mxpk2lw9_7_rpye",
-      "x": -3,
-      "y": 12,
-      "z": -1,
-      "w": 6,
-      "h": 2,
-      "d": 2,
-      "color": "#334155",
+      "id": "blk_mxq8797e_1d_1f92",
+      "x": -2,
+      "y": 10,
+      "z": -2,
+      "w": 4,
+      "h": 3,
+      "d": 5,
+      "color": "#f59e0b",
       "materialId": "mat_matte_clay",
       "groupId": "grp_hum_pelvis",
       "layerId": "layer_main",
-      "jointComponentId": "hum_pelvis",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
+      "jointComponentId": "hum_pelvis"
     },
     {
-      "id": "blk_mxpk2lw9_8_vxox",
+      "id": "blk_mxq87m45_1e_sy2r",
       "x": -3,
-      "y": 14,
+      "y": 10,
       "z": -1,
-      "w": 6,
+      "w": 1,
       "h": 3,
-      "d": 2,
-      "color": "#475569",
-      "materialId": "mat_matte_clay",
-      "groupId": "grp_hum_chest",
-      "layerId": "layer_main",
-      "jointComponentId": "hum_chest",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
-    },
-    {
-      "id": "blk_mxpk2lw9_9_fmak",
-      "x": -3,
-      "y": 17,
-      "z": -1,
-      "w": 6,
-      "h": 4,
       "d": 3,
-      "color": "#475569",
+      "color": "#f59e0b",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hum_pelvis",
+      "layerId": "layer_main",
+      "jointComponentId": "hum_pelvis"
+    },
+    {
+      "id": "blk_mxq87ng2_1f_9pb5",
+      "x": 2,
+      "y": 10,
+      "z": -1,
+      "w": 1,
+      "h": 3,
+      "d": 3,
+      "color": "#f59e0b",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hum_pelvis",
+      "layerId": "layer_main",
+      "jointComponentId": "hum_pelvis"
+    },
+    {
+      "id": "blk_mxq82o70_16_y5qi",
+      "x": -2,
+      "y": 13,
+      "z": -2,
+      "w": 4,
+      "h": 2,
+      "d": 5,
+      "color": "#f59e0b",
       "materialId": "mat_matte_clay",
       "groupId": "grp_hum_chest",
       "layerId": "layer_main",
-      "jointComponentId": "hum_chest",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
+      "jointComponentId": "hum_chest"
     },
     {
-      "id": "blk_mxpk2lw9_j_ngxo",
-      "x": -15,
-      "y": 19,
+      "id": "blk_mxq83e1t_18_tlvo",
+      "x": -3,
+      "y": 13,
       "z": -1,
-      "w": 2,
+      "w": 1,
       "h": 2,
-      "d": 2,
+      "d": 3,
+      "color": "#f59e0b",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hum_chest",
+      "layerId": "layer_main",
+      "jointComponentId": "hum_chest"
+    },
+    {
+      "id": "blk_mxq83clp_17_68us",
+      "x": 2,
+      "y": 13,
+      "z": -1,
+      "w": 1,
+      "h": 2,
+      "d": 3,
+      "color": "#f59e0b",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hum_chest",
+      "layerId": "layer_main",
+      "jointComponentId": "hum_chest"
+    },
+    {
+      "id": "blk_mxq83y0z_19_vt9y",
+      "x": -3,
+      "y": 15,
+      "z": -2,
+      "w": 6,
+      "h": 6,
+      "d": 5,
+      "color": "#f59e0b",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hum_chest",
+      "layerId": "layer_main",
+      "jointComponentId": "hum_chest"
+    },
+    {
+      "id": "blk_mxq9f59l_k_lybh",
+      "x": -14,
+      "y": 18,
+      "z": -2,
+      "w": 3,
+      "h": 3,
+      "d": 4,
       "color": "#d6b394",
       "materialId": "mat_matte_clay",
       "groupId": "grp_hum_right_hand",
       "layerId": "layer_main",
-      "jointComponentId": "hum_right_hand",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
+      "baseBodyId": "bb_humanoid_robust_mxq7yn7l_ii3k",
+      "jointComponentId": "hum_right_hand"
     },
     {
-      "id": "blk_mxpk2lw9_h_84iw",
-      "x": -13,
-      "y": 19,
-      "z": -1,
-      "w": 4,
-      "h": 2,
-      "d": 2,
-      "color": "#c49d7d",
-      "materialId": "mat_matte_clay",
-      "groupId": "grp_hum_right_forearm",
-      "layerId": "layer_main",
-      "jointComponentId": "hum_right_forearm",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
-    },
-    {
-      "id": "blk_mxpk2lw9_f_yjfo",
-      "x": -9,
-      "y": 19,
-      "z": -1,
-      "w": 4,
-      "h": 2,
-      "d": 2,
-      "color": "#3f4c63",
-      "materialId": "mat_matte_clay",
-      "groupId": "grp_hum_right_upper_arm",
-      "layerId": "layer_main",
-      "jointComponentId": "hum_right_upper_arm",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
-    },
-    {
-      "id": "blk_mxpk2lw9_d_esgr",
-      "x": -5,
-      "y": 19,
-      "z": -1,
-      "w": 2,
-      "h": 2,
-      "d": 2,
+      "id": "blk_mxq97x26_7_imbj",
+      "x": -6,
+      "y": 18,
+      "z": -2,
+      "w": 3,
+      "h": 3,
+      "d": 4,
       "color": "#475569",
       "materialId": "mat_matte_clay",
       "groupId": "grp_hum_right_shoulder",
       "layerId": "layer_main",
-      "jointComponentId": "hum_right_shoulder",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
+      "baseBodyId": "bb_humanoid_robust_mxq7yn7l_ii3k",
+      "jointComponentId": "hum_right_shoulder"
     },
     {
-      "id": "blk_mxpk2lw9_c_3q3i",
+      "id": "blk_mxq7yn7l_v_w00y",
       "x": 3,
-      "y": 19,
-      "z": -1,
-      "w": 2,
-      "h": 2,
-      "d": 2,
+      "y": 18,
+      "z": -2,
+      "w": 3,
+      "h": 3,
+      "d": 4,
       "color": "#475569",
       "materialId": "mat_matte_clay",
       "groupId": "grp_hum_left_shoulder",
       "layerId": "layer_main",
       "jointComponentId": "hum_left_shoulder",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
+      "baseBodyId": "bb_humanoid_robust_mxq7yn7l_ii3k"
     },
     {
-      "id": "blk_mxpk2lw9_e_suyt",
-      "x": 5,
-      "y": 19,
-      "z": -1,
-      "w": 4,
-      "h": 2,
-      "d": 2,
-      "color": "#3f4c63",
-      "materialId": "mat_matte_clay",
-      "groupId": "grp_hum_left_upper_arm",
-      "layerId": "layer_main",
-      "jointComponentId": "hum_left_upper_arm",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
-    },
-    {
-      "id": "blk_mxpk2lw9_g_4lm2",
-      "x": 9,
-      "y": 19,
-      "z": -1,
-      "w": 4,
-      "h": 2,
-      "d": 2,
-      "color": "#c49d7d",
-      "materialId": "mat_matte_clay",
-      "groupId": "grp_hum_left_forearm",
-      "layerId": "layer_main",
-      "jointComponentId": "hum_left_forearm",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
-    },
-    {
-      "id": "blk_mxpk2lw9_i_hh9a",
-      "x": 13,
-      "y": 19,
-      "z": -1,
-      "w": 2,
-      "h": 2,
-      "d": 2,
+      "id": "blk_mxq7yn7l_11_ffiu",
+      "x": 11,
+      "y": 18,
+      "z": -2,
+      "w": 3,
+      "h": 3,
+      "d": 4,
       "color": "#d6b394",
       "materialId": "mat_matte_clay",
       "groupId": "grp_hum_left_hand",
       "layerId": "layer_main",
       "jointComponentId": "hum_left_hand",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
+      "baseBodyId": "bb_humanoid_robust_mxq7yn7l_ii3k"
     },
     {
-      "id": "blk_mxpk2lw9_a_mwvw",
-      "x": -1,
-      "y": 21,
+      "id": "blk_mxq9ewqd_j_lfdl",
+      "x": -11,
+      "y": 18,
+      "z": -1,
+      "w": 3,
+      "h": 3,
+      "d": 3,
+      "color": "#c49d7d",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hum_right_forearm",
+      "layerId": "layer_main",
+      "baseBodyId": "bb_humanoid_robust_mxq7yn7l_ii3k",
+      "jointComponentId": "hum_right_forearm"
+    },
+    {
+      "id": "blk_mxq9evc5_i_0r4c",
+      "x": -8,
+      "y": 18,
       "z": -1,
       "w": 2,
+      "h": 3,
+      "d": 3,
+      "color": "#f59e0b",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hum_right_upper_arm",
+      "layerId": "layer_main",
+      "jointComponentId": "hum_right_upper_arm"
+    },
+    {
+      "id": "blk_mxq9d92i_h_0fbe",
+      "x": 6,
+      "y": 18,
+      "z": -1,
+      "w": 2,
+      "h": 3,
+      "d": 3,
+      "color": "#f59e0b",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hum_left_upper_arm",
+      "layerId": "layer_main",
+      "jointComponentId": "hum_left_upper_arm"
+    },
+    {
+      "id": "blk_mxq7yn7l_z_y995",
+      "x": 8,
+      "y": 18,
+      "z": -1,
+      "w": 3,
+      "h": 3,
+      "d": 3,
+      "color": "#c49d7d",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hum_left_forearm",
+      "layerId": "layer_main",
+      "jointComponentId": "hum_left_forearm",
+      "baseBodyId": "bb_humanoid_robust_mxq7yn7l_ii3k"
+    },
+    {
+      "id": "blk_mxq7yn7l_t_7qtu",
+      "x": -2,
+      "y": 21,
+      "z": -1,
+      "w": 4,
       "h": 1,
       "d": 2,
       "color": "#c49d7d",
@@ -298,22 +347,22 @@
       "groupId": "grp_hum_neck",
       "layerId": "layer_main",
       "jointComponentId": "hum_neck",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
+      "baseBodyId": "bb_humanoid_robust_mxq7yn7l_ii3k"
     },
     {
-      "id": "blk_mxpk2lw9_b_f50g",
-      "x": -2,
+      "id": "blk_mxq7yn7l_u_1qpc",
+      "x": -3,
       "y": 22,
       "z": -2,
-      "w": 4,
-      "h": 5,
+      "w": 6,
+      "h": 6,
       "d": 4,
       "color": "#d6b394",
       "materialId": "mat_matte_clay",
       "groupId": "grp_hum_head",
       "layerId": "layer_main",
       "jointComponentId": "hum_head",
-      "baseBodyId": "bb_humanoid_basic_mxpk2lw9_fnzv"
+      "baseBodyId": "bb_humanoid_robust_mxq7yn7l_ii3k"
     }
   ],
   "metadata": {
@@ -648,13 +697,13 @@
         "shape": "capsule",
         "center": {
           "x": 0,
-          "y": 6,
-          "z": 0
+          "y": 14,
+          "z": 0.5
         },
         "size": {
-          "x": 4,
-          "y": 12,
-          "z": 4
+          "x": 6,
+          "y": 28,
+          "z": 5
         }
       }
     ],
@@ -664,9 +713,9 @@
         "kind": "grip",
         "label": "Empunhadura Direita",
         "position": {
-          "x": -15,
-          "y": 18,
-          "z": 0.5
+          "x": -12.5,
+          "y": 19.5,
+          "z": 0
         },
         "rotation": {
           "x": 0,
@@ -685,9 +734,9 @@
         "kind": "socket",
         "label": "Encaixe Esquerdo",
         "position": {
-          "x": 15,
-          "y": 18,
-          "z": 0.5
+          "x": 12.5,
+          "y": 19.5,
+          "z": 0
         },
         "rotation": {
           "x": 0,
@@ -766,8 +815,8 @@
         "componentId": "hum_pelvis",
         "pivot": {
           "x": 0,
-          "y": 11,
-          "z": 0
+          "y": 10,
+          "z": 0.5
         },
         "orientation": {
           "x": 0,
@@ -802,7 +851,7 @@
         "pivot": {
           "x": 0,
           "y": 13,
-          "z": 0
+          "z": 0.5
         },
         "orientation": {
           "x": 0,
@@ -837,7 +886,7 @@
         "pivot": {
           "x": 0,
           "y": 13,
-          "z": 0
+          "z": 0.5
         },
         "orientation": {
           "x": 0,
@@ -871,7 +920,7 @@
         "componentId": "hum_neck",
         "pivot": {
           "x": 0,
-          "y": 20,
+          "y": 21,
           "z": 0
         },
         "orientation": {
@@ -906,7 +955,7 @@
         "componentId": "hum_head",
         "pivot": {
           "x": 0,
-          "y": 21,
+          "y": 22,
           "z": 0
         },
         "orientation": {
@@ -941,8 +990,8 @@
         "componentId": "hum_left_shoulder",
         "pivot": {
           "x": 4,
-          "y": 18.5,
-          "z": 0.5
+          "y": 19.5,
+          "z": 0
         },
         "orientation": {
           "x": 0,
@@ -976,8 +1025,8 @@
         "componentId": "hum_left_upper_arm",
         "pivot": {
           "x": 6,
-          "y": 18,
-          "z": 0
+          "y": 19.5,
+          "z": 0.5
         },
         "orientation": {
           "x": 0,
@@ -1010,9 +1059,9 @@
         "parentJointId": "jnt_hum_left_upper_arm",
         "componentId": "hum_left_elbow",
         "pivot": {
-          "x": 10,
-          "y": 18,
-          "z": 0
+          "x": 8,
+          "y": 19.5,
+          "z": 0.5
         },
         "orientation": {
           "x": 0,
@@ -1045,9 +1094,9 @@
         "parentJointId": "jnt_hum_left_elbow",
         "componentId": "hum_left_forearm",
         "pivot": {
-          "x": 10,
-          "y": 18,
-          "z": 0
+          "x": 8,
+          "y": 19.5,
+          "z": 0.5
         },
         "orientation": {
           "x": 0,
@@ -1080,9 +1129,9 @@
         "parentJointId": "jnt_hum_left_forearm",
         "componentId": "hum_left_hand",
         "pivot": {
-          "x": 14,
-          "y": 18,
-          "z": 0.5
+          "x": 11,
+          "y": 19.5,
+          "z": 0
         },
         "orientation": {
           "x": 0,
@@ -1116,8 +1165,8 @@
         "componentId": "hum_right_shoulder",
         "pivot": {
           "x": -4,
-          "y": 18.5,
-          "z": 0.5
+          "y": 19.5,
+          "z": 0
         },
         "orientation": {
           "x": 0,
@@ -1151,8 +1200,8 @@
         "componentId": "hum_right_upper_arm",
         "pivot": {
           "x": -6,
-          "y": 18,
-          "z": 0
+          "y": 19.5,
+          "z": 0.5
         },
         "orientation": {
           "x": 0,
@@ -1185,9 +1234,9 @@
         "parentJointId": "jnt_hum_right_upper_arm",
         "componentId": "hum_right_elbow",
         "pivot": {
-          "x": -10,
-          "y": 18,
-          "z": 0
+          "x": -8,
+          "y": 19.5,
+          "z": 0.5
         },
         "orientation": {
           "x": 0,
@@ -1220,9 +1269,9 @@
         "parentJointId": "jnt_hum_right_elbow",
         "componentId": "hum_right_forearm",
         "pivot": {
-          "x": -10,
-          "y": 18,
-          "z": 0
+          "x": -8,
+          "y": 19.5,
+          "z": 0.5
         },
         "orientation": {
           "x": 0,
@@ -1255,9 +1304,9 @@
         "parentJointId": "jnt_hum_right_forearm",
         "componentId": "hum_right_hand",
         "pivot": {
-          "x": -14,
-          "y": 18,
-          "z": 0.5
+          "x": -11,
+          "y": 19.5,
+          "z": 0
         },
         "orientation": {
           "x": 0,
@@ -1291,7 +1340,7 @@
         "componentId": "hum_left_hip",
         "pivot": {
           "x": 2.5,
-          "y": 11,
+          "y": 10,
           "z": 0.5
         },
         "orientation": {
@@ -1326,7 +1375,7 @@
         "componentId": "hum_left_upper_leg",
         "pivot": {
           "x": 2.5,
-          "y": 11,
+          "y": 10,
           "z": 0.5
         },
         "orientation": {
@@ -1361,7 +1410,7 @@
         "componentId": "hum_left_knee",
         "pivot": {
           "x": 2.5,
-          "y": 6,
+          "y": 7,
           "z": 0.5
         },
         "orientation": {
@@ -1396,7 +1445,7 @@
         "componentId": "hum_left_lower_leg",
         "pivot": {
           "x": 2.5,
-          "y": 6,
+          "y": 7,
           "z": 0.5
         },
         "orientation": {
@@ -1466,7 +1515,7 @@
         "componentId": "hum_right_hip",
         "pivot": {
           "x": -2.5,
-          "y": 11,
+          "y": 10,
           "z": 0.5
         },
         "orientation": {
@@ -1501,7 +1550,7 @@
         "componentId": "hum_right_upper_leg",
         "pivot": {
           "x": -2.5,
-          "y": 11,
+          "y": 10,
           "z": 0.5
         },
         "orientation": {
@@ -1536,7 +1585,7 @@
         "componentId": "hum_right_knee",
         "pivot": {
           "x": -2.5,
-          "y": 6,
+          "y": 7,
           "z": 0.5
         },
         "orientation": {
@@ -1571,7 +1620,7 @@
         "componentId": "hum_right_lower_leg",
         "pivot": {
           "x": -2.5,
-          "y": 6,
+          "y": 7,
           "z": 0.5
         },
         "orientation": {
@@ -1680,8 +1729,8 @@
           "componentId": "hum_pelvis",
           "pivot": {
             "x": 0,
-            "y": 11,
-            "z": 0
+            "y": 10,
+            "z": 0.5
           },
           "orientation": {
             "x": 0,
@@ -1716,7 +1765,7 @@
           "pivot": {
             "x": 0,
             "y": 13,
-            "z": 0
+            "z": 0.5
           },
           "orientation": {
             "x": 0,
@@ -1751,7 +1800,7 @@
           "pivot": {
             "x": 0,
             "y": 13,
-            "z": 0
+            "z": 0.5
           },
           "orientation": {
             "x": 0,
@@ -1785,7 +1834,7 @@
           "componentId": "hum_neck",
           "pivot": {
             "x": 0,
-            "y": 20,
+            "y": 21,
             "z": 0
           },
           "orientation": {
@@ -1820,7 +1869,7 @@
           "componentId": "hum_head",
           "pivot": {
             "x": 0,
-            "y": 21,
+            "y": 22,
             "z": 0
           },
           "orientation": {
@@ -1855,8 +1904,8 @@
           "componentId": "hum_left_shoulder",
           "pivot": {
             "x": 4,
-            "y": 18.5,
-            "z": 0.5
+            "y": 19.5,
+            "z": 0
           },
           "orientation": {
             "x": 0,
@@ -1890,8 +1939,8 @@
           "componentId": "hum_left_upper_arm",
           "pivot": {
             "x": 6,
-            "y": 18,
-            "z": 0
+            "y": 19.5,
+            "z": 0.5
           },
           "orientation": {
             "x": 0,
@@ -1924,9 +1973,9 @@
           "parentJointId": "jnt_hum_left_upper_arm",
           "componentId": "hum_left_elbow",
           "pivot": {
-            "x": 10,
-            "y": 18,
-            "z": 0
+            "x": 8,
+            "y": 19.5,
+            "z": 0.5
           },
           "orientation": {
             "x": 0,
@@ -1959,9 +2008,9 @@
           "parentJointId": "jnt_hum_left_elbow",
           "componentId": "hum_left_forearm",
           "pivot": {
-            "x": 10,
-            "y": 18,
-            "z": 0
+            "x": 8,
+            "y": 19.5,
+            "z": 0.5
           },
           "orientation": {
             "x": 0,
@@ -1994,9 +2043,9 @@
           "parentJointId": "jnt_hum_left_forearm",
           "componentId": "hum_left_hand",
           "pivot": {
-            "x": 14,
-            "y": 18,
-            "z": 0.5
+            "x": 11,
+            "y": 19.5,
+            "z": 0
           },
           "orientation": {
             "x": 0,
@@ -2030,8 +2079,8 @@
           "componentId": "hum_right_shoulder",
           "pivot": {
             "x": -4,
-            "y": 18.5,
-            "z": 0.5
+            "y": 19.5,
+            "z": 0
           },
           "orientation": {
             "x": 0,
@@ -2065,8 +2114,8 @@
           "componentId": "hum_right_upper_arm",
           "pivot": {
             "x": -6,
-            "y": 18,
-            "z": 0
+            "y": 19.5,
+            "z": 0.5
           },
           "orientation": {
             "x": 0,
@@ -2099,9 +2148,9 @@
           "parentJointId": "jnt_hum_right_upper_arm",
           "componentId": "hum_right_elbow",
           "pivot": {
-            "x": -10,
-            "y": 18,
-            "z": 0
+            "x": -8,
+            "y": 19.5,
+            "z": 0.5
           },
           "orientation": {
             "x": 0,
@@ -2134,9 +2183,9 @@
           "parentJointId": "jnt_hum_right_elbow",
           "componentId": "hum_right_forearm",
           "pivot": {
-            "x": -10,
-            "y": 18,
-            "z": 0
+            "x": -8,
+            "y": 19.5,
+            "z": 0.5
           },
           "orientation": {
             "x": 0,
@@ -2169,9 +2218,9 @@
           "parentJointId": "jnt_hum_right_forearm",
           "componentId": "hum_right_hand",
           "pivot": {
-            "x": -14,
-            "y": 18,
-            "z": 0.5
+            "x": -11,
+            "y": 19.5,
+            "z": 0
           },
           "orientation": {
             "x": 0,
@@ -2205,7 +2254,7 @@
           "componentId": "hum_left_hip",
           "pivot": {
             "x": 2.5,
-            "y": 11,
+            "y": 10,
             "z": 0.5
           },
           "orientation": {
@@ -2240,7 +2289,7 @@
           "componentId": "hum_left_upper_leg",
           "pivot": {
             "x": 2.5,
-            "y": 11,
+            "y": 10,
             "z": 0.5
           },
           "orientation": {
@@ -2275,7 +2324,7 @@
           "componentId": "hum_left_knee",
           "pivot": {
             "x": 2.5,
-            "y": 6,
+            "y": 7,
             "z": 0.5
           },
           "orientation": {
@@ -2310,7 +2359,7 @@
           "componentId": "hum_left_lower_leg",
           "pivot": {
             "x": 2.5,
-            "y": 6,
+            "y": 7,
             "z": 0.5
           },
           "orientation": {
@@ -2380,7 +2429,7 @@
           "componentId": "hum_right_hip",
           "pivot": {
             "x": -2.5,
-            "y": 11,
+            "y": 10,
             "z": 0.5
           },
           "orientation": {
@@ -2415,7 +2464,7 @@
           "componentId": "hum_right_upper_leg",
           "pivot": {
             "x": -2.5,
-            "y": 11,
+            "y": 10,
             "z": 0.5
           },
           "orientation": {
@@ -2450,7 +2499,7 @@
           "componentId": "hum_right_knee",
           "pivot": {
             "x": -2.5,
-            "y": 6,
+            "y": 7,
             "z": 0.5
           },
           "orientation": {
@@ -2485,7 +2534,7 @@
           "componentId": "hum_right_lower_leg",
           "pivot": {
             "x": -2.5,
-            "y": 6,
+            "y": 7,
             "z": 0.5
           },
           "orientation": {
@@ -2622,8 +2671,8 @@
           "mirrorComponentId": null,
           "pivot": {
             "x": 0,
-            "y": 11,
-            "z": 0
+            "y": 10,
+            "z": 0.5
           },
           "localOffset": {
             "x": 0,
@@ -2661,14 +2710,14 @@
           },
           "guideBounds": {
             "min": {
-              "x": -4,
-              "y": 11,
+              "x": -3,
+              "y": 10,
               "z": -2
             },
             "max": {
-              "x": 4,
+              "x": 3,
               "y": 13,
-              "z": 2
+              "z": 3
             }
           },
           "visible": true,
@@ -2690,7 +2739,7 @@
           "pivot": {
             "x": 0,
             "y": 13,
-            "z": 0
+            "z": 0.5
           },
           "localOffset": {
             "x": 0,
@@ -2746,7 +2795,7 @@
           "pivot": {
             "x": 0,
             "y": 13,
-            "z": 0
+            "z": 0.5
           },
           "localOffset": {
             "x": 0,
@@ -2784,14 +2833,14 @@
           },
           "guideBounds": {
             "min": {
-              "x": -4,
+              "x": -3,
               "y": 13,
               "z": -2
             },
             "max": {
-              "x": 4,
-              "y": 20,
-              "z": 2
+              "x": 3,
+              "y": 21,
+              "z": 3
             }
           },
           "visible": true,
@@ -2812,7 +2861,7 @@
           "mirrorComponentId": null,
           "pivot": {
             "x": 0,
-            "y": 20,
+            "y": 21,
             "z": 0
           },
           "localOffset": {
@@ -2851,13 +2900,13 @@
           },
           "guideBounds": {
             "min": {
-              "x": -1,
-              "y": 20,
+              "x": -2,
+              "y": 21,
               "z": -1
             },
             "max": {
-              "x": 1,
-              "y": 21,
+              "x": 2,
+              "y": 22,
               "z": 1
             }
           },
@@ -2879,7 +2928,7 @@
           "mirrorComponentId": null,
           "pivot": {
             "x": 0,
-            "y": 21,
+            "y": 22,
             "z": 0
           },
           "localOffset": {
@@ -2919,13 +2968,13 @@
           "guideBounds": {
             "min": {
               "x": -3,
-              "y": 21,
-              "z": -3
+              "y": 22,
+              "z": -2
             },
             "max": {
               "x": 3,
-              "y": 27,
-              "z": 3
+              "y": 28,
+              "z": 2
             }
           },
           "visible": true,
@@ -2946,8 +2995,8 @@
           "mirrorComponentId": "hum_right_shoulder",
           "pivot": {
             "x": 4,
-            "y": 18.5,
-            "z": 0.5
+            "y": 19.5,
+            "z": 0
           },
           "localOffset": {
             "x": 0,
@@ -2985,13 +3034,13 @@
           },
           "guideBounds": {
             "min": {
-              "x": 4,
-              "y": 17,
-              "z": -1
+              "x": 3,
+              "y": 18,
+              "z": -2
             },
             "max": {
               "x": 6,
-              "y": 20,
+              "y": 21,
               "z": 2
             }
           },
@@ -3013,8 +3062,8 @@
           "mirrorComponentId": "hum_right_upper_arm",
           "pivot": {
             "x": 6,
-            "y": 18,
-            "z": 0
+            "y": 19.5,
+            "z": 0.5
           },
           "localOffset": {
             "x": 0,
@@ -3053,13 +3102,13 @@
           "guideBounds": {
             "min": {
               "x": 6,
-              "y": 17,
+              "y": 18,
               "z": -1
             },
             "max": {
-              "x": 10,
-              "y": 19,
-              "z": 1
+              "x": 8,
+              "y": 21,
+              "z": 2
             }
           },
           "visible": true,
@@ -3079,9 +3128,9 @@
           "side": "left",
           "mirrorComponentId": "hum_right_elbow",
           "pivot": {
-            "x": 10,
-            "y": 18,
-            "z": 0
+            "x": 8,
+            "y": 19.5,
+            "z": 0.5
           },
           "localOffset": {
             "x": 0,
@@ -3135,9 +3184,9 @@
           "side": "left",
           "mirrorComponentId": "hum_right_forearm",
           "pivot": {
-            "x": 10,
-            "y": 18,
-            "z": 0
+            "x": 8,
+            "y": 19.5,
+            "z": 0.5
           },
           "localOffset": {
             "x": 0,
@@ -3175,14 +3224,14 @@
           },
           "guideBounds": {
             "min": {
-              "x": 10,
-              "y": 17,
+              "x": 8,
+              "y": 18,
               "z": -1
             },
             "max": {
-              "x": 14,
-              "y": 19,
-              "z": 1
+              "x": 11,
+              "y": 21,
+              "z": 2
             }
           },
           "visible": true,
@@ -3202,9 +3251,9 @@
           "side": "left",
           "mirrorComponentId": "hum_right_hand",
           "pivot": {
-            "x": 14,
-            "y": 18,
-            "z": 0.5
+            "x": 11,
+            "y": 19.5,
+            "z": 0
           },
           "localOffset": {
             "x": 0,
@@ -3242,13 +3291,13 @@
           },
           "guideBounds": {
             "min": {
-              "x": 14,
-              "y": 17,
-              "z": -1
+              "x": 11,
+              "y": 18,
+              "z": -2
             },
             "max": {
-              "x": 16,
-              "y": 19,
+              "x": 14,
+              "y": 21,
               "z": 2
             }
           },
@@ -3270,8 +3319,8 @@
           "mirrorComponentId": "hum_left_shoulder",
           "pivot": {
             "x": -4,
-            "y": 18.5,
-            "z": 0.5
+            "y": 19.5,
+            "z": 0
           },
           "localOffset": {
             "x": 0,
@@ -3310,12 +3359,12 @@
           "guideBounds": {
             "min": {
               "x": -6,
-              "y": 17,
-              "z": -1
+              "y": 18,
+              "z": -2
             },
             "max": {
-              "x": -4,
-              "y": 20,
+              "x": -3,
+              "y": 21,
               "z": 2
             }
           },
@@ -3337,8 +3386,8 @@
           "mirrorComponentId": "hum_left_upper_arm",
           "pivot": {
             "x": -6,
-            "y": 18,
-            "z": 0
+            "y": 19.5,
+            "z": 0.5
           },
           "localOffset": {
             "x": 0,
@@ -3376,14 +3425,14 @@
           },
           "guideBounds": {
             "min": {
-              "x": -10,
-              "y": 17,
+              "x": -8,
+              "y": 18,
               "z": -1
             },
             "max": {
               "x": -6,
-              "y": 19,
-              "z": 1
+              "y": 21,
+              "z": 2
             }
           },
           "visible": true,
@@ -3403,9 +3452,9 @@
           "side": "right",
           "mirrorComponentId": "hum_left_elbow",
           "pivot": {
-            "x": -10,
-            "y": 18,
-            "z": 0
+            "x": -8,
+            "y": 19.5,
+            "z": 0.5
           },
           "localOffset": {
             "x": 0,
@@ -3459,9 +3508,9 @@
           "side": "right",
           "mirrorComponentId": "hum_left_forearm",
           "pivot": {
-            "x": -10,
-            "y": 18,
-            "z": 0
+            "x": -8,
+            "y": 19.5,
+            "z": 0.5
           },
           "localOffset": {
             "x": 0,
@@ -3499,14 +3548,14 @@
           },
           "guideBounds": {
             "min": {
-              "x": -14,
-              "y": 17,
+              "x": -11,
+              "y": 18,
               "z": -1
             },
             "max": {
-              "x": -10,
-              "y": 19,
-              "z": 1
+              "x": -8,
+              "y": 21,
+              "z": 2
             }
           },
           "visible": true,
@@ -3526,9 +3575,9 @@
           "side": "right",
           "mirrorComponentId": "hum_left_hand",
           "pivot": {
-            "x": -14,
-            "y": 18,
-            "z": 0.5
+            "x": -11,
+            "y": 19.5,
+            "z": 0
           },
           "localOffset": {
             "x": 0,
@@ -3566,13 +3615,13 @@
           },
           "guideBounds": {
             "min": {
-              "x": -16,
-              "y": 17,
-              "z": -1
+              "x": -14,
+              "y": 18,
+              "z": -2
             },
             "max": {
-              "x": -14,
-              "y": 19,
+              "x": -11,
+              "y": 21,
               "z": 2
             }
           },
@@ -3594,7 +3643,7 @@
           "mirrorComponentId": "hum_right_hip",
           "pivot": {
             "x": 2.5,
-            "y": 11,
+            "y": 10,
             "z": 0.5
           },
           "localOffset": {
@@ -3650,7 +3699,7 @@
           "mirrorComponentId": "hum_right_upper_leg",
           "pivot": {
             "x": 2.5,
-            "y": 11,
+            "y": 10,
             "z": 0.5
           },
           "localOffset": {
@@ -3690,12 +3739,12 @@
           "guideBounds": {
             "min": {
               "x": 1,
-              "y": 6,
+              "y": 7,
               "z": -1
             },
             "max": {
               "x": 4,
-              "y": 11,
+              "y": 10,
               "z": 2
             }
           },
@@ -3717,7 +3766,7 @@
           "mirrorComponentId": "hum_right_knee",
           "pivot": {
             "x": 2.5,
-            "y": 6,
+            "y": 7,
             "z": 0.5
           },
           "localOffset": {
@@ -3773,7 +3822,7 @@
           "mirrorComponentId": "hum_right_lower_leg",
           "pivot": {
             "x": 2.5,
-            "y": 6,
+            "y": 7,
             "z": 0.5
           },
           "localOffset": {
@@ -3818,7 +3867,7 @@
             },
             "max": {
               "x": 4,
-              "y": 6,
+              "y": 7,
               "z": 2
             }
           },
@@ -3907,7 +3956,7 @@
           "mirrorComponentId": "hum_left_hip",
           "pivot": {
             "x": -2.5,
-            "y": 11,
+            "y": 10,
             "z": 0.5
           },
           "localOffset": {
@@ -3963,7 +4012,7 @@
           "mirrorComponentId": "hum_left_upper_leg",
           "pivot": {
             "x": -2.5,
-            "y": 11,
+            "y": 10,
             "z": 0.5
           },
           "localOffset": {
@@ -4003,12 +4052,12 @@
           "guideBounds": {
             "min": {
               "x": -4,
-              "y": 6,
+              "y": 7,
               "z": -1
             },
             "max": {
               "x": -1,
-              "y": 11,
+              "y": 10,
               "z": 2
             }
           },
@@ -4030,7 +4079,7 @@
           "mirrorComponentId": "hum_left_knee",
           "pivot": {
             "x": -2.5,
-            "y": 6,
+            "y": 7,
             "z": 0.5
           },
           "localOffset": {
@@ -4086,7 +4135,7 @@
           "mirrorComponentId": "hum_left_lower_leg",
           "pivot": {
             "x": -2.5,
-            "y": 6,
+            "y": 7,
             "z": 0.5
           },
           "localOffset": {
@@ -4131,7 +4180,7 @@
             },
             "max": {
               "x": -1,
-              "y": 6,
+              "y": 7,
               "z": 2
             }
           },
@@ -4214,16 +4263,16 @@
     },
     "baseBodies": [
       {
-        "instanceId": "bb_humanoid_basic_mxpk2lw9_fnzv",
-        "presetId": "humanoid_basic",
+        "instanceId": "bb_humanoid_robust_mxq7yn7l_ii3k",
+        "presetId": "humanoid_robust",
         "archetypeId": "humanoid",
-        "name": "Corpo Humanoide Básico",
-        "createdAt": "2026-12-16T03:13:15.609Z"
+        "name": "Humanoide Robusto",
+        "createdAt": "2026-12-16T14:22:01.473Z"
       }
     ],
     "categoryData": {
       "rigProfile": "biped",
-      "baseHeightVoxels": 27,
+      "baseHeightVoxels": 28,
       "prepareJoints": true
     },
     "extensions": {}

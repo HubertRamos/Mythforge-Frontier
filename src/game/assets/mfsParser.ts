@@ -1,7 +1,14 @@
 import {
+  MfsAnchorDef,
+  MfsAnimationClipDef,
+  MfsCategoryData,
+  MfsColliderDef,
   MfsDocument,
   MfsExpandedVoxel,
+  MfsGroupDef,
+  MfsJointDef,
   MfsMaterialDef,
+  MfsSkeletonDef,
   MfsVec3,
   ParsedMfsAsset,
 } from './assetTypes';
@@ -43,6 +50,105 @@ function readVec3(raw: Partial<MfsVec3> | undefined, fallback: MfsVec3): MfsVec3
     y: typeof raw?.y === 'number' && Number.isFinite(raw.y) ? raw.y : fallback.y,
     z: typeof raw?.z === 'number' && Number.isFinite(raw.z) ? raw.z : fallback.z,
   };
+}
+
+function parseJointList(rawJoints: unknown): MfsJointDef[] {
+  if (!Array.isArray(rawJoints)) return [];
+  const joints: MfsJointDef[] = [];
+  for (let i = 0; i < rawJoints.length; i++) {
+    const raw = rawJoints[i] as Partial<MfsJointDef> | undefined;
+    if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') continue;
+    joints.push({
+      id: raw.id,
+      name: typeof raw.name === 'string' ? raw.name : raw.id,
+      parentJointId: typeof raw.parentJointId === 'string' ? raw.parentJointId : null,
+      componentId: typeof raw.componentId === 'string' ? raw.componentId : undefined,
+      pivot: readVec3(raw.pivot, { x: 0, y: 0, z: 0 }),
+      orientation: readVec3(raw.orientation, { x: 0, y: 0, z: 0 }),
+      enabledAxes: raw.enabledAxes
+        ? {
+            x: Boolean(raw.enabledAxes.x),
+            y: Boolean(raw.enabledAxes.y),
+            z: Boolean(raw.enabledAxes.z),
+          }
+        : undefined,
+      rotationLimits: raw.rotationLimits ? { ...raw.rotationLimits } : undefined,
+    });
+  }
+  return joints;
+}
+
+function parseGroupList(rawGroups: unknown): MfsGroupDef[] {
+  if (!Array.isArray(rawGroups)) return [];
+  const groups: MfsGroupDef[] = [];
+  for (let i = 0; i < rawGroups.length; i++) {
+    const raw = rawGroups[i] as Partial<MfsGroupDef> | undefined;
+    if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') continue;
+    groups.push({
+      id: raw.id,
+      name: typeof raw.name === 'string' ? raw.name : raw.id,
+      parentId: typeof raw.parentId === 'string' ? raw.parentId : null,
+      visible: typeof raw.visible === 'boolean' ? raw.visible : true,
+      locked: typeof raw.locked === 'boolean' ? raw.locked : false,
+      role: typeof raw.role === 'string' ? raw.role : undefined,
+      jointComponentId:
+        typeof raw.jointComponentId === 'string' ? raw.jointComponentId : undefined,
+    });
+  }
+  return groups;
+}
+
+function parseAnchorList(rawAnchors: unknown): MfsAnchorDef[] {
+  if (!Array.isArray(rawAnchors)) return [];
+  const anchors: MfsAnchorDef[] = [];
+  for (let i = 0; i < rawAnchors.length; i++) {
+    const raw = rawAnchors[i] as Partial<MfsAnchorDef> | undefined;
+    if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') continue;
+    anchors.push({
+      id: raw.id,
+      kind: typeof raw.kind === 'string' ? raw.kind : 'socket',
+      label: typeof raw.label === 'string' ? raw.label : undefined,
+      position: readVec3(raw.position, { x: 0, y: 0, z: 0 }),
+      rotation: readVec3(raw.rotation, { x: 0, y: 0, z: 0 }),
+      direction: readVec3(raw.direction, { x: 0, y: 0, z: 1 }),
+      parentComponentId:
+        typeof raw.parentComponentId === 'string' ? raw.parentComponentId : undefined,
+    });
+  }
+  return anchors;
+}
+
+function parseColliderList(rawColliders: unknown): MfsColliderDef[] {
+  if (!Array.isArray(rawColliders)) return [];
+  const colliders: MfsColliderDef[] = [];
+  for (let i = 0; i < rawColliders.length; i++) {
+    const raw = rawColliders[i] as Partial<MfsColliderDef> | undefined;
+    if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') continue;
+    colliders.push({
+      id: raw.id,
+      shape: typeof raw.shape === 'string' ? raw.shape : 'capsule',
+      center: readVec3(raw.center, { x: 0, y: 0, z: 0 }),
+      size: readVec3(raw.size, { x: 1, y: 1, z: 1 }),
+    });
+  }
+  return colliders;
+}
+
+function parseAnimationList(rawAnims: unknown): MfsAnimationClipDef[] {
+  if (!Array.isArray(rawAnims)) return [];
+  const clips: MfsAnimationClipDef[] = [];
+  for (let i = 0; i < rawAnims.length; i++) {
+    const raw = rawAnims[i] as Partial<MfsAnimationClipDef> | undefined;
+    if (!raw || typeof raw !== 'object' || typeof raw.name !== 'string') continue;
+    clips.push({
+      id: typeof raw.id === 'string' ? raw.id : undefined,
+      name: raw.name,
+      duration: typeof raw.duration === 'number' ? raw.duration : undefined,
+      loop: typeof raw.loop === 'boolean' ? raw.loop : undefined,
+      tracks: Array.isArray(raw.tracks) ? raw.tracks : undefined,
+    });
+  }
+  return clips;
 }
 
 export function parseMfsDocument(raw: unknown): ParsedMfsAsset {
@@ -109,6 +215,41 @@ export function parseMfsDocument(raw: unknown): ParsedMfsAsset {
     };
   }
 
+  const groups = parseGroupList(doc.metadata?.groups);
+  const groupToComponent = new Map<string, string>();
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    if (g.jointComponentId) {
+      groupToComponent.set(g.id, g.jointComponentId);
+    }
+  }
+
+  const joints = parseJointList(doc.metadata?.joints);
+  const rawSkeleton = doc.metadata?.skeleton;
+  let skeleton: MfsSkeletonDef | null = null;
+  if (rawSkeleton && typeof rawSkeleton === 'object') {
+    const skelJoints = parseJointList(rawSkeleton.joints);
+    skeleton = {
+      rootJointId:
+        typeof rawSkeleton.rootJointId === 'string' ? rawSkeleton.rootJointId : null,
+      joints: skelJoints.length > 0 ? skelJoints : joints,
+    };
+  } else if (joints.length > 0) {
+    const rootJoint = joints.find((j) => !j.parentJointId);
+    skeleton = {
+      rootJointId: rootJoint?.id ?? joints[0].id,
+      joints,
+    };
+  }
+
+  const anchors = parseAnchorList(doc.metadata?.anchors);
+  const colliders = parseColliderList(doc.metadata?.colliders);
+  const animations = parseAnimationList(doc.metadata?.animations);
+  const categoryData: MfsCategoryData | null =
+    doc.metadata?.categoryData && typeof doc.metadata.categoryData === 'object'
+      ? { ...doc.metadata.categoryData }
+      : null;
+
   // Expand box primitives (w, h, d) into unit voxel grid cells
   const cellMap = new Map<string, MfsExpandedVoxel>();
   let minX = Infinity;
@@ -135,6 +276,13 @@ export function parseMfsDocument(raw: unknown): ParsedMfsAsset {
     const colorString = normalizeHexString(colorHex);
     const materialId = box.materialId || 'mat_default';
     const layerId = box.layerId || 'layer_main';
+    const groupId = typeof box.groupId === 'string' ? box.groupId : undefined;
+    const jointComponentId =
+      typeof box.jointComponentId === 'string'
+        ? box.jointComponentId
+        : groupId
+          ? groupToComponent.get(groupId)
+          : undefined;
     if (!materials[materialId]) {
       materials[materialId] = { ...DEFAULT_MATERIAL, id: materialId };
     }
@@ -162,6 +310,8 @@ export function parseMfsDocument(raw: unknown): ParsedMfsAsset {
             colorString,
             materialId,
             layerId,
+            groupId,
+            jointComponentId,
           });
         }
       }
@@ -212,6 +362,13 @@ export function parseMfsDocument(raw: unknown): ParsedMfsAsset {
     },
     paletteHex: Array.from(paletteSet),
     materialIds: Array.from(usedMaterials),
+    groups,
+    joints,
+    skeleton,
+    anchors,
+    colliders,
+    animations,
+    categoryData,
   };
 }
 

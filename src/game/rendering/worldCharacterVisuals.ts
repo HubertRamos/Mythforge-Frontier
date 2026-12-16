@@ -178,21 +178,24 @@ export class WorldCharacterVisuals {
     }
 
     const rate = anim === 'land' ? 26 : 16;
+    const targetHipsY = hipsY * (rig.baseHipsY / 0.9);
+    const shZSign = rig.modelSource === 'mfs' ? -1 : 1;
+
     rig.bodyPivot.scale.x = expDamp(rig.bodyPivot.scale.x, bodyScaleX, rate, dt);
     rig.bodyPivot.scale.y = expDamp(rig.bodyPivot.scale.y, bodyScaleY, rate, dt);
     rig.bodyPivot.scale.z = expDamp(rig.bodyPivot.scale.z, bodyScaleZ, rate, dt);
 
-    rig.hips.position.y = expDamp(rig.hips.position.y, hipsY, rate, dt);
+    rig.hips.position.y = expDamp(rig.hips.position.y, targetHipsY, rate, dt);
     rig.spine.rotation.x = expDamp(rig.spine.rotation.x, spineRotX, rate, dt);
     rig.spine.rotation.y = expDamp(rig.spine.rotation.y, spineRotY, rate, dt);
     rig.headGroup.rotation.x = expDamp(rig.headGroup.rotation.x, headRotX, rate, dt);
     rig.cloak.rotation.x = expDamp(rig.cloak.rotation.x, cloakRotX, 12, dt);
 
     rig.shoulderL.rotation.x = expDamp(rig.shoulderL.rotation.x, shLX, rate, dt);
-    rig.shoulderL.rotation.z = expDamp(rig.shoulderL.rotation.z, shLZ, rate, dt);
+    rig.shoulderL.rotation.z = expDamp(rig.shoulderL.rotation.z, shLZ * shZSign, rate, dt);
     rig.elbowL.rotation.x = expDamp(rig.elbowL.rotation.x, elLX, rate, dt);
     rig.shoulderR.rotation.x = expDamp(rig.shoulderR.rotation.x, shRX, rate, dt);
-    rig.shoulderR.rotation.z = expDamp(rig.shoulderR.rotation.z, shRZ, rate, dt);
+    rig.shoulderR.rotation.z = expDamp(rig.shoulderR.rotation.z, shRZ * shZSign, rate, dt);
     rig.elbowR.rotation.x = expDamp(rig.elbowR.rotation.x, elRX, rate, dt);
 
     rig.hipL.rotation.x = expDamp(rig.hipL.rotation.x, hipLX, rate, dt);

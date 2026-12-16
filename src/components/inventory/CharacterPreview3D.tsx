@@ -35,6 +35,7 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
   const yawRef = useRef<number>(0.38);
   const draggingRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
   const [webGlAvailable, setWebGlAvailable] = useState(true);
+  const [modelSource, setModelSource] = useState<string>('procedural_fallback');
 
   useEffect(() => {
     const host = mountRef.current;
@@ -76,7 +77,27 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
 
     const shadowTex = createSolidTexture([0, 0, 0, 0]);
     const bumpTex = createSolidTexture([128, 128, 128, 255]);
-    const rig = buildCharacterRig(shadowTex, bumpTex);
+    const applyPreviewPose = (targetRig: CharacterRig, holdsExternal: boolean) => {
+      const shZSign = targetRig.modelSource === 'mfs' ? -1 : 1;
+      targetRig.shoulderR.rotation.set(
+        holdsExternal ? -0.34 : 0,
+        0,
+        holdsExternal ? -0.16 * shZSign : -0.1 * shZSign,
+      );
+      targetRig.shoulderL.rotation.set(0, 0, 0.1 * shZSign);
+      targetRig.elbowR.rotation.set(holdsExternal ? -0.79 : 0, 0, 0);
+      targetRig.elbowL.rotation.set(-0.14, 0, 0);
+    };
+
+    const rig = buildCharacterRig(shadowTex, bumpTex, {
+      onMfsModelApplied: (updatedRig) => {
+        setModelSource(updatedRig.modelSource);
+        const holdingExt = updatedRig.heldExternalItemPivot.visible;
+        applyPreviewPose(updatedRig, holdingExt);
+        renderFnRef.current?.();
+      },
+    });
+    setModelSource(rig.modelSource);
     rig.contactShadow.visible = false;
 
     const pedestalGeo = new THREE.CylinderGeometry(0.68, 0.78, 0.14, 24);
@@ -123,8 +144,7 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
       !isSword &&
       !isBow &&
       syncRigHeldExternalItem(rig, activeHotbarItemId, () => renderFnRef.current?.());
-    rig.shoulderR.rotation.set(holdsExternal ? -0.34 : 0, 0, holdsExternal ? -0.16 : 0);
-    rig.elbowR.rotation.set(holdsExternal ? -0.79 : 0, 0, 0);
+    applyPreviewPose(rig, holdsExternal);
     renderPreview();
 
     return () => {
@@ -165,14 +185,22 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
       !isSword &&
       !isBow &&
       syncRigHeldExternalItem(rig, activeHotbarItemId, () => renderFnRef.current?.());
-    rig.shoulderR.rotation.set(holdsExternal ? -0.34 : 0, 0, holdsExternal ? -0.16 : 0);
+    const shZSign = rig.modelSource === 'mfs' ? -1 : 1;
+    rig.shoulderR.rotation.set(
+      holdsExternal ? -0.34 : 0,
+      0,
+      holdsExternal ? -0.16 * shZSign : -0.1 * shZSign,
+    );
+    rig.shoulderL.rotation.set(0, 0, 0.1 * shZSign);
     rig.elbowR.rotation.set(holdsExternal ? -0.79 : 0, 0, 0);
+    rig.elbowL.rotation.set(-0.14, 0, 0);
     renderFnRef.current?.();
   }, [armorVisual, activeHotbarItemId]);
 
   return (
     <div
       data-testid="inventory-character-preview"
+      data-model-source={modelSource}
       data-head-armor={String(armorVisual.hasHeadArmor)}
       data-chest-armor={String(armorVisual.hasChestArmor)}
       data-gloves-armor={String(armorVisual.hasGlovesArmor)}

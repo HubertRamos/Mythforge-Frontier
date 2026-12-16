@@ -1962,7 +1962,8 @@ export class AnimationController {
       hipsY = 0.85;
     } else if (state === 'death') {
       const p = clamp(player.deathTimer / 0.75, 0, 1);
-      hipsY = expDamp(rig.hips.position.y, 0.22, 8, dt);
+      const deathTargetY = 0.22 * (rig.baseHipsY / 0.9);
+      hipsY = expDamp(rig.hips.position.y, deathTargetY, 8, dt);
       bodyRotX = -p * (Math.PI * 0.48);
       spineRotX = 0.2;
       shLZ = 0.7 * p;
@@ -1980,12 +1981,16 @@ export class AnimationController {
             state === 'toolWork'
           ? 28
           : 16;
+    const hipsScaleRatio = rig.baseHipsY / 0.9;
+    const targetHipsY = state === 'death' ? hipsY : hipsY * hipsScaleRatio;
+    const shZSign = rig.modelSource === 'mfs' ? -1 : 1;
+
     rig.bodyPivot.rotation.x = expDamp(rig.bodyPivot.rotation.x, bodyRotX, blend, dt);
     rig.bodyPivot.scale.x = expDamp(rig.bodyPivot.scale.x, bodyScaleX, 18, dt);
     rig.bodyPivot.scale.y = expDamp(rig.bodyPivot.scale.y, bodyScaleY, 18, dt);
     rig.bodyPivot.scale.z = expDamp(rig.bodyPivot.scale.z, bodyScaleZ, 18, dt);
 
-    rig.hips.position.y = expDamp(rig.hips.position.y, hipsY, blend, dt);
+    rig.hips.position.y = expDamp(rig.hips.position.y, targetHipsY, blend, dt);
     rig.hips.rotation.x = expDamp(rig.hips.rotation.x, hipsRotX, 24, dt);
     rig.hips.rotation.z = expDamp(rig.hips.rotation.z, hipsRotZ, 24, dt);
     rig.spine.rotation.x = expDamp(rig.spine.rotation.x, spineRotX, blend, dt);
@@ -1996,12 +2001,12 @@ export class AnimationController {
 
     rig.shoulderL.rotation.x = expDamp(rig.shoulderL.rotation.x, shLX, blend, dt);
     rig.shoulderL.rotation.y = expDamp(rig.shoulderL.rotation.y, shLY, blend, dt);
-    rig.shoulderL.rotation.z = expDamp(rig.shoulderL.rotation.z, shLZ, blend, dt);
+    rig.shoulderL.rotation.z = expDamp(rig.shoulderL.rotation.z, shLZ * shZSign, blend, dt);
     rig.elbowL.rotation.x = expDamp(rig.elbowL.rotation.x, elLX, blend, dt);
 
     rig.shoulderR.rotation.x = expDamp(rig.shoulderR.rotation.x, shRX, blend, dt);
     rig.shoulderR.rotation.y = expDamp(rig.shoulderR.rotation.y, shRY, blend, dt);
-    rig.shoulderR.rotation.z = expDamp(rig.shoulderR.rotation.z, shRZ, blend, dt);
+    rig.shoulderR.rotation.z = expDamp(rig.shoulderR.rotation.z, shRZ * shZSign, blend, dt);
     rig.elbowR.rotation.x = expDamp(rig.elbowR.rotation.x, elRX, blend, dt);
     rig.swordPivot.rotation.x = expDamp(rig.swordPivot.rotation.x, swordRotX, blend, dt);
     rig.swordPivot.rotation.z = expDamp(rig.swordPivot.rotation.z, swordRotZ, blend, dt);
