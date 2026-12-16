@@ -39,6 +39,8 @@ import {
   PlayerCharacter,
   syncPlayerEquipmentStats,
 } from '../character/playerCharacter';
+import { serializeCharacterAppearance } from '../character/characterAppearance';
+import { loadActiveCharacterAppearance } from '../character/characterAppearancePersistence';
 import { COMBAT_BALANCE } from '../combat/balanceConfig';
 import { stepCombatSimulation } from '../combat/combatSystem';
 import { createProjectileWorld, ProjectileWorld } from '../combat/projectileSystem';
@@ -438,8 +440,10 @@ export class GameEngine {
     const maxAniso = this.isSoftwareGl ? 1 : this.renderer.capabilities.getMaxAnisotropy();
     this.textures = createProceduralTextures(maxAniso);
 
+    const activeAppearance = loadActiveCharacterAppearance();
     this.arena = buildArenaScene(this.scene, this.textures, this.isSoftwareGl);
     this.heroRig = buildCharacterRig(this.textures.contactShadow, this.textures.metalBrushBump, {
+      appearance: activeAppearance,
       onMfsModelApplied: (rig) => {
         this.renderer.domElement.dataset.playerModelSource = rig.modelSource;
         this.renderer.domElement.dataset.playerModelAsset = rig.modelAssetId ?? '';
@@ -464,6 +468,9 @@ export class GameEngine {
       PLAYER_RADIUS,
       TERRAIN_ZONES,
       this.environmentConfig,
+      undefined,
+      undefined,
+      activeAppearance,
     );
     this.enemy = createSentinelEnemy(ENEMY_SPAWN, ENEMY_RADIUS, TERRAIN_ZONES);
     this.enemyRig = buildEnemyRig(
@@ -496,11 +503,14 @@ export class GameEngine {
     for (let i = 0; i < this.practiceTargets.length; i++) {
       this.animController.updateEnemyRig(this.practiceRigs[i], this.practiceTargets[i], 0.016);
     }
-    this.cameraController.snapToTarget({
-      x: this.player.movement.x,
-      y: this.player.movement.y,
-      z: this.player.movement.z,
-    });
+    this.cameraController.snapToTarget(
+      {
+        x: this.player.movement.x,
+        y: this.player.movement.y,
+        z: this.player.movement.z,
+      },
+      this.player.focusHeight,
+    );
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.cameraController.camera);
@@ -589,11 +599,14 @@ export class GameEngine {
             typeof azimuthDeg === 'number' ? azimuthDeg : this.cameraController.getAzimuthDeg(),
           );
         }
-        this.cameraController.snapToTarget({
-          x: this.player.movement.x,
-          y: this.player.movement.y,
-          z: this.player.movement.z,
-        });
+        this.cameraController.snapToTarget(
+          {
+            x: this.player.movement.x,
+            y: this.player.movement.y,
+            z: this.player.movement.z,
+          },
+          this.player.focusHeight,
+        );
         this.updateContextualInteractable();
         this.syncBodyDataset();
         this.emitHud(true);
@@ -611,11 +624,14 @@ export class GameEngine {
       getContextualTarget: () => this.activeContextualInteractable,
       setCameraAzimuth: (deg) => {
         this.cameraController.resetOrientation(deg);
-        this.cameraController.snapToTarget({
-          x: this.player.movement.x,
-          y: this.player.movement.y,
-          z: this.player.movement.z,
-        });
+        this.cameraController.snapToTarget(
+          {
+            x: this.player.movement.x,
+            y: this.player.movement.y,
+            z: this.player.movement.z,
+          },
+          this.player.focusHeight,
+        );
       },
       getCameraAzimuthDeg: () => this.cameraController.getAzimuthDeg(),
       getCameraElevationDeg: () => this.cameraController.getElevationDeg(),
@@ -1423,13 +1439,18 @@ export class GameEngine {
     this.mountArenaShowcaseHouses();
     this.projectileWorld = createProjectileWorld();
     this.activeDamagePopups = [];
+    const activeAppearance = loadActiveCharacterAppearance();
     this.player = createPlayerCharacter(
       PLAYER_SPAWN,
       PLAYER_INITIAL_YAW,
       PLAYER_RADIUS,
       TERRAIN_ZONES,
       this.environmentConfig,
+      undefined,
+      undefined,
+      activeAppearance,
     );
+    this.heroRig.applyAppearance(activeAppearance);
     this.enemy = createSentinelEnemy(ENEMY_SPAWN, ENEMY_RADIUS, TERRAIN_ZONES);
     for (let i = 0; i < PRACTICE_TARGETS.length; i++) {
       this.practiceTargets[i] = createPracticeTargetActor(PRACTICE_TARGETS[i], TERRAIN_ZONES);
@@ -1467,11 +1488,14 @@ export class GameEngine {
     }
     this.animController.updateProjectiles(this.projectileWorld);
     this.animController.updateRainZones([]);
-    this.cameraController.snapToTarget({
-      x: this.player.movement.x,
-      y: this.player.movement.y,
-      z: this.player.movement.z,
-    });
+    this.cameraController.snapToTarget(
+      {
+        x: this.player.movement.x,
+        y: this.player.movement.y,
+        z: this.player.movement.z,
+      },
+      this.player.focusHeight,
+    );
   }
 
   private syncHeroFirstPersonVisibility(mode: CharacterFirstPersonMode, fpBlend: number): void {
@@ -2187,11 +2211,15 @@ export class GameEngine {
       this.animController.updatePlayerRig(this.heroRig, this.player, dt);
       this.animController.updateEnemyRig(this.enemyRig, this.enemy, dt);
       this.arena.update(dt, elapsed, true, this.player.movement.x, this.player.movement.z);
-      this.cameraController.updateTitlePan(dt, {
-        x: this.player.movement.x,
-        y: this.player.movement.y,
-        z: this.player.movement.z,
-      });
+      this.cameraController.updateTitlePan(
+        dt,
+        {
+          x: this.player.movement.x,
+          y: this.player.movement.y,
+          z: this.player.movement.z,
+        },
+        this.player.titleFocusHeight,
+      );
       animMs = performance.now() - a0;
     } else if (this.phase === 'playing') {
       let camFwd: { x: number; z: number };
@@ -2301,6 +2329,7 @@ export class GameEngine {
       const idealTpCam = this.cameraController.computeThirdPersonCameraPos(
         this._playerFocusPos,
         this.cameraEnv.state.effectiveTpDistance,
+        this.player.focusHeight,
       );
       const structureProbe = detectPlayerInsideStructure(
         this._playerProbePos,
@@ -2332,6 +2361,8 @@ export class GameEngine {
         this.player.movement.vx,
         this.player.movement.vz,
         adaptation,
+        this.player.focusHeight,
+        this.player.eyeHeight,
       );
 
       let collisionRootsForAim = EMPTY_OBJECT_ARRAY;
@@ -2359,6 +2390,7 @@ export class GameEngine {
         this._playerProbePos,
         this.buildingManager.structures,
         effectiveFpBlend,
+        this.player.eyeHeight,
       );
       this.syncHeroFirstPersonVisibility(
         this.insideStructureActive || effectiveFpBlend >= 0.28 ? 'first_person_interior' : 'third_person',
@@ -2592,6 +2624,7 @@ export class GameEngine {
           }
         : null,
       buildingCursorFree: this.buildingManager.active,
+      characterAppearance: this.player.appearance,
     });
   }
 

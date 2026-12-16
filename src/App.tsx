@@ -11,8 +11,17 @@ import {
 } from './components/creative/CreativeKnowledgeModal';
 import { StatusModal } from './components/StatusModal';
 import { TitleScreen } from './components/TitleScreen';
+import { CharacterCreatorScreen } from './components/character/CharacterCreatorScreen';
 import { WorldExplorerHUD } from './components/world/WorldExplorerHUD';
 import { WorldMapModal } from './components/world/WorldMapModal';
+import {
+  CharacterAppearanceConfig,
+  createDefaultCharacterAppearance,
+} from './game/character/characterAppearance';
+import {
+  loadCharacterAppearanceForSeed,
+  saveCharacterAppearanceForSeed,
+} from './game/character/characterAppearancePersistence';
 import { createInitialBuildingHudSnapshot } from './game/building/buildingManager';
 import {
   DEFAULT_TEST_ARENA_CONFIG,
@@ -49,7 +58,7 @@ import { AtmosphereQualityPreset } from './game/world/worldAtmosphere';
 import { WorldEngine, WorldExplorerHudSnapshot } from './game/world/worldEngine';
 import { MapLayerMode, MapMarkerCategory } from './game/world/worldMapSystem';
 
-type ActiveExperience = 'title' | 'world' | 'free_build' | 'arena';
+type ActiveExperience = 'title' | 'character_creator' | 'world' | 'free_build' | 'arena';
 
 const _initInventory = createInitialInventory(DEFAULT_TEST_ARENA_CONFIG);
 const _initSpecials = createSpecialAttackState();
@@ -282,6 +291,8 @@ export default function App() {
 
   const [experience, setExperience] = useState<ActiveExperience>(initial.experience);
   const [worldSeed, setWorldSeed] = useState<string>(initial.seed);
+  const [creatorInitialAppearance, setCreatorInitialAppearance] =
+    useState<CharacterAppearanceConfig>(() => createDefaultCharacterAppearance());
   const worldSeedRef = useRef<string>(initial.seed);
   const experienceRef = useRef<ActiveExperience>(initial.experience);
   const [hud, setHud] = useState<HUDStateSnapshot>(INITIAL_HUD);
@@ -319,7 +330,8 @@ export default function App() {
         arenaEngineRef.current = null;
       };
     } else {
-      const orbitMode = experienceRef.current === 'title';
+      const orbitMode =
+        experienceRef.current === 'title' || experienceRef.current === 'character_creator';
       const isFreeBuild = engineMode === 'free_build';
       const engine = new WorldEngine(
         mountEl,
@@ -381,7 +393,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [experience, knowledgeModalOpen]);
 
-  const handleStartWorld = useCallback(
+  const handleContinueWorld = useCallback(
     (seed: string) => {
       const cleanSeed = seed.trim() || DEFAULT_WORLD_SEED;
       setWorldSeed(cleanSeed);
@@ -396,6 +408,35 @@ export default function App() {
     },
     [],
   );
+
+  const handleStartNewAdventure = useCallback((seed: string) => {
+    const cleanSeed = seed.trim() || DEFAULT_WORLD_SEED;
+    setWorldSeed(cleanSeed);
+    worldSeedRef.current = cleanSeed;
+    setCreatorInitialAppearance(
+      loadCharacterAppearanceForSeed(cleanSeed) ?? createDefaultCharacterAppearance(),
+    );
+    setExperience('character_creator');
+  }, []);
+
+  const handleConfirmCreator = useCallback(
+    (confirmedAppearance: CharacterAppearanceConfig) => {
+      const cleanSeed = worldSeedRef.current.trim() || DEFAULT_WORLD_SEED;
+      saveCharacterAppearanceForSeed(cleanSeed, confirmedAppearance);
+      if (worldEngineRef.current && experienceRef.current !== 'free_build') {
+        if (cleanSeed !== worldEngineRef.current.getWorldModel().getSeed()) {
+          worldEngineRef.current.regenerateSeed(cleanSeed);
+        }
+        worldEngineRef.current.startNewAdventure(confirmedAppearance);
+      }
+      setExperience('world');
+    },
+    [],
+  );
+
+  const handleBackFromCreator = useCallback(() => {
+    setExperience('title');
+  }, []);
 
   const handleStartFreeBuild = useCallback((seed: string) => {
     const cleanSeed = seed.trim() || DEFAULT_WORLD_SEED;
@@ -610,9 +651,19 @@ export default function App() {
       {experience === 'title' && (
         <TitleScreen
           initialSeed={worldSeed}
-          onStartWorld={handleStartWorld}
+          onContinueWorld={handleContinueWorld}
+          onStartNewAdventure={handleStartNewAdventure}
           onStartFreeBuild={handleStartFreeBuild}
           onStartArena={handleStartArena}
+        />
+      )}
+
+      {experience === 'character_creator' && (
+        <CharacterCreatorScreen
+          worldSeed={worldSeed}
+          initialAppearance={creatorInitialAppearance}
+          onConfirm={handleConfirmCreator}
+          onBack={handleBackFromCreator}
         />
       )}
 

@@ -65,6 +65,17 @@ export interface CompiledMfsCharacterRigData {
   };
   materials: THREE.MeshStandardMaterial[];
   parts: Record<MfsCharacterPartSlot, CompiledMfsPart>;
+  headBoundsLocal: {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+    centerX: number;
+    centerY: number;
+    centerZ: number;
+  };
   stats: CharacterVoxelStats;
   dispose: () => void;
 }
@@ -200,6 +211,24 @@ function buildMfsMaterialList(
   return { materials, materialIndexMap };
 }
 
+const SKIN_COMPONENT_IDS = new Set([
+  'hum_head',
+  'hum_neck',
+  'hum_left_hand',
+  'hum_right_hand',
+  'hum_left_forearm',
+  'hum_right_forearm',
+]);
+
+function classifySkinVoxelKind(v: MfsExpandedVoxel): 0 | 1 | 2 {
+  if (!v.jointComponentId || !SKIN_COMPONENT_IDS.has(v.jointComponentId)) {
+    return 0;
+  }
+  if (v.colorHex === 0xd6b394) return 1;
+  if (v.colorHex === 0xc49d7d) return 2;
+  return 0;
+}
+
 function compilePartVoxels(
   slot: MfsCharacterPartSlot,
   voxels: MfsExpandedVoxel[],
@@ -213,7 +242,16 @@ function compilePartVoxels(
     localSet.add(voxelKey(v.x, v.y, v.z));
   }
 
-  const buckets = new Map<number, { positions: number[]; normals: number[]; colors: number[] }>();
+  const buckets = new Map<
+    number,
+    {
+      positions: number[];
+      normals: number[];
+      colors: number[];
+      skinKinds: number[];
+      shades: number[];
+    }
+  >();
   const color = new THREE.Color();
   let exposedFaces = 0;
 
@@ -222,11 +260,12 @@ function compilePartVoxels(
     const matIdx = materialIndexMap.get(v.materialId) ?? 0;
     let bucket = buckets.get(matIdx);
     if (!bucket) {
-      bucket = { positions: [], normals: [], colors: [] };
+      bucket = { positions: [], normals: [], colors: [], skinKinds: [], shades: [] };
       buckets.set(matIdx, bucket);
     }
 
     color.setHex(v.colorHex);
+    const skinKind = classifySkinVoxelKind(v);
 
     for (let f = 0; f < FACES.length; f++) {
       const face = FACES[f];
@@ -256,6 +295,8 @@ function compilePartVoxels(
         bucket.positions.push(vp[0], vp[1], vp[2]);
         bucket.normals.push(face.normal[0], face.normal[1], face.normal[2]);
         bucket.colors.push(r, g, b);
+        bucket.skinKinds.push(skinKind);
+        bucket.shades.push(face.shade);
       }
     }
   }
@@ -263,6 +304,8 @@ function compilePartVoxels(
   const allPositions: number[] = [];
   const allNormals: number[] = [];
   const allColors: number[] = [];
+  const allSkinKinds: number[] = [];
+  const allShades: number[] = [];
   const geometry = new THREE.BufferGeometry();
 
   const sortedMatIndices = Array.from(buckets.keys()).sort((a, b) => a - b);
@@ -277,6 +320,10 @@ function compilePartVoxels(
       allNormals.push(bucket.normals[j]);
       allColors.push(bucket.colors[j]);
     }
+    for (let k = 0; k < bucket.skinKinds.length; k++) {
+      allSkinKinds.push(bucket.skinKinds[k]);
+      allShades.push(bucket.shades[k]);
+    }
     geometry.addGroup(vertexOffset, vertCount, matIdx);
     vertexOffset += vertCount;
   }
@@ -284,6 +331,9 @@ function compilePartVoxels(
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(allPositions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(allNormals, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(allColors, 3));
+  geometry.userData.skinMask = new Uint8Array(allSkinKinds);
+  geometry.userData.faceShade = new Float32Array(allShades);
+  geometry.userData.baseColors = new Float32Array(allColors);
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
 
@@ -566,10 +616,39 @@ export function compileMfsCharacterRigData(
   const rightHandGripY = -(forearmLenRVoxels - 1) * voxelSizeMeters;
   const leftHandGripY = -(forearmLenLVoxels - 1) * voxelSizeMeters;
 
+  const headOnlyVoxels = slotBuckets.head.filter((v) => v.jointComponentId !== 'hum_neck');
+  const headOnlyB = getBoundsOfVoxels(
+    headOnlyVoxels.length > 0 ? headOnlyVoxels : slotBuckets.head,
+  );
+  const headBoundsLocal = headOnlyB
+    ? {
+        minX: (headOnlyB.minX - headPivot.x) * voxelSizeMeters,
+        maxX: (headOnlyB.maxX - headPivot.x) * voxelSizeMeters,
+        minY: (headOnlyB.minY - headPivot.y) * voxelSizeMeters,
+        maxY: (headOnlyB.maxY - headPivot.y) * voxelSizeMeters,
+        minZ: (headOnlyB.minZ - headPivot.z) * voxelSizeMeters,
+        maxZ: (headOnlyB.maxZ - headPivot.z) * voxelSizeMeters,
+        centerX: (headOnlyB.centerX - headPivot.x) * voxelSizeMeters,
+        centerY: (headOnlyB.centerY - headPivot.y) * voxelSizeMeters,
+        centerZ: (headOnlyB.centerZ - headPivot.z) * voxelSizeMeters,
+      }
+    : {
+        minX: -0.21,
+        maxX: 0.21,
+        minY: 0,
+        maxY: 0.42,
+        minZ: -0.175,
+        maxZ: 0.105,
+        centerX: 0,
+        centerY: 0.21,
+        centerZ: -0.035,
+      };
+
   return {
     voxelSizeMeters,
     targetHeightMeters: heightVoxels * voxelSizeMeters,
     baseHipsY,
+    headBoundsLocal,
     jointOffsets: {
       hips: { x: 0, y: baseHipsY, z: 0 },
       spine: {

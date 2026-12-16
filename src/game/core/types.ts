@@ -1,4 +1,5 @@
 import type { BuildingHudSnapshot } from '../building/buildingTypes';
+import type { CharacterAppearanceConfig } from '../character/characterAppearance';
 import type { WaterBodyType } from '../world/hydrologyGenerator';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'victory' | 'gameover';
@@ -545,4 +546,5 @@ export interface HUDStateSnapshot {
   questDialogueModal?: QuestDialogueModalSnapshot | null;
   merchantModal?: MerchantModalSnapshot | null;
   persistenceWarning?: string | null;
+  characterAppearance?: CharacterAppearanceConfig;
 }

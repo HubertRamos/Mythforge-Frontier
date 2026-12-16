@@ -205,6 +205,52 @@ export function buildVoxelHead(): CompiledVoxelResult {
   });
 }
 
+export const PROCEDURAL_HEAD_BOUNDS_LOCAL = {
+  minX: -6 * VOXEL_UNIT_M,
+  maxX: 6 * VOXEL_UNIT_M,
+  minY: 2 * VOXEL_UNIT_M,
+  maxY: 13 * VOXEL_UNIT_M,
+  minZ: (-5 - 0.5) * VOXEL_UNIT_M,
+  maxZ: (6 - 0.5) * VOXEL_UNIT_M,
+  centerX: 0,
+  centerY: 7.5 * VOXEL_UNIT_M,
+  centerZ: 0,
+};
+
+/**
+ * Bare customizable head base (neck + cranium + ears) without baked hair, eyes, or mouth,
+ * used when CharacterAppearanceConfig customizes a procedural_fallback rig.
+ */
+export function buildBareVoxelHead(
+  skinBaseHex: number = ADVENTURER_PALETTE.skinMain,
+  skinShadowHex: number = ADVENTURER_PALETTE.skinShadow,
+  skinHighlightHex: number = ADVENTURER_PALETTE.skinLight,
+): CompiledVoxelResult {
+  const g = new VoxelGrid();
+
+  // Neck bridging cleanly into torso collar
+  g.fillBox(-2, -1, -2, 1, 1, 1, skinShadowHex, VOXEL_MAT_MATTE);
+
+  // Core head block: 12 wide (-6..+5) x 11 tall (2..12) x 11 deep (-5..+5)
+  g.fillBox(-6, 2, -5, 5, 12, 5, skinBaseHex, VOXEL_MAT_MATTE);
+
+  // Subtle jaw bevel + cheek/brow highlights
+  g.fillBox(-6, 3, -4, -6, 6, 4, skinShadowHex, VOXEL_MAT_MATTE);
+  g.fillBox(5, 3, -4, 5, 6, 4, skinShadowHex, VOXEL_MAT_MATTE);
+  g.fillBox(-5, 2, 5, 4, 2, 5, skinShadowHex, VOXEL_MAT_MATTE);
+  g.fillBox(-5, 4, 5, -4, 4, 5, skinHighlightHex, VOXEL_MAT_MATTE);
+  g.fillBox(3, 4, 5, 4, 4, 5, skinHighlightHex, VOXEL_MAT_MATTE);
+
+  // Ears
+  g.fillBox(-7, 5, 0, -7, 6, 1, skinShadowHex, VOXEL_MAT_MATTE);
+  g.fillBox(6, 5, 0, 6, 6, 1, skinShadowHex, VOXEL_MAT_MATTE);
+
+  return compileVoxelGridToGeometry(g, {
+    voxelSize: VOXEL_UNIT_M,
+    pivotVoxel: [0, 0, 0.5],
+  });
+}
+
 /**
  * Sculpts the light beige/cream V-neck linen shirt torso with chest lacing and collar folds.
  * Pivot sits at waist top `(0, 0, 0)` in `spine` space (`y = 1.00m`).

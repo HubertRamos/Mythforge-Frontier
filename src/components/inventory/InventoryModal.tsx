@@ -513,6 +513,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   <CharacterPreview3D
                     armorVisual={hud.inventory.armorVisual}
                     activeHotbarItemId={hud.hotbarSlots[hud.selectedHotbarIndex]?.itemId ?? null}
+                    appearance={hud.characterAppearance}
                   />
 
                   {/* Weapons & Accessories Column */}

@@ -32,7 +32,18 @@ import {
 } from '../camera/isometricCamera';
 import { RangedAimCameraController } from '../camera/rangedAimCamera';
 import {
+  CharacterAppearanceConfig,
+  sanitizeCharacterAppearance,
+  serializeCharacterAppearance,
+} from '../character/characterAppearance';
+import {
+  loadActiveCharacterAppearance,
+  loadCharacterAppearanceForSeed,
+  saveCharacterAppearanceForSeed,
+} from '../character/characterAppearancePersistence';
+import {
   applyDamageToPlayer,
+  applyPlayerAppearance,
   cancelActiveWeaponActions,
   commandAttack,
   commandCancelRangedAim,
@@ -249,6 +260,7 @@ import {
 import { AnimationController } from '../rendering/animationController';
 import {
   applyArmorVisualState,
+  applyCharacterAppearance,
   buildCharacterRig,
   CharacterRig,
 } from '../rendering/characterModel';
@@ -431,6 +443,7 @@ export interface WorldEngineOptions {
   worldProfile?: WorldProfile;
   environmentConfig?: GameEnvironmentConfig;
   onCreativeHudUpdate?: (snap: CreativeHudSnapshot) => void;
+  playerAppearance?: CharacterAppearanceConfig;
 }
 
 export interface WorldContinentHudInfo {
@@ -669,6 +682,7 @@ export class WorldEngine {
   };
 
   private characterSpawned = false;
+  private playerAppearance: CharacterAppearanceConfig;
   private player: PlayerCharacter;
   private projectileWorld: ProjectileWorld = createProjectileWorld();
   private inventoryOpen = false;
@@ -1096,6 +1110,9 @@ export class WorldEngine {
     this.onHudUpdate = onHudUpdate;
     this.worldProfile = options?.worldProfile ?? 'exploration';
     this.onCreativeHudUpdate = options?.onCreativeHudUpdate;
+    this.playerAppearance = sanitizeCharacterAppearance(
+      options?.playerAppearance ?? loadCharacterAppearanceForSeed(initialSeed),
+    );
     this.environmentConfig =
       options?.environmentConfig ??
       (this.worldProfile === 'free_build' ? FREE_BUILD_CONFIG : WORLD_EXPLORATION_CONFIG);
@@ -1275,6 +1292,7 @@ export class WorldEngine {
     this.starterProgressionRenderer = new StarterProgressionRenderer(this.scene);
 
     this.heroRig = buildCharacterRig(this.textures.contactShadow, this.textures.metalBrushBump, {
+      appearance: this.playerAppearance,
       onMfsModelApplied: (rig) => {
         if (this.atmosphere) {
           this.atmosphere.registerObjectMaterials(rig.root);
@@ -1336,6 +1354,9 @@ export class WorldEngine {
       PLAYER_RADIUS,
       EMPTY_TERRAIN_ZONES,
       this.environmentConfig,
+      undefined,
+      undefined,
+      this.playerAppearance,
     );
     this.syncBuildingMaterialPoolFromInventory();
 
@@ -2147,6 +2168,10 @@ export class WorldEngine {
         spawnY = builtOrCityY;
       }
     }
+    const activeAppearance = sanitizeCharacterAppearance(
+      restoredSave?.appearance ?? this.playerAppearance,
+    );
+    this.playerAppearance = activeAppearance;
     this.faunaManager.preloadAround(spawnX, spawnZ, 2);
     this.player = createPlayerCharacter(
       { x: spawnX, z: spawnZ },
@@ -2156,7 +2181,12 @@ export class WorldEngine {
       this.environmentConfig,
       this.chunkStreamer,
       spawnY,
+      activeAppearance,
     );
+    applyCharacterAppearance(this.heroRig, activeAppearance);
+    if (this.atmosphere) {
+      this.atmosphere.registerObjectMaterials(this.heroRig.root);
+    }
     cancelAndExitWorkbenchSession(this.workbenchSession, true);
     this.input.setWorkbenchActive(false);
     this.activeRespawnAnchor = restoredSave?.respawnAnchor ?? null;
@@ -2346,11 +2376,14 @@ export class WorldEngine {
     this.animController.updatePlayerRig(this.heroRig, this.player, 0.05);
     this.animController.updateProjectiles(this.projectileWorld);
     this.animController.updateRainZones([]);
-    this.isoCamera.snapToTarget({
-      x: this.player.movement.x,
-      y: this.player.movement.y,
-      z: this.player.movement.z,
-    });
+    this.isoCamera.snapToTarget(
+      {
+        x: this.player.movement.x,
+        y: this.player.movement.y,
+        z: this.player.movement.z,
+      },
+      this.player.focusHeight,
+    );
     if (!this.initialInspectCave && !this.initialInspectCity) {
       const isoPos = this.isoCamera.camera.position;
       this.preservedAerialPose = {
@@ -2491,7 +2524,7 @@ export class WorldEngine {
     this.syncHeroFirstPersonVisibility(0);
     this.animController.updatePlayerRig(this.heroRig, this.player, 0.05);
     this.animController.updateProjectiles(this.projectileWorld);
-    this.isoCamera.snapToTarget({ x: pose.x, y: safeY, z: pose.z });
+    this.isoCamera.snapToTarget({ x: pose.x, y: safeY, z: pose.z }, this.player.focusHeight);
 
     this.heroRig.root.visible = true;
     this.exploreMode = 'character';
@@ -2547,9 +2580,46 @@ export class WorldEngine {
     this.emitSnapshot(true);
   }
 
+  public setPlayerAppearance(appearance: CharacterAppearanceConfig): void {
+    const safe = sanitizeCharacterAppearance(appearance);
+    this.playerAppearance = safe;
+    applyPlayerAppearance(this.player, safe, PLAYER_RADIUS);
+    applyCharacterAppearance(this.heroRig, safe);
+    applyArmorVisualState(
+      this.heroRig,
+      buildCharacterArmorVisualState(this.player.inventory),
+      this.isRangedWeaponEquipped(),
+    );
+    if (this.atmosphere) {
+      this.atmosphere.registerObjectMaterials(this.heroRig.root);
+    }
+    if (!this.isFreeBuildMode()) {
+      saveCharacterAppearanceForSeed(this.world.getSeed(), safe);
+    }
+    this.syncHeroFirstPersonVisibility(0);
+    this.animController.updatePlayerRig(this.heroRig, this.player, 0.016);
+    this.emitHud(true);
+  }
+
+  public startNewAdventure(appearance: CharacterAppearanceConfig): void {
+    const safe = sanitizeCharacterAppearance(appearance);
+    this.playerAppearance = safe;
+    if (!this.isFreeBuildMode()) {
+      saveCharacterAppearanceForSeed(this.world.getSeed(), safe);
+    }
+    this.titleOrbitMode = false;
+    this.keysHeld.clear();
+    this.isDragging = false;
+    this.restartCharacter();
+  }
+
   public regenerateSeed(newSeed: string): void {
     const clean = newSeed.trim() || DEFAULT_WORLD_SEED;
     if (clean === this.world.getSeed()) return;
+    this.playerAppearance =
+      loadCharacterAppearanceForSeed(clean) ?? loadActiveCharacterAppearance();
+    applyPlayerAppearance(this.player, this.playerAppearance, PLAYER_RADIUS);
+    applyCharacterAppearance(this.heroRig, this.playerAppearance);
 
     this.closeActiveBaseModals();
     this.saveWorldPlayerPersistence(true, !this.player.alive);
@@ -4497,7 +4567,7 @@ export class WorldEngine {
     playerPos: { x: number; y: number; z: number },
   ): void {
     const ox = playerPos.x;
-    const oy = playerPos.y + 1.5;
+    const oy = playerPos.y + Math.max(1.15, this.player.eyeHeight - 0.04);
     const oz = playerPos.z;
     const dx = targetCam.position.x - ox;
     const dy = targetCam.position.y - oy;
@@ -6651,6 +6721,7 @@ export class WorldEngine {
           : this.isoCamera.computeThirdPersonCameraPos(
               this._playerFocusPos,
               this.cameraEnv.state.effectiveTpDistance,
+              this.player.focusHeight,
             );
         this.lastInteriorEval = evaluateBuildingInteriorState(
           this._playerProbePos,
@@ -6697,6 +6768,8 @@ export class WorldEngine {
           this.player.movement.vx,
           this.player.movement.vz,
           adaptation,
+          this.player.focusHeight,
+          this.player.eyeHeight,
         );
 
         let collisionRootsForAim = EMPTY_OBJECT_ARRAY;
@@ -6733,7 +6806,7 @@ export class WorldEngine {
           this._tpSavedCamPos.copy(this.isoCamera.camera.position);
           this._tpSavedLook.set(
             this.player.movement.x,
-            this.player.movement.visualY + 1.15,
+            this.player.movement.visualY + 1.15 * this.player.appearance.bodyScale.heightScale,
             this.player.movement.z,
           );
           this.isoCamera.camera.position.lerpVectors(this._tpSavedCamPos, this._wbCamPos, smoothB);
@@ -7264,6 +7337,7 @@ export class WorldEngine {
       `${waterSt.inWater},${waterSt.isSwimming},${waterSt.isUnderwater},${waterSt.pressureHazard},` +
       `${roundedOxygen},${waterSt.waterType},${waterSt.submersionDepth.toFixed(1)}|` +
       `${deathPackCount}|${this.persistenceWarningMsg ?? ''}|` +
+      `${serializeCharacterAppearance(this.player.appearance)}|` +
       `${roundedDealt}|${roundedTaken}|${roundedElapsed}|${this.activeDamagePopups.length}`;
 
     if (!force && dirtyKey === this.lastHudDirtyKey && this.activeDamagePopups.length === 0) {
@@ -7382,6 +7456,7 @@ export class WorldEngine {
       },
       deathBackpackCount: deathPackCount,
       persistenceWarning: this.persistenceWarningMsg,
+      characterAppearance: this.player.appearance,
     });
   }
 
@@ -8419,6 +8494,7 @@ export class WorldEngine {
         coins: this.progressionState.coins,
         starterQuest: this.progressionState.quest,
         unarmedProgression: serializeUnarmedProgression(this.player.unarmed),
+        appearance: this.player.appearance,
       },
       undefined,
       this.isFreeBuildMode() ? FREE_BUILD_PLAYER_STORAGE_PREFIX : undefined,

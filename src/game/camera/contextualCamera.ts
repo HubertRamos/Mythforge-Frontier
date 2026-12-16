@@ -449,11 +449,12 @@ export function clampCameraOutsideSolidStructures(
   playerPos: Vec3,
   structures: readonly BuildingInstance[],
   fpBlend: number,
+  eyeHeightOffset = 1.54,
 ): void {
   if (structures.length === 0) return;
 
   const anchorX = playerPos.x;
-  const anchorY = playerPos.y + 1.54;
+  const anchorY = playerPos.y + eyeHeightOffset;
   const anchorZ = playerPos.z;
 
   let cx = camera.position.x;

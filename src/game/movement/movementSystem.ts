@@ -466,6 +466,7 @@ export function resolveHorizontalWorldStep(
   voxelCollider?: VoxelColliderQuery,
   allowStepUp = true,
   waterSampler?: WaterSamplerFn,
+  bodyHeight = VOXEL_BODY_HEIGHT,
 ): { x: number; z: number; stepY: number; blocked: boolean } {
   if (!voxelCollider) {
     const resolved = resolveCircleObstacles({ x: targetX, z: targetZ }, radius, obstacles, bounds);
@@ -501,7 +502,7 @@ export function resolveHorizontalWorldStep(
       cand.z,
       ry,
       radius,
-      VOXEL_BODY_HEIGHT,
+      bodyHeight,
       VOXEL_STEP_HEIGHT,
       allowStepUp,
       voxelCollider,
@@ -527,7 +528,7 @@ export function resolveHorizontalWorldStep(
           candX.z,
           ry,
           radius,
-          VOXEL_BODY_HEIGHT,
+          bodyHeight,
           VOXEL_STEP_HEIGHT,
           allowStepUp,
           voxelCollider,
@@ -553,7 +554,7 @@ export function resolveHorizontalWorldStep(
           candZ.z,
           ry,
           radius,
-          VOXEL_BODY_HEIGHT,
+          bodyHeight,
           VOXEL_STEP_HEIGHT,
           allowStepUp,
           voxelCollider,
@@ -572,7 +573,7 @@ export function resolveHorizontalWorldStep(
     }
   }
 
-  const pushed = pushOutBlockingVoxels(rx, rz, ry, radius, VOXEL_BODY_HEIGHT, voxelCollider);
+  const pushed = pushOutBlockingVoxels(rx, rz, ry, radius, bodyHeight, voxelCollider);
   const obsFinal = resolveCircleObstacles(pushed, radius, obstacles, INFINITE_BOUNDS);
   const clamped = clampSquareBounds(obsFinal.x, obsFinal.z, radius, bounds);
   return { x: clamped.x, z: clamped.z, stepY: ry, blocked };
@@ -593,6 +594,7 @@ export function stepMovement(
   groundHeightAt?: (x: number, z: number, currentY: number) => number,
   voxelCollider?: VoxelColliderQuery,
   waterSampler?: WaterSamplerFn,
+  bodyHeight = VOXEL_BODY_HEIGHT,
 ): MovementStepResult {
   const sampleGroundY = (x: number, z: number, refY: number): number =>
     groundHeightAt
@@ -740,6 +742,7 @@ export function stepMovement(
           voxelCollider,
           !state.isAirDodging || state.vy <= 2.2,
           waterSampler,
+          bodyHeight,
         );
         state.x = resolved.x;
         state.z = resolved.z;
@@ -852,6 +855,7 @@ export function stepMovement(
       voxelCollider,
       true,
       waterSampler,
+      bodyHeight,
     );
     state.x = resolved.x;
     state.z = resolved.z;
@@ -921,7 +925,7 @@ export function stepMovement(
 
     // Headroom ceiling check underwater (bridges/caves)
     if (voxelCollider && state.vy > 0) {
-      const headIy = Math.floor(nextY + VOXEL_BODY_HEIGHT - 0.02);
+      const headIy = Math.floor(nextY + bodyHeight - 0.02);
       const minIx = Math.floor(state.x - state.radius);
       const maxIx = Math.floor(state.x + state.radius);
       const minIz = Math.floor(state.z - state.radius);
@@ -930,7 +934,7 @@ export function stepMovement(
         for (let ix = minIx; ix <= maxIx; ix++) {
           if (!overlapsVoxelFootprint(state.x, state.z, state.radius, ix, iz)) continue;
           if (voxelCollider.isSolidVoxel(ix, headIy, iz)) {
-            nextY = Math.min(nextY, headIy - VOXEL_BODY_HEIGHT - 0.002);
+            nextY = Math.min(nextY, headIy - bodyHeight - 0.002);
             state.vy = 0;
           }
         }
@@ -1031,6 +1035,7 @@ export function stepMovement(
         voxelCollider,
         state.isGrounded || state.vy <= 2.2,
         waterSampler,
+        bodyHeight,
       );
       state.x = resolved.x;
       state.z = resolved.z;
@@ -1058,6 +1063,7 @@ export function stepMovement(
         voxelCollider,
         true,
         waterSampler,
+        bodyHeight,
       );
       state.x = resolved.x;
       state.z = resolved.z;
@@ -1083,6 +1089,7 @@ export function stepMovement(
           voxelCollider,
           state.isGrounded || state.vy <= 2.2,
           waterSampler,
+          bodyHeight,
         );
         state.x = resolved.x;
         state.z = resolved.z;
@@ -1111,7 +1118,7 @@ export function stepMovement(
     let nextY = state.y + state.vy * dt;
 
     if (voxelCollider && state.vy > 0) {
-      const headIy = Math.floor(nextY + VOXEL_BODY_HEIGHT - 0.02);
+      const headIy = Math.floor(nextY + bodyHeight - 0.02);
       const minIx = Math.floor(state.x - state.radius);
       const maxIx = Math.floor(state.x + state.radius);
       const minIz = Math.floor(state.z - state.radius);
@@ -1122,7 +1129,7 @@ export function stepMovement(
           if (!overlapsVoxelFootprint(state.x, state.z, state.radius, ix, iz)) continue;
           if (voxelCollider.isSolidVoxel(ix, headIy, iz)) {
             hitCeiling = true;
-            nextY = Math.min(nextY, headIy - VOXEL_BODY_HEIGHT - 0.002);
+            nextY = Math.min(nextY, headIy - bodyHeight - 0.002);
             state.vy = 0;
           }
         }

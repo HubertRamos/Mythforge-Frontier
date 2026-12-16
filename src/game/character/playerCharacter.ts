@@ -1,3 +1,10 @@
+import {
+  CharacterAppearanceConfig,
+  computeScaledPlayerMetrics,
+  createDefaultCharacterAppearance,
+  sanitizeCharacterAppearance,
+  ScaledPlayerMetrics,
+} from './characterAppearance';
 import { COMBAT_BALANCE } from '../combat/balanceConfig';
 import {
   createInitialUnarmedProgressionState,
@@ -92,6 +99,11 @@ export interface PlayerCharacter {
   alive: boolean;
   state: CharacterState;
   progression: PlayerProgressionState | null;
+  appearance: CharacterAppearanceConfig;
+  standingHeight: number;
+  eyeHeight: number;
+  focusHeight: number;
+  titleFocusHeight: number;
   inventory: EquipmentInventoryState;
   movement: MovementState;
   sword: SwordAttackState;
@@ -162,15 +174,32 @@ export function createPlayerCharacter(
   >,
   voxelCollider?: VoxelColliderQuery,
   spawnY?: number,
+  appearance?: CharacterAppearanceConfig | null,
 ): PlayerCharacter {
+  const safeAppearance = sanitizeCharacterAppearance(
+    appearance ?? createDefaultCharacterAppearance(),
+  );
+  const metrics = computeScaledPlayerMetrics(safeAppearance.bodyScale, radius);
   const player: PlayerCharacter = {
     hp: BASE_PLAYER_MAX_HP,
     maxHp: BASE_PLAYER_MAX_HP,
     alive: true,
     state: 'idle',
     progression: null,
+    appearance: safeAppearance,
+    standingHeight: metrics.standingHeight,
+    eyeHeight: metrics.eyeHeight,
+    focusHeight: metrics.focusHeight,
+    titleFocusHeight: metrics.titleFocusHeight,
     inventory: createInitialInventory(environment),
-    movement: createMovementState(spawn, yaw, radius, zones, voxelCollider, spawnY),
+    movement: createMovementState(
+      spawn,
+      yaw,
+      metrics.colliderRadius,
+      zones,
+      voxelCollider,
+      spawnY,
+    ),
     sword: createSwordAttackState(),
     bow: createBowAttackState(),
     special: createSpecialAttackState(),
@@ -198,6 +227,22 @@ export function createPlayerCharacter(
   };
   syncPlayerEquipmentStats(player);
   return player;
+}
+
+export function applyPlayerAppearance(
+  player: PlayerCharacter,
+  appearance: CharacterAppearanceConfig,
+  baseRadius: number,
+): ScaledPlayerMetrics {
+  const safe = sanitizeCharacterAppearance(appearance);
+  const metrics = computeScaledPlayerMetrics(safe.bodyScale, baseRadius);
+  player.appearance = safe;
+  player.movement.radius = metrics.colliderRadius;
+  player.standingHeight = metrics.standingHeight;
+  player.eyeHeight = metrics.eyeHeight;
+  player.focusHeight = metrics.focusHeight;
+  player.titleFocusHeight = metrics.titleFocusHeight;
+  return metrics;
 }
 
 export function syncPlayerEquipmentStats(player: PlayerCharacter): void {
@@ -912,6 +957,8 @@ export function stepPlayerCharacter(
       bounds,
       voxelCollider,
       player.movement.isGrounded || player.movement.vy <= 2.2,
+      undefined,
+      player.standingHeight,
     );
     player.movement.x = pushed.x;
     player.movement.z = pushed.z;
@@ -988,6 +1035,8 @@ export function stepPlayerCharacter(
       bounds,
       voxelCollider,
       player.movement.isGrounded || player.movement.vy <= 2.2,
+      undefined,
+      player.standingHeight,
     );
     player.movement.x = lunged.x;
     player.movement.z = lunged.z;
@@ -1017,6 +1066,8 @@ export function stepPlayerCharacter(
         bounds,
         voxelCollider,
         player.movement.isGrounded || player.movement.vy <= 2.2,
+        undefined,
+        player.standingHeight,
       );
       player.movement.x = lunged.x;
       player.movement.z = lunged.z;
@@ -1117,6 +1168,7 @@ export function stepPlayerCharacter(
     groundHeightAt,
     voxelCollider,
     waterSampler,
+    player.standingHeight,
   );
 
   if (player.movement.water.isSwimming) {

@@ -1,20 +1,32 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { hasCharacterAppearanceForSeed } from '../game/character/characterAppearancePersistence';
 import { DEFAULT_WORLD_SEED } from '../game/world/worldConfig';
+import { loadWorldPlayerState } from '../game/world/worldPlayerPersistence';
 
 interface TitleScreenProps {
   initialSeed?: string;
-  onStartWorld: (seed: string) => void;
+  onContinueWorld: (seed: string) => void;
+  onStartNewAdventure: (seed: string) => void;
   onStartFreeBuild: (seed: string) => void;
   onStartArena: () => void;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   initialSeed = DEFAULT_WORLD_SEED,
-  onStartWorld,
+  onContinueWorld,
+  onStartNewAdventure,
   onStartFreeBuild,
   onStartArena,
 }) => {
   const [seed, setSeed] = useState(initialSeed);
+  const cleanSeed = seed.trim() || DEFAULT_WORLD_SEED;
+
+  const hasSavedAdventure = useMemo(() => {
+    return (
+      hasCharacterAppearanceForSeed(cleanSeed) ||
+      loadWorldPlayerState(cleanSeed) !== null
+    );
+  }, [cleanSeed]);
 
   return (
     <div
@@ -102,24 +114,55 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            data-start="true"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onStartWorld(seed);
-            }}
-            className="px-7 py-3.5 text-sm md:text-base font-bold tracking-wider uppercase text-[#141920] bg-[#d4a054] hover:bg-[#e4b468] active:translate-y-0.5 border-2 border-[#f3d49b] shadow-lg transition-colors cursor-pointer"
-          >
-            Explorar Mundo 3D
-          </button>
+          {hasSavedAdventure ? (
+            <>
+              <button
+                type="button"
+                data-start="true"
+                data-testid="title-continue-adventure"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onContinueWorld(cleanSeed);
+                }}
+                className="px-7 py-3.5 text-sm md:text-base font-bold tracking-wider uppercase text-[#141920] bg-[#d4a054] hover:bg-[#e4b468] active:translate-y-0.5 border-2 border-[#f3d49b] shadow-lg transition-colors cursor-pointer"
+              >
+                Continuar Aventura
+              </button>
+
+              <button
+                type="button"
+                data-start-new="true"
+                data-testid="title-new-adventure"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onStartNewAdventure(cleanSeed);
+                }}
+                className="px-5 py-3.5 text-sm md:text-base font-bold tracking-wider uppercase text-[#f3d49b] bg-[#241d14]/95 hover:bg-[#33281b] active:translate-y-0.5 border-2 border-[#d4a054]/85 shadow-lg transition-colors cursor-pointer"
+              >
+                Nova Aventura
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              data-start="true"
+              data-testid="title-start-adventure"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onStartNewAdventure(cleanSeed);
+              }}
+              className="px-7 py-3.5 text-sm md:text-base font-bold tracking-wider uppercase text-[#141920] bg-[#d4a054] hover:bg-[#e4b468] active:translate-y-0.5 border-2 border-[#f3d49b] shadow-lg transition-colors cursor-pointer"
+            >
+              Explorar Mundo 3D
+            </button>
+          )}
 
           <button
             type="button"
             data-start-creative="true"
             onClick={(e) => {
               e.currentTarget.blur();
-              onStartFreeBuild(seed);
+              onStartFreeBuild(cleanSeed);
             }}
             className="px-5 py-3.5 text-sm md:text-base font-bold tracking-wider uppercase text-[#7dd3fc] bg-[#10202e]/95 hover:bg-[#173046] active:translate-y-0.5 border-2 border-[#38bdf8]/80 shadow-lg transition-colors cursor-pointer"
           >

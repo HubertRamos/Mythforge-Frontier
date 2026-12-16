@@ -141,11 +141,11 @@ export class IsometricCameraController {
     }
   }
 
-  public snapToTarget(target: Vec3): void {
+  public snapToTarget(target: Vec3, focusHeight = 1.0): void {
     const fwd = this.getGroundForward();
     const forwardOffset = this.distance * 0.175;
     this.focusX = target.x + fwd.x * forwardOffset;
-    this.focusY = target.y + 1.0;
+    this.focusY = target.y + focusHeight;
     this.focusZ = target.z + fwd.z * forwardOffset;
     this.fpBlend = 0;
     this.fpPitchDeg = DEFAULT_FP_PITCH_DEG;
@@ -170,11 +170,15 @@ export class IsometricCameraController {
   /**
    * Computes where the 3P camera would sit at `distanceOverride` (used for occlusion ray bundles).
    */
-  public computeThirdPersonCameraPos(playerPos: Vec3, distanceOverride = this.distance): Vec3 {
+  public computeThirdPersonCameraPos(
+    playerPos: Vec3,
+    distanceOverride = this.distance,
+    focusHeight = 1.0,
+  ): Vec3 {
     const fwd = this.getGroundForward();
     const forwardOffset = distanceOverride * 0.175;
     const fx = playerPos.x + fwd.x * forwardOffset;
-    const fy = playerPos.y + 1.0;
+    const fy = playerPos.y + focusHeight;
     const fz = playerPos.z + fwd.z * forwardOffset;
 
     const elevRad = THREE.MathUtils.degToRad(this.elevationDeg);
@@ -189,13 +193,13 @@ export class IsometricCameraController {
     };
   }
 
-  public updateTitlePan(dt: number, heroPos: Vec3): void {
+  public updateTitlePan(dt: number, heroPos: Vec3, titleFocusHeight = 1.1): void {
     this.titleTime += dt;
     const swayX = Math.sin(this.titleTime * 0.28) * 1.6;
     const swayZ = Math.cos(this.titleTime * 0.22) * 1.2;
 
     this.focusX = expDamp(this.focusX, heroPos.x - 1.2 + swayX, 3.0, dt);
-    this.focusY = expDamp(this.focusY, heroPos.y + 1.1, 3.0, dt);
+    this.focusY = expDamp(this.focusY, heroPos.y + titleFocusHeight, 3.0, dt);
     this.focusZ = expDamp(this.focusZ, heroPos.z - 3.8 + swayZ, 3.0, dt);
     this.distance = expDamp(this.distance, 18.5, 3.5, dt);
     this.fpBlend = 0;
@@ -210,6 +214,8 @@ export class IsometricCameraController {
     velocityX: number,
     velocityZ: number,
     adaptation?: CameraAdaptationInput,
+    focusHeight = 1.0,
+    eyeHeight = 1.54,
   ): void {
     // Smooth horizontal orbit without jitter or artificial angle clamps
     this.azimuthDeg = expDamp(this.azimuthDeg, this.targetAzimuthDeg, 26, dt);
@@ -233,7 +239,7 @@ export class IsometricCameraController {
     const aheadZ = clamp(velocityZ * this.config.lookAheadFactor, -1.1, 1.1) * lookAheadWeight;
 
     const desiredFocusX = playerPos.x + fwd.x * forwardOffset + aheadX;
-    const desiredFocusY = playerPos.y + 1.0;
+    const desiredFocusY = playerPos.y + focusHeight;
     const desiredFocusZ = playerPos.z + fwd.z * forwardOffset + aheadZ;
 
     this.focusX = expDamp(this.focusX, desiredFocusX, this.config.followLambda, dt);
@@ -246,7 +252,7 @@ export class IsometricCameraController {
 
     const smoothFp = this.fpBlend * this.fpBlend * (3 - 2 * this.fpBlend);
     this.syncLens(smoothFp);
-    this.applyCameraTransform(0, playerPos, smoothFp);
+    this.applyCameraTransform(0, playerPos, smoothFp, eyeHeight);
   }
 
   public applyLensBlend(fpBlend: number): void {
@@ -271,6 +277,7 @@ export class IsometricCameraController {
     azimuthOffsetDeg: number,
     playerPos?: Vec3,
     smoothFp = 0,
+    eyeHeight = 1.54,
   ): void {
     const elevRad = THREE.MathUtils.degToRad(this.elevationDeg);
     const azimRad = THREE.MathUtils.degToRad(this.azimuthDeg + azimuthOffsetDeg);
@@ -308,7 +315,7 @@ export class IsometricCameraController {
 
     _fpPos.set(
       playerPos.x + shakeX * 0.2,
-      playerPos.y + 1.54 + shakeY * 0.2,
+      playerPos.y + eyeHeight + shakeY * 0.2,
       playerPos.z,
     );
     _fpLook.set(

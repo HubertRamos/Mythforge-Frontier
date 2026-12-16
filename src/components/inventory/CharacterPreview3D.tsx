@@ -1,8 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import {
+  CharacterAppearanceConfig,
+  createDefaultCharacterAppearance,
+} from '../../game/character/characterAppearance';
 import { CharacterArmorVisualState } from '../../game/equipment/equipmentSystem';
 import {
   applyArmorVisualState,
+  applyCharacterAppearance,
   buildCharacterRig,
   CharacterRig,
   syncRigHeldExternalItem,
@@ -11,6 +16,7 @@ import {
 interface CharacterPreview3DProps {
   armorVisual: CharacterArmorVisualState;
   activeHotbarItemId?: string | null;
+  appearance?: CharacterAppearanceConfig | null;
 }
 
 function createSolidTexture(rgba: [number, number, number, number]): THREE.DataTexture {
@@ -22,16 +28,20 @@ function createSolidTexture(rgba: [number, number, number, number]): THREE.DataT
 
 /**
  * Interactive 3D Character Viewport embedded inside the Inventory Equipment panel.
- * Reflects equipped armor, off-hand shield/quiver, and main-hand sword/bow in real time.
+ * Reflects equipped armor, off-hand shield/quiver, main-hand sword/bow, and character appearance in real time.
  * Uses on-demand rendering to remain lightweight even under software WebGL.
  */
 export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
   armorVisual,
   activeHotbarItemId,
+  appearance,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rigRef = useRef<CharacterRig | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const renderFnRef = useRef<(() => void) | null>(null);
+  const appearanceRef = useRef<CharacterAppearanceConfig | null>(appearance ?? null);
+  appearanceRef.current = appearance ?? null;
   const yawRef = useRef<number>(0.38);
   const draggingRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
   const [webGlAvailable, setWebGlAvailable] = useState(true);
@@ -61,8 +71,10 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 20);
-    camera.position.set(0, 1.35, 3.35);
-    camera.lookAt(0, 1.0, 0);
+    const initialScale = appearanceRef.current?.bodyScale.heightScale ?? 1.0;
+    camera.position.set(0, 1.35 * initialScale, 3.35 * Math.max(1, initialScale));
+    camera.lookAt(0, 1.0 * initialScale, 0);
+    cameraRef.current = camera;
 
     const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.3);
     keyLight.position.set(2.2, 3.4, 2.8);
@@ -90,6 +102,7 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
     };
 
     const rig = buildCharacterRig(shadowTex, bumpTex, {
+      appearance: appearanceRef.current ?? createDefaultCharacterAppearance(),
       onMfsModelApplied: (updatedRig) => {
         setModelSource(updatedRig.modelSource);
         const holdingExt = updatedRig.heldExternalItemPivot.visible;
@@ -150,6 +163,7 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
     return () => {
       renderFnRef.current = null;
       rigRef.current = null;
+      cameraRef.current = null;
       rig.dispose();
       pedestalGeo.dispose();
       pedestalMat.dispose();
@@ -166,7 +180,16 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
 
   useEffect(() => {
     const rig = rigRef.current;
+    const camera = cameraRef.current;
     if (!rig) return;
+    if (appearance) {
+      applyCharacterAppearance(rig, appearance);
+      if (camera) {
+        const hScale = appearance.bodyScale.heightScale;
+        camera.position.set(0, 1.35 * hScale, 3.35 * Math.max(1, hScale));
+        camera.lookAt(0, 1.0 * hScale, 0);
+      }
+    }
     const isBow =
       armorVisual.equippedWeaponId === 'oak_longbow' ||
       armorVisual.equippedWeaponId === 'ashwood_bow';
@@ -195,12 +218,14 @@ export const CharacterPreview3D: React.FC<CharacterPreview3DProps> = ({
     rig.elbowR.rotation.set(holdsExternal ? -0.79 : 0, 0, 0);
     rig.elbowL.rotation.set(-0.14, 0, 0);
     renderFnRef.current?.();
-  }, [armorVisual, activeHotbarItemId]);
+  }, [armorVisual, activeHotbarItemId, appearance]);
 
   return (
     <div
       data-testid="inventory-character-preview"
       data-model-source={modelSource}
+      data-hair-style={appearance?.hair.styleId ?? 'default'}
+      data-height-scale={appearance?.bodyScale.heightScale.toFixed(2) ?? '1.00'}
       data-head-armor={String(armorVisual.hasHeadArmor)}
       data-chest-armor={String(armorVisual.hasChestArmor)}
       data-gloves-armor={String(armorVisual.hasGlovesArmor)}

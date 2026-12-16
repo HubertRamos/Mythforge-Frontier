@@ -1,7 +1,13 @@
 import * as THREE from 'three';
+import { CharacterAppearanceConfig } from '../character/characterAppearance';
 import { clamp, expDamp } from '../core/math';
 import { WorldCharacterState } from '../world/worldCharacterPhysics';
-import { applyArmorVisualState, buildCharacterRig, CharacterRig } from './characterModel';
+import {
+  applyArmorVisualState,
+  applyCharacterAppearance,
+  buildCharacterRig,
+  CharacterRig,
+} from './characterModel';
 import { createProceduralTextures, ProceduralTextureSet } from './materials';
 
 /**
@@ -44,6 +50,10 @@ export class WorldCharacterVisuals {
     this.rig.root.visible = visible;
   }
 
+  public applyAppearance(appearance: CharacterAppearanceConfig): void {
+    applyCharacterAppearance(this.rig, appearance);
+  }
+
   public snapToState(state: WorldCharacterState): void {
     this.rig.root.position.set(state.x, state.visualY, state.z);
     this.rig.root.rotation.set(0, state.yaw, 0);
@@ -54,7 +64,8 @@ export class WorldCharacterVisuals {
     const heightAboveGround = Math.max(0, state.visualY - state.groundY);
     this.rig.contactShadow.position.y = 0.03 - heightAboveGround;
     const shadowScale = clamp(1 - heightAboveGround * 0.18, 0.45, 1.0);
-    this.rig.contactShadow.scale.setScalar(shadowScale);
+    const prop = this.rig.bodyScale.proportionScale;
+    this.rig.contactShadow.scale.set(shadowScale * prop, shadowScale, shadowScale * prop);
   }
 
   public update(state: WorldCharacterState, dt: number): void {
@@ -181,9 +192,24 @@ export class WorldCharacterVisuals {
     const targetHipsY = hipsY * (rig.baseHipsY / 0.9);
     const shZSign = rig.modelSource === 'mfs' ? -1 : 1;
 
-    rig.bodyPivot.scale.x = expDamp(rig.bodyPivot.scale.x, bodyScaleX, rate, dt);
-    rig.bodyPivot.scale.y = expDamp(rig.bodyPivot.scale.y, bodyScaleY, rate, dt);
-    rig.bodyPivot.scale.z = expDamp(rig.bodyPivot.scale.z, bodyScaleZ, rate, dt);
+    rig.bodyPivot.scale.x = expDamp(
+      rig.bodyPivot.scale.x,
+      bodyScaleX * rig.bodyScale.proportionScale,
+      rate,
+      dt,
+    );
+    rig.bodyPivot.scale.y = expDamp(
+      rig.bodyPivot.scale.y,
+      bodyScaleY * rig.bodyScale.heightScale,
+      rate,
+      dt,
+    );
+    rig.bodyPivot.scale.z = expDamp(
+      rig.bodyPivot.scale.z,
+      bodyScaleZ * rig.bodyScale.proportionScale,
+      rate,
+      dt,
+    );
 
     rig.hips.position.y = expDamp(rig.hips.position.y, targetHipsY, rate, dt);
     rig.spine.rotation.x = expDamp(rig.spine.rotation.x, spineRotX, rate, dt);

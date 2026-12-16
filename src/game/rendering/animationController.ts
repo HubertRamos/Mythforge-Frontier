@@ -1986,9 +1986,24 @@ export class AnimationController {
     const shZSign = rig.modelSource === 'mfs' ? -1 : 1;
 
     rig.bodyPivot.rotation.x = expDamp(rig.bodyPivot.rotation.x, bodyRotX, blend, dt);
-    rig.bodyPivot.scale.x = expDamp(rig.bodyPivot.scale.x, bodyScaleX, 18, dt);
-    rig.bodyPivot.scale.y = expDamp(rig.bodyPivot.scale.y, bodyScaleY, 18, dt);
-    rig.bodyPivot.scale.z = expDamp(rig.bodyPivot.scale.z, bodyScaleZ, 18, dt);
+    rig.bodyPivot.scale.x = expDamp(
+      rig.bodyPivot.scale.x,
+      bodyScaleX * rig.bodyScale.proportionScale,
+      18,
+      dt,
+    );
+    rig.bodyPivot.scale.y = expDamp(
+      rig.bodyPivot.scale.y,
+      bodyScaleY * rig.bodyScale.heightScale,
+      18,
+      dt,
+    );
+    rig.bodyPivot.scale.z = expDamp(
+      rig.bodyPivot.scale.z,
+      bodyScaleZ * rig.bodyScale.proportionScale,
+      18,
+      dt,
+    );
 
     rig.hips.position.y = expDamp(rig.hips.position.y, targetHipsY, blend, dt);
     rig.hips.rotation.x = expDamp(rig.hips.rotation.x, hipsRotX, 24, dt);

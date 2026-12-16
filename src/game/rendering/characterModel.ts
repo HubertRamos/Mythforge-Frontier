@@ -5,17 +5,32 @@ import {
   externalAssetLoader,
 } from '../assets/externalAssetLoader';
 import {
+  CharacterAppearanceConfig,
+  CharacterBodyScaleConfig,
+  getSkinToneSpec,
+  sanitizeCharacterAppearance,
+} from '../character/characterAppearance';
+import { parseCssHexColor } from '../assets/mfsParser';
+import {
   ACTIVE_PLAYER_VISUAL_CONFIG,
   PlayerVisualModelConfig,
 } from '../character/playerVisualConfig';
 import { CharacterArmorVisualState } from '../equipment/equipmentSystem';
 import { getItemDefinition } from '../inventory/itemRegistry';
 import {
+  applySkinToneToGeometries,
+  disposeGroupChildren,
+  HeadBoundsLocal,
+  rebuildAppearanceHeadAttachments,
+} from './characterAppearanceBuilder';
+import {
   CompiledMfsCharacterRigData,
   compileMfsCharacterRigData,
 } from './mfsCharacterRigBuilder';
 import {
   buildAllVoxelAdventurerGeometries,
+  buildBareVoxelHead,
+  PROCEDURAL_HEAD_BOUNDS_LOCAL,
   VOXEL_UNIT_M,
 } from './voxelAdventurerSculpt';
 
@@ -37,6 +52,10 @@ export interface BuildCharacterRigOptions {
   disableAutoMfsLoad?: boolean;
   /** Invoked when the MFS model finishes applying (e.g. to trigger on-demand preview re-render). */
   onMfsModelApplied?: (rig: CharacterRig) => void;
+  /** Initial customizable appearance (hair, face, skin tone, body scale). */
+  appearance?: CharacterAppearanceConfig | null;
+  /** Invoked when an external hair asset or appearance update finishes asynchronously. */
+  onAppearanceUpdated?: (rig: CharacterRig) => void;
 }
 
 export interface CharacterRig {
@@ -80,6 +99,9 @@ export interface CharacterRig {
   ankleR: THREE.Group;
   // Modular Equipment Visual Groups
   headArmorGroup: THREE.Group;
+  hairSocket: THREE.Group;
+  faceSocket: THREE.Group;
+  headBoundsLocal: HeadBoundsLocal;
   chestArmorGroup: THREE.Group;
   glovesArmorGroups: THREE.Group[];
   legsArmorGroups: THREE.Group[];
@@ -93,12 +115,18 @@ export interface CharacterRig {
   voxelStats: CharacterVoxelStats;
   /** Authoritative rest height of hips above y = 0.000m (0.90m procedural, ~0.84m MFS humanoid). */
   baseHipsY: number;
+  /** Safe character scale applied onto bodyPivot (feet always stay anchored at y = 0.000m). */
+  bodyScale: CharacterBodyScaleConfig;
+  /** Active customized appearance when applied (null preserves unmodified baseline mesh). */
+  activeAppearance: CharacterAppearanceConfig | null;
   /** Active visual model source backing this rig. */
   modelSource: CharacterModelSource;
   /** Registered assetId when backed by an external MFS model. */
   modelAssetId: string | null;
   /** Swap the rig's articulated meshes & skeleton pivots in-place to a parsed MFS character. */
   applyMfsCharacter: (parsed: ParsedMfsAsset, config?: PlayerVisualModelConfig) => void;
+  /** Apply hair, facial features, skin tone, and safe body scale cleanly across MFS or procedural rigs. */
+  applyAppearance: (appearance: CharacterAppearanceConfig) => void;
   dispose: () => void;
 }
 
@@ -204,7 +232,35 @@ export function buildCharacterRig(
     }),
   );
 
-  const equipmentFlashMaterials = [leatherMat, steelMat, bronzeMat, bowStaveMat];
+  const appearanceHairMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: 'HeroHairMat',
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.82,
+      metalness: 0.03,
+      envMapIntensity: 0.44,
+    }),
+  );
+  const appearanceFaceMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: 'HeroFaceMat',
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.76,
+      metalness: 0.02,
+      envMapIntensity: 0.44,
+    }),
+  );
+
+  const equipmentFlashMaterials = [
+    leatherMat,
+    steelMat,
+    bronzeMat,
+    bowStaveMat,
+    appearanceHairMat,
+    appearanceFaceMat,
+  ];
   const hitFlashMaterials: THREE.MeshStandardMaterial[] = [
     voxelMatteMat,
     voxelLeatherMat,
@@ -360,6 +416,17 @@ export function buildCharacterRig(
   headMesh.castShadow = true;
   headMesh.receiveShadow = true;
   headGroup.add(headMesh);
+
+  // Modular sockets for 3D customizable face & hair (mounted synchronously when appearance is applied)
+  const faceSocket = new THREE.Group();
+  faceSocket.name = 'HeroFaceSocket';
+  faceSocket.visible = false;
+  headGroup.add(faceSocket);
+
+  const hairSocket = new THREE.Group();
+  hairSocket.name = 'HeroHairSocket';
+  hairSocket.visible = false;
+  headGroup.add(hairSocket);
 
   // Optional Head Armor Group (hidden unless iron_helm equipped)
   const headArmorGroup = new THREE.Group();
@@ -895,6 +962,7 @@ export function buildCharacterRig(
 
   const pauldronMeshes = [leftArm.pauldron, rightArm.pauldron];
   let activeMfsCompiled: CompiledMfsCharacterRigData | null = null;
+  let customProceduralHeadGeo: THREE.BufferGeometry | null = null;
   let isDisposed = false;
 
   const rig: CharacterRig = {
@@ -937,6 +1005,9 @@ export function buildCharacterRig(
     kneeR: rightLeg.knee,
     ankleR: rightLeg.ankle,
     headArmorGroup,
+    hairSocket,
+    faceSocket,
+    headBoundsLocal: { ...PROCEDURAL_HEAD_BOUNDS_LOCAL },
     chestArmorGroup,
     glovesArmorGroups,
     legsArmorGroups,
@@ -961,6 +1032,8 @@ export function buildCharacterRig(
     baseEmissives,
     voxelStats,
     baseHipsY: 0.9,
+    bodyScale: { heightScale: 1, proportionScale: 1 },
+    activeAppearance: null,
     modelSource: 'procedural_fallback',
     modelAssetId: null,
     applyMfsCharacter: (
@@ -1108,6 +1181,7 @@ export function buildCharacterRig(
       bodyPivot.rotation.y = THREE.MathUtils.degToRad(config.orientationDeg.y);
 
       rig.baseHipsY = compiled.baseHipsY;
+      rig.headBoundsLocal = { ...compiled.headBoundsLocal };
       rig.modelSource = 'mfs';
       rig.modelAssetId = config.assetId;
       rig.voxelStats = compiled.stats;
@@ -1117,11 +1191,81 @@ export function buildCharacterRig(
       root.userData.characterModelAssetId = config.assetId;
       root.userData.characterModelPath = config.modelPath;
 
+      if (rig.activeAppearance) {
+        rig.applyAppearance(rig.activeAppearance);
+      }
+
       options?.onMfsModelApplied?.(rig);
+    },
+    applyAppearance: (rawAppearance: CharacterAppearanceConfig) => {
+      if (isDisposed) return;
+      const safe = sanitizeCharacterAppearance(rawAppearance);
+      rig.activeAppearance = safe;
+      rig.bodyScale = {
+        heightScale: safe.bodyScale.heightScale,
+        proportionScale: safe.bodyScale.proportionScale,
+      };
+      // bodyPivot originates at (0, 0, 0) so scaling keeps foot soles anchored flush at y = 0.000m
+      bodyPivot.scale.set(
+        safe.bodyScale.proportionScale,
+        safe.bodyScale.heightScale,
+        safe.bodyScale.proportionScale,
+      );
+      contactShadow.scale.set(
+        safe.bodyScale.proportionScale,
+        1,
+        safe.bodyScale.proportionScale,
+      );
+
+      if (rig.modelSource === 'mfs' && activeMfsCompiled) {
+        applySkinToneToGeometries(
+          [
+            activeMfsCompiled.parts.head.geometry,
+            activeMfsCompiled.parts.forearmL.geometry,
+            activeMfsCompiled.parts.forearmR.geometry,
+          ],
+          safe.skinToneId,
+        );
+      } else {
+        const skinSpec = getSkinToneSpec(safe.skinToneId);
+        const bare = buildBareVoxelHead(
+          parseCssHexColor(skinSpec.baseHex, 0xd6b394),
+          parseCssHexColor(skinSpec.shadowHex, 0xc49d7d),
+          parseCssHexColor(skinSpec.highlightHex, 0xe4c3a4),
+        );
+        if (customProceduralHeadGeo) {
+          customProceduralHeadGeo.dispose();
+        }
+        customProceduralHeadGeo = bare.geometry;
+        headMesh.geometry = customProceduralHeadGeo;
+        headMesh.material = voxelMaterials;
+        rig.headBoundsLocal = { ...PROCEDURAL_HEAD_BOUNDS_LOCAL };
+      }
+
+      rebuildAppearanceHeadAttachments(
+        {
+          hairSocket,
+          faceSocket,
+          headBoundsLocal: rig.headBoundsLocal,
+          hairMaterial: appearanceHairMat,
+          faceMaterial: appearanceFaceMat,
+          hasHeadArmor: headArmorGroup.visible,
+          includeEarsOnFace: rig.modelSource === 'mfs',
+        },
+        safe,
+        () => options?.onAppearanceUpdated?.(rig),
+      );
+      options?.onAppearanceUpdated?.(rig);
     },
     dispose: () => {
       isDisposed = true;
       disposeHeldExternalPivotChildren(heldExternalItemPivot);
+      disposeGroupChildren(hairSocket);
+      disposeGroupChildren(faceSocket);
+      if (customProceduralHeadGeo) {
+        customProceduralHeadGeo.dispose();
+        customProceduralHeadGeo = null;
+      }
       if (activeMfsCompiled) {
         activeMfsCompiled.dispose();
         activeMfsCompiled = null;
@@ -1150,7 +1294,18 @@ export function buildCharacterRig(
     }
   }
 
+  if (options?.appearance) {
+    rig.applyAppearance(options.appearance);
+  }
+
   return rig;
+}
+
+export function applyCharacterAppearance(
+  rig: CharacterRig,
+  appearance: CharacterAppearanceConfig,
+): void {
+  rig.applyAppearance(appearance);
 }
 
 function disposeHeldExternalPivotChildren(pivot: THREE.Group): void {
@@ -1216,6 +1371,7 @@ export function applyArmorVisualState(
   equippedItemId?: string | null,
 ): void {
   rig.headArmorGroup.visible = visual.hasHeadArmor;
+  rig.hairSocket.visible = !visual.hasHeadArmor && rig.hairSocket.children.length > 0;
   const hoodParts = rig.headArmorGroup.userData.hoodParts as THREE.Mesh[] | undefined;
   if (hoodParts) {
     for (let i = 0; i < hoodParts.length; i++) {
