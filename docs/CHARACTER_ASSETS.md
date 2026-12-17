@@ -1,75 +1,121 @@
 # Assets de Personalização de Personagem — MYTHFORGE FRONTIER
 
-Este documento descreve a organização de pastas, o formato `.mfs`, os pontos de encaixe e o fluxo completo para fornecer os modelos-base e adicionar novos modelos de personalização criados no **MYTHFORGE VOXEL STUDIO**.
+Este documento descreve a organização de pastas, a construção anatômica e técnica de `cabelo_base.mfs` e `rosto_base.mfs`, o sistema de encaixe/escala na cabeça de `player_modelo.mfs` e o guia passo a passo para estudar e criar novos cabelos e rostos no **MYTHFORGE VOXEL STUDIO**.
 
 ---
 
-## 1. Estrutura de Pastas
+## 1. Estrutura de Pastas Oficial
 
-Todos os modelos 3D do projeto ficam sob `public/assets/models/`. Os assets modulares do jogador estão organizados em:
+Todos os modelos 3D do projeto ficam sob `public/assets/models/`. Os assets modulares do jogador seguem a estrutura:
 
 ```text
 public/assets/models/characters/player/
 ├── character-assets.json          # Manifesto que registra corpos, cabelos e rostos disponíveis
 ├── base/
 │   └── body/
-│       └── player_modelo.mfs      # Corpo-base articulado oficial do jogador (já presente)
+│       └── player_modelo.mfs      # Corpo-base articulado oficial do jogador
 ├── face/
 │   ├── .gitkeep
-│   └── base_face.mfs              # [A FORNECER] Modelo-base de rosto em formato .mfs
+│   └── rosto_base.mfs             # Modelo-base funcional e editável de rosto (.mfs)
 ├── hair/
 │   ├── .gitkeep
-│   └── base_hair.mfs              # [A FORNECER] Modelo-base de cabelo em formato .mfs
+│   └── cabelo_base.mfs            # Modelo-base funcional e editável de cabelo (.mfs)
 └── equipment/
     └── .gitkeep                   # Pasta reservada para futuras roupas, armaduras e acessórios
 ```
 
-### Resumo direto — onde colocar cada arquivo:
-1. **Novo cabelo `.mfs`**: `public/assets/models/characters/player/hair/` (arquivo inicial esperado: `base_hair.mfs`).
-2. **Novo rosto `.mfs`**: `public/assets/models/characters/player/face/` (arquivo inicial esperado: `base_face.mfs`).
-3. **Futuros modelos de corpo `.mfs`**: `public/assets/models/characters/player/base/body/`.
-4. **Futuras roupas, armaduras e acessórios `.mfs`**: `public/assets/models/characters/player/equipment/` (estrutura reservada; sistema de personalização de equipamentos ainda não habilitado).
+> **Nota sobre caminhos:** nos arquivos reais do repositório Vite (`public/`), a raiz dos modelos fica em `public/assets/models/characters/player/` (ou seja, `hair/cabelo_base.mfs` e `face/rosto_base.mfs`). Em runtime, o servidor serve `public/` na raiz `/`, resultando nas URLs `/assets/models/characters/player/hair/cabelo_base.mfs` e `/assets/models/characters/player/face/rosto_base.mfs`.
 
 ---
 
-## 2. Como o Jogo Identifica e Carrega Cada Arquivo
+## 2. Como `cabelo_base.mfs` foi Construído
 
-O carregamento utiliza exclusivamente o pipeline unificado de `.mfs` do projeto (sem carregadores duplicados e sem geometrias procedurais provisórias de cabelo/rosto):
+`cabelo_base.mfs` é um modelo voxel 3D real, neutro e organizado em blocos editáveis no formato `MYTHFORGE_MFS` (`version: "1.4.0"`), projetado para se encaixar diretamente sobre a cabeça **6×6×6** de `player_modelo.mfs`.
 
-1. **Manifesto de Personagem (`public/assets/models/characters/player/character-assets.json`)**:
-   - Lido por `src/game/character/characterAssetRegistry.ts` (`loadCharacterAssetManifest()`).
-   - Define os itens visíveis no **Criador de Personagens** separados pelas categorias `bodies`, `hair`, `face` e `equipment`.
-2. **Corpo-base (`player_modelo.mfs`)**:
-   - Configurado em `src/game/character/playerVisualConfig.ts` (`ACTIVE_PLAYER_VISUAL_CONFIG`), registrado em `src/game/assets/assetRegistry.ts` (`player_player_modelo`) e listado em `character-assets.json`.
-   - Carregado por `externalAssetLoader.loadParsedMfs(...)`, decodificado por `mfsParser.ts` (`parseMfsText`) e montado no esqueleto articulado por `src/game/rendering/mfsCharacterRigBuilder.ts`.
-3. **Cabelo e Rosto (`.mfs`)**:
-   - Quando o jogador seleciona uma peça no Criador ou entra no mundo/inventário, `src/game/rendering/characterAppearanceBuilder.ts` consulta o registro no manifesto e chama `externalAssetLoader.loadParsedMfs(cacheKey, entry.path)`.
-   - O arquivo `.mfs` é decodificado por `mfsParser.ts` e compilado em malha 3D voxel com normais cúbicas por `src/game/assets/mfsGeometryCompiler.ts` (`compileMfsToObject3D`).
-   - As peças são montadas diretamente nos sockets do rig em `src/game/rendering/characterModel.ts` (`hairSocket` e `faceSocket`), ambos filhos de `rig.headGroup`.
-   - Se `base_hair.mfs` ou `base_face.mfs` ainda não existir na pasta, o carregador marca o status como `'missing'` sem erros nem travamentos, mantendo o socket vazio e exibindo o aviso de arquivo pendente no Criador.
+### Dimensões e organização em blocos/grupos
+- **Bounding box total:** `8 × 6 × 8` voxels (`x: -4..3`, `y: 0..5`, `z: -4..3`), totalizando 19 blocos editáveis (153 voxels expandidos).
+- **Cavidade interna aberta:** a região `x: -3..2`, `y: 0..3`, `z: -3..2` é propositalmente oca embaixo. Isso cria uma **abertura inferior** compatível com o encaixe direto sobre o crânio (`hum_head`, `6×6×6`), sem sobreposição de faces (zero Z-fighting).
+- **Grupos editáveis no Studio (`metadata.groups`):**
+  1. `grp_hair_crown` (**Coroa Superior**, `y = 4..5`): massa superior arredondada que repousa diretamente acima do topo do crânio (`hum_head` maxY), com quinas chanfradas para evitar formato de bloco rígido.
+  2. `grp_hair_fringe` (**Franja Frontal**, `y = 3..4`, `z = 3`): franja curta acima da testa e mechas laterais nas têmporas (`x = -3` e `x = 2`), mantendo os olhos e sobrancelhas completamente desobstruídos.
+  3. `grp_hair_sides` (**Laterais e Costeletas**, `x = -4` e `x = 3`, `y = 1..3`): painéis laterais escalonados que descem suavemente ao redor das orelhas/têmporas sem invadir o rosto.
+  4. `grp_hair_back` (**Nuca Posterior**, `z = -4`, `y = 0..3`): cobertura posterior e acabamento estreitado na nuca (`y = 0`).
+- **Origem, pivô e orientação:**
+  - Frente do modelo voltada para `+Z`, topo em `+Y`.
+  - `transform.pivot = { "x": 0, "y": 4, "z": 0 }`: marca exatamente a base da coroa interna que encosta no topo da cabeça (`hairSocket`). Assim, você pode alongar a nuca para baixo (`y < 0`) ou aumentar o topo (`y > 5`) no Studio sem deslocar a altura em que o cabelo assenta na cabeça.
+- **Materiais e cores editáveis:** utiliza `mat_matte_clay` (`Fosco Padrão`, opacidade `1.0`) e inclui os 7 materiais padrão do MYTHFORGE VOXEL STUDIO em `metadata.materials`, com variação sutil de tons castanhos (`#5a3d2a` topo -> `#2d1d13` nuca) prontos para pintura ou troca de material.
 
 ---
 
-## 3. Como Adicionar um Novo Modelo Sem Alterar Código
+## 3. Como `rosto_base.mfs` foi Construído
 
-Para **cabelos** e **rostos** compatíveis com o sistema de encaixe modular:
+`rosto_base.mfs` é um modelo voxel 3D facial limpo e simétrico (`symmetryX: true`), projetado para encaixar exatamente sobre a face frontal (`+Z`) da cabeça `6×6×6` de `player_modelo.mfs`.
 
-1. Exporte seu modelo no **MYTHFORGE VOXEL STUDIO** no formato `MYTHFORGE_MFS` (`.mfs`).
-2. Copie o arquivo `.mfs` para a pasta da categoria:
+### Dimensões e organização em blocos/grupos
+- **Bounding box total:** `6 × 6 × 2` voxels (`x: -3..2`, `y: 0..5`, `z: 0..1`), composto por 19 blocos editáveis (34 voxels expandidos).
+- **Grupos editáveis no Studio (`metadata.groups`):**
+  1. `grp_face_base` (**Base Facial**): testa (`y = 5`, `x: -2..1` com cantos livres para encaixe das têmporas do cabelo), maçãs do rosto, ponte nasal e queixo (`y = 0`) no tom de pele `#d6b394` compatível com `player_modelo.mfs`.
+  2. `grp_face_brows` (**Sobrancelhas**, `y = 4`, `x = -2` e `x = 1`): sobrancelhas neutras separadas pela glabela.
+  3. `grp_face_eyes` (**Olhos**, `y = 3`, `x = -2` e `x = 1`): posicionados no terço superior médio com 1 voxel de margem lateral e 2 voxels de espaçamento central.
+  4. `grp_face_nose` (**Nariz**, `y = 2`, `x: -1..0`, `z: 0..1`): base nasal com relevo de `1` voxel em `+Z` (`z = 1`) para leitura tridimensional em vista de perfil.
+  5. `grp_face_mouth` (**Boca**, `y = 1`, `x: -1..0`): expressão neutra equilibrada.
+- **Origem, pivô e orientação:**
+  - Frente voltada para `+Z`, fundo encostado em `z = 0`.
+  - `transform.pivot = { "x": 0, "y": 0, "z": 0 }`, acoplado via `pivotMode: "bottom-back"` no `faceSocket`.
+
+---
+
+## 4. Escala, Sockets e Encaixe Automático no Jogo
+
+### Medidas de referência de `player_modelo.mfs`
+- **Cabeça (`hum_head`):** `6 × 6 × 6` voxels (no corpo: `x: -3..2`, `y: 22..27`, `z: -3..2`).
+- **Corpo completo:** `28` voxels de altura escalados para `1.89 m` em jogo (**`0.0675 m` por voxel**).
+- **Unidade nativa do Studio:** `spatialUnit.baseUnitCm = 0.8` (`0.008 m` por voxel).
+- **Conversão automática (`studio_to_character`):** `0.0675 / 0.008 = 8.4375x`, garantindo que 1 voxel do cabelo ou rosto tenha **exatamente** o mesmo tamanho físico de 1 voxel da cabeça.
+
+### Sockets na cabeça (`rig.headGroup`)
+Os encaixes são definidos em `src/game/rendering/characterAppearanceBuilder.ts` e configurados sem código adicional em `public/assets/models/characters/player/character-assets.json`:
+
+| Ativo | Socket | `pivotMode` | `offset` | Resultado na cabeça (`6×6×6`) |
+| --- | --- | --- | --- | --- |
+| `cabelo_base.mfs` | `hairSocket` (`centerX, maxY, centerZ`) | `mfs-pivot` (`{x:0, y:4, z:0}`) | `{0, 0, 0}` | A camada `y=4` assenta no topo da cabeça (`y=0.405m`), `y=5` forma a coroa e `y=0..3` envolve laterais e nuca. |
+| `rosto_base.mfs` | `faceSocket` (`centerX, minY, maxZ`) | `bottom-back` (`{0, 0, 0}`) | `{0, 0, 0}` | O plano `z=0` encosta rente na face `+Z` (`z=+0.2025m`), cobrindo `y=0..5` com o nariz saltando para `z=1`. |
+
+### Como o jogo carrega, anima e esconde peças automaticamente
+- Ambos os sockets são filhos de `rig.headGroup`, acompanhando todas as animações (`idle`, `walk`, `run`, `jump`, combate) e a escala proporcional (`heightScale` e `proportionScale`).
+- Ao equipar qualquer capacete/elmo, `hairSocket.visible` é ocultado automaticamente; em primeira pessoa (`first_person_workbench`), `headGroup` inteiro é ocultado.
+
+---
+
+## 5. Como Estudar e Criar Novos Cabelos e Rostos a partir dos Modelos-Base
+
+### Fluxo recomendado no MYTHFORGE VOXEL STUDIO
+1. **Abra como ponto de partida:** carregue `cabelo_base.mfs` ou `rosto_base.mfs` no MYTHFORGE VOXEL STUDIO.
+2. **Estude os grupos e limites:**
+   - Para **cabelos**, mantenha a região central `x: -3..2, y: 0..3, z: -3..2` livre (cavidade da cabeça) para evitar penetração na face/crânio, e preserve `transform.pivot.y = 4` se usar `pivotMode: "mfs-pivot"`. Você pode adicionar coques, tranças, rabos de cavalo na nuca (`z <= -4`), franjas mais longas (`z = 3, y <= 4`) ou topetes (`y >= 6`).
+   - Para **rostos**, mantenha a grade `6×6` (`x: -3..2, y: 0..5`) com frente voltada para `+Z` e costas do rosto em `z = 0`. Você pode alterar cor dos olhos, adicionar barba/bigode no grupo da boca/queixo (`y = 0..1, z = 1`), cicatrizes ou novas expressões de sobrancelha.
+3. **Edite materiais e cores livremente:** ajuste a cor hexadecimal de qualquer bloco ou troque `materialId` entre os materiais do arquivo (`mat_matte_clay`, `mat_forged_steel`, `mat_burnished_gold`, etc.).
+4. **Exporte / Salve:** salve no formato oficial `MYTHFORGE_MFS` (`.mfs`), preservando `spatialUnit.baseUnitCm: 0.8`.
+
+---
+
+## 6. Como Cadastrar um Novo Modelo no MYTHFORGE FRONTIER
+
+1. Copie o novo `.mfs` para a pasta correta:
    - Cabelo: `public/assets/models/characters/player/hair/meu_cabelo.mfs`
    - Rosto: `public/assets/models/characters/player/face/meu_rosto.mfs`
-3. Abra `public/assets/models/characters/player/character-assets.json` e adicione um novo objeto na lista `"hair"` ou `"face"`, usando o mesmo padrão do modelo-base:
+2. Adicione a entrada correspondente em `public/assets/models/characters/player/character-assets.json`:
 
 ```json
 {
   "id": "meu_cabelo",
-  "name": "Meu Cabelo",
-  "description": "Descrição exibida no criador.",
+  "name": "Meu Novo Cabelo",
+  "description": "Descrição exibida no Criador de Personagens.",
   "path": "/assets/models/characters/player/hair/meu_cabelo.mfs",
   "format": "MYTHFORGE_MFS",
   "attachment": {
     "socket": "hairSocket",
-    "pivotMode": "bottom-center",
+    "pivotMode": "mfs-pivot",
     "scaleMode": "studio_to_character",
     "scale": 1,
     "offset": { "x": 0, "y": 0, "z": 0 },
@@ -78,38 +124,6 @@ Para **cabelos** e **rostos** compatíveis com o sistema de encaixe modular:
 }
 ```
 
-4. Recarregue o jogo: o novo item aparecerá automaticamente na aba correspondente do Criador de Personagem e poderá ser selecionado, salvo na seed e renderizado em 3D sem alterar código TypeScript.
+> Se o novo cabelo **não** tiver cavidade para baixo (apenas volume acima do topo da cabeça, com `minY = 0`), você também pode usar `"pivotMode": "bottom-center"` em vez de `"mfs-pivot"`.
 
----
-
-## 4. Configurações de Encaixe e Referência de Escala
-
-### Dimensões de referência da cabeça (`player_modelo.mfs`)
-- A cabeça atual (`hum_head`) possui **6 voxels de largura × 6 voxels de altura × 6 voxels de profundidade**.
-- O corpo completo possui **28 voxels de altura** escalados para `1.89 m` em jogo (`0.0675 m` por voxel do corpo).
-- A unidade padrão de estúdio em `player_modelo.mfs` é `spatialUnit.baseUnitCm = 0.8` (`0.008 m`).
-
-### Campos de `attachment` em `character-assets.json`
-| Campo | Valores suportados | Função |
-| --- | --- | --- |
-| `socket` | `"hairSocket"` \| `"faceSocket"` \| `"headCenter"` | Ponto de encaixe em `headGroup`. `hairSocket` fica no topo central da cabeça (`centerX, maxY, centerZ`); `faceSocket` fica na frente inferior da cabeça (`centerX, minY, maxZ`). |
-| `pivotMode` | `"bottom-center"` \| `"bottom-back"` \| `"top-center"` \| `"center"` \| `"mfs-pivot"` \| `"origin"` | Define qual ponto da caixa envolvente do `.mfs` é posicionado no `(0,0,0)` do socket. Cabelos usam `"bottom-center"` por padrão; rostos usam `"bottom-back"` para encostar sem z-fighting na face frontal (`+Z`). |
-| `scaleMode` | `"studio_to_character"` \| `"explicit"` \| `"native"` | `"studio_to_character"` converte a escala do estúdio (`baseUnitCm` e `transform.scale`) proporcionalmente ao tamanho de voxel do corpo-base (`~8.4375x`). `"explicit"` usa `parsed.voxelSizeMeters * scale`. `"native"` mantém metros literais do `.mfs`. |
-| `scale` | número (`1` padrão) | Multiplicador adicional aplicado sobre `scaleMode`. |
-| `offset` | `{ "x", "y", "z" }` (em metros) | Deslocamento fino relativo ao socket (ex.: baixar uma franja com `y` negativo). |
-| `rotationDeg` | `{ "x", "y", "z" }` (em graus) | Rotação corretiva em graus caso o modelo tenha sido exportado em outro eixo frontal (padrão do jogo: rosto voltado para `+Z`). |
-
-### Como as animações e a escala corporal funcionam juntas
-- Como `hairSocket` e `faceSocket` são filhos diretos de `rig.headGroup`, ambos acompanham todas as rotações de cabeça e tronco em `idle`, `walk`, `run`, `jump`, combate e modo de exploração.
-- A escala corporal atua em `rig.bodyPivot` (`scale(proportionScale, heightScale, proportionScale)`), escalando corpo, cabeça, cabelo e rosto de maneira sincronizada mantendo os pés em `y = 0.000m`.
-- Ao equipar capacete (`headArmorGroup.visible = true`), `rig.hairSocket` é ocultado automaticamente para evitar clipping.
-
----
-
-## 5. Limitações Atuais Conhecidas
-
-1. **Descoberta de arquivos no navegador**: aplicações estáticas Vite/Web não conseguem listar pastas do servidor em tempo de execução sem backend. Por isso, além de colocar o `.mfs` na pasta correta, é necessário cadastrá-lo em `public/assets/models/characters/player/character-assets.json`.
-2. **Assets iniciais pendentes do usuário**: `base_hair.mfs` e `base_face.mfs` ainda não existem no repositório (apenas `player_modelo.mfs` existe para o corpo-base). Enquanto não forem exportados do MYTHFORGE VOXEL STUDIO e copiados para `hair/` e `face/`, essas peças ficam vazias sem erro.
-3. **Cores e materiais**: as variações cromáticas automáticas via código foram removidas; cabelos e rostos usam diretamente as cores e materiais PBR definidos no próprio arquivo `.mfs`.
-4. **Novos modelos de corpo**: adicionar um novo corpo em `base/body/` e em `character-assets.json` exige que ele utilize os mesmos `jointComponentId` (`hum_pelvis`, `hum_chest`, `hum_head`, etc.) definidos em `src/game/character/playerVisualConfig.ts`; esqueletos com nomes diferentes exigem atualização de código em `playerVisualConfig.ts` e `assetRegistry.ts`.
-5. **Categoria `equipment/`**: a pasta está preparada para futuras roupas, armaduras e acessórios em `.mfs`, mas o carregamento e a seleção de equipamentos no Criador ainda não foram implementados.
+3. Recarregue o jogo: o novo item aparecerá automaticamente na aba **Cabelo** ou **Rosto** do Criador de Personagem e funcionará no mundo 3D sem alterar código TypeScript.

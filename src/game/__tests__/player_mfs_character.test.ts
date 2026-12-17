@@ -359,3 +359,44 @@ test('AnimationController drives all playable states smoothly on the MFS charact
   rig.dispose();
   tex.dispose();
 });
+
+test('externalAssetLoader.loadParsedMfs bypasses stale HTTP cache and recovers after transient failure', async () => {
+  const raw = fs.readFileSync(CANONICAL_MFS_PATH, 'utf8');
+  const origFetch = globalThis.fetch;
+  let calls = 0;
+  let capturedCache: RequestCache | undefined;
+
+  try {
+    externalAssetLoader.clearParsedMfsCache(ACTIVE_PLAYER_VISUAL_CONFIG.assetId);
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      calls++;
+      capturedCache = init?.cache;
+      if (calls === 1) {
+        return new Response('Service Unavailable', { status: 503 });
+      }
+      return new Response(raw, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const first = await externalAssetLoader.loadParsedMfs(
+      ACTIVE_PLAYER_VISUAL_CONFIG.assetId,
+      ACTIVE_PLAYER_VISUAL_CONFIG.modelPath,
+    );
+    assert.equal(first, null);
+    assert.equal(capturedCache, 'no-store');
+    assert.equal(externalAssetLoader.getParsedMfsStatus(ACTIVE_PLAYER_VISUAL_CONFIG.assetId), 'missing');
+
+    const second = await externalAssetLoader.loadParsedMfs(
+      ACTIVE_PLAYER_VISUAL_CONFIG.assetId,
+      ACTIVE_PLAYER_VISUAL_CONFIG.modelPath,
+    );
+    assert.ok(second, 'Second fetch must retry and load MFS model rather than returning cached failure');
+    assert.equal(calls, 2);
+    assert.equal(externalAssetLoader.getParsedMfsStatus(ACTIVE_PLAYER_VISUAL_CONFIG.assetId), 'loaded');
+  } finally {
+    globalThis.fetch = origFetch;
+    externalAssetLoader.clearParsedMfsCache(ACTIVE_PLAYER_VISUAL_CONFIG.assetId);
+  }
+});

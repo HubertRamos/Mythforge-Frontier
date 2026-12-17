@@ -710,8 +710,8 @@ export const CharacterCreatorScreen: React.FC<CharacterCreatorScreenProps> = ({
                   <p className="leading-relaxed">
                     Exporte seu modelo no MYTHFORGE VOXEL STUDIO em formato{' '}
                     <span className="font-mono text-[#cbd5e1]">.mfs</span> para{' '}
-                    <span className="font-mono text-[#d4a054]">
-                      public/assets/models/characters/player/hair/base_hair.mfs
+                    <span className="font-mono text-[#d4a054] break-all">
+                      public/assets/models/characters/player/hair/cabelo_base.mfs
                     </span>
                     . O cabelo acompanha automaticamente cabeça, animações e escala corporal.
                   </p>
@@ -769,8 +769,8 @@ export const CharacterCreatorScreen: React.FC<CharacterCreatorScreenProps> = ({
                   <p className="leading-relaxed">
                     Exporte seu modelo no MYTHFORGE VOXEL STUDIO em formato{' '}
                     <span className="font-mono text-[#cbd5e1]">.mfs</span> para{' '}
-                    <span className="font-mono text-[#d4a054]">
-                      public/assets/models/characters/player/face/base_face.mfs
+                    <span className="font-mono text-[#d4a054] break-all">
+                      public/assets/models/characters/player/face/rosto_base.mfs
                     </span>
                     . A face encaixa alinhada à frente da cabeça e segue a escala do personagem.
                   </p>

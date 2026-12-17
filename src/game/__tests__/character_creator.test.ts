@@ -131,7 +131,7 @@ function assertCardinalNormals(obj: THREE.Object3D): number {
   return meshCount;
 }
 
-test('Character asset folder hierarchy and manifest keep exactly 1 base body, 1 base hair, 1 base face, and reserved equipment folder', () => {
+test('Character asset folder hierarchy, manifest, and real base .mfs files keep 1 base body, 1 base hair (cabelo_base.mfs), 1 base face (rosto_base.mfs), and reserved equipment folder', () => {
   assert.ok(fs.existsSync(CANONICAL_MFS_PATH), 'Base body player_modelo.mfs must exist in base/body/');
   assert.ok(fs.existsSync(path.join(PLAYER_MODELS_DIR, 'face/.gitkeep')), 'face/ directory must exist');
   assert.ok(fs.existsSync(path.join(PLAYER_MODELS_DIR, 'hair/.gitkeep')), 'hair/ directory must exist');
@@ -140,6 +140,11 @@ test('Character asset folder hierarchy and manifest keep exactly 1 base body, 1 
     'equipment/ directory must exist',
   );
   assert.ok(fs.existsSync(CHARACTER_MANIFEST_PATH), 'character-assets.json manifest must exist');
+
+  const hairPath = path.join(PLAYER_MODELS_DIR, 'hair/cabelo_base.mfs');
+  const facePath = path.join(PLAYER_MODELS_DIR, 'face/rosto_base.mfs');
+  assert.ok(fs.existsSync(hairPath), 'cabelo_base.mfs must exist in player/hair/');
+  assert.ok(fs.existsSync(facePath), 'rosto_base.mfs must exist in player/face/');
 
   const rawManifest = JSON.parse(fs.readFileSync(CHARACTER_MANIFEST_PATH, 'utf8'));
   const manifest = parseCharacterAssetManifest(rawManifest);
@@ -150,11 +155,11 @@ test('Character asset folder hierarchy and manifest keep exactly 1 base body, 1 
 
   assert.equal(manifest.hair.length, 1);
   assert.equal(manifest.hair[0].id, DEFAULT_BASE_HAIR_ID);
-  assert.equal(manifest.hair[0].path, '/assets/models/characters/player/hair/base_hair.mfs');
+  assert.equal(manifest.hair[0].path, '/assets/models/characters/player/hair/cabelo_base.mfs');
 
   assert.equal(manifest.face.length, 1);
   assert.equal(manifest.face[0].id, DEFAULT_BASE_FACE_ID);
-  assert.equal(manifest.face[0].path, '/assets/models/characters/player/face/base_face.mfs');
+  assert.equal(manifest.face[0].path, '/assets/models/characters/player/face/rosto_base.mfs');
 
   assert.equal(manifest.equipment.length, 0);
 
@@ -164,16 +169,104 @@ test('Character asset folder hierarchy and manifest keep exactly 1 base body, 1 
   assert.equal(listCharacterAssets('face').length, 1);
 });
 
-test('Unified MFS attachment pipeline mounts base hair and base face onto head sockets, supports helmets/1P/animations, and handles missing files cleanly', () => {
+test('Real cabelo_base.mfs and rosto_base.mfs preserve Studio v1.4.0 editable blocks/groups/materials, survive roundtrip, and have zero internal overlaps or head collisions', () => {
+  const hairText = fs.readFileSync(path.join(PLAYER_MODELS_DIR, 'hair/cabelo_base.mfs'), 'utf8');
+  const faceText = fs.readFileSync(path.join(PLAYER_MODELS_DIR, 'face/rosto_base.mfs'), 'utf8');
+  const hairRaw = JSON.parse(hairText) as {
+    format: string;
+    version: string;
+    spatialUnit: { baseUnitCm: number };
+    voxels: Array<{ id: string; x: number; y: number; z: number; w: number; h: number; d: number; materialId: string; groupId: string }>;
+    metadata: { groups: Array<{ id: string }>; materials: Array<{ id: string; opacity: number }> };
+  };
+  const faceRaw = JSON.parse(faceText) as typeof hairRaw;
+
+  for (const [label, rawDoc] of [
+    ['cabelo_base.mfs', hairRaw],
+    ['rosto_base.mfs', faceRaw],
+  ] as const) {
+    assert.equal(rawDoc.format, 'MYTHFORGE_MFS', `${label} must declare MYTHFORGE_MFS`);
+    assert.equal(rawDoc.version, '1.4.0', `${label} must target Studio 1.4.0`);
+    assert.equal(rawDoc.spatialUnit.baseUnitCm, 0.8, `${label} must use baseUnitCm 0.8`);
+    assert.ok(rawDoc.voxels.length >= 10, `${label} must contain editable block breakdown`);
+    assert.ok(rawDoc.metadata.groups.length >= 4, `${label} must organize voxels into editable Studio groups`);
+    assert.ok(
+      rawDoc.metadata.materials.some((m) => m.id === 'mat_matte_clay' && m.opacity === 1),
+      `${label} must preserve opaque Studio mat_matte_clay material`,
+    );
+
+    // Verify no duplicate overlapping voxel cells inside the source file
+    const seen = new Set<string>();
+    for (const box of rawDoc.voxels) {
+      assert.ok(box.id && box.materialId && box.groupId, `Incomplete block in ${label}`);
+      for (let dx = 0; dx < box.w; dx++) {
+        for (let dy = 0; dy < box.h; dy++) {
+          for (let dz = 0; dz < box.d; dz++) {
+            const key = `${box.x + dx},${box.y + dy},${box.z + dz}`;
+            assert.equal(seen.has(key), false, `Overlapping voxel cell ${key} in ${label}`);
+            seen.add(key);
+          }
+        }
+      }
+    }
+  }
+
+  // Roundtrip parse + stringify + re-parse consistency
+  const parsedHair = parseMfsText(hairText);
+  const parsedHairRoundtrip = parseMfsText(JSON.stringify(hairRaw));
+  assert.equal(parsedHair.expandedVoxels.length, parsedHairRoundtrip.expandedVoxels.length);
+  assert.deepEqual(parsedHair.boundsVoxels, parsedHairRoundtrip.boundsVoxels);
+  assert.equal(parsedHair.groups.length, 4);
+
+  const parsedFace = parseMfsText(faceText);
+  const parsedFaceRoundtrip = parseMfsText(JSON.stringify(faceRaw));
+  assert.equal(parsedFace.expandedVoxels.length, parsedFaceRoundtrip.expandedVoxels.length);
+  assert.deepEqual(parsedFace.boundsVoxels, parsedFaceRoundtrip.boundsVoxels);
+  assert.equal(parsedFace.groups.length, 5);
+
+  // Verify hollow interior opening of cabelo_base.mfs leaves hum_head ([-3..2] x [0..3] x [-3..2]) free
+  const hairCells = new Set(parsedHair.expandedVoxels.map((v) => `${v.x},${v.y},${v.z}`));
+  for (let x = -3; x <= 2; x++) {
+    for (let y = 0; y <= 3; y++) {
+      for (let z = -3; z <= 2; z++) {
+        assert.equal(
+          hairCells.has(`${x},${y},${z}`),
+          false,
+          `cabelo_base.mfs interior cavity must remain hollow at (${x},${y},${z})`,
+        );
+      }
+    }
+  }
+
+  // Verify zero cell intersection between rosto_base.mfs (mounted at z_head=3, y_head=0..5) and cabelo_base.mfs (pivot y=4 -> y_head = y + 2)
+  const faceHeadCells = new Set(parsedFace.expandedVoxels.map((v) => `${v.x},${v.y},${v.z + 3}`));
+  for (const hv of parsedHair.expandedVoxels) {
+    const headY = hv.y + 2; // because hair pivot y=4 sits at head top y=6
+    const key = `${hv.x},${headY},${hv.z}`;
+    assert.equal(
+      faceHeadCells.has(key),
+      false,
+      `Hair and face must never overlap/z-fight at head voxel (${key})`,
+    );
+  }
+});
+
+test('Unified MFS attachment pipeline mounts real cabelo_base.mfs and rosto_base.mfs onto head sockets, aligns cleanly, supports helmets/1P/animations, and handles missing overrides cleanly', () => {
   const rawBody = fs.readFileSync(CANONICAL_MFS_PATH, 'utf8');
   const parsedBody = parseMfsText(rawBody);
+  const hairMfs = parseMfsText(
+    fs.readFileSync(path.join(PLAYER_MODELS_DIR, 'hair/cabelo_base.mfs'), 'utf8'),
+  );
+  const faceMfs = parseMfsText(
+    fs.readFileSync(path.join(PLAYER_MODELS_DIR, 'face/rosto_base.mfs'), 'utf8'),
+  );
   const tex = new THREE.Texture();
 
   try {
     externalAssetLoader.clearParsedMfsCache();
     resetCharacterAssetManifestCache();
 
-    // 1. Missing hair/face .mfs assets must not crash and must leave sockets empty & hidden
+    // 1. Before async fetch completes, missing/loading hair/face leave sockets empty & hidden safely
     const rigMissing = buildCharacterRig(tex, tex, {
       parsedMfs: parsedBody,
       appearance: createDefaultCharacterAppearance(),
@@ -187,27 +280,7 @@ test('Unified MFS attachment pipeline mounts base hair and base face onto head s
     assert.ok(rigMissing.attachmentStatuses.face === 'loading' || rigMissing.attachmentStatuses.face === 'missing');
     rigMissing.dispose();
 
-    // 2. Register real parsed MFS assets (representing user-exported base_hair.mfs & base_face.mfs)
-    const hairMfs = parseMfsText(
-      createSyntheticMfsText({
-        id: 'base_hair',
-        voxels: [
-          { x: -3, y: 0, z: -2, w: 6, h: 2, d: 4, color: '#4b3322' },
-          { x: -3, y: -1, z: 1, w: 6, h: 1, d: 1, color: '#3b2618' },
-        ],
-      }),
-    );
-    const faceMfs = parseMfsText(
-      createSyntheticMfsText({
-        id: 'base_face',
-        voxels: [
-          { x: -2, y: 2, z: 0, w: 1, h: 1, d: 1, color: '#1e293b' },
-          { x: 1, y: 2, z: 0, w: 1, h: 1, d: 1, color: '#1e293b' },
-          { x: -1, y: 1, z: 0, w: 2, h: 1, d: 1, color: '#b46b5c' },
-        ],
-      }),
-    );
-
+    // 2. Register real disk cabelo_base.mfs & rosto_base.mfs
     externalAssetLoader.registerParsedMfs(
       getCharacterAssetCacheKey('hair', DEFAULT_BASE_HAIR_ID),
       hairMfs,
@@ -226,19 +299,40 @@ test('Unified MFS attachment pipeline mounts base hair and base face onto head s
     assert.equal(rig.attachmentStatuses.face, 'loaded');
     assert.equal(rig.hairSocket.parent, rig.headGroup);
     assert.equal(rig.faceSocket.parent, rig.headGroup);
-    assert.ok(rig.hairSocket.children.length >= 1, 'base_hair MFS must mount to hairSocket');
-    assert.ok(rig.faceSocket.children.length >= 1, 'base_face MFS must mount to faceSocket');
+    assert.ok(rig.hairSocket.children.length >= 1, 'cabelo_base MFS must mount to hairSocket');
+    assert.ok(rig.faceSocket.children.length >= 1, 'rosto_base MFS must mount to faceSocket');
     assert.equal(rig.hairSocket.visible, true);
     assert.equal(rig.faceSocket.visible, true);
     assert.ok(assertCardinalNormals(rig.hairSocket) >= 1);
     assert.ok(assertCardinalNormals(rig.faceSocket) >= 1);
 
-    // Verify face sits flush on front of head (+Z) without sinking behind faceSocket origin
+    // Verify face sits flush on front of head (+Z) and covers 6x6 face span without sinking behind head maxZ
     rig.root.updateMatrixWorld(true);
     const faceBox = new THREE.Box3().setFromObject(rig.faceSocket);
     assert.ok(
-      faceBox.min.z >= rig.headBoundsLocal.maxZ - 0.005,
+      Math.abs(faceBox.min.z - rig.headBoundsLocal.maxZ) < 0.005,
       `bottom-back face pivot should sit flush on front head plane z=${rig.headBoundsLocal.maxZ}, got minZ=${faceBox.min.z}`,
+    );
+    assert.ok(
+      faceBox.max.z > rig.headBoundsLocal.maxZ + 0.06,
+      `3D face nose relief must protrude forward in +Z, got maxZ=${faceBox.max.z}`,
+    );
+
+    // Verify hair crown rises above head top AND sides/back wrap around skull cleanly
+    const hairBox = new THREE.Box3().setFromObject(rig.hairSocket);
+    const headTopWorld = rig.headGroup.localToWorld(
+      new THREE.Vector3(0, rig.headBoundsLocal.maxY, 0),
+    );
+    const headBottomWorld = rig.headGroup.localToWorld(
+      new THREE.Vector3(0, rig.headBoundsLocal.minY, 0),
+    );
+    assert.ok(
+      hairBox.max.y > headTopWorld.y + 0.12,
+      `cabelo_base crown must rise 2 voxels above head top (${headTopWorld.y.toFixed(3)}), got max.y=${hairBox.max.y.toFixed(3)}`,
+    );
+    assert.ok(
+      hairBox.min.y < headTopWorld.y - 0.2 && hairBox.min.y > headBottomWorld.y + 0.05,
+      `cabelo_base sides/nape must wrap around upper skull without floating above head or clipping neck, got min.y=${hairBox.min.y.toFixed(3)}`,
     );
 
     // Verify helmet equips -> hides hairSocket cleanly, unequipping restores it

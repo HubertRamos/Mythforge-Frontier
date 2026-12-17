@@ -5,8 +5,8 @@ import {
 } from './characterAssetRegistry';
 
 export const DEFAULT_BASE_BODY_ID = 'player_player_modelo';
-export const DEFAULT_BASE_HAIR_ID = 'base_hair';
-export const DEFAULT_BASE_FACE_ID = 'base_face';
+export const DEFAULT_BASE_HAIR_ID = 'cabelo_base';
+export const DEFAULT_BASE_FACE_ID = 'rosto_base';
 
 export type CharacterBaseBodyId = string;
 

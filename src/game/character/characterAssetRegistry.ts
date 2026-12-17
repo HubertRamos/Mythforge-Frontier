@@ -92,22 +92,27 @@ export function createDefaultCharacterAssetManifest(): CharacterAssetManifest {
     ],
     hair: [
       {
-        id: 'base_hair',
+        id: 'cabelo_base',
         name: 'Cabelo Base',
-        description: 'Modelo-base de cabelo (.mfs) encaixado no topo da cabeça do personagem.',
+        description:
+          'Modelo-base de cabelo (.mfs) com cavidade interna e pivô de encaixe no topo da cabeça.',
         category: 'hair',
-        path: '/assets/models/characters/player/hair/base_hair.mfs',
+        path: '/assets/models/characters/player/hair/cabelo_base.mfs',
         format: 'MYTHFORGE_MFS',
-        attachment: { ...DEFAULT_HAIR_ATTACHMENT },
+        attachment: {
+          ...DEFAULT_HAIR_ATTACHMENT,
+          pivotMode: 'mfs-pivot',
+        },
       },
     ],
     face: [
       {
-        id: 'base_face',
+        id: 'rosto_base',
         name: 'Rosto Base',
-        description: 'Modelo-base de rosto (.mfs) alinhado à face frontal da cabeça do personagem.',
+        description:
+          'Modelo-base de rosto (.mfs) com sobrancelhas, olhos, nariz e boca alinhados à frente da cabeça.',
         category: 'face',
-        path: '/assets/models/characters/player/face/base_face.mfs',
+        path: '/assets/models/characters/player/face/rosto_base.mfs',
         format: 'MYTHFORGE_MFS',
         attachment: { ...DEFAULT_FACE_ATTACHMENT },
       },
@@ -276,16 +281,22 @@ export async function loadCharacterAssetManifest(): Promise<CharacterAssetManife
     return activeManifest;
   }
 
-  manifestLoadPromise = fetch(CHARACTER_ASSETS_MANIFEST_URL)
+  manifestLoadPromise = fetch(CHARACTER_ASSETS_MANIFEST_URL, { cache: 'no-store' })
     .then((res) => {
-      if (!res.ok) return activeManifest;
+      if (!res.ok) {
+        manifestLoadPromise = null;
+        return activeManifest;
+      }
       return res.json();
     })
     .then((json) => {
       activeManifest = parseCharacterAssetManifest(json);
       return activeManifest;
     })
-    .catch(() => activeManifest);
+    .catch(() => {
+      manifestLoadPromise = null;
+      return activeManifest;
+    });
 
   return manifestLoadPromise;
 }

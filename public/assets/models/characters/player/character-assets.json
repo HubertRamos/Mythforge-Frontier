@@ -20,14 +20,14 @@
   ],
   "hair": [
     {
-      "id": "base_hair",
+      "id": "cabelo_base",
       "name": "Cabelo Base",
-      "description": "Modelo-base de cabelo (.mfs) encaixado no topo da cabeça do personagem.",
-      "path": "/assets/models/characters/player/hair/base_hair.mfs",
+      "description": "Modelo-base de cabelo (.mfs) com cavidade interna e pivô de encaixe no topo da cabeça.",
+      "path": "/assets/models/characters/player/hair/cabelo_base.mfs",
       "format": "MYTHFORGE_MFS",
       "attachment": {
         "socket": "hairSocket",
-        "pivotMode": "bottom-center",
+        "pivotMode": "mfs-pivot",
         "scaleMode": "studio_to_character",
         "scale": 1,
         "offset": { "x": 0, "y": 0, "z": 0 },
@@ -37,10 +37,10 @@
   ],
   "face": [
     {
-      "id": "base_face",
+      "id": "rosto_base",
       "name": "Rosto Base",
-      "description": "Modelo-base de rosto (.mfs) alinhado à face frontal da cabeça do personagem.",
-      "path": "/assets/models/characters/player/face/base_face.mfs",
+      "description": "Modelo-base de rosto (.mfs) com sobrancelhas, olhos, nariz e boca alinhados à frente da cabeça.",
+      "path": "/assets/models/characters/player/face/rosto_base.mfs",
       "format": "MYTHFORGE_MFS",
       "attachment": {
         "socket": "faceSocket",

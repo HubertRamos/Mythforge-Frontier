@@ -1,0 +1,442 @@
+{
+  "format": "MYTHFORGE_MFS",
+  "version": "1.4.0",
+  "projectId": "8b7e4c12-5d9a-4e3f-9b21-c4a8e7f10301",
+  "projectName": "Cabelo Base",
+  "assetType": "character",
+  "voxelUnit": 1,
+  "spatialUnit": {
+    "baseUnitCm": 0.8,
+    "label": "0,8 cm"
+  },
+  "createdAt": "2026-12-16T16:00:00.000Z",
+  "updatedAt": "2026-12-16T16:00:00.000Z",
+  "transform": {
+    "origin": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "pivot": {
+      "x": 0,
+      "y": 4,
+      "z": 0
+    },
+    "orientation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "scale": 1
+  },
+  "voxels": [
+    {
+      "id": "blk_hair_crown_top_ridge",
+      "x": -3,
+      "y": 5,
+      "z": -3,
+      "w": 6,
+      "h": 1,
+      "d": 5,
+      "color": "#5a3d2a",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_crown",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_crown_top_front",
+      "x": -2,
+      "y": 5,
+      "z": 2,
+      "w": 4,
+      "h": 1,
+      "d": 1,
+      "color": "#5a3d2a",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_crown",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_crown_base",
+      "x": -3,
+      "y": 4,
+      "z": -3,
+      "w": 6,
+      "h": 1,
+      "d": 6,
+      "color": "#4a3222",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_crown",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_crown_rim_r",
+      "x": -4,
+      "y": 4,
+      "z": -3,
+      "w": 1,
+      "h": 1,
+      "d": 5,
+      "color": "#3d281b",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_crown",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_crown_rim_l",
+      "x": 3,
+      "y": 4,
+      "z": -3,
+      "w": 1,
+      "h": 1,
+      "d": 5,
+      "color": "#3d281b",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_crown",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_crown_rim_back",
+      "x": -3,
+      "y": 4,
+      "z": -4,
+      "w": 6,
+      "h": 1,
+      "d": 1,
+      "color": "#3d281b",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_crown",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_fringe_center",
+      "x": -2,
+      "y": 4,
+      "z": 3,
+      "w": 4,
+      "h": 1,
+      "d": 1,
+      "color": "#4a3222",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_fringe",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_fringe_temple_r",
+      "x": -3,
+      "y": 3,
+      "z": 3,
+      "w": 1,
+      "h": 1,
+      "d": 1,
+      "color": "#3d281b",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_fringe",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_fringe_temple_l",
+      "x": 2,
+      "y": 3,
+      "z": 3,
+      "w": 1,
+      "h": 1,
+      "d": 1,
+      "color": "#3d281b",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_fringe",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_side_r_upper",
+      "x": -4,
+      "y": 3,
+      "z": -3,
+      "w": 1,
+      "h": 1,
+      "d": 6,
+      "color": "#3d281b",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_sides",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_side_r_mid",
+      "x": -4,
+      "y": 2,
+      "z": -3,
+      "w": 1,
+      "h": 1,
+      "d": 5,
+      "color": "#382519",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_sides",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_side_r_lower",
+      "x": -4,
+      "y": 1,
+      "z": -3,
+      "w": 1,
+      "h": 1,
+      "d": 3,
+      "color": "#332116",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_sides",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_side_l_upper",
+      "x": 3,
+      "y": 3,
+      "z": -3,
+      "w": 1,
+      "h": 1,
+      "d": 6,
+      "color": "#3d281b",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_sides",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_side_l_mid",
+      "x": 3,
+      "y": 2,
+      "z": -3,
+      "w": 1,
+      "h": 1,
+      "d": 5,
+      "color": "#382519",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_sides",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_side_l_lower",
+      "x": 3,
+      "y": 1,
+      "z": -3,
+      "w": 1,
+      "h": 1,
+      "d": 3,
+      "color": "#332116",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_sides",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_back_upper",
+      "x": -3,
+      "y": 1,
+      "z": -4,
+      "w": 6,
+      "h": 3,
+      "d": 1,
+      "color": "#382519",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_back",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_back_corner_r",
+      "x": -4,
+      "y": 2,
+      "z": -4,
+      "w": 1,
+      "h": 2,
+      "d": 1,
+      "color": "#382519",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_back",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_back_corner_l",
+      "x": 3,
+      "y": 2,
+      "z": -4,
+      "w": 1,
+      "h": 2,
+      "d": 1,
+      "color": "#382519",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_back",
+      "layerId": "layer_main"
+    },
+    {
+      "id": "blk_hair_back_nape",
+      "x": -2,
+      "y": 0,
+      "z": -4,
+      "w": 4,
+      "h": 1,
+      "d": 1,
+      "color": "#2d1d13",
+      "materialId": "mat_matte_clay",
+      "groupId": "grp_hair_back",
+      "layerId": "layer_main"
+    }
+  ],
+  "metadata": {
+    "targetGame": "MYTHFORGE FRONTIER",
+    "symmetryX": true,
+    "groups": [
+      {
+        "id": "grp_hair_crown",
+        "name": "Coroa Superior",
+        "parentId": null,
+        "visible": true,
+        "locked": false,
+        "role": "part"
+      },
+      {
+        "id": "grp_hair_fringe",
+        "name": "Franja Frontal",
+        "parentId": null,
+        "visible": true,
+        "locked": false,
+        "role": "part"
+      },
+      {
+        "id": "grp_hair_sides",
+        "name": "Laterais e Costeletas",
+        "parentId": null,
+        "visible": true,
+        "locked": false,
+        "role": "part"
+      },
+      {
+        "id": "grp_hair_back",
+        "name": "Nuca Posterior",
+        "parentId": null,
+        "visible": true,
+        "locked": false,
+        "role": "part"
+      }
+    ],
+    "layers": [
+      {
+        "id": "layer_main",
+        "name": "Camada Principal",
+        "visible": true,
+        "locked": false
+      }
+    ],
+    "materials": [
+      {
+        "id": "mat_matte_clay",
+        "name": "Fosco Padrão",
+        "baseColor": "#4a3222",
+        "roughness": 0.78,
+        "metalness": 0.03,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0,
+        "textureMapId": null
+      },
+      {
+        "id": "mat_forged_steel",
+        "name": "Aço Forjado",
+        "baseColor": "#94a3b8",
+        "roughness": 0.28,
+        "metalness": 0.86,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0,
+        "textureMapId": null
+      },
+      {
+        "id": "mat_burnished_gold",
+        "name": "Ouro Polido",
+        "baseColor": "#fde047",
+        "roughness": 0.22,
+        "metalness": 0.9,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0,
+        "textureMapId": null
+      },
+      {
+        "id": "mat_oak_wood",
+        "name": "Madeira Nobre",
+        "baseColor": "#78350f",
+        "roughness": 0.86,
+        "metalness": 0,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0,
+        "textureMapId": null
+      },
+      {
+        "id": "mat_rough_stone",
+        "name": "Pedra Bruta",
+        "baseColor": "#64748b",
+        "roughness": 0.92,
+        "metalness": 0.03,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0,
+        "textureMapId": null
+      },
+      {
+        "id": "mat_arcane_crystal",
+        "name": "Cristal Translúcido",
+        "baseColor": "#38bdf8",
+        "roughness": 0.14,
+        "metalness": 0.08,
+        "opacity": 0.62,
+        "emissive": "#0ea5e9",
+        "emissiveIntensity": 0.22,
+        "textureMapId": null
+      },
+      {
+        "id": "mat_ember_glow",
+        "name": "Runa Emissiva",
+        "baseColor": "#f97316",
+        "roughness": 0.35,
+        "metalness": 0.1,
+        "opacity": 1,
+        "emissive": "#f97316",
+        "emissiveIntensity": 0.75,
+        "textureMapId": null
+      }
+    ],
+    "colliders": [],
+    "anchors": [
+      {
+        "id": "anchor_hair_socket",
+        "kind": "socket",
+        "label": "Encaixe Topo da Cabeça (hairSocket)",
+        "position": {
+          "x": 0,
+          "y": 4,
+          "z": 0
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "direction": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        }
+      }
+    ],
+    "joints": [],
+    "skeleton": null,
+    "animations": [],
+    "categoryData": {
+      "rigProfile": "head_attachment",
+      "attachmentSocket": "hairSocket",
+      "headReferenceVoxels": {
+        "width": 6,
+        "height": 6,
+        "depth": 6
+      }
+    },
+    "extensions": {}
+  }
+}

@@ -166,7 +166,7 @@ class ExternalAssetLoader {
     }
 
     this.parsedMfsStatus.set(key, 'loading');
-    const promise = fetch(url)
+    const promise = fetch(url, { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) return null;
         const ct = res.headers.get('content-type') ?? '';
@@ -176,6 +176,7 @@ class ExternalAssetLoader {
       .then((text) => {
         if (!text) {
           this.parsedMfsStatus.set(key, 'missing');
+          this.parsedMfsPromises.delete(key);
           return null;
         }
         const parsed = parseMfsText(text);
@@ -185,6 +186,7 @@ class ExternalAssetLoader {
       })
       .catch(() => {
         this.parsedMfsStatus.set(key, 'missing');
+        this.parsedMfsPromises.delete(key);
         return null;
       });
 
@@ -293,7 +295,7 @@ class ExternalAssetLoader {
 
     // 2. Fallback: fetch original .mfs and compile on the fly
     try {
-      const res = await fetch(record.originalPath);
+      const res = await fetch(record.originalPath, { cache: 'no-store' });
       if (!res.ok) return null;
       const text = await res.text();
       const parsed = parseMfsText(text);
