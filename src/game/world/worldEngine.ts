@@ -290,9 +290,14 @@ import {
   TreeAimVisualTarget,
   WorldTerraformingRenderer,
 } from '../rendering/worldTerraformingRenderer';
-import { FaunaRenderer } from '../rendering/faunaRenderer';
+import { FaunaRenderer, FaunaRenderStats } from '../rendering/faunaRenderer';
 import { FaunaManager, FaunaSimulationStats } from '../fauna/faunaAI';
-import { FAUNA_CATALOG } from '../fauna/faunaCatalog';
+import {
+  FAUNA_CATALOG,
+  FaunaBehaviorState,
+  FaunaSpeciesId,
+} from '../fauna/faunaCatalog';
+import { FaunaBiologicalNeeds, HabitatSuitability } from '../fauna/faunaEcology';
 import { resolveFaunaKillDrops } from '../fauna/faunaDrops';
 import { FaunaActor } from '../fauna/faunaPopulation';
 import {
@@ -485,6 +490,25 @@ export interface WorldExplorerPerfHudSnapshot {
   timings: WorldPerfTimingsSnapshot;
 }
 
+export interface FaunaInspectorEntry {
+  id: string;
+  speciesId: FaunaSpeciesId;
+  speciesName: string;
+  domain: string;
+  state: FaunaBehaviorState;
+  manualOverride: FaunaBehaviorState | null;
+  distanceMeters: number;
+  hp: number;
+  maxHp: number;
+  perceivedTargetLabel: string | null;
+  habitatSuitability: HabitatSuitability;
+  needs: FaunaBiologicalNeeds;
+  mfsLoaded: boolean;
+  mfsVoxels: number;
+  mfsTriangles: number;
+  isDevSpawn: boolean;
+}
+
 export interface WorldExplorerHudSnapshot {
   seed: string;
   exploreMode: WorldExploreMode;
@@ -513,10 +537,14 @@ export interface WorldExplorerHudSnapshot {
   quadStats: QuadtreeTerrainStats;
   vegetationStats: VegetationStreamingStats;
   faunaStats: FaunaSimulationStats;
+  faunaRenderStats?: FaunaRenderStats;
   fps: number;
+  timeOfDay: number;
   atmospherePreset: AtmosphereQualityPreset;
   autoQualityEnabled: boolean;
   diagnosticsVisible: boolean;
+  faunaDevOpen: boolean;
+  faunaDebugOverlay: boolean;
   recoveryMode: boolean;
   recoveryFallbackReason: string | null;
   debugRenderStage: number | null;
@@ -999,6 +1027,7 @@ export class WorldEngine {
   private syncedSettlementLightIds = new Set<string>();
   private readonly _settlementLightsReuse: LocalLightAnchor[] = [];
   private diagnosticsVisible = false;
+  private faunaDevOpen = false;
   private mapSystem: WorldMapSystem;
   private mapOpen = false;
   private lastMapProbeX = Number.NaN;
@@ -1283,9 +1312,10 @@ export class WorldEngine {
     this.faunaManager = new FaunaManager(this.world, {
       x: initialSpawn.x,
       z: initialSpawn.z,
-      radius: 10,
+      radius: 22,
     });
     this.faunaRenderer = new FaunaRenderer(this.scene);
+    void externalAssetLoader.preloadCreatures();
     this.terraformingRenderer = new WorldTerraformingRenderer(this.scene);
     this.resourceNodeRenderer = new ResourceNodeRenderer(this.scene);
     this.workbenchRenderer = new WorkbenchRenderer(this.scene);
@@ -1609,6 +1639,12 @@ export class WorldEngine {
       if (e.code === 'F3' && !e.repeat) {
         e.preventDefault();
         this.toggleDiagnostics();
+        return;
+      }
+
+      if (e.code === 'F4' && !e.repeat) {
+        e.preventDefault();
+        this.toggleFaunaDevPanel();
         return;
       }
 
@@ -2716,7 +2752,7 @@ export class WorldEngine {
     this.faunaManager = new FaunaManager(this.world, {
       x: nextSpawn.x,
       z: nextSpawn.z,
-      radius: 10,
+      radius: 22,
     });
 
     if (this.isFreeBuildMode()) {
@@ -3120,6 +3156,192 @@ export class WorldEngine {
 
   public toggleDiagnostics(): void {
     this.setDiagnosticsVisible(!this.diagnosticsVisible);
+  }
+
+  public isFaunaDevOpen(): boolean {
+    return this.faunaDevOpen;
+  }
+
+  public setFaunaDevOpen(open: boolean): void {
+    if (this.faunaDevOpen === open) return;
+    this.faunaDevOpen = open;
+    this.emitSnapshot(true);
+  }
+
+  public toggleFaunaDevPanel(): void {
+    this.setFaunaDevOpen(!this.faunaDevOpen);
+  }
+
+  public setFaunaDebugOverlayEnabled(enabled: boolean): void {
+    this.faunaRenderer.setDebugOverlayEnabled(enabled);
+    this.emitSnapshot(true);
+  }
+
+  public setFaunaAiPaused(paused: boolean): void {
+    this.faunaManager.setPaused(paused);
+    this.emitSnapshot(true);
+  }
+
+  private getDevReferenceAnchor(): { x: number; z: number; yaw: number } {
+    const activeCam =
+      this.exploreMode === 'character' ? this.isoCamera.camera : this.cameraController.camera;
+    activeCam.getWorldDirection(this._camDirTmp);
+    const camYaw = Math.atan2(this._camDirTmp.x, this._camDirTmp.z);
+    if (this.exploreMode === 'character' && this.characterSpawned) {
+      return {
+        x: this.player.movement.x,
+        z: this.player.movement.z,
+        yaw: camYaw,
+      };
+    }
+    return { x: activeCam.position.x, z: activeCam.position.z, yaw: camYaw };
+  }
+
+  public spawnDevFauna(
+    speciesId: FaunaSpeciesId,
+    distMeters = 7.5,
+    opts?: {
+      hunger?: number;
+      thirst?: number;
+      fatigue?: number;
+      initialState?: FaunaBehaviorState;
+    },
+  ): FaunaActor {
+    const anchor = this.getDevReferenceAnchor();
+    const fx = Math.sin(anchor.yaw);
+    const fz = Math.cos(anchor.yaw);
+    const rx = fz;
+    const rz = -fx;
+
+    // Fan sequential dev spawns across a clear arc in front of the view so species never overlap
+    let devCount = 0;
+    for (const a of this.faunaManager.getAllActors()) {
+      if (a.isDevSpawn) devCount++;
+    }
+    const slotOffsets = [0, -2.8, 2.8, -5.4, 5.4, -1.5, 1.5, -4.0, 4.0];
+    const latOffset = slotOffsets[devCount % slotOffsets.length];
+    const depthOffset = Math.floor(devCount / 3) * 2.4;
+    const sx = anchor.x + fx * (distMeters + depthOffset) + rx * latOffset;
+    const sz = anchor.z + fz * (distMeters + depthOffset) + rz * latOffset;
+
+    const actor = this.faunaManager.spawnActorNear(speciesId, sx, sz, {
+      ...opts,
+      yaw: anchor.yaw + Math.PI * 0.72,
+      isDevSpawn: true,
+    });
+    if (actor.domain === 'flying' && actor.state !== 'perch') {
+      const ground = this.world.getElevationAt(actor.x, actor.z) + 1;
+      actor.y = ground + 4.4;
+      actor.homeY = actor.y;
+    }
+    this.emitSnapshot(true);
+    return actor;
+  }
+
+  public spawnDevEcosystemScenario(
+    scenario: 'wolf_vs_deer' | 'eagle_vs_hare' | 'bear_river' | 'deer_herd' | 'boar_pack',
+  ): void {
+    const anchor = this.getDevReferenceAnchor();
+    const fx = Math.sin(anchor.yaw);
+    const fz = Math.cos(anchor.yaw);
+    const rx = fz;
+    const rz = -fx;
+
+    if (scenario === 'wolf_vs_deer') {
+      this.faunaManager.spawnActorNear('meadow_stag', anchor.x + fx * 12, anchor.z + fz * 12, {
+        initialState: 'forage',
+      });
+      this.faunaManager.spawnActorNear(
+        'timber_wolf',
+        anchor.x + fx * 22 + rx * 4,
+        anchor.z + fz * 22 + rz * 4,
+        { hunger: 85, initialState: 'hunt' },
+      );
+      this.faunaManager.spawnActorNear(
+        'timber_wolf',
+        anchor.x + fx * 24 - rx * 4,
+        anchor.z + fz * 24 - rz * 4,
+        { hunger: 85, initialState: 'hunt' },
+      );
+    } else if (scenario === 'eagle_vs_hare') {
+      this.faunaManager.spawnActorNear('meadow_hare', anchor.x + fx * 10, anchor.z + fz * 10, {
+        initialState: 'forage',
+      });
+      this.faunaManager.spawnActorNear('highland_eagle', anchor.x + fx * 14, anchor.z + fz * 14, {
+        hunger: 85,
+        initialState: 'fly',
+      });
+    } else if (scenario === 'bear_river') {
+      this.faunaManager.spawnActorNear('brown_bear', anchor.x + fx * 12, anchor.z + fz * 12, {
+        hunger: 75,
+        thirst: 75,
+        initialState: 'forage',
+      });
+    } else if (scenario === 'deer_herd') {
+      for (let i = -1; i <= 1; i++) {
+        this.faunaManager.spawnActorNear(
+          'meadow_stag',
+          anchor.x + fx * (11 + Math.abs(i) * 2) + rx * i * 3.5,
+          anchor.z + fz * (11 + Math.abs(i) * 2) + rz * i * 3.5,
+          { groupId: 'dev_deer_herd', initialState: 'forage' },
+        );
+      }
+    } else if (scenario === 'boar_pack') {
+      for (let i = 0; i < 2; i++) {
+        this.faunaManager.spawnActorNear(
+          'wild_boar',
+          anchor.x + fx * 11 + rx * (i === 0 ? -2.2 : 2.2),
+          anchor.z + fz * 11 + rz * (i === 0 ? -2.2 : 2.2),
+          { groupId: 'dev_boar_sounder', initialState: 'forage' },
+        );
+      }
+    }
+    this.emitSnapshot(true);
+  }
+
+  public setDevFaunaOverride(actorId: string, state: FaunaBehaviorState | null): boolean {
+    const ok = this.faunaManager.setActorStateOverride(actorId, state);
+    this.emitSnapshot(true);
+    return ok;
+  }
+
+  public clearDevFauna(): number {
+    const removed = this.faunaManager.despawnDevActors();
+    this.emitSnapshot(true);
+    return removed;
+  }
+
+  public getFaunaInspectorList(maxCount = 16): FaunaInspectorEntry[] {
+    const anchor = this.getDevReferenceAnchor();
+    const list: FaunaInspectorEntry[] = [];
+    for (const actor of this.faunaManager.getAllActors()) {
+      if (!actor.alive || actor.tier === 'far') continue;
+      const dist = Math.hypot(actor.x - anchor.x, actor.z - anchor.z);
+      if (dist > 78) continue;
+      const sp = FAUNA_CATALOG[actor.speciesId];
+      const tpl = this.faunaRenderer.getTemplateStats(actor.speciesId);
+      list.push({
+        id: actor.id,
+        speciesId: actor.speciesId,
+        speciesName: sp.name,
+        domain: actor.domain,
+        state: actor.state,
+        manualOverride: actor.manualStateOverride,
+        distanceMeters: Number(dist.toFixed(1)),
+        hp: Math.round(actor.hp),
+        maxHp: actor.maxHp,
+        perceivedTargetLabel: actor.perceivedTargetLabel,
+        habitatSuitability: actor.habitatSuitability,
+        needs: { ...actor.needs },
+        mfsLoaded: tpl.loaded,
+        mfsVoxels: tpl.voxels,
+        mfsTriangles: tpl.triangles,
+        isDevSpawn: Boolean(actor.isDevSpawn),
+      });
+    }
+    list.sort((a, b) => a.distanceMeters - b.distanceMeters);
+    if (list.length > maxCount) list.length = maxCount;
+    return list;
   }
 
   public isAutoQualityEnabled(): boolean {
@@ -6157,6 +6379,7 @@ export class WorldEngine {
       this.elapsedSeconds,
       this.terrainHeightAt,
       this.isSoftwareGl,
+      this.atmosphere.getTimeOfDay(),
     );
     this._stepFaunaCpuMs += performance.now() - faunaT0;
 
@@ -7837,6 +8060,7 @@ export class WorldEngine {
           elapsed,
           undefined,
           this.isSoftwareGl,
+          this.atmosphere.getTimeOfDay(),
         );
       }
     }
@@ -8360,10 +8584,17 @@ export class WorldEngine {
       quadStats: { ...this.quadTerrain.stats },
       vegetationStats: { ...this.vegetationStreamer.stats },
       faunaStats: { ...this.faunaManager.stats },
+      faunaRenderStats: {
+        ...this.faunaRenderer.stats,
+        missingMfsSpecies: [...this.faunaRenderer.stats.missingMfsSpecies],
+      },
       fps: Math.round(this.fpsAvg),
+      timeOfDay: this.atmosphere.getTimeOfDay(),
       atmospherePreset: this.atmosphere.getQualityConfig().preset,
       autoQualityEnabled: this.qualityController.isAutoEnabled(),
       diagnosticsVisible: this.diagnosticsVisible,
+      faunaDevOpen: this.faunaDevOpen,
+      faunaDebugOverlay: this.faunaRenderer.isDebugOverlayEnabled(),
       recoveryMode: this.isVisualRecoveryMode(),
       recoveryFallbackReason: this.postProcessing.stats.recoveryFallbackReason,
       debugRenderStage: this.debugRenderStage,

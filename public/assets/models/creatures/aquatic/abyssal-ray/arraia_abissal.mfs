@@ -1,0 +1,553 @@
+{
+  "format": "MYTHFORGE_MFS",
+  "version": "1.4.0",
+  "projectId": "mfs-creature-abyssal_leviathan_ray",
+  "projectName": "Arraia Abissal",
+  "assetType": "creature",
+  "voxelUnit": 1,
+  "spatialUnit": {
+    "baseUnitCm": 8,
+    "label": "8 cm"
+  },
+  "createdAt": "2026-12-16T00:00:00.000Z",
+  "updatedAt": "2026-12-16T00:00:00.000Z",
+  "transform": {
+    "origin": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "pivot": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "orientation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "scale": 1
+  },
+  "voxels": [
+    {
+      "id": "vox_arraia_abissal_1",
+      "x": -3,
+      "y": 1,
+      "z": -5,
+      "w": 6,
+      "h": 3,
+      "d": 11,
+      "color": "#162942",
+      "materialId": "mat_body",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_arraia_abissal_2",
+      "x": -2,
+      "y": 4,
+      "z": 2,
+      "w": 1,
+      "h": 1,
+      "d": 2,
+      "color": "#22d3ee",
+      "materialId": "mat_glow",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_arraia_abissal_3",
+      "x": 1,
+      "y": 4,
+      "z": 2,
+      "w": 1,
+      "h": 1,
+      "d": 2,
+      "color": "#22d3ee",
+      "materialId": "mat_glow",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_arraia_abissal_4",
+      "x": -11,
+      "y": 1,
+      "z": -3,
+      "w": 8,
+      "h": 1,
+      "d": 7,
+      "color": "#0f1a2b",
+      "materialId": "mat_body",
+      "groupId": "grp_wing_inner_l",
+      "layerId": "layer_main",
+      "jointComponentId": "wing_inner_l"
+    },
+    {
+      "id": "vox_arraia_abissal_5",
+      "x": -12,
+      "y": 1,
+      "z": -2,
+      "w": 1,
+      "h": 1,
+      "d": 4,
+      "color": "#22d3ee",
+      "materialId": "mat_glow",
+      "groupId": "grp_wing_inner_l",
+      "layerId": "layer_main",
+      "jointComponentId": "wing_inner_l"
+    },
+    {
+      "id": "vox_arraia_abissal_6",
+      "x": 3,
+      "y": 1,
+      "z": -3,
+      "w": 8,
+      "h": 1,
+      "d": 7,
+      "color": "#0f1a2b",
+      "materialId": "mat_body",
+      "groupId": "grp_wing_inner_r",
+      "layerId": "layer_main",
+      "jointComponentId": "wing_inner_r"
+    },
+    {
+      "id": "vox_arraia_abissal_7",
+      "x": 11,
+      "y": 1,
+      "z": -2,
+      "w": 1,
+      "h": 1,
+      "d": 4,
+      "color": "#22d3ee",
+      "materialId": "mat_glow",
+      "groupId": "grp_wing_inner_r",
+      "layerId": "layer_main",
+      "jointComponentId": "wing_inner_r"
+    },
+    {
+      "id": "vox_arraia_abissal_8",
+      "x": -1,
+      "y": 1,
+      "z": -13,
+      "w": 2,
+      "h": 1,
+      "d": 8,
+      "color": "#22d3ee",
+      "materialId": "mat_glow",
+      "groupId": "grp_tail",
+      "layerId": "layer_main",
+      "jointComponentId": "tail"
+    }
+  ],
+  "metadata": {
+    "targetGame": "MYTHFORGE FRONTIER",
+    "symmetryX": true,
+    "materials": [
+      {
+        "id": "mat_body",
+        "name": "Couro Abissal",
+        "roughness": 0.36,
+        "metalness": 0.08,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0
+      },
+      {
+        "id": "mat_glow",
+        "name": "Bioluminescência",
+        "roughness": 0.25,
+        "metalness": 0.1,
+        "opacity": 1,
+        "emissive": "#06b6d4",
+        "emissiveIntensity": 0.9
+      }
+    ],
+    "layers": [
+      {
+        "id": "layer_main",
+        "name": "Principal",
+        "visible": true,
+        "locked": false
+      }
+    ],
+    "groups": [
+      {
+        "id": "grp_torso",
+        "name": "Corpo",
+        "parentId": null,
+        "visible": true,
+        "locked": false,
+        "role": "torso",
+        "jointComponentId": "torso"
+      },
+      {
+        "id": "grp_wing_inner_l",
+        "name": "Asa Esq",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "wing_inner_l",
+        "jointComponentId": "wing_inner_l"
+      },
+      {
+        "id": "grp_wing_inner_r",
+        "name": "Asa Dir",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "wing_inner_r",
+        "jointComponentId": "wing_inner_r"
+      },
+      {
+        "id": "grp_tail",
+        "name": "Cauda",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "tail",
+        "jointComponentId": "tail"
+      }
+    ],
+    "joints": [
+      {
+        "id": "torso",
+        "name": "Corpo",
+        "parentJointId": null,
+        "componentId": "torso",
+        "pivot": {
+          "x": 0,
+          "y": 2,
+          "z": 0
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "wing_inner_l",
+        "name": "Asa Esq",
+        "parentJointId": "torso",
+        "componentId": "wing_inner_l",
+        "pivot": {
+          "x": -3,
+          "y": 2,
+          "z": 0
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "wing_inner_r",
+        "name": "Asa Dir",
+        "parentJointId": "torso",
+        "componentId": "wing_inner_r",
+        "pivot": {
+          "x": 3,
+          "y": 2,
+          "z": 0
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "tail",
+        "name": "Cauda",
+        "parentJointId": "torso",
+        "componentId": "tail",
+        "pivot": {
+          "x": 0,
+          "y": 2,
+          "z": -5
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      }
+    ],
+    "skeleton": {
+      "rootJointId": "torso",
+      "joints": [
+        {
+          "id": "torso",
+          "name": "Corpo",
+          "parentJointId": null,
+          "componentId": "torso",
+          "pivot": {
+            "x": 0,
+            "y": 2,
+            "z": 0
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "wing_inner_l",
+          "name": "Asa Esq",
+          "parentJointId": "torso",
+          "componentId": "wing_inner_l",
+          "pivot": {
+            "x": -3,
+            "y": 2,
+            "z": 0
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "wing_inner_r",
+          "name": "Asa Dir",
+          "parentJointId": "torso",
+          "componentId": "wing_inner_r",
+          "pivot": {
+            "x": 3,
+            "y": 2,
+            "z": 0
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "tail",
+          "name": "Cauda",
+          "parentJointId": "torso",
+          "componentId": "tail",
+          "pivot": {
+            "x": 0,
+            "y": 2,
+            "z": -5
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        }
+      ]
+    },
+    "anchors": [],
+    "colliders": [
+      {
+        "id": "col_body",
+        "shape": "capsule",
+        "center": {
+          "x": 0,
+          "y": 2,
+          "z": 0
+        },
+        "size": {
+          "x": 16,
+          "y": 5,
+          "z": 14
+        }
+      }
+    ],
+    "animations": [
+      {
+        "id": "idle",
+        "name": "Idle",
+        "loop": true
+      },
+      {
+        "id": "walk",
+        "name": "Walk",
+        "loop": true
+      },
+      {
+        "id": "run",
+        "name": "Run",
+        "loop": true
+      },
+      {
+        "id": "forage",
+        "name": "Forage",
+        "loop": true
+      },
+      {
+        "id": "rest",
+        "name": "Rest",
+        "loop": true
+      }
+    ],
+    "categoryData": {
+      "speciesId": "abyssal_leviathan_ray",
+      "rigProfile": "aquatic_ray_v1",
+      "domain": "aquatic",
+      "prepareJoints": true
+    }
+  }
+}

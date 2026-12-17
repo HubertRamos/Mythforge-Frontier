@@ -1,0 +1,632 @@
+{
+  "format": "MYTHFORGE_MFS",
+  "version": "1.4.0",
+  "projectId": "mfs-creature-marsh_toad",
+  "projectName": "Sapo dos Pântanos",
+  "assetType": "creature",
+  "voxelUnit": 1,
+  "spatialUnit": {
+    "baseUnitCm": 5.5,
+    "label": "5.5 cm"
+  },
+  "createdAt": "2026-12-16T00:00:00.000Z",
+  "updatedAt": "2026-12-16T00:00:00.000Z",
+  "transform": {
+    "origin": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "pivot": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "orientation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "scale": 1
+  },
+  "voxels": [
+    {
+      "id": "vox_sapo_pantano_1",
+      "x": -3,
+      "y": 1,
+      "z": -3,
+      "w": 6,
+      "h": 4,
+      "d": 6,
+      "color": "#4b6e3c",
+      "materialId": "mat_skin",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_sapo_pantano_2",
+      "x": -2,
+      "y": 1,
+      "z": 1,
+      "w": 4,
+      "h": 2,
+      "d": 3,
+      "color": "#99a966",
+      "materialId": "mat_skin",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_sapo_pantano_3",
+      "x": -2,
+      "y": 5,
+      "z": 2,
+      "w": 1,
+      "h": 2,
+      "d": 2,
+      "color": "#2e4526",
+      "materialId": "mat_eyes",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_sapo_pantano_4",
+      "x": 1,
+      "y": 5,
+      "z": 2,
+      "w": 1,
+      "h": 2,
+      "d": 2,
+      "color": "#2e4526",
+      "materialId": "mat_eyes",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_sapo_pantano_5",
+      "x": -4,
+      "y": 0,
+      "z": 2,
+      "w": 1,
+      "h": 2,
+      "d": 2,
+      "color": "#4b6e3c",
+      "materialId": "mat_skin",
+      "groupId": "grp_upper_leg_fl",
+      "layerId": "layer_main",
+      "jointComponentId": "upper_leg_fl"
+    },
+    {
+      "id": "vox_sapo_pantano_6",
+      "x": 3,
+      "y": 0,
+      "z": 2,
+      "w": 1,
+      "h": 2,
+      "d": 2,
+      "color": "#4b6e3c",
+      "materialId": "mat_skin",
+      "groupId": "grp_upper_leg_fr",
+      "layerId": "layer_main",
+      "jointComponentId": "upper_leg_fr"
+    },
+    {
+      "id": "vox_sapo_pantano_7",
+      "x": -4,
+      "y": 0,
+      "z": -4,
+      "w": 2,
+      "h": 3,
+      "d": 3,
+      "color": "#99a966",
+      "materialId": "mat_skin",
+      "groupId": "grp_upper_leg_bl",
+      "layerId": "layer_main",
+      "jointComponentId": "upper_leg_bl"
+    },
+    {
+      "id": "vox_sapo_pantano_8",
+      "x": 2,
+      "y": 0,
+      "z": -4,
+      "w": 2,
+      "h": 3,
+      "d": 3,
+      "color": "#99a966",
+      "materialId": "mat_skin",
+      "groupId": "grp_upper_leg_br",
+      "layerId": "layer_main",
+      "jointComponentId": "upper_leg_br"
+    }
+  ],
+  "metadata": {
+    "targetGame": "MYTHFORGE FRONTIER",
+    "symmetryX": true,
+    "materials": [
+      {
+        "id": "mat_skin",
+        "name": "Pele Anfíbia",
+        "roughness": 0.55,
+        "metalness": 0.04,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0
+      },
+      {
+        "id": "mat_eyes",
+        "name": "Olhos",
+        "roughness": 0.2,
+        "metalness": 0.1,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0
+      }
+    ],
+    "layers": [
+      {
+        "id": "layer_main",
+        "name": "Principal",
+        "visible": true,
+        "locked": false
+      }
+    ],
+    "groups": [
+      {
+        "id": "grp_torso",
+        "name": "Corpo",
+        "parentId": null,
+        "visible": true,
+        "locked": false,
+        "role": "torso",
+        "jointComponentId": "torso"
+      },
+      {
+        "id": "grp_upper_leg_fl",
+        "name": "Pata DE",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "upper_leg_fl",
+        "jointComponentId": "upper_leg_fl"
+      },
+      {
+        "id": "grp_upper_leg_fr",
+        "name": "Pata DD",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "upper_leg_fr",
+        "jointComponentId": "upper_leg_fr"
+      },
+      {
+        "id": "grp_upper_leg_bl",
+        "name": "Pata TE",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "upper_leg_bl",
+        "jointComponentId": "upper_leg_bl"
+      },
+      {
+        "id": "grp_upper_leg_br",
+        "name": "Pata TD",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "upper_leg_br",
+        "jointComponentId": "upper_leg_br"
+      }
+    ],
+    "joints": [
+      {
+        "id": "torso",
+        "name": "Corpo",
+        "parentJointId": null,
+        "componentId": "torso",
+        "pivot": {
+          "x": 0,
+          "y": 3,
+          "z": 0
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "upper_leg_fl",
+        "name": "Pata DE",
+        "parentJointId": "torso",
+        "componentId": "upper_leg_fl",
+        "pivot": {
+          "x": -3,
+          "y": 2,
+          "z": 2
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "upper_leg_fr",
+        "name": "Pata DD",
+        "parentJointId": "torso",
+        "componentId": "upper_leg_fr",
+        "pivot": {
+          "x": 3,
+          "y": 2,
+          "z": 2
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "upper_leg_bl",
+        "name": "Pata TE",
+        "parentJointId": "torso",
+        "componentId": "upper_leg_bl",
+        "pivot": {
+          "x": -3,
+          "y": 2,
+          "z": -2
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "upper_leg_br",
+        "name": "Pata TD",
+        "parentJointId": "torso",
+        "componentId": "upper_leg_br",
+        "pivot": {
+          "x": 3,
+          "y": 2,
+          "z": -2
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      }
+    ],
+    "skeleton": {
+      "rootJointId": "torso",
+      "joints": [
+        {
+          "id": "torso",
+          "name": "Corpo",
+          "parentJointId": null,
+          "componentId": "torso",
+          "pivot": {
+            "x": 0,
+            "y": 3,
+            "z": 0
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "upper_leg_fl",
+          "name": "Pata DE",
+          "parentJointId": "torso",
+          "componentId": "upper_leg_fl",
+          "pivot": {
+            "x": -3,
+            "y": 2,
+            "z": 2
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "upper_leg_fr",
+          "name": "Pata DD",
+          "parentJointId": "torso",
+          "componentId": "upper_leg_fr",
+          "pivot": {
+            "x": 3,
+            "y": 2,
+            "z": 2
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "upper_leg_bl",
+          "name": "Pata TE",
+          "parentJointId": "torso",
+          "componentId": "upper_leg_bl",
+          "pivot": {
+            "x": -3,
+            "y": 2,
+            "z": -2
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "upper_leg_br",
+          "name": "Pata TD",
+          "parentJointId": "torso",
+          "componentId": "upper_leg_br",
+          "pivot": {
+            "x": 3,
+            "y": 2,
+            "z": -2
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        }
+      ]
+    },
+    "anchors": [],
+    "colliders": [
+      {
+        "id": "col_body",
+        "shape": "capsule",
+        "center": {
+          "x": 0,
+          "y": 3,
+          "z": 0
+        },
+        "size": {
+          "x": 8,
+          "y": 7,
+          "z": 8
+        }
+      }
+    ],
+    "animations": [
+      {
+        "id": "idle",
+        "name": "Idle",
+        "loop": true
+      },
+      {
+        "id": "walk",
+        "name": "Walk",
+        "loop": true
+      },
+      {
+        "id": "run",
+        "name": "Run",
+        "loop": true
+      },
+      {
+        "id": "forage",
+        "name": "Forage",
+        "loop": true
+      },
+      {
+        "id": "rest",
+        "name": "Rest",
+        "loop": true
+      }
+    ],
+    "categoryData": {
+      "speciesId": "marsh_toad",
+      "rigProfile": "amphibian_toad_v1",
+      "domain": "terrestrial",
+      "prepareJoints": true
+    }
+  }
+}

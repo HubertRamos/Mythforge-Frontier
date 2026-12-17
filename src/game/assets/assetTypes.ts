@@ -13,6 +13,12 @@ export type OfficialAssetCategory =
 export type OfficialAssetSubcategory =
   | 'consumables'
   | 'resources'
+  | 'herbivores'
+  | 'predators'
+  | 'amphibians'
+  | 'birds'
+  | 'aquatic'
+  | 'extraordinary'
   | 'general';
 
 export const OFFICIAL_ASSET_DIRECTORIES: readonly string[] = [
@@ -23,6 +29,30 @@ export const OFFICIAL_ASSET_DIRECTORIES: readonly string[] = [
   'characters/player/hair',
   'characters/player/equipment',
   'creatures',
+  'creatures/herbivores',
+  'creatures/herbivores/deer',
+  'creatures/herbivores/boar',
+  'creatures/herbivores/hare',
+  'creatures/herbivores/aurochs',
+  'creatures/predators',
+  'creatures/predators/wolf',
+  'creatures/predators/bear',
+  'creatures/predators/stalker',
+  'creatures/predators/birds',
+  'creatures/predators/birds/eagle',
+  'creatures/amphibians',
+  'creatures/amphibians/toad',
+  'creatures/birds',
+  'creatures/birds/songbird',
+  'creatures/birds/gull',
+  'creatures/aquatic',
+  'creatures/aquatic/trout',
+  'creatures/aquatic/reef-fish',
+  'creatures/aquatic/shark',
+  'creatures/aquatic/abyssal-ray',
+  'creatures/extraordinary',
+  'creatures/extraordinary/golem',
+  'creatures/extraordinary/wyvern',
   'weapons',
   'tools',
   'armor',

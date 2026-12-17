@@ -319,9 +319,9 @@ test('All non-tree vegetation species, rock nodes, geological strata, fauna, and
     assert.ok(getItemDefinition(d.itemId), `Invalid geo drop "${d.itemId}"`);
   }
 
-  // 5. All 14 fauna species + Sentinel drops
+  // 5. All 17 fauna species + Sentinel drops
   const faunaIds = Object.keys(FAUNA_CATALOG) as (keyof typeof FAUNA_CATALOG)[];
-  assert.equal(faunaIds.length, 14);
+  assert.equal(faunaIds.length, 17);
   for (const sp of faunaIds) {
     assert.ok(FAUNA_DROP_TABLES[sp].length >= 2, `${sp} must have >=2 drop entries`);
     const normalDrops = resolveFaunaKillDrops(sp, 11, 19, false);

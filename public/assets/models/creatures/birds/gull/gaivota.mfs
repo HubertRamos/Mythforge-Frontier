@@ -1,0 +1,790 @@
+{
+  "format": "MYTHFORGE_MFS",
+  "version": "1.4.0",
+  "projectId": "mfs-creature-coastal_gull",
+  "projectName": "Gaivota Costeira",
+  "assetType": "creature",
+  "voxelUnit": 1,
+  "spatialUnit": {
+    "baseUnitCm": 4.2,
+    "label": "4.2 cm"
+  },
+  "createdAt": "2026-12-16T00:00:00.000Z",
+  "updatedAt": "2026-12-16T00:00:00.000Z",
+  "transform": {
+    "origin": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "pivot": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "orientation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "scale": 1
+  },
+  "voxels": [
+    {
+      "id": "vox_gaivota_1",
+      "x": -2,
+      "y": 1,
+      "z": -4,
+      "w": 4,
+      "h": 3,
+      "d": 8,
+      "color": "#f1f5f9",
+      "materialId": "mat_plumage",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_gaivota_2",
+      "x": -1,
+      "y": 3,
+      "z": 4,
+      "w": 3,
+      "h": 3,
+      "d": 3,
+      "color": "#94a3b8",
+      "materialId": "mat_plumage",
+      "groupId": "grp_head",
+      "layerId": "layer_main",
+      "jointComponentId": "head"
+    },
+    {
+      "id": "vox_gaivota_3",
+      "x": 0,
+      "y": 3,
+      "z": 7,
+      "w": 1,
+      "h": 1,
+      "d": 2,
+      "color": "#f59e0b",
+      "materialId": "mat_accent",
+      "groupId": "grp_head",
+      "layerId": "layer_main",
+      "jointComponentId": "head"
+    },
+    {
+      "id": "vox_gaivota_4",
+      "x": -2,
+      "y": 3,
+      "z": -8,
+      "w": 4,
+      "h": 1,
+      "d": 4,
+      "color": "#f1f5f9",
+      "materialId": "mat_plumage",
+      "groupId": "grp_tail",
+      "layerId": "layer_main",
+      "jointComponentId": "tail"
+    },
+    {
+      "id": "vox_gaivota_5",
+      "x": -6,
+      "y": 4,
+      "z": -2,
+      "w": 4,
+      "h": 1,
+      "d": 4,
+      "color": "#94a3b8",
+      "materialId": "mat_plumage",
+      "groupId": "grp_wing_inner_l",
+      "layerId": "layer_main",
+      "jointComponentId": "wing_inner_l"
+    },
+    {
+      "id": "vox_gaivota_6",
+      "x": -11,
+      "y": 4,
+      "z": -2,
+      "w": 5,
+      "h": 1,
+      "d": 3,
+      "color": "#f59e0b",
+      "materialId": "mat_accent",
+      "groupId": "grp_wing_outer_l",
+      "layerId": "layer_main",
+      "jointComponentId": "wing_outer_l"
+    },
+    {
+      "id": "vox_gaivota_7",
+      "x": 2,
+      "y": 4,
+      "z": -2,
+      "w": 4,
+      "h": 1,
+      "d": 4,
+      "color": "#94a3b8",
+      "materialId": "mat_plumage",
+      "groupId": "grp_wing_inner_r",
+      "layerId": "layer_main",
+      "jointComponentId": "wing_inner_r"
+    },
+    {
+      "id": "vox_gaivota_8",
+      "x": 6,
+      "y": 4,
+      "z": -2,
+      "w": 5,
+      "h": 1,
+      "d": 3,
+      "color": "#f59e0b",
+      "materialId": "mat_accent",
+      "groupId": "grp_wing_outer_r",
+      "layerId": "layer_main",
+      "jointComponentId": "wing_outer_r"
+    }
+  ],
+  "metadata": {
+    "targetGame": "MYTHFORGE FRONTIER",
+    "symmetryX": true,
+    "materials": [
+      {
+        "id": "mat_plumage",
+        "name": "Plumagem",
+        "roughness": 0.72,
+        "metalness": 0.05,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0
+      },
+      {
+        "id": "mat_accent",
+        "name": "Detalhes",
+        "roughness": 0.45,
+        "metalness": 0.1,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0
+      }
+    ],
+    "layers": [
+      {
+        "id": "layer_main",
+        "name": "Principal",
+        "visible": true,
+        "locked": false
+      }
+    ],
+    "groups": [
+      {
+        "id": "grp_torso",
+        "name": "Tronco",
+        "parentId": null,
+        "visible": true,
+        "locked": false,
+        "role": "torso",
+        "jointComponentId": "torso"
+      },
+      {
+        "id": "grp_head",
+        "name": "Cabeça",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "head",
+        "jointComponentId": "head"
+      },
+      {
+        "id": "grp_tail",
+        "name": "Cauda",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "tail",
+        "jointComponentId": "tail"
+      },
+      {
+        "id": "grp_wing_inner_l",
+        "name": "Asa Int Esq",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "wing_inner_l",
+        "jointComponentId": "wing_inner_l"
+      },
+      {
+        "id": "grp_wing_outer_l",
+        "name": "Asa Ext Esq",
+        "parentId": "grp_wing_inner_l",
+        "visible": true,
+        "locked": false,
+        "role": "wing_outer_l",
+        "jointComponentId": "wing_outer_l"
+      },
+      {
+        "id": "grp_wing_inner_r",
+        "name": "Asa Int Dir",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "wing_inner_r",
+        "jointComponentId": "wing_inner_r"
+      },
+      {
+        "id": "grp_wing_outer_r",
+        "name": "Asa Ext Dir",
+        "parentId": "grp_wing_inner_r",
+        "visible": true,
+        "locked": false,
+        "role": "wing_outer_r",
+        "jointComponentId": "wing_outer_r"
+      }
+    ],
+    "joints": [
+      {
+        "id": "torso",
+        "name": "Tronco",
+        "parentJointId": null,
+        "componentId": "torso",
+        "pivot": {
+          "x": 0,
+          "y": 3,
+          "z": 0
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "head",
+        "name": "Cabeça",
+        "parentJointId": "torso",
+        "componentId": "head",
+        "pivot": {
+          "x": 0,
+          "y": 4,
+          "z": 4
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "tail",
+        "name": "Cauda",
+        "parentJointId": "torso",
+        "componentId": "tail",
+        "pivot": {
+          "x": 0,
+          "y": 3,
+          "z": -4
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "wing_inner_l",
+        "name": "Asa Int Esq",
+        "parentJointId": "torso",
+        "componentId": "wing_inner_l",
+        "pivot": {
+          "x": -2,
+          "y": 4,
+          "z": 0
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "wing_outer_l",
+        "name": "Asa Ext Esq",
+        "parentJointId": "wing_inner_l",
+        "componentId": "wing_outer_l",
+        "pivot": {
+          "x": -6,
+          "y": 4,
+          "z": 0
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "wing_inner_r",
+        "name": "Asa Int Dir",
+        "parentJointId": "torso",
+        "componentId": "wing_inner_r",
+        "pivot": {
+          "x": 2,
+          "y": 4,
+          "z": 0
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "wing_outer_r",
+        "name": "Asa Ext Dir",
+        "parentJointId": "wing_inner_r",
+        "componentId": "wing_outer_r",
+        "pivot": {
+          "x": 6,
+          "y": 4,
+          "z": 0
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      }
+    ],
+    "skeleton": {
+      "rootJointId": "torso",
+      "joints": [
+        {
+          "id": "torso",
+          "name": "Tronco",
+          "parentJointId": null,
+          "componentId": "torso",
+          "pivot": {
+            "x": 0,
+            "y": 3,
+            "z": 0
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "head",
+          "name": "Cabeça",
+          "parentJointId": "torso",
+          "componentId": "head",
+          "pivot": {
+            "x": 0,
+            "y": 4,
+            "z": 4
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "tail",
+          "name": "Cauda",
+          "parentJointId": "torso",
+          "componentId": "tail",
+          "pivot": {
+            "x": 0,
+            "y": 3,
+            "z": -4
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "wing_inner_l",
+          "name": "Asa Int Esq",
+          "parentJointId": "torso",
+          "componentId": "wing_inner_l",
+          "pivot": {
+            "x": -2,
+            "y": 4,
+            "z": 0
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "wing_outer_l",
+          "name": "Asa Ext Esq",
+          "parentJointId": "wing_inner_l",
+          "componentId": "wing_outer_l",
+          "pivot": {
+            "x": -6,
+            "y": 4,
+            "z": 0
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "wing_inner_r",
+          "name": "Asa Int Dir",
+          "parentJointId": "torso",
+          "componentId": "wing_inner_r",
+          "pivot": {
+            "x": 2,
+            "y": 4,
+            "z": 0
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "wing_outer_r",
+          "name": "Asa Ext Dir",
+          "parentJointId": "wing_inner_r",
+          "componentId": "wing_outer_r",
+          "pivot": {
+            "x": 6,
+            "y": 4,
+            "z": 0
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        }
+      ]
+    },
+    "anchors": [],
+    "colliders": [
+      {
+        "id": "col_body",
+        "shape": "capsule",
+        "center": {
+          "x": 0,
+          "y": 3,
+          "z": 0
+        },
+        "size": {
+          "x": 8,
+          "y": 6,
+          "z": 12
+        }
+      }
+    ],
+    "animations": [
+      {
+        "id": "idle",
+        "name": "Idle",
+        "loop": true
+      },
+      {
+        "id": "walk",
+        "name": "Walk",
+        "loop": true
+      },
+      {
+        "id": "run",
+        "name": "Run",
+        "loop": true
+      },
+      {
+        "id": "forage",
+        "name": "Forage",
+        "loop": true
+      },
+      {
+        "id": "rest",
+        "name": "Rest",
+        "loop": true
+      }
+    ],
+    "categoryData": {
+      "speciesId": "coastal_gull",
+      "rigProfile": "avian_bird_v1",
+      "domain": "flying",
+      "prepareJoints": true
+    }
+  }
+}

@@ -1,99 +1,59 @@
 import * as THREE from 'three';
-import {
-  FAUNA_CATALOG,
-  FaunaSpeciesDef,
-  FaunaSpeciesId,
-} from '../fauna/faunaCatalog';
+import { ParsedMfsAsset } from '../assets/assetTypes';
+import { externalAssetLoader } from '../assets/externalAssetLoader';
+import { FAUNA_CATALOG, FaunaSpeciesId } from '../fauna/faunaCatalog';
 import { FaunaActor } from '../fauna/faunaPopulation';
+import {
+  CompiledMfsCreatureTemplate,
+  compileMfsCreatureTemplate,
+  instantiateMfsCreatureRig,
+  MfsCreatureRig,
+} from './mfsCreatureRigBuilder';
 
-export interface FaunaRig {
-  root: THREE.Group;
-  bodyPivot: THREE.Group;
-  headPivot?: THREE.Group;
-  tailPivot?: THREE.Group;
-  wingL?: THREE.Group;
-  wingR?: THREE.Group;
-  legFL?: THREE.Group;
-  legFR?: THREE.Group;
-  legBL?: THREE.Group;
-  legBR?: THREE.Group;
-  baseScale: number;
-  baseBodyY: number;
-  shadowEligible: boolean;
-  castsShadowActive: boolean;
+export type FaunaRig = MfsCreatureRig;
+
+export function getCreatureAssetId(speciesId: FaunaSpeciesId): string {
+  return `creature_${speciesId}`;
 }
 
-interface SpeciesMaterialSet {
-  primary: THREE.MeshStandardMaterial;
-  secondary: THREE.MeshStandardMaterial;
-  accent: THREE.MeshStandardMaterial;
-  emissive: THREE.MeshStandardMaterial;
-}
+export class FaunaResourceCache {
+  private readonly templates = new Map<FaunaSpeciesId, CompiledMfsCreatureTemplate>();
 
-class FaunaResourceCache {
-  private readonly geometries = new Map<string, THREE.BufferGeometry>();
-  private readonly materials = new Map<string, SpeciesMaterialSet>();
-
-  public getGeo(key: string, factory: () => THREE.BufferGeometry): THREE.BufferGeometry {
-    let g = this.geometries.get(key);
-    if (!g) {
-      g = factory();
-      this.geometries.set(key, g);
-    }
-    return g;
+  public hasTemplate(speciesId: FaunaSpeciesId): boolean {
+    return this.templates.has(speciesId);
   }
 
-  public getMaterials(species: FaunaSpeciesDef): SpeciesMaterialSet {
-    let set = this.materials.get(species.id);
-    if (!set) {
-      const isScaleOrArmor =
-        species.archetype === 'stalker' ||
-        species.archetype === 'golem' ||
-        species.archetype === 'wyvern';
-      const isAquatic = species.domain === 'aquatic';
-      const roughPrimary = isAquatic ? 0.36 : isScaleOrArmor ? 0.78 : 0.72;
+  public getTemplate(speciesId: FaunaSpeciesId): CompiledMfsCreatureTemplate | null {
+    const existing = this.templates.get(speciesId);
+    if (existing) return existing;
 
-      set = {
-        primary: new THREE.MeshStandardMaterial({
-          color: species.primaryColor,
-          roughness: roughPrimary,
-          metalness: isScaleOrArmor ? 0.14 : 0.04,
-        }),
-        secondary: new THREE.MeshStandardMaterial({
-          color: species.secondaryColor,
-          roughness: isAquatic ? 0.32 : 0.74,
-          metalness: 0.04,
-        }),
-        accent: new THREE.MeshStandardMaterial({
-          color: species.accentColor,
-          roughness: species.archetype === 'golem' ? 0.45 : 0.56,
-          metalness: species.archetype === 'stag' ? 0.08 : 0.12,
-        }),
-        emissive: new THREE.MeshStandardMaterial({
-          color: species.emissiveColor || species.accentColor,
-          emissive: species.emissiveColor || 0x000000,
-          emissiveIntensity: species.emissiveIntensity,
-          roughness: 0.28,
-          metalness: 0.1,
-        }),
-      };
-      this.materials.set(species.id, set);
-    }
-    return set;
+    const parsed = externalAssetLoader.getCachedParsedMfsSync(getCreatureAssetId(speciesId));
+    if (!parsed) return null;
+
+    const sp = FAUNA_CATALOG[speciesId];
+    const compiled = compileMfsCreatureTemplate(parsed, speciesId, sp.domain);
+    this.templates.set(speciesId, compiled);
+    return compiled;
+  }
+
+  public compileFromParsedMfs(
+    speciesId: FaunaSpeciesId,
+    parsed: ParsedMfsAsset,
+  ): CompiledMfsCreatureTemplate {
+    const existing = this.templates.get(speciesId);
+    if (existing) return existing;
+
+    const sp = FAUNA_CATALOG[speciesId];
+    const compiled = compileMfsCreatureTemplate(parsed, speciesId, sp.domain);
+    this.templates.set(speciesId, compiled);
+    return compiled;
   }
 
   public disposeAll(): void {
-    for (const g of this.geometries.values()) {
-      g.dispose();
+    for (const template of this.templates.values()) {
+      template.dispose();
     }
-    this.geometries.clear();
-    for (const m of this.materials.values()) {
-      m.primary.dispose();
-      m.secondary.dispose();
-      m.accent.dispose();
-      m.emissive.dispose();
-    }
-    this.materials.clear();
+    this.templates.clear();
   }
 }
 
@@ -101,780 +61,361 @@ export function createFaunaResourceCache(): FaunaResourceCache {
   return new FaunaResourceCache();
 }
 
-function makeLegPivot(
-  cache: FaunaResourceCache,
-  mat: THREE.Material,
-  hoofMat: THREE.Material,
-  x: number,
-  y: number,
-  z: number,
-  radiusTop: number,
-  radiusBot: number,
-  len: number,
-): THREE.Group {
-  const pivot = new THREE.Group();
-  pivot.position.set(x, y, z);
-  const legGeo = cache.getGeo(
-    `leg_${radiusTop}_${radiusBot}_${len}`,
-    () => new THREE.CylinderGeometry(radiusTop, radiusBot, len, 6),
-  );
-  const leg = new THREE.Mesh(legGeo, mat);
-  leg.position.y = -len * 0.5;
-  pivot.add(leg);
-
-  const hoofGeo = cache.getGeo(
-    `hoof_${radiusBot}`,
-    () => new THREE.CylinderGeometry(radiusBot * 1.1, radiusBot * 1.25, Math.min(0.14, len * 0.22), 6),
-  );
-  const hoof = new THREE.Mesh(hoofGeo, hoofMat);
-  hoof.position.y = -len + Math.min(0.07, len * 0.11);
-  pivot.add(hoof);
-
-  return pivot;
-}
-
 /**
- * Builds a composite procedural 3D fauna rig with articulated limbs/wings/tail,
- * shared cached geometries, and grounded bottom-center pivot for terrestrial walkers.
+ * Builds an articulated creature rig strictly from its real `.mfs` voxel model.
+ * Never falls back to procedural primitive shapes.
  */
-export function buildFaunaRig(
+export function buildFaunaRigFromMfs(
   speciesId: FaunaSpeciesId,
+  parsed: ParsedMfsAsset,
   cache: FaunaResourceCache,
   scale = 1,
 ): FaunaRig {
   const sp = FAUNA_CATALOG[speciesId];
-  const mats = cache.getMaterials(sp);
-  const root = new THREE.Group();
-  root.name = `Fauna_${speciesId}`;
-  root.userData.cameraFadeIgnore = true;
-  root.userData.cameraNoFade = true;
-
-  const bodyPivot = new THREE.Group();
-  root.add(bodyPivot);
-
-  const rig: FaunaRig = {
-    root,
-    bodyPivot,
-    baseScale: scale,
-    baseBodyY: 0,
-    shadowEligible: sp.domain !== 'aquatic' || sp.radius >= 0.75,
-    castsShadowActive: false,
-  };
-
-  switch (sp.archetype) {
-    case 'stag': {
-      const legLen = 0.72;
-      bodyPivot.position.y = legLen + 0.14;
-      rig.baseBodyY = bodyPivot.position.y;
-
-      const torso = new THREE.Mesh(
-        cache.getGeo('stag_torso', () => new THREE.CapsuleGeometry(0.24, 0.72, 4, 8)),
-        mats.primary,
-      );
-      torso.rotation.x = Math.PI * 0.5;
-      bodyPivot.add(torso);
-
-      const belly = new THREE.Mesh(
-        cache.getGeo('stag_belly', () => new THREE.CapsuleGeometry(0.19, 0.58, 4, 8)),
-        mats.secondary,
-      );
-      belly.rotation.x = Math.PI * 0.5;
-      belly.position.set(0, -0.06, 0);
-      bodyPivot.add(belly);
-
-      const headPivot = new THREE.Group();
-      headPivot.position.set(0, 0.14, 0.44);
-      bodyPivot.add(headPivot);
-      rig.headPivot = headPivot;
-
-      const neck = new THREE.Mesh(
-        cache.getGeo('stag_neck', () => new THREE.CylinderGeometry(0.11, 0.16, 0.46, 7)),
-        mats.primary,
-      );
-      neck.position.set(0, 0.18, 0.08);
-      neck.rotation.x = 0.42;
-      headPivot.add(neck);
-
-      const head = new THREE.Mesh(
-        cache.getGeo('stag_head', () => new THREE.BoxGeometry(0.18, 0.18, 0.34)),
-        mats.primary,
-      );
-      head.position.set(0, 0.42, 0.22);
-      headPivot.add(head);
-
-      const antlerGeo = cache.getGeo('stag_antler', () => new THREE.CylinderGeometry(0.018, 0.03, 0.46, 5));
-      for (const s of [-1, 1]) {
-        const beam = new THREE.Mesh(antlerGeo, mats.accent);
-        beam.position.set(s * 0.12, 0.65, 0.16);
-        beam.rotation.set(-0.25, 0, -s * 0.42);
-        headPivot.add(beam);
-
-        const tine = new THREE.Mesh(
-          cache.getGeo('stag_tine', () => new THREE.CylinderGeometry(0.012, 0.02, 0.22, 5)),
-          mats.accent,
-        );
-        tine.position.set(s * 0.2, 0.72, 0.24);
-        tine.rotation.set(0.45, 0, -s * 0.15);
-        headPivot.add(tine);
-      }
-
-      const tailPivot = new THREE.Group();
-      tailPivot.position.set(0, 0.08, -0.46);
-      const tail = new THREE.Mesh(
-        cache.getGeo('stag_tail', () => new THREE.ConeGeometry(0.07, 0.22, 6)),
-        mats.secondary,
-      );
-      tail.rotation.x = -2.1;
-      tail.position.set(0, -0.04, -0.08);
-      tailPivot.add(tail);
-      bodyPivot.add(tailPivot);
-      rig.tailPivot = tailPivot;
-
-      rig.legFL = makeLegPivot(cache, mats.primary, mats.accent, -0.15, -0.14, 0.32, 0.065, 0.04, legLen);
-      rig.legFR = makeLegPivot(cache, mats.primary, mats.accent, 0.15, -0.14, 0.32, 0.065, 0.04, legLen);
-      rig.legBL = makeLegPivot(cache, mats.primary, mats.accent, -0.16, -0.14, -0.32, 0.075, 0.042, legLen);
-      rig.legBR = makeLegPivot(cache, mats.primary, mats.accent, 0.16, -0.14, -0.32, 0.075, 0.042, legLen);
-      bodyPivot.add(rig.legFL, rig.legFR, rig.legBL, rig.legBR);
-      break;
-    }
-
-    case 'aurochs': {
-      const legLen = 0.62;
-      bodyPivot.position.y = legLen + 0.22;
-      rig.baseBodyY = bodyPivot.position.y;
-
-      const torso = new THREE.Mesh(
-        cache.getGeo('aur_torso', () => new THREE.CapsuleGeometry(0.4, 0.88, 5, 8)),
-        mats.primary,
-      );
-      torso.rotation.x = Math.PI * 0.5;
-      bodyPivot.add(torso);
-
-      const hump = new THREE.Mesh(
-        cache.getGeo('aur_hump', () => new THREE.SphereGeometry(0.44, 8, 6)),
-        mats.secondary,
-      );
-      hump.position.set(0, 0.18, 0.34);
-      bodyPivot.add(hump);
-
-      const headPivot = new THREE.Group();
-      headPivot.position.set(0, 0.04, 0.62);
-      bodyPivot.add(headPivot);
-      rig.headPivot = headPivot;
-
-      const head = new THREE.Mesh(
-        cache.getGeo('aur_head', () => new THREE.BoxGeometry(0.38, 0.38, 0.42)),
-        mats.secondary,
-      );
-      head.position.set(0, -0.02, 0.18);
-      headPivot.add(head);
-
-      const hornGeo = cache.getGeo('aur_horn', () => new THREE.ConeGeometry(0.065, 0.44, 6));
-      for (const s of [-1, 1]) {
-        const horn = new THREE.Mesh(hornGeo, mats.accent);
-        horn.position.set(s * 0.28, 0.12, 0.26);
-        horn.rotation.set(0.55, 0, -s * 1.15);
-        headPivot.add(horn);
-      }
-
-      const tailPivot = new THREE.Group();
-      tailPivot.position.set(0, 0.12, -0.62);
-      const tail = new THREE.Mesh(
-        cache.getGeo('aur_tail', () => new THREE.CylinderGeometry(0.03, 0.02, 0.52, 5)),
-        mats.secondary,
-      );
-      tail.position.y = -0.24;
-      tailPivot.add(tail);
-      bodyPivot.add(tailPivot);
-      rig.tailPivot = tailPivot;
-
-      rig.legFL = makeLegPivot(cache, mats.secondary, mats.accent, -0.26, -0.22, 0.38, 0.11, 0.08, legLen);
-      rig.legFR = makeLegPivot(cache, mats.secondary, mats.accent, 0.26, -0.22, 0.38, 0.11, 0.08, legLen);
-      rig.legBL = makeLegPivot(cache, mats.primary, mats.accent, -0.24, -0.22, -0.38, 0.1, 0.075, legLen);
-      rig.legBR = makeLegPivot(cache, mats.primary, mats.accent, 0.24, -0.22, -0.38, 0.1, 0.075, legLen);
-      bodyPivot.add(rig.legFL, rig.legFR, rig.legBL, rig.legBR);
-      break;
-    }
-
-    case 'wolf':
-    case 'stalker': {
-      const isStalker = sp.archetype === 'stalker';
-      const legLen = isStalker ? 0.42 : 0.48;
-      bodyPivot.position.y = legLen + 0.1;
-      rig.baseBodyY = bodyPivot.position.y;
-
-      const torso = new THREE.Mesh(
-        cache.getGeo(
-          isStalker ? 'stk_torso' : 'wlf_torso',
-          () => new THREE.CapsuleGeometry(isStalker ? 0.22 : 0.2, isStalker ? 0.68 : 0.62, 4, 8),
-        ),
-        mats.primary,
-      );
-      torso.rotation.x = Math.PI * 0.5;
-      bodyPivot.add(torso);
-
-      const ruff = new THREE.Mesh(
-        cache.getGeo('wlf_ruff', () => new THREE.SphereGeometry(0.24, 7, 6)),
-        mats.secondary,
-      );
-      ruff.position.set(0, 0.04, 0.25);
-      bodyPivot.add(ruff);
-
-      const headPivot = new THREE.Group();
-      headPivot.position.set(0, 0.12, 0.42);
-      bodyPivot.add(headPivot);
-      rig.headPivot = headPivot;
-
-      const skull = new THREE.Mesh(
-        cache.getGeo('wlf_skull', () => new THREE.BoxGeometry(0.22, 0.2, 0.26)),
-        mats.primary,
-      );
-      skull.position.set(0, 0.05, 0.12);
-      headPivot.add(skull);
-
-      const snout = new THREE.Mesh(
-        cache.getGeo('wlf_snout', () => new THREE.ConeGeometry(0.085, 0.22, 6)),
-        mats.secondary,
-      );
-      snout.rotation.x = Math.PI * 0.5;
-      snout.position.set(0, 0.01, 0.3);
-      headPivot.add(snout);
-
-      for (const s of [-1, 1]) {
-        const ear = new THREE.Mesh(
-          cache.getGeo('wlf_ear', () => new THREE.ConeGeometry(0.05, 0.14, 4)),
-          mats.accent,
-        );
-        ear.position.set(s * 0.09, 0.19, 0.08);
-        headPivot.add(ear);
-
-        const eye = new THREE.Mesh(
-          cache.getGeo('wlf_eye', () => new THREE.SphereGeometry(0.025, 5, 5)),
-          mats.emissive,
-        );
-        eye.position.set(s * 0.08, 0.08, 0.23);
-        headPivot.add(eye);
-      }
-
-      const tailPivot = new THREE.Group();
-      tailPivot.position.set(0, 0.05, -0.44);
-      const tail = new THREE.Mesh(
-        cache.getGeo(
-          isStalker ? 'stk_tail' : 'wlf_tail',
-          () => new THREE.ConeGeometry(0.08, isStalker ? 0.56 : 0.42, 6),
-        ),
-        isStalker ? mats.accent : mats.secondary,
-      );
-      tail.rotation.x = isStalker ? -0.9 : -2.2;
-      tail.position.set(0, isStalker ? 0.16 : -0.05, -0.2);
-      tailPivot.add(tail);
-      bodyPivot.add(tailPivot);
-      rig.tailPivot = tailPivot;
-
-      rig.legFL = makeLegPivot(cache, mats.primary, mats.accent, -0.14, -0.1, 0.28, 0.06, 0.04, legLen);
-      rig.legFR = makeLegPivot(cache, mats.primary, mats.accent, 0.14, -0.1, 0.28, 0.06, 0.04, legLen);
-      rig.legBL = makeLegPivot(cache, mats.primary, mats.accent, -0.14, -0.1, -0.28, 0.065, 0.04, legLen);
-      rig.legBR = makeLegPivot(cache, mats.primary, mats.accent, 0.14, -0.1, -0.28, 0.065, 0.04, legLen);
-      bodyPivot.add(rig.legFL, rig.legFR, rig.legBL, rig.legBR);
-      break;
-    }
-
-    case 'toad': {
-      bodyPivot.position.y = 0.22;
-      rig.baseBodyY = 0.22;
-
-      const body = new THREE.Mesh(
-        cache.getGeo('toad_body', () => new THREE.SphereGeometry(0.28, 8, 6)),
-        mats.primary,
-      );
-      body.scale.set(1.1, 0.72, 1.25);
-      bodyPivot.add(body);
-
-      const throat = new THREE.Mesh(
-        cache.getGeo('toad_throat', () => new THREE.SphereGeometry(0.18, 7, 6)),
-        mats.secondary,
-      );
-      throat.position.set(0, -0.06, 0.16);
-      bodyPivot.add(throat);
-
-      for (const s of [-1, 1]) {
-        const eye = new THREE.Mesh(
-          cache.getGeo('toad_eye', () => new THREE.SphereGeometry(0.065, 6, 5)),
-          mats.accent,
-        );
-        eye.position.set(s * 0.15, 0.16, 0.22);
-        bodyPivot.add(eye);
-      }
-
-      rig.legFL = makeLegPivot(cache, mats.primary, mats.accent, -0.22, -0.02, 0.16, 0.055, 0.04, 0.2);
-      rig.legFR = makeLegPivot(cache, mats.primary, mats.accent, 0.22, -0.02, 0.16, 0.055, 0.04, 0.2);
-      rig.legBL = makeLegPivot(cache, mats.secondary, mats.accent, -0.26, -0.04, -0.16, 0.08, 0.05, 0.2);
-      rig.legBR = makeLegPivot(cache, mats.secondary, mats.accent, 0.26, -0.04, -0.16, 0.08, 0.05, 0.2);
-      bodyPivot.add(rig.legFL, rig.legFR, rig.legBL, rig.legBR);
-      break;
-    }
-
-    case 'golem': {
-      const legLen = 0.92;
-      bodyPivot.position.y = legLen + 0.55;
-      rig.baseBodyY = bodyPivot.position.y;
-
-      const chest = new THREE.Mesh(
-        cache.getGeo('gol_chest', () => new THREE.DodecahedronGeometry(0.68, 0)),
-        mats.primary,
-      );
-      chest.scale.set(1.18, 1.05, 0.85);
-      bodyPivot.add(chest);
-
-      const core = new THREE.Mesh(
-        cache.getGeo('gol_core', () => new THREE.OctahedronGeometry(0.32, 0)),
-        mats.emissive,
-      );
-      core.position.set(0, 0.02, 0.44);
-      bodyPivot.add(core);
-
-      const headPivot = new THREE.Group();
-      headPivot.position.set(0, 0.68, 0.12);
-      const head = new THREE.Mesh(
-        cache.getGeo('gol_head', () => new THREE.BoxGeometry(0.42, 0.42, 0.42)),
-        mats.secondary,
-      );
-      headPivot.add(head);
-      const visor = new THREE.Mesh(
-        cache.getGeo('gol_visor', () => new THREE.BoxGeometry(0.32, 0.09, 0.06)),
-        mats.emissive,
-      );
-      visor.position.set(0, 0.04, 0.21);
-      headPivot.add(visor);
-      bodyPivot.add(headPivot);
-      rig.headPivot = headPivot;
-
-      // Heavy arms use legFL/legFR pivots while legs use legBL/legBR
-      rig.legFL = makeLegPivot(cache, mats.secondary, mats.emissive, -0.78, 0.28, 0.06, 0.22, 0.18, 1.05);
-      rig.legFR = makeLegPivot(cache, mats.secondary, mats.emissive, 0.78, 0.28, 0.06, 0.22, 0.18, 1.05);
-      rig.legBL = makeLegPivot(cache, mats.primary, mats.secondary, -0.34, -0.55, 0, 0.24, 0.22, legLen);
-      rig.legBR = makeLegPivot(cache, mats.primary, mats.secondary, 0.34, -0.55, 0, 0.24, 0.22, legLen);
-      bodyPivot.add(rig.legFL, rig.legFR, rig.legBL, rig.legBR);
-      break;
-    }
-
-    case 'trout':
-    case 'reef_fish': {
-      const isReef = sp.archetype === 'reef_fish';
-      const body = new THREE.Mesh(
-        cache.getGeo(
-          isReef ? 'rf_body' : 'trt_body',
-          () => new THREE.SphereGeometry(isReef ? 0.16 : 0.13, 8, 6),
-        ),
-        mats.primary,
-      );
-      body.scale.set(isReef ? 0.62 : 0.72, isReef ? 1.15 : 0.85, isReef ? 1.45 : 2.1);
-      bodyPivot.add(body);
-
-      const stripe = new THREE.Mesh(
-        cache.getGeo('fish_stripe', () => new THREE.BoxGeometry(0.16, 0.2, 0.12)),
-        mats.secondary,
-      );
-      bodyPivot.add(stripe);
-
-      const dorsal = new THREE.Mesh(
-        cache.getGeo('fish_dorsal', () => new THREE.ConeGeometry(0.08, 0.18, 4)),
-        mats.accent,
-      );
-      dorsal.rotation.x = -0.35;
-      dorsal.position.set(0, 0.16, -0.02);
-      bodyPivot.add(dorsal);
-
-      const tailPivot = new THREE.Group();
-      tailPivot.position.set(0, 0, isReef ? -0.22 : -0.26);
-      const tailFin = new THREE.Mesh(
-        cache.getGeo('fish_tail', () => new THREE.ConeGeometry(0.14, 0.22, 4)),
-        mats.accent,
-      );
-      tailFin.rotation.x = -Math.PI * 0.5;
-      tailFin.scale.set(0.35, 1, 1);
-      tailFin.position.z = -0.09;
-      tailPivot.add(tailFin);
-      bodyPivot.add(tailPivot);
-      rig.tailPivot = tailPivot;
-      break;
-    }
-
-    case 'shark': {
-      const torso = new THREE.Mesh(
-        cache.getGeo('shk_body', () => new THREE.CapsuleGeometry(0.26, 0.92, 5, 8)),
-        mats.primary,
-      );
-      torso.rotation.x = Math.PI * 0.5;
-      bodyPivot.add(torso);
-
-      const belly = new THREE.Mesh(
-        cache.getGeo('shk_belly', () => new THREE.CapsuleGeometry(0.21, 0.75, 4, 8)),
-        mats.secondary,
-      );
-      belly.rotation.x = Math.PI * 0.5;
-      belly.position.set(0, -0.08, 0.04);
-      bodyPivot.add(belly);
-
-      const snout = new THREE.Mesh(
-        cache.getGeo('shk_snout', () => new THREE.ConeGeometry(0.22, 0.48, 7)),
-        mats.primary,
-      );
-      snout.rotation.x = Math.PI * 0.5;
-      snout.position.set(0, 0.02, 0.65);
-      bodyPivot.add(snout);
-
-      const dorsal = new THREE.Mesh(
-        cache.getGeo('shk_dorsal', () => new THREE.ConeGeometry(0.14, 0.44, 4)),
-        mats.accent,
-      );
-      dorsal.rotation.x = -0.35;
-      dorsal.scale.set(0.3, 1, 1);
-      dorsal.position.set(0, 0.36, -0.02);
-      bodyPivot.add(dorsal);
-
-      for (const s of [-1, 1]) {
-        const pec = new THREE.Mesh(
-          cache.getGeo('shk_pec', () => new THREE.BoxGeometry(0.42, 0.04, 0.22)),
-          mats.primary,
-        );
-        pec.position.set(s * 0.32, -0.1, 0.18);
-        pec.rotation.y = -s * 0.35;
-        bodyPivot.add(pec);
-      }
-
-      const tailPivot = new THREE.Group();
-      tailPivot.position.set(0, 0, -0.62);
-      const tailFin = new THREE.Mesh(
-        cache.getGeo('shk_tail', () => new THREE.ConeGeometry(0.28, 0.48, 4)),
-        mats.accent,
-      );
-      tailFin.rotation.x = -Math.PI * 0.5;
-      tailFin.scale.set(0.25, 1, 1.3);
-      tailFin.position.z = -0.22;
-      tailPivot.add(tailFin);
-      bodyPivot.add(tailPivot);
-      rig.tailPivot = tailPivot;
-      break;
-    }
-
-    case 'abyssal_ray': {
-      const core = new THREE.Mesh(
-        cache.getGeo('ray_core', () => new THREE.SphereGeometry(0.45, 8, 6)),
-        mats.primary,
-      );
-      core.scale.set(1.1, 0.32, 1.65);
-      bodyPivot.add(core);
-
-      const wingGeo = cache.getGeo('ray_wing', () => new THREE.ConeGeometry(0.68, 1.25, 4));
-      const wingL = new THREE.Group();
-      const wingMeshL = new THREE.Mesh(wingGeo, mats.primary);
-      wingMeshL.rotation.z = Math.PI * 0.5;
-      wingMeshL.scale.set(0.22, 1, 0.9);
-      wingMeshL.position.x = -0.62;
-      const tipL = new THREE.Mesh(
-        cache.getGeo('ray_tip', () => new THREE.SphereGeometry(0.11, 5, 5)),
-        mats.emissive,
-      );
-      tipL.position.set(-1.12, 0, -0.08);
-      wingL.add(wingMeshL, tipL);
-
-      const wingR = new THREE.Group();
-      const wingMeshR = new THREE.Mesh(wingGeo, mats.primary);
-      wingMeshR.rotation.z = -Math.PI * 0.5;
-      wingMeshR.scale.set(0.22, 1, 0.9);
-      wingMeshR.position.x = 0.62;
-      const tipR = new THREE.Mesh(
-        cache.getGeo('ray_tip', () => new THREE.SphereGeometry(0.11, 5, 5)),
-        mats.emissive,
-      );
-      tipR.position.set(1.12, 0, -0.08);
-      wingR.add(wingMeshR, tipR);
-
-      bodyPivot.add(wingL, wingR);
-      rig.wingL = wingL;
-      rig.wingR = wingR;
-
-      const tailPivot = new THREE.Group();
-      tailPivot.position.set(0, 0, -0.72);
-      const whip = new THREE.Mesh(
-        cache.getGeo('ray_tail', () => new THREE.ConeGeometry(0.06, 1.35, 5)),
-        mats.emissive,
-      );
-      whip.rotation.x = -Math.PI * 0.5;
-      whip.position.z = -0.66;
-      tailPivot.add(whip);
-      bodyPivot.add(tailPivot);
-      rig.tailPivot = tailPivot;
-      break;
-    }
-
-    case 'songbird':
-    case 'gull':
-    case 'eagle': {
-      const sizeMul = sp.archetype === 'songbird' ? 0.65 : sp.archetype === 'gull' ? 1.0 : 1.38;
-      bodyPivot.position.y = 0.22 * sizeMul;
-      rig.baseBodyY = bodyPivot.position.y;
-
-      const body = new THREE.Mesh(
-        cache.getGeo('bird_body', () => new THREE.SphereGeometry(0.16, 8, 6)),
-        mats.primary,
-      );
-      body.scale.set(0.85 * sizeMul, 0.78 * sizeMul, 1.55 * sizeMul);
-      bodyPivot.add(body);
-
-      const headPivot = new THREE.Group();
-      headPivot.position.set(0, 0.08 * sizeMul, 0.22 * sizeMul);
-      const head = new THREE.Mesh(
-        cache.getGeo('bird_head', () => new THREE.SphereGeometry(0.1, 7, 6)),
-        sp.archetype === 'eagle' ? mats.secondary : mats.primary,
-      );
-      head.scale.setScalar(sizeMul);
-      const beak = new THREE.Mesh(
-        cache.getGeo('bird_beak', () => new THREE.ConeGeometry(0.045, 0.14, 5)),
-        mats.accent,
-      );
-      beak.rotation.x = Math.PI * 0.5;
-      beak.scale.setScalar(sizeMul);
-      beak.position.set(0, -0.01 * sizeMul, 0.12 * sizeMul);
-      headPivot.add(head, beak);
-      bodyPivot.add(headPivot);
-      rig.headPivot = headPivot;
-
-      const wingSpan = 0.62 * sizeMul;
-      const wingChord = 0.26 * sizeMul;
-      const wingGeo = cache.getGeo('bird_wing', () => new THREE.BoxGeometry(1, 0.04, 1));
-
-      const wingL = new THREE.Group();
-      wingL.position.set(-0.1 * sizeMul, 0.04 * sizeMul, 0.04 * sizeMul);
-      const wMeshL = new THREE.Mesh(wingGeo, mats.secondary);
-      wMeshL.scale.set(wingSpan, 1, wingChord);
-      wMeshL.position.x = -wingSpan * 0.5;
-      wingL.add(wMeshL);
-
-      const wingR = new THREE.Group();
-      wingR.position.set(0.1 * sizeMul, 0.04 * sizeMul, 0.04 * sizeMul);
-      const wMeshR = new THREE.Mesh(wingGeo, mats.secondary);
-      wMeshR.scale.set(wingSpan, 1, wingChord);
-      wMeshR.position.x = wingSpan * 0.5;
-      wingR.add(wMeshR);
-
-      bodyPivot.add(wingL, wingR);
-      rig.wingL = wingL;
-      rig.wingR = wingR;
-
-      const tailPivot = new THREE.Group();
-      tailPivot.position.set(0, 0.02 * sizeMul, -0.24 * sizeMul);
-      const tailFan = new THREE.Mesh(
-        cache.getGeo('bird_tail', () => new THREE.BoxGeometry(0.22, 0.03, 0.26)),
-        mats.primary,
-      );
-      tailFan.scale.setScalar(sizeMul);
-      tailFan.position.z = -0.12 * sizeMul;
-      tailPivot.add(tailFan);
-      bodyPivot.add(tailPivot);
-      rig.tailPivot = tailPivot;
-      break;
-    }
-
-    case 'wyvern': {
-      bodyPivot.position.y = 0.55;
-      rig.baseBodyY = 0.55;
-
-      const torso = new THREE.Mesh(
-        cache.getGeo('wyv_torso', () => new THREE.CapsuleGeometry(0.26, 0.96, 5, 8)),
-        mats.primary,
-      );
-      torso.rotation.x = Math.PI * 0.5;
-      bodyPivot.add(torso);
-
-      const headPivot = new THREE.Group();
-      headPivot.position.set(0, 0.12, 0.65);
-      const neck = new THREE.Mesh(
-        cache.getGeo('wyv_neck', () => new THREE.CylinderGeometry(0.14, 0.2, 0.55, 6)),
-        mats.primary,
-      );
-      neck.rotation.x = 0.6;
-      neck.position.set(0, 0.14, 0.18);
-      const skull = new THREE.Mesh(
-        cache.getGeo('wyv_skull', () => new THREE.ConeGeometry(0.2, 0.48, 6)),
-        mats.primary,
-      );
-      skull.rotation.x = Math.PI * 0.5;
-      skull.position.set(0, 0.28, 0.46);
-      headPivot.add(neck, skull);
-      for (const s of [-1, 1]) {
-        const horn = new THREE.Mesh(
-          cache.getGeo('wyv_horn', () => new THREE.ConeGeometry(0.05, 0.34, 5)),
-          mats.emissive,
-        );
-        horn.rotation.set(-0.75, 0, -s * 0.35);
-        horn.position.set(s * 0.12, 0.4, 0.32);
-        headPivot.add(horn);
-      }
-      bodyPivot.add(headPivot);
-      rig.headPivot = headPivot;
-
-      const wingGeo = cache.getGeo('wyv_wing', () => new THREE.ConeGeometry(0.85, 1.85, 4));
-      const wingL = new THREE.Group();
-      wingL.position.set(-0.22, 0.1, 0.12);
-      const wmL = new THREE.Mesh(wingGeo, mats.emissive);
-      wmL.rotation.z = Math.PI * 0.5;
-      wmL.scale.set(0.18, 1, 0.8);
-      wmL.position.x = -0.92;
-      wingL.add(wmL);
-
-      const wingR = new THREE.Group();
-      wingR.position.set(0.22, 0.1, 0.12);
-      const wmR = new THREE.Mesh(wingGeo, mats.emissive);
-      wmR.rotation.z = -Math.PI * 0.5;
-      wmR.scale.set(0.18, 1, 0.8);
-      wmR.position.x = 0.92;
-      wingR.add(wmR);
-
-      bodyPivot.add(wingL, wingR);
-      rig.wingL = wingL;
-      rig.wingR = wingR;
-
-      const tailPivot = new THREE.Group();
-      tailPivot.position.set(0, 0.04, -0.62);
-      const tail = new THREE.Mesh(
-        cache.getGeo('wyv_tail', () => new THREE.ConeGeometry(0.16, 1.35, 6)),
-        mats.accent,
-      );
-      tail.rotation.x = -Math.PI * 0.5;
-      tail.position.z = -0.66;
-      tailPivot.add(tail);
-      bodyPivot.add(tailPivot);
-      rig.tailPivot = tailPivot;
-      break;
-    }
-  }
-
-  root.traverse((obj) => {
-    if ((obj as THREE.Mesh).isMesh) {
-      const mesh = obj as THREE.Mesh;
-      mesh.receiveShadow = true;
-      mesh.castShadow = false;
-    }
-  });
-  root.scale.setScalar(scale);
-  return rig;
+  const template = cache.compileFromParsedMfs(speciesId, parsed);
+  const shadowEligible = sp.domain !== 'aquatic' || sp.radius >= 0.75;
+  return instantiateMfsCreatureRig(template, scale, shadowEligible);
 }
 
 /**
- * Applies smooth procedural animation (walk stride, gallop, forage dip, tail swim, wing flap/perch, KO collapse)
- * onto a `FaunaRig` without allocating temporary vectors or materials.
+ * Attempts to instantiate an articulated `.mfs` rig from the already-loaded asset cache.
+ * Returns `null` if the `.mfs` file has not finished loading yet.
  */
-export function updateFaunaRigAnimation(rig: FaunaRig, actor: FaunaActor, elapsed: number): void {
+export function tryBuildFaunaRig(
+  speciesId: FaunaSpeciesId,
+  cache: FaunaResourceCache,
+  scale = 1,
+): FaunaRig | null {
+  const template = cache.getTemplate(speciesId);
+  if (!template) return null;
+  const sp = FAUNA_CATALOG[speciesId];
+  const shadowEligible = sp.domain !== 'aquatic' || sp.radius >= 0.75;
+  return instantiateMfsCreatureRig(template, scale, shadowEligible);
+}
+
+export function resetFaunaRigPose(rig: FaunaRig): void {
+  rig.root.rotation.set(0, 0, 0);
+  rig.bodyPivot.position.set(0, rig.baseBodyY, 0);
+  rig.bodyPivot.rotation.set(0, 0, 0);
+  for (const [id, joint] of rig.jointsById) {
+    joint.rotation.set(0, 0, 0);
+    const base = rig.baseOffsetsById.get(id);
+    if (base) {
+      joint.position.set(base.x, base.y, base.z);
+    }
+  }
+}
+
+/**
+ * Drives expressive articulated skeletal animation across all MFS creature species
+ * using zero per-frame object allocations.
+ */
+export function updateFaunaRigAnimation(
+  rig: FaunaRig,
+  actor: FaunaActor,
+  elapsed: number,
+): void {
   rig.root.position.set(actor.x, actor.y, actor.z);
+
+  const joints = rig.jointsByRole;
 
   if (!actor.alive) {
     const koAlpha = Math.min(1, (2.6 - actor.koTimer) * 2.5);
     rig.root.rotation.set(0, actor.yaw, koAlpha * Math.PI * 0.46);
-    rig.bodyPivot.position.y = rig.baseBodyY * (1 - koAlpha * 0.68);
-    rig.root.scale.setScalar(rig.baseScale * Math.max(0.15, Math.min(1, actor.koTimer * 0.6)));
+    rig.bodyPivot.position.y = rig.baseBodyY - koAlpha * 0.14;
+    rig.root.scale.setScalar(rig.baseScale * Math.max(0.25, Math.min(1, actor.koTimer * 0.6)));
     return;
   }
 
-  const recoilScale = actor.hitFlashTimer > 0 ? 1 + Math.sin(actor.hitFlashTimer * 32) * 0.1 : 1;
+  const recoilScale = actor.hitFlashTimer > 0 ? 1 + Math.sin(actor.hitFlashTimer * 32) * 0.08 : 1;
   rig.root.scale.setScalar(rig.baseScale * recoilScale);
   rig.root.rotation.set(actor.pitch, actor.yaw, actor.bank);
 
   const phase = actor.animPhase;
   const speed = Math.hypot(actor.vx, actor.vz);
 
-  if (actor.domain === 'terrestrial') {
-    const moving = speed > 0.25 || actor.state === 'wander' || actor.state === 'flee' || actor.state === 'hunt' || actor.state === 'defend';
-    const strideAmp = moving ? (actor.state === 'flee' || actor.state === 'hunt' || actor.state === 'defend' ? 0.62 : 0.42) : 0.04;
+  const pelvis = joints.pelvis;
+  const torso = joints.torso;
+  const neck = joints.neck;
+  const head = joints.head;
+  const jaw = joints.jaw;
+  const tail = joints.tail;
+  const earL = joints.ear_l;
+  const earR = joints.ear_r;
 
-    if (actor.speciesId === 'marsh_toad') {
-      const hop = moving ? Math.abs(Math.sin(phase * 1.15)) * 0.24 : Math.sin(elapsed * 2 + phase) * 0.015;
-      rig.bodyPivot.position.y = rig.baseBodyY + hop;
-      if (rig.legBL && rig.legBR) {
-        rig.legBL.rotation.x = moving ? -Math.sin(phase * 1.15) * 0.65 : 0;
-        rig.legBR.rotation.x = moving ? -Math.sin(phase * 1.15) * 0.65 : 0;
-      }
-      return;
-    }
+  const upFL = joints.upper_leg_fl;
+  const loFL = joints.lower_leg_fl;
+  const upFR = joints.upper_leg_fr;
+  const loFR = joints.lower_leg_fr;
+  const upBL = joints.upper_leg_bl;
+  const loBL = joints.lower_leg_bl;
+  const upBR = joints.upper_leg_br;
+  const loBR = joints.lower_leg_br;
 
-    if (actor.speciesId === 'ember_golem') {
-      // Arms are legFL/legFR, legs are legBL/legBR
-      if (rig.legFL && rig.legFR && rig.legBL && rig.legBR) {
-        const s = Math.sin(phase);
-        rig.legBL.rotation.x = s * strideAmp;
-        rig.legBR.rotation.x = -s * strideAmp;
-        rig.legFL.rotation.x = -s * strideAmp * 0.85;
-        rig.legFR.rotation.x = s * strideAmp * 0.85;
-      }
-      rig.bodyPivot.position.y = rig.baseBodyY + (moving ? Math.abs(Math.sin(phase)) * 0.08 : Math.sin(elapsed * 2) * 0.02);
-      return;
-    }
+  const wingInL = joints.wing_inner_l;
+  const wingOutL = joints.wing_outer_l;
+  const wingInR = joints.wing_inner_r;
+  const wingOutR = joints.wing_outer_r;
+  const legL = joints.leg_l;
+  const legR = joints.leg_r;
 
-    const s = Math.sin(phase);
-    if (rig.legFL && rig.legFR && rig.legBL && rig.legBR) {
-      rig.legFL.rotation.x = s * strideAmp;
-      rig.legFR.rotation.x = -s * strideAmp;
-      rig.legBL.rotation.x = -s * strideAmp;
-      rig.legBR.rotation.x = s * strideAmp;
-    }
-    if (rig.headPivot) {
-      rig.headPivot.rotation.x =
-        actor.state === 'forage' || actor.state === 'drink'
-          ? 0.58 + Math.sin(elapsed * 3.5 + phase) * 0.14
-          : Math.sin(elapsed * 1.8 + phase) * 0.06;
-    }
-    if (rig.tailPivot) {
-      rig.tailPivot.rotation.y = Math.sin(elapsed * 4.5 + phase) * 0.25;
-    }
-    rig.bodyPivot.position.y =
-      actor.state === 'rest'
-        ? rig.baseBodyY * 0.55
-        : rig.baseBodyY + (moving ? Math.abs(Math.cos(phase)) * 0.06 : 0);
-    return;
-  }
-
+  // 1. Aquatic Animation (Trout, Reef Fish, Shark, Abyssal Ray)
   if (actor.domain === 'aquatic') {
     if (actor.speciesId === 'abyssal_leviathan_ray') {
       const wave = Math.sin(phase * 0.65);
-      if (rig.wingL && rig.wingR) {
-        rig.wingL.rotation.z = wave * 0.34;
-        rig.wingR.rotation.z = -wave * 0.34;
-      }
-      if (rig.tailPivot) {
-        rig.tailPivot.rotation.y = Math.sin(phase * 0.65 - 0.8) * 0.24;
-      }
+      if (wingInL) wingInL.rotation.z = wave * 0.34;
+      if (wingInR) wingInR.rotation.z = -wave * 0.34;
+      if (tail) tail.rotation.y = Math.sin(phase * 0.65 - 0.8) * 0.24;
+      rig.bodyPivot.rotation.set(0, 0, 0);
       return;
     }
-    if (rig.tailPivot) {
-      rig.tailPivot.rotation.y = Math.sin(phase * 1.45) * 0.48;
+    if (tail) {
+      tail.rotation.y = Math.sin(phase * 1.45) * 0.48;
     }
-    rig.bodyPivot.rotation.y = Math.sin(phase * 1.45) * 0.09;
+    if (torso) {
+      torso.rotation.y = Math.sin(phase * 1.45 - 0.4) * 0.1;
+    }
+    rig.bodyPivot.position.y = rig.baseBodyY;
     return;
   }
 
-  // Flying birds & wyvern
-  if (actor.state === 'perch') {
-    rig.bodyPivot.position.y = rig.baseBodyY * 0.62;
-    if (rig.wingL && rig.wingR) {
-      rig.wingL.rotation.z = 1.05;
-      rig.wingR.rotation.z = -1.05;
+  // 2. Flying Animation (Eagle, Songbird, Gull, Wyvern)
+  if (actor.domain === 'flying') {
+    if (actor.state === 'perch') {
+      rig.bodyPivot.position.y = rig.baseBodyY;
+      if (torso) torso.rotation.x = -0.18;
+      if (wingInL) wingInL.rotation.set(0.15, 0.25, 1.12);
+      if (wingOutL) wingOutL.rotation.z = -0.75;
+      if (wingInR) wingInR.rotation.set(0.15, -0.25, -1.12);
+      if (wingOutR) wingOutR.rotation.z = 0.75;
+      if (head) {
+        head.rotation.y = Math.sin(elapsed * 2.0 + phase * 0.2) * 0.48;
+        head.rotation.x = 0.14;
+      }
+      if (neck) neck.rotation.x = 0.1;
+      if (tail) tail.rotation.x = -0.24;
+      if (legL) legL.rotation.x = 0;
+      if (legR) legR.rotation.x = 0;
+      return;
     }
-    if (rig.headPivot) {
-      rig.headPivot.rotation.y = Math.sin(elapsed * 2.1 + actor.animPhase) * 0.45;
+
+    const isDiving = actor.state === 'dive';
+    const isAttacking = actor.state === 'defend' || actor.state === 'hunt';
+    const soarBeat =
+      !isDiving &&
+      !isAttacking &&
+      actor.state === 'fly' &&
+      Math.sin(elapsed * 0.65 + actor.homeX * 0.05) > 0.3;
+
+    if (isDiving) {
+      // Swept-back falcon stoop posture
+      if (torso) torso.rotation.x = 0.18;
+      if (wingInL) wingInL.rotation.set(0, 0.62, 0.42);
+      if (wingOutL) wingOutL.rotation.z = 0.45;
+      if (wingInR) wingInR.rotation.set(0, -0.62, -0.42);
+      if (wingOutR) wingOutR.rotation.z = -0.45;
+      if (legL) legL.rotation.x = 0.65;
+      if (legR) legR.rotation.x = 0.65;
+      if (tail) tail.rotation.x = -0.15;
+    } else {
+      const flapAmp =
+        actor.state === 'takeoff'
+          ? 0.82
+          : isAttacking
+            ? 0.72
+            : soarBeat
+              ? 0.09
+              : 0.56;
+      const flap = Math.sin(phase) * flapAmp;
+      const outerLag = Math.sin(phase - 0.55) * flapAmp * 0.65;
+
+      if (torso) torso.rotation.x = actor.state === 'takeoff' ? -0.18 : 0.04;
+      if (wingInL) wingInL.rotation.set(0, 0, -flap);
+      if (wingOutL) wingOutL.rotation.z = -outerLag;
+      if (wingInR) wingInR.rotation.set(0, 0, flap);
+      if (wingOutR) wingOutR.rotation.z = outerLag;
+
+      // Talons reach forward on strike/landing, tucked in cruise flight
+      const talonAngle =
+        isAttacking || actor.state === 'land' ? 0.55 + Math.sin(elapsed * 8) * 0.15 : -0.65;
+      if (legL) legL.rotation.x = talonAngle;
+      if (legR) legR.rotation.x = talonAngle;
+      if (tail) tail.rotation.x = Math.sin(phase * 0.5) * 0.12;
+    }
+
+    if (head) {
+      head.rotation.y = isDiving ? 0 : Math.sin(elapsed * 1.4 + phase * 0.15) * 0.16;
+      head.rotation.x = isDiving ? -0.2 : 0;
+    }
+    if (jaw) {
+      jaw.rotation.x = isAttacking ? 0.25 : 0;
     }
     return;
   }
 
-  rig.bodyPivot.position.y = rig.baseBodyY;
-  const soarBeat = Math.sin(elapsed * 0.7 + actor.x * 0.05) > 0.35 && actor.state === 'fly';
-  const flapAmp = actor.state === 'takeoff' ? 0.82 : soarBeat ? 0.14 : 0.64;
-  const flap = Math.sin(phase) * flapAmp;
-  if (rig.wingL && rig.wingR) {
-    rig.wingL.rotation.z = -flap;
-    rig.wingR.rotation.z = flap;
+  // 3. Terrestrial Animation
+  if (actor.speciesId === 'marsh_toad') {
+    const moving = speed > 0.2 || actor.state === 'wander' || actor.state === 'flee';
+    const hop = moving ? Math.abs(Math.sin(phase * 1.15)) * 0.22 : Math.sin(elapsed * 2 + phase) * 0.012;
+    rig.bodyPivot.position.y = rig.baseBodyY + hop;
+    if (upBL) upBL.rotation.x = moving ? -Math.sin(phase * 1.15) * 0.65 : 0;
+    if (upBR) upBR.rotation.x = moving ? -Math.sin(phase * 1.15) * 0.65 : 0;
+    if (upFL) upFL.rotation.x = moving ? Math.sin(phase * 1.15) * 0.35 : 0;
+    if (upFR) upFR.rotation.x = moving ? Math.sin(phase * 1.15) * 0.35 : 0;
+    return;
   }
-  if (rig.tailPivot) {
-    rig.tailPivot.rotation.x = Math.sin(phase * 0.5) * 0.12;
+
+  if (actor.speciesId === 'ember_golem') {
+    const moving =
+      speed > 0.25 ||
+      actor.state === 'wander' ||
+      actor.state === 'hunt' ||
+      actor.state === 'defend';
+    const stride = moving ? 0.45 : 0.03;
+    const s = Math.sin(phase);
+    if (upBL) upBL.rotation.x = s * stride;
+    if (upBR) upBR.rotation.x = -s * stride;
+    if (upFL) upFL.rotation.x = -s * stride * 0.85;
+    if (upFR) upFR.rotation.x = s * stride * 0.85;
+    if (torso) torso.rotation.y = s * (moving ? 0.08 : 0.02);
+    rig.bodyPivot.position.y =
+      rig.baseBodyY + (moving ? Math.abs(Math.sin(phase)) * 0.06 : Math.sin(elapsed * 2) * 0.015);
+    return;
+  }
+
+  // Quadrupeds: Cervo, Javali, Lebre, Lobo, Urso, Auroque, Predador das Dunas
+  const fastState =
+    actor.state === 'flee' || actor.state === 'hunt' || actor.state === 'defend';
+  const moving =
+    speed > 0.25 ||
+    actor.state === 'wander' ||
+    actor.state === 'investigate' ||
+    actor.state === 'drink' ||
+    fastState;
+  const isResting = actor.state === 'rest';
+  const isForaging = actor.state === 'forage';
+  const isDrinking = actor.state === 'drink' && !moving;
+  const isAlert = actor.state === 'alert' || actor.state === 'investigate';
+
+  const isHare = actor.speciesId === 'meadow_hare';
+  const isBoar = actor.speciesId === 'wild_boar';
+  const isBear = actor.speciesId === 'brown_bear';
+  const isWolf = actor.speciesId === 'timber_wolf';
+
+  if (isResting) {
+    // Lie down on ground cleanly while breathing softly
+    const crouchDrop = isHare ? 0.06 : isBoar ? 0.14 : isBear ? 0.26 : 0.28;
+    rig.bodyPivot.position.y = rig.baseBodyY - crouchDrop;
+    const breath = Math.sin(elapsed * 1.8 + phase) * 0.03;
+    if (torso) torso.rotation.x = breath;
+    if (upFL) upFL.rotation.x = -0.85;
+    if (loFL) loFL.rotation.x = 1.25;
+    if (upFR) upFR.rotation.x = -0.85;
+    if (loFR) loFR.rotation.x = 1.25;
+    if (upBL) upBL.rotation.x = 0.75;
+    if (loBL) loBL.rotation.x = -1.1;
+    if (upBR) upBR.rotation.x = 0.75;
+    if (loBR) loBR.rotation.x = -1.1;
+    if (head) {
+      head.rotation.x = 0.22 + Math.sin(elapsed * 1.1) * 0.04;
+      head.rotation.y = Math.sin(elapsed * 0.6 + phase) * 0.18;
+    }
+    if (neck) neck.rotation.x = 0.18;
+    return;
+  }
+
+  const s = Math.sin(phase);
+  const c = Math.cos(phase);
+  const strideAmp = moving ? (fastState ? 0.68 : 0.42) : 0.02;
+
+  if (isHare && moving) {
+    // Bounding rabbit gallop: front pair vs hind pair synchronized bounce
+    const hop = Math.abs(Math.sin(phase)) * 0.14;
+    rig.bodyPivot.position.y = rig.baseBodyY + hop;
+    if (pelvis) pelvis.rotation.x = s * 0.24;
+    if (upFL) upFL.rotation.x = s * 0.72;
+    if (upFR) upFR.rotation.x = s * 0.72;
+    if (upBL) upBL.rotation.x = -s * 0.85;
+    if (upBR) upBR.rotation.x = -s * 0.85;
+  } else if (fastState && moving) {
+    // Quadruped bounding gallop with realistic knee/hock flexion
+    if (upFL) upFL.rotation.x = Math.sin(phase) * strideAmp;
+    if (upFR) upFR.rotation.x = Math.sin(phase + 0.55) * strideAmp;
+    if (upBL) upBL.rotation.x = Math.sin(phase + Math.PI) * strideAmp;
+    if (upBR) upBR.rotation.x = Math.sin(phase + Math.PI + 0.55) * strideAmp;
+
+    if (loFL) loFL.rotation.x = Math.max(0, -Math.cos(phase)) * 0.55;
+    if (loFR) loFR.rotation.x = Math.max(0, -Math.cos(phase + 0.55)) * 0.55;
+    if (loBL) loBL.rotation.x = -Math.max(0, Math.cos(phase + Math.PI)) * 0.45;
+    if (loBR) loBR.rotation.x = -Math.max(0, Math.cos(phase + Math.PI + 0.55)) * 0.45;
+
+    rig.bodyPivot.position.y = rig.baseBodyY + Math.abs(c) * (isBear ? 0.07 : 0.09);
+    if (torso) torso.rotation.x = s * 0.09;
+  } else {
+    // Diagonal trot / walk or calm stance
+    if (upFL) upFL.rotation.x = s * strideAmp;
+    if (upFR) upFR.rotation.x = -s * strideAmp;
+    if (upBL) upBL.rotation.x = -s * strideAmp;
+    if (upBR) upBR.rotation.x = s * strideAmp;
+
+    if (loFL) loFL.rotation.x = moving ? Math.max(0, -c) * 0.38 : 0;
+    if (loFR) loFR.rotation.x = moving ? Math.max(0, c) * 0.38 : 0;
+    if (loBL) loBL.rotation.x = moving ? -Math.max(0, c) * 0.3 : 0;
+    if (loBR) loBR.rotation.x = moving ? -Math.max(0, -c) * 0.3 : 0;
+
+    rig.bodyPivot.position.y = rig.baseBodyY + (moving ? Math.abs(c) * 0.035 : 0);
+    if (torso) torso.rotation.x = 0;
+  }
+
+  // Bear defensive rear / swipe motion on attack cooldown window
+  if (isBear && actor.state === 'defend' && actor.attackCooldown > 1.35) {
+    const swipe = Math.sin((1.8 - actor.attackCooldown) * 14);
+    if (torso) torso.rotation.x = -0.38;
+    if (upFR) upFR.rotation.x = -0.95 + swipe * 0.45;
+  } else if (isBoar && actor.state === 'defend') {
+    if (torso) torso.rotation.x = 0.14;
+  }
+
+  // Neck & Head posture by behavioral state
+  const dipAmount = isForaging || isDrinking ? 0.56 : isBoar && actor.state === 'defend' ? 0.36 : 0;
+  if (neck) {
+    neck.rotation.x =
+      dipAmount > 0
+        ? dipAmount * 0.65 + Math.sin(elapsed * 3.2 + phase) * 0.08
+        : isWolf && actor.state === 'hunt'
+          ? 0.22
+          : isAlert
+            ? -0.18
+            : Math.sin(elapsed * 1.6 + phase) * 0.03;
+  }
+  if (head) {
+    head.rotation.x =
+      dipAmount > 0
+        ? dipAmount * 0.55 + Math.sin(elapsed * 4.4 + phase) * 0.14
+        : isAlert
+          ? -0.08
+          : Math.sin(elapsed * 1.8 + phase) * 0.05;
+    head.rotation.y = isAlert
+      ? Math.sin(elapsed * 3.0 + phase) * 0.34
+      : isForaging
+        ? Math.sin(elapsed * 2.1) * 0.18
+        : Math.sin(elapsed * 0.9 + phase) * 0.06;
+  }
+  if (jaw) {
+    jaw.rotation.x =
+      actor.state === 'hunt' || actor.state === 'defend'
+        ? 0.22 + Math.max(0, Math.sin(elapsed * 6.5)) * 0.25
+        : isForaging
+          ? Math.max(0, Math.sin(elapsed * 5.2)) * 0.14
+          : 0;
+  }
+  if (earL && earR) {
+    const earTwitch = isAlert ? 0.22 : Math.sin(elapsed * 4.5 + phase) > 0.88 ? 0.25 : 0;
+    earL.rotation.x = earTwitch;
+    earR.rotation.x = earTwitch;
+  }
+  if (tail) {
+    tail.rotation.y = Math.sin(elapsed * (fastState ? 8.5 : 3.8) + phase) * (isAlert ? 0.08 : 0.26);
+    tail.rotation.x = actor.state === 'flee' && actor.speciesId === 'meadow_stag' ? -0.45 : 0;
   }
 }

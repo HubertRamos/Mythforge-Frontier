@@ -16,10 +16,12 @@ export type FaunaBehaviorState =
   | 'forage'
   | 'drink'
   | 'rest'
+  | 'alert'
   | 'flee'
   | 'investigate'
   | 'defend'
   | 'hunt'
+  | 'dive'
   | 'school'
   | 'fly'
   | 'takeoff'
@@ -28,8 +30,11 @@ export type FaunaBehaviorState =
 
 export type FaunaSpeciesId =
   | 'meadow_stag'
+  | 'wild_boar'
+  | 'meadow_hare'
   | 'highland_aurochs'
   | 'timber_wolf'
+  | 'brown_bear'
   | 'dune_stalker'
   | 'marsh_toad'
   | 'ember_golem'
@@ -44,8 +49,11 @@ export type FaunaSpeciesId =
 
 export type FaunaModelArchetype =
   | 'stag'
+  | 'boar'
+  | 'hare'
   | 'aurochs'
   | 'wolf'
+  | 'bear'
   | 'stalker'
   | 'toad'
   | 'golem'
@@ -60,6 +68,7 @@ export type FaunaModelArchetype =
 
 export interface FaunaSpeciesDef {
   id: FaunaSpeciesId;
+  assetId: string;
   name: string;
   domain: FaunaDomain;
   temperament: FaunaTemperament;
@@ -102,6 +111,7 @@ export interface FaunaSpeciesDef {
 export const FAUNA_CATALOG: Record<FaunaSpeciesId, FaunaSpeciesDef> = {
   meadow_stag: {
     id: 'meadow_stag',
+    assetId: 'creature_meadow_stag',
     name: 'Cervo dos Prados',
     domain: 'terrestrial',
     temperament: 'timid',
@@ -140,8 +150,91 @@ export const FAUNA_CATALOG: Record<FaunaSpeciesId, FaunaSpeciesDef> = {
     emissiveIntensity: 0,
     scaleRange: [0.92, 1.14],
   },
+  wild_boar: {
+    id: 'wild_boar',
+    assetId: 'creature_wild_boar',
+    name: 'Javali Bravio',
+    domain: 'terrestrial',
+    temperament: 'territorial',
+    archetype: 'boar',
+    ecosystems: ['woodland', 'dense_forest', 'temperate_forest', 'grassland', 'wetland', 'savanna'],
+    waterTypes: [],
+    minSalinity: 0,
+    maxSalinity: 0,
+    minElevation: 1.2,
+    maxElevation: 98,
+    minWaterDepth: 0,
+    maxWaterDepth: 0.28,
+    maxSlope: 0.65,
+    requiresVolcanic: false,
+    minGroupSize: 2,
+    maxGroupSize: 3,
+    spawnWeight: 1.05,
+    cruiseSpeed: 2.1,
+    sprintSpeed: 6.7,
+    turnRate: 4.1,
+    radius: 0.56,
+    height: 0.88,
+    maxHp: 92,
+    attackDamage: 14,
+    attackRange: 1.8,
+    attackCooldown: 1.55,
+    perceptionRadius: 17,
+    aggroRadius: 8.5,
+    fleeRadius: 0,
+    flightAltitudeMin: 0,
+    flightAltitudeMax: 0,
+    primaryColor: 0x584133,
+    secondaryColor: 0x30231b,
+    accentColor: 0xf3ebd8,
+    emissiveColor: 0x000000,
+    emissiveIntensity: 0,
+    scaleRange: [0.92, 1.12],
+  },
+  meadow_hare: {
+    id: 'meadow_hare',
+    assetId: 'creature_meadow_hare',
+    name: 'Lebre Silvestre',
+    domain: 'terrestrial',
+    temperament: 'timid',
+    archetype: 'hare',
+    ecosystems: ['grassland', 'woodland', 'temperate_forest', 'dense_forest', 'boreal_taiga', 'savanna', 'wetland'],
+    waterTypes: [],
+    minSalinity: 0,
+    maxSalinity: 0,
+    minElevation: 1.0,
+    maxElevation: 105,
+    minWaterDepth: 0,
+    maxWaterDepth: 0.14,
+    maxSlope: 0.68,
+    requiresVolcanic: false,
+    minGroupSize: 1,
+    maxGroupSize: 3,
+    spawnWeight: 1.25,
+    cruiseSpeed: 2.55,
+    sprintSpeed: 8.1,
+    turnRate: 6.4,
+    radius: 0.28,
+    height: 0.52,
+    maxHp: 24,
+    attackDamage: 0,
+    attackRange: 0,
+    attackCooldown: 0,
+    perceptionRadius: 19,
+    aggroRadius: 0,
+    fleeRadius: 14,
+    flightAltitudeMin: 0,
+    flightAltitudeMax: 0,
+    primaryColor: 0xb58d63,
+    secondaryColor: 0xeadcc9,
+    accentColor: 0x3b2b1e,
+    emissiveColor: 0x000000,
+    emissiveIntensity: 0,
+    scaleRange: [0.9, 1.12],
+  },
   highland_aurochs: {
     id: 'highland_aurochs',
+    assetId: 'creature_highland_aurochs',
     name: 'Auroque das Terras Altas',
     domain: 'terrestrial',
     temperament: 'territorial',
@@ -182,6 +275,7 @@ export const FAUNA_CATALOG: Record<FaunaSpeciesId, FaunaSpeciesDef> = {
   },
   timber_wolf: {
     id: 'timber_wolf',
+    assetId: 'creature_timber_wolf',
     name: 'Lobo da Mata',
     domain: 'terrestrial',
     temperament: 'predator',
@@ -220,8 +314,50 @@ export const FAUNA_CATALOG: Record<FaunaSpeciesId, FaunaSpeciesDef> = {
     emissiveIntensity: 0.15,
     scaleRange: [0.92, 1.1],
   },
+  brown_bear: {
+    id: 'brown_bear',
+    assetId: 'creature_brown_bear',
+    name: 'Urso Pardo',
+    domain: 'terrestrial',
+    temperament: 'territorial',
+    archetype: 'bear',
+    ecosystems: ['dense_forest', 'temperate_forest', 'boreal_taiga', 'montane_forest', 'woodland', 'wetland'],
+    waterTypes: [],
+    minSalinity: 0,
+    maxSalinity: 0,
+    minElevation: 2.0,
+    maxElevation: 140,
+    minWaterDepth: 0,
+    maxWaterDepth: 0.45,
+    maxSlope: 0.68,
+    requiresVolcanic: false,
+    minGroupSize: 1,
+    maxGroupSize: 1,
+    spawnWeight: 0.62,
+    cruiseSpeed: 2.25,
+    sprintSpeed: 6.9,
+    turnRate: 3.4,
+    radius: 0.86,
+    height: 1.48,
+    maxHp: 195,
+    attackDamage: 24,
+    attackRange: 2.25,
+    attackCooldown: 1.75,
+    perceptionRadius: 21,
+    aggroRadius: 10.5,
+    fleeRadius: 0,
+    flightAltitudeMin: 0,
+    flightAltitudeMax: 0,
+    primaryColor: 0x613e26,
+    secondaryColor: 0x9c7453,
+    accentColor: 0x1f1916,
+    emissiveColor: 0x000000,
+    emissiveIntensity: 0,
+    scaleRange: [0.94, 1.15],
+  },
   dune_stalker: {
     id: 'dune_stalker',
+    assetId: 'creature_dune_stalker',
     name: 'Predador das Dunas',
     domain: 'terrestrial',
     temperament: 'predator',
@@ -262,6 +398,7 @@ export const FAUNA_CATALOG: Record<FaunaSpeciesId, FaunaSpeciesDef> = {
   },
   marsh_toad: {
     id: 'marsh_toad',
+    assetId: 'creature_marsh_toad',
     name: 'Sapo dos Pântanos',
     domain: 'terrestrial',
     temperament: 'peaceful',
@@ -302,6 +439,7 @@ export const FAUNA_CATALOG: Record<FaunaSpeciesId, FaunaSpeciesDef> = {
   },
   ember_golem: {
     id: 'ember_golem',
+    assetId: 'creature_ember_golem',
     name: 'Colosso Ígneo',
     domain: 'terrestrial',
     temperament: 'extraordinary',
@@ -342,6 +480,7 @@ export const FAUNA_CATALOG: Record<FaunaSpeciesId, FaunaSpeciesDef> = {
   },
   river_trout: {
     id: 'river_trout',
+    assetId: 'creature_river_trout',
     name: 'Truta Fluvial',
     domain: 'aquatic',
     temperament: 'peaceful',
@@ -382,6 +521,7 @@ export const FAUNA_CATALOG: Record<FaunaSpeciesId, FaunaSpeciesDef> = {
   },
   coral_reef_fish: {
     id: 'coral_reef_fish',
+    assetId: 'creature_coral_reef_fish',
     name: 'Peixe-Coral',
     domain: 'aquatic',
     temperament: 'peaceful',
@@ -422,6 +562,7 @@ export const FAUNA_CATALOG: Record<FaunaSpeciesId, FaunaSpeciesDef> = {
   },
   reef_shark: {
     id: 'reef_shark',
+    assetId: 'creature_reef_shark',
     name: 'Tubarão dos Recifes',
     domain: 'aquatic',
     temperament: 'predator',
@@ -462,6 +603,7 @@ export const FAUNA_CATALOG: Record<FaunaSpeciesId, FaunaSpeciesDef> = {
   },
   abyssal_leviathan_ray: {
     id: 'abyssal_leviathan_ray',
+    assetId: 'creature_abyssal_leviathan_ray',
     name: 'Arraia Abissal',
     domain: 'aquatic',
     temperament: 'extraordinary',
@@ -502,6 +644,7 @@ export const FAUNA_CATALOG: Record<FaunaSpeciesId, FaunaSpeciesDef> = {
   },
   forest_songbird: {
     id: 'forest_songbird',
+    assetId: 'creature_forest_songbird',
     name: 'Pássaro Canoro',
     domain: 'flying',
     temperament: 'timid',
@@ -542,6 +685,7 @@ export const FAUNA_CATALOG: Record<FaunaSpeciesId, FaunaSpeciesDef> = {
   },
   coastal_gull: {
     id: 'coastal_gull',
+    assetId: 'creature_coastal_gull',
     name: 'Gaivota Costeira',
     domain: 'flying',
     temperament: 'peaceful',
@@ -582,6 +726,7 @@ export const FAUNA_CATALOG: Record<FaunaSpeciesId, FaunaSpeciesDef> = {
   },
   highland_eagle: {
     id: 'highland_eagle',
+    assetId: 'creature_highland_eagle',
     name: 'Águia das Cordilheiras',
     domain: 'flying',
     temperament: 'territorial',
@@ -622,6 +767,7 @@ export const FAUNA_CATALOG: Record<FaunaSpeciesId, FaunaSpeciesDef> = {
   },
   aether_wyvern: {
     id: 'aether_wyvern',
+    assetId: 'creature_aether_wyvern',
     name: 'Serpe Etérea',
     domain: 'flying',
     temperament: 'extraordinary',

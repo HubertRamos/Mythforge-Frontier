@@ -18,6 +18,17 @@ export const FAUNA_DROP_TABLES: Record<FaunaSpeciesId, readonly FaunaDropRule[]>
     { itemId: 'horn_antler', minQty: 1, maxQty: 1, chance: 0.55 },
     { itemId: 'animal_tendon', minQty: 1, maxQty: 1, chance: 0.45 },
   ],
+  wild_boar: [
+    { itemId: 'raw_meat', minQty: 2, maxQty: 3, chance: 1.0, knifeBonus: 1 },
+    { itemId: 'raw_hide', minQty: 1, maxQty: 2, chance: 0.95, knifeBonus: 1 },
+    { itemId: 'beast_fang', minQty: 1, maxQty: 2, chance: 0.85 },
+    { itemId: 'animal_bone', minQty: 1, maxQty: 2, chance: 0.7 },
+  ],
+  meadow_hare: [
+    { itemId: 'raw_meat', minQty: 1, maxQty: 1, chance: 1.0, knifeBonus: 1 },
+    { itemId: 'raw_hide', minQty: 1, maxQty: 1, chance: 0.95, knifeBonus: 1 },
+    { itemId: 'animal_bone', minQty: 1, maxQty: 1, chance: 0.55 },
+  ],
   highland_aurochs: [
     { itemId: 'raw_meat', minQty: 3, maxQty: 4, chance: 1.0, knifeBonus: 1 },
     { itemId: 'raw_hide', minQty: 2, maxQty: 3, chance: 1.0, knifeBonus: 1 },
@@ -31,6 +42,13 @@ export const FAUNA_DROP_TABLES: Record<FaunaSpeciesId, readonly FaunaDropRule[]>
     { itemId: 'beast_fang', minQty: 1, maxQty: 2, chance: 0.85 },
     { itemId: 'animal_bone', minQty: 1, maxQty: 1, chance: 0.6 },
     { itemId: 'animal_tendon', minQty: 1, maxQty: 1, chance: 0.5 },
+  ],
+  brown_bear: [
+    { itemId: 'raw_meat', minQty: 3, maxQty: 5, chance: 1.0, knifeBonus: 1 },
+    { itemId: 'raw_hide', minQty: 2, maxQty: 3, chance: 1.0, knifeBonus: 1 },
+    { itemId: 'beast_fang', minQty: 1, maxQty: 2, chance: 0.9 },
+    { itemId: 'animal_bone', minQty: 2, maxQty: 3, chance: 0.85 },
+    { itemId: 'animal_tendon', minQty: 1, maxQty: 2, chance: 0.7 },
   ],
   dune_stalker: [
     { itemId: 'raw_meat', minQty: 1, maxQty: 2, chance: 0.9, knifeBonus: 1 },

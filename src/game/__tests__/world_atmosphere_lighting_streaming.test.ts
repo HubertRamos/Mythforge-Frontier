@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import * as THREE from 'three';
 import type { CSM } from 'three/addons/csm/CSM.js';
+import { getExternalAssetById } from '../assets/assetRegistry';
+import { parseMfsText } from '../assets/mfsParser';
 import { FaunaManager } from '../fauna/faunaAI';
-import { buildFaunaRig, createFaunaResourceCache } from '../rendering/faunaModels';
+import { FAUNA_CATALOG, FaunaSpeciesId } from '../fauna/faunaCatalog';
+import { buildFaunaRigFromMfs, createFaunaResourceCache } from '../rendering/faunaModels';
 import { FaunaRenderer } from '../rendering/faunaRenderer';
 import {
   shouldVegetationCastShadow,
@@ -338,13 +343,18 @@ test('Selective shadows target large trees/boulders and nearby terrestrial/flyin
   assert.equal(shouldVegetationCastShadow('wildflower_cluster', 'understory'), false);
   assert.equal(shouldVegetationCastShadow('seagrass_meadow', 'aquatic'), false);
 
-  // Fauna rig shadow eligibility
+  // Fauna rig shadow eligibility from real MFS assets
   const cache = createFaunaResourceCache();
-  const stagRig = buildFaunaRig('meadow_stag', cache, 1);
-  const eagleRig = buildFaunaRig('highland_eagle', cache, 1);
-  const troutRig = buildFaunaRig('river_trout', cache, 1);
-  const sharkRig = buildFaunaRig('reef_shark', cache, 1);
-  const rayRig = buildFaunaRig('abyssal_leviathan_ray', cache, 1);
+  const buildTestMfsRig = (speciesId: FaunaSpeciesId) => {
+    const rec = getExternalAssetById(FAUNA_CATALOG[speciesId].assetId)!;
+    const raw = fs.readFileSync(path.join(process.cwd(), 'public', rec.originalPath.replace(/^\/+/, '')), 'utf8');
+    return buildFaunaRigFromMfs(speciesId, parseMfsText(raw), cache, 1);
+  };
+  const stagRig = buildTestMfsRig('meadow_stag');
+  const eagleRig = buildTestMfsRig('highland_eagle');
+  const troutRig = buildTestMfsRig('river_trout');
+  const sharkRig = buildTestMfsRig('reef_shark');
+  const rayRig = buildTestMfsRig('abyssal_leviathan_ray');
   assert.equal(stagRig.shadowEligible, true);
   assert.equal(eagleRig.shadowEligible, true);
   assert.equal(troutRig.shadowEligible, false);
@@ -352,7 +362,7 @@ test('Selective shadows target large trees/boulders and nearby terrestrial/flyin
   assert.equal(rayRig.shadowEligible, true);
 
   let stagMeshReceiveOk = false;
-  stagRig.root.traverse((obj) => {
+  stagRig.root.traverse((obj: THREE.Object3D) => {
     if ((obj as THREE.Mesh).isMesh) {
       assert.equal((obj as THREE.Mesh).receiveShadow, true);
       assert.equal((obj as THREE.Mesh).castShadow, false);

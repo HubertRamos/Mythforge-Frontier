@@ -157,6 +157,7 @@ const INITIAL_WORLD_SNAPSHOT: WorldExplorerHudSnapshot = {
   },
   faunaStats: {
     loadedRegions: 0,
+    cachedUnloadedRegions: 0,
     totalActors: 0,
     nearCount: 0,
     midCount: 0,
@@ -164,11 +165,15 @@ const INITIAL_WORLD_SNAPSHOT: WorldExplorerHudSnapshot = {
     terrestrialCount: 0,
     aquaticCount: 0,
     flyingCount: 0,
+    paused: false,
   },
   fps: 60,
+  timeOfDay: 0.5,
   atmospherePreset: 'high',
   autoQualityEnabled: false,
   diagnosticsVisible: false,
+  faunaDevOpen: false,
+  faunaDebugOverlay: false,
   recoveryMode: false,
   recoveryFallbackReason: null,
   debugRenderStage: null,
@@ -525,6 +530,14 @@ export default function App() {
     worldEngineRef.current?.toggleDiagnostics();
   }, []);
 
+  const handleToggleFaunaDev = useCallback(() => {
+    worldEngineRef.current?.toggleFaunaDevPanel();
+  }, []);
+
+  const getFaunaInspectorList = useCallback(() => {
+    return worldEngineRef.current?.getFaunaInspectorList() ?? [];
+  }, []);
+
   const handleSelectQuality = useCallback(
     (selection: AtmosphereQualityPreset | 'auto') => {
       worldEngineRef.current?.setQualitySelection(selection);
@@ -678,6 +691,21 @@ export default function App() {
           onToggleMap={handleToggleMap}
           onToggleRecoveryMode={handleToggleRecoveryMode}
           onToggleDiagnostics={handleToggleDiagnostics}
+          onToggleFaunaDev={handleToggleFaunaDev}
+          getFaunaInspectorList={getFaunaInspectorList}
+          onSpawnDevFauna={(speciesId) => worldEngineRef.current?.spawnDevFauna(speciesId)}
+          onSpawnDevScenario={(scenario) =>
+            worldEngineRef.current?.spawnDevEcosystemScenario(scenario)
+          }
+          onClearDevFauna={() => worldEngineRef.current?.clearDevFauna()}
+          onToggleFaunaAiPaused={(paused) => worldEngineRef.current?.setFaunaAiPaused(paused)}
+          onToggleFaunaDebugOverlay={(enabled) =>
+            worldEngineRef.current?.setFaunaDebugOverlayEnabled(enabled)
+          }
+          onSetDevFaunaOverride={(actorId, state) =>
+            worldEngineRef.current?.setDevFaunaOverride(actorId, state)
+          }
+          onSetWorldTimeOfDay={(tod) => worldEngineRef.current?.setTimeOfDay(tod)}
           onSelectQuality={handleSelectQuality}
           onEnterArena={handleStartArena}
           onReturnTitle={handleReturnTitle}

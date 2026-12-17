@@ -13,6 +13,13 @@ import {
   FaunaSpeciesDef,
   FaunaSpeciesId,
 } from './faunaCatalog';
+import {
+  evaluateHabitatSuitability,
+  FAUNA_ECOLOGY_PROFILES,
+  FaunaBiologicalNeeds,
+  FaunaPersonality,
+  HabitatSuitability,
+} from './faunaEcology';
 
 export const FAUNA_REGION_SIZE = 64;
 
@@ -52,6 +59,19 @@ export interface FaunaActor {
   targetWaterSurfaceY: number;
   targetWaterBedY: number;
   tier: 'near' | 'mid' | 'far';
+  // Living ecosystem attributes
+  needs: FaunaBiologicalNeeds;
+  personality: FaunaPersonality;
+  habitatSuitability: HabitatSuitability;
+  perceivedTargetId: string | null;
+  perceivedTargetLabel: string | null;
+  threatMemoryTimer: number;
+  lastThreatSourceX: number;
+  lastThreatSourceZ: number;
+  manualStateOverride: FaunaBehaviorState | null;
+  decisionCooldown: number;
+  chaseElapsed: number;
+  isDevSpawn?: boolean;
 }
 
 export interface VegTrunkObstacle {
@@ -116,6 +136,9 @@ export function findEligibleSpeciesAt(
   slope: number;
   waterDepth: number;
   waterSurfaceY: number;
+  ecoPrimary: ReturnType<typeof evaluateEcosystem>['primary'];
+  temperature: number;
+  isOcean: boolean;
 } {
   const geo = world.sampleAt(wx, wz);
   const slope = estimateTerrainSlope(wx, wz, world.tectonics, 2.0);
@@ -145,7 +168,7 @@ export function findEligibleSpeciesAt(
       if (salinity < sp.minSalinity || salinity > sp.maxSalinity) continue;
       if (!sp.waterTypes.includes(water.waterType)) continue;
     } else {
-      // Flying species: either sky over matching land biome OR coastal/oceanic water body
+      // Flying species: sky over matching land biome OR coastal/oceanic water body
       const matchWater =
         water.hasWater &&
         sp.waterTypes.length > 0 &&
@@ -165,23 +188,62 @@ export function findEligibleSpeciesAt(
     slope,
     waterDepth,
     waterSurfaceY: water.hasWater ? water.baseSurfaceY : SEA_LEVEL,
+    ecoPrimary: eco.primary,
+    temperature: eco.temperature,
+    isOcean: geo.isOcean,
   };
 }
 
-function pickWeightedSpecies(eligible: readonly FaunaSpeciesDef[], roll01: number): FaunaSpeciesDef {
+function pickWeightedSpecies(
+  eligible: readonly FaunaSpeciesDef[],
+  ecoPrimary: ReturnType<typeof evaluateEcosystem>['primary'],
+  temperature: number,
+  waterDepth: number,
+  isOcean: boolean,
+  roll01: number,
+): FaunaSpeciesDef {
   let total = 0;
-  for (let i = 0; i < eligible.length; i++) total += eligible[i].spawnWeight;
+  const weights: number[] = [];
+  for (let i = 0; i < eligible.length; i++) {
+    const sp = eligible[i];
+    const suit = evaluateHabitatSuitability(sp.id, ecoPrimary, temperature, waterDepth, isOcean);
+    const mult = suit === 'preferred' ? 1.35 : suit === 'tolerated' ? 0.9 : 0.4;
+    const w = sp.spawnWeight * mult;
+    weights.push(w);
+    total += w;
+  }
   let cursor = roll01 * total;
   for (let i = 0; i < eligible.length; i++) {
-    cursor -= eligible[i].spawnWeight;
+    cursor -= weights[i];
     if (cursor <= 0) return eligible[i];
   }
   return eligible[eligible.length - 1];
 }
 
+export function createInitialNeedsAndPersonality(
+  seedA: number,
+  seedB: number,
+  seedC: number,
+): { needs: FaunaBiologicalNeeds; personality: FaunaPersonality } {
+  return {
+    needs: {
+      hunger: 15 + seedA * 38,
+      thirst: 12 + seedB * 32,
+      fatigue: 8 + seedC * 28,
+      fear: 0,
+      territorialStress: 0,
+    },
+    personality: {
+      boldness: 0.25 + seedA * 0.65,
+      curiosity: 0.2 + seedB * 0.7,
+      metabolism: 0.85 + seedC * 0.35,
+    },
+  };
+}
+
 /**
  * Generates deterministic wildlife groups inside a single 64m x 64m world region `(rx, rz)`.
- * Strictly enforces habitat boundaries (water vs land, depth, salinity, slope) and solid vegetation clearance.
+ * Strictly enforces habitat boundaries, ecological density caps, and solid vegetation clearance.
  */
 export function generateFaunaRegion(
   rx: number,
@@ -194,6 +256,7 @@ export function generateFaunaRegion(
   const x0 = rx * FAUNA_REGION_SIZE;
   const z0 = rz * FAUNA_REGION_SIZE;
   const actors: FaunaActor[] = [];
+  const regionSpeciesCounts = new Map<FaunaSpeciesId, number>();
 
   const getObstaclesNear = (wx: number, wz: number): readonly VegTrunkObstacle[] => {
     const cx = Math.floor(wx / CHUNK_SIZE_X);
@@ -211,7 +274,6 @@ export function generateFaunaRegion(
 
   for (let g = 0; g < slotDomains.length; g++) {
     const hExist = hash3i(rx, rz, g * 17 + 5, seedNum + 4109);
-    // Keep fauna natural & readable, avoiding crowded spam while ensuring nearby life
     if (g === 1 && hExist < 0.16) continue;
     if (g === 2 && hExist < 0.18) continue;
     if (g === 3 && hExist < 0.22) continue;
@@ -226,16 +288,25 @@ export function generateFaunaRegion(
 
     const species = pickWeightedSpecies(
       probe.eligible,
+      probe.ecoPrimary,
+      probe.temperature,
+      probe.waterDepth,
+      probe.isOcean,
       hash3i(rx, rz, g * 59 + 3, seedNum + 4481),
     );
 
+    const cap = FAUNA_ECOLOGY_PROFILES[species.id]?.regionDensityCap ?? 6;
+    const currentSpCount = regionSpeciesCounts.get(species.id) ?? 0;
+    if (currentSpCount >= cap) continue;
+
     const groupSpan = species.maxGroupSize - species.minGroupSize + 1;
-    const groupCount =
+    const desiredCount =
       species.minGroupSize +
       Math.min(
         groupSpan - 1,
         Math.floor(hash3i(rx, rz, g * 71 + 7, seedNum + 4597) * groupSpan),
       );
+    const groupCount = Math.min(desiredCount, cap - currentSpCount);
     const groupId = `fgrp:${rx},${rz}:${g}`;
 
     for (let m = 0; m < groupCount; m++) {
@@ -250,7 +321,6 @@ export function generateFaunaRegion(
       const mx = anchorX + Math.cos(ang) * dist;
       const mz = anchorZ + Math.sin(ang) * dist;
 
-      // Stay cleanly within this 64m region so neighboring regions never duplicate or collide
       if (mx < x0 + 1.5 || mx > x0 + FAUNA_REGION_SIZE - 1.5) continue;
       if (mz < z0 + 1.5 || mz > z0 + FAUNA_REGION_SIZE - 1.5) continue;
 
@@ -315,6 +385,19 @@ export function generateFaunaRegion(
         initialState = rollSt < 0.35 ? 'forage' : rollSt < 0.7 ? 'wander' : 'idle';
       }
 
+      const { needs, personality } = createInitialNeedsAndPersonality(
+        hash3i(m, rx, g + 1, seedNum + 5711),
+        hash3i(rx, m + 3, rz, seedNum + 5821),
+        hash3i(rz, g, m + 7, seedNum + 5939),
+      );
+      const suit = evaluateHabitatSuitability(
+        species.id,
+        mProbe.ecoPrimary,
+        mProbe.temperature,
+        mProbe.waterDepth,
+        mProbe.isOcean,
+      );
+
       actors.push({
         id: `fauna:${rx},${rz}:${g}:${m}`,
         groupId,
@@ -351,7 +434,20 @@ export function generateFaunaRegion(
         targetWaterSurfaceY: waterSurfY,
         targetWaterBedY: waterBedY,
         tier: 'far',
+        needs,
+        personality,
+        habitatSuitability: suit,
+        perceivedTargetId: null,
+        perceivedTargetLabel: null,
+        threatMemoryTimer: 0,
+        lastThreatSourceX: mx,
+        lastThreatSourceZ: mz,
+        manualStateOverride: null,
+        decisionCooldown: hash3i(m, g, rz, seedNum + 6011) * 0.45,
+        chaseElapsed: 0,
       });
+
+      regionSpeciesCounts.set(species.id, (regionSpeciesCounts.get(species.id) ?? 0) + 1);
     }
   }
 

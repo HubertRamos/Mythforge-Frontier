@@ -1,0 +1,381 @@
+{
+  "format": "MYTHFORGE_MFS",
+  "version": "1.4.0",
+  "projectId": "mfs-creature-reef_shark",
+  "projectName": "Tubarão dos Recifes",
+  "assetType": "creature",
+  "voxelUnit": 1,
+  "spatialUnit": {
+    "baseUnitCm": 7,
+    "label": "7 cm"
+  },
+  "createdAt": "2026-12-16T00:00:00.000Z",
+  "updatedAt": "2026-12-16T00:00:00.000Z",
+  "transform": {
+    "origin": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "pivot": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "orientation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "scale": 1
+  },
+  "voxels": [
+    {
+      "id": "vox_tubarao_1",
+      "x": -3,
+      "y": 1,
+      "z": -6,
+      "w": 6,
+      "h": 4,
+      "d": 12,
+      "color": "#4c6273",
+      "materialId": "mat_scale",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_tubarao_2",
+      "x": -2,
+      "y": 0,
+      "z": -5,
+      "w": 4,
+      "h": 1,
+      "d": 10,
+      "color": "#d9e4ec",
+      "materialId": "mat_scale",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_tubarao_3",
+      "x": -2,
+      "y": 2,
+      "z": 6,
+      "w": 4,
+      "h": 2,
+      "d": 4,
+      "color": "#4c6273",
+      "materialId": "mat_scale",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_tubarao_4",
+      "x": -1,
+      "y": 5,
+      "z": -1,
+      "w": 2,
+      "h": 4,
+      "d": 3,
+      "color": "#2e3f4d",
+      "materialId": "mat_fin",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_tubarao_5",
+      "x": -6,
+      "y": 1,
+      "z": 1,
+      "w": 3,
+      "h": 1,
+      "d": 3,
+      "color": "#4c6273",
+      "materialId": "mat_fin",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_tubarao_6",
+      "x": 3,
+      "y": 1,
+      "z": 1,
+      "w": 3,
+      "h": 1,
+      "d": 3,
+      "color": "#4c6273",
+      "materialId": "mat_fin",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_tubarao_7",
+      "x": -1,
+      "y": 1,
+      "z": -11,
+      "w": 2,
+      "h": 4,
+      "d": 5,
+      "color": "#2e3f4d",
+      "materialId": "mat_fin",
+      "groupId": "grp_tail",
+      "layerId": "layer_main",
+      "jointComponentId": "tail"
+    }
+  ],
+  "metadata": {
+    "targetGame": "MYTHFORGE FRONTIER",
+    "symmetryX": true,
+    "materials": [
+      {
+        "id": "mat_scale",
+        "name": "Escamas",
+        "roughness": 0.35,
+        "metalness": 0.08,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0
+      },
+      {
+        "id": "mat_fin",
+        "name": "Nadadeiras",
+        "roughness": 0.4,
+        "metalness": 0.05,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0
+      }
+    ],
+    "layers": [
+      {
+        "id": "layer_main",
+        "name": "Principal",
+        "visible": true,
+        "locked": false
+      }
+    ],
+    "groups": [
+      {
+        "id": "grp_torso",
+        "name": "Corpo",
+        "parentId": null,
+        "visible": true,
+        "locked": false,
+        "role": "torso",
+        "jointComponentId": "torso"
+      },
+      {
+        "id": "grp_tail",
+        "name": "Cauda",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "tail",
+        "jointComponentId": "tail"
+      }
+    ],
+    "joints": [
+      {
+        "id": "torso",
+        "name": "Corpo",
+        "parentJointId": null,
+        "componentId": "torso",
+        "pivot": {
+          "x": 0,
+          "y": 2,
+          "z": 0
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "tail",
+        "name": "Cauda",
+        "parentJointId": "torso",
+        "componentId": "tail",
+        "pivot": {
+          "x": 0,
+          "y": 2,
+          "z": -6
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      }
+    ],
+    "skeleton": {
+      "rootJointId": "torso",
+      "joints": [
+        {
+          "id": "torso",
+          "name": "Corpo",
+          "parentJointId": null,
+          "componentId": "torso",
+          "pivot": {
+            "x": 0,
+            "y": 2,
+            "z": 0
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "tail",
+          "name": "Cauda",
+          "parentJointId": "torso",
+          "componentId": "tail",
+          "pivot": {
+            "x": 0,
+            "y": 2,
+            "z": -6
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        }
+      ]
+    },
+    "anchors": [],
+    "colliders": [
+      {
+        "id": "col_body",
+        "shape": "capsule",
+        "center": {
+          "x": 0,
+          "y": 2,
+          "z": 0
+        },
+        "size": {
+          "x": 6,
+          "y": 5,
+          "z": 12
+        }
+      }
+    ],
+    "animations": [
+      {
+        "id": "idle",
+        "name": "Idle",
+        "loop": true
+      },
+      {
+        "id": "walk",
+        "name": "Walk",
+        "loop": true
+      },
+      {
+        "id": "run",
+        "name": "Run",
+        "loop": true
+      },
+      {
+        "id": "forage",
+        "name": "Forage",
+        "loop": true
+      },
+      {
+        "id": "rest",
+        "name": "Rest",
+        "loop": true
+      }
+    ],
+    "categoryData": {
+      "speciesId": "reef_shark",
+      "rigProfile": "aquatic_fish_v1",
+      "domain": "aquatic",
+      "prepareJoints": true
+    }
+  }
+}

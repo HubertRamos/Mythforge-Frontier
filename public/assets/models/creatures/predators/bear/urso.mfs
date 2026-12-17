@@ -1,0 +1,1814 @@
+{
+  "format": "MYTHFORGE_MFS",
+  "version": "1.4.0",
+  "projectId": "mfs-creature-brown_bear",
+  "projectName": "Urso Pardo",
+  "assetType": "creature",
+  "voxelUnit": 1,
+  "spatialUnit": {
+    "baseUnitCm": 7.4,
+    "label": "7.4 cm"
+  },
+  "createdAt": "2026-12-16T00:00:00.000Z",
+  "updatedAt": "2026-12-16T00:00:00.000Z",
+  "transform": {
+    "origin": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "pivot": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "orientation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "scale": 1
+  },
+  "voxels": [
+    {
+      "id": "vox_urso_1",
+      "x": -5,
+      "y": 7,
+      "z": -9,
+      "w": 10,
+      "h": 7,
+      "d": 6,
+      "color": "#573722",
+      "materialId": "mat_fur",
+      "groupId": "grp_pelvis",
+      "layerId": "layer_main",
+      "jointComponentId": "pelvis"
+    },
+    {
+      "id": "vox_urso_2",
+      "x": -5,
+      "y": 7,
+      "z": -3,
+      "w": 10,
+      "h": 8,
+      "d": 9,
+      "color": "#613e26",
+      "materialId": "mat_fur",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_urso_3",
+      "x": -4,
+      "y": 15,
+      "z": 0,
+      "w": 8,
+      "h": 2,
+      "d": 6,
+      "color": "#4c2f1c",
+      "materialId": "mat_fur",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_urso_4",
+      "x": -4,
+      "y": 6,
+      "z": -2,
+      "w": 8,
+      "h": 1,
+      "d": 7,
+      "color": "#754c30",
+      "materialId": "mat_fur",
+      "groupId": "grp_torso",
+      "layerId": "layer_main",
+      "jointComponentId": "torso"
+    },
+    {
+      "id": "vox_urso_5",
+      "x": -4,
+      "y": 9,
+      "z": 6,
+      "w": 8,
+      "h": 6,
+      "d": 3,
+      "color": "#573722",
+      "materialId": "mat_fur",
+      "groupId": "grp_neck",
+      "layerId": "layer_main",
+      "jointComponentId": "neck"
+    },
+    {
+      "id": "vox_urso_6",
+      "x": -3,
+      "y": 10,
+      "z": 8,
+      "w": 6,
+      "h": 6,
+      "d": 5,
+      "color": "#613e26",
+      "materialId": "mat_fur",
+      "groupId": "grp_head",
+      "layerId": "layer_main",
+      "jointComponentId": "head"
+    },
+    {
+      "id": "vox_urso_7",
+      "x": -2,
+      "y": 11,
+      "z": 13,
+      "w": 4,
+      "h": 2,
+      "d": 2,
+      "color": "#9c7453",
+      "materialId": "mat_muzzle",
+      "groupId": "grp_head",
+      "layerId": "layer_main",
+      "jointComponentId": "head"
+    },
+    {
+      "id": "vox_urso_8",
+      "x": -1,
+      "y": 12,
+      "z": 15,
+      "w": 2,
+      "h": 1,
+      "d": 1,
+      "color": "#1c1512",
+      "materialId": "mat_eyes",
+      "groupId": "grp_head",
+      "layerId": "layer_main",
+      "jointComponentId": "head"
+    },
+    {
+      "id": "vox_urso_9",
+      "x": -3,
+      "y": 14,
+      "z": 11,
+      "w": 1,
+      "h": 1,
+      "d": 1,
+      "color": "#111827",
+      "materialId": "mat_eyes",
+      "groupId": "grp_head",
+      "layerId": "layer_main",
+      "jointComponentId": "head"
+    },
+    {
+      "id": "vox_urso_10",
+      "x": 2,
+      "y": 14,
+      "z": 11,
+      "w": 1,
+      "h": 1,
+      "d": 1,
+      "color": "#111827",
+      "materialId": "mat_eyes",
+      "groupId": "grp_head",
+      "layerId": "layer_main",
+      "jointComponentId": "head"
+    },
+    {
+      "id": "vox_urso_11",
+      "x": -2,
+      "y": 10,
+      "z": 12,
+      "w": 4,
+      "h": 1,
+      "d": 3,
+      "color": "#845d3f",
+      "materialId": "mat_muzzle",
+      "groupId": "grp_jaw",
+      "layerId": "layer_main",
+      "jointComponentId": "jaw"
+    },
+    {
+      "id": "vox_urso_12",
+      "x": -4,
+      "y": 15,
+      "z": 9,
+      "w": 2,
+      "h": 2,
+      "d": 1,
+      "color": "#472c1a",
+      "materialId": "mat_fur",
+      "groupId": "grp_ear_l",
+      "layerId": "layer_main",
+      "jointComponentId": "ear_l"
+    },
+    {
+      "id": "vox_urso_13",
+      "x": 2,
+      "y": 15,
+      "z": 9,
+      "w": 2,
+      "h": 2,
+      "d": 1,
+      "color": "#472c1a",
+      "materialId": "mat_fur",
+      "groupId": "grp_ear_r",
+      "layerId": "layer_main",
+      "jointComponentId": "ear_r"
+    },
+    {
+      "id": "vox_urso_14",
+      "x": -1,
+      "y": 10,
+      "z": -10,
+      "w": 2,
+      "h": 2,
+      "d": 2,
+      "color": "#472c1a",
+      "materialId": "mat_fur",
+      "groupId": "grp_tail",
+      "layerId": "layer_main",
+      "jointComponentId": "tail"
+    },
+    {
+      "id": "vox_urso_15",
+      "x": -5,
+      "y": 4,
+      "z": 4,
+      "w": 3,
+      "h": 4,
+      "d": 3,
+      "color": "#573722",
+      "materialId": "mat_fur",
+      "groupId": "grp_upper_leg_fl",
+      "layerId": "layer_main",
+      "jointComponentId": "upper_leg_fl"
+    },
+    {
+      "id": "vox_urso_16",
+      "x": -5,
+      "y": 1,
+      "z": 4,
+      "w": 3,
+      "h": 3,
+      "d": 3,
+      "color": "#4c2f1c",
+      "materialId": "mat_fur",
+      "groupId": "grp_lower_leg_fl",
+      "layerId": "layer_main",
+      "jointComponentId": "lower_leg_fl"
+    },
+    {
+      "id": "vox_urso_17",
+      "x": -5,
+      "y": 0,
+      "z": 5,
+      "w": 3,
+      "h": 1,
+      "d": 2,
+      "color": "#1f1916",
+      "materialId": "mat_keratin",
+      "groupId": "grp_lower_leg_fl",
+      "layerId": "layer_main",
+      "jointComponentId": "lower_leg_fl"
+    },
+    {
+      "id": "vox_urso_18",
+      "x": 2,
+      "y": 4,
+      "z": 4,
+      "w": 3,
+      "h": 4,
+      "d": 3,
+      "color": "#573722",
+      "materialId": "mat_fur",
+      "groupId": "grp_upper_leg_fr",
+      "layerId": "layer_main",
+      "jointComponentId": "upper_leg_fr"
+    },
+    {
+      "id": "vox_urso_19",
+      "x": 2,
+      "y": 1,
+      "z": 4,
+      "w": 3,
+      "h": 3,
+      "d": 3,
+      "color": "#4c2f1c",
+      "materialId": "mat_fur",
+      "groupId": "grp_lower_leg_fr",
+      "layerId": "layer_main",
+      "jointComponentId": "lower_leg_fr"
+    },
+    {
+      "id": "vox_urso_20",
+      "x": 2,
+      "y": 0,
+      "z": 5,
+      "w": 3,
+      "h": 1,
+      "d": 2,
+      "color": "#1f1916",
+      "materialId": "mat_keratin",
+      "groupId": "grp_lower_leg_fr",
+      "layerId": "layer_main",
+      "jointComponentId": "lower_leg_fr"
+    },
+    {
+      "id": "vox_urso_21",
+      "x": -5,
+      "y": 4,
+      "z": -7,
+      "w": 3,
+      "h": 4,
+      "d": 3,
+      "color": "#573722",
+      "materialId": "mat_fur",
+      "groupId": "grp_upper_leg_bl",
+      "layerId": "layer_main",
+      "jointComponentId": "upper_leg_bl"
+    },
+    {
+      "id": "vox_urso_22",
+      "x": -5,
+      "y": 1,
+      "z": -7,
+      "w": 3,
+      "h": 3,
+      "d": 3,
+      "color": "#4c2f1c",
+      "materialId": "mat_fur",
+      "groupId": "grp_lower_leg_bl",
+      "layerId": "layer_main",
+      "jointComponentId": "lower_leg_bl"
+    },
+    {
+      "id": "vox_urso_23",
+      "x": -5,
+      "y": 0,
+      "z": -6,
+      "w": 3,
+      "h": 1,
+      "d": 2,
+      "color": "#1f1916",
+      "materialId": "mat_keratin",
+      "groupId": "grp_lower_leg_bl",
+      "layerId": "layer_main",
+      "jointComponentId": "lower_leg_bl"
+    },
+    {
+      "id": "vox_urso_24",
+      "x": 2,
+      "y": 4,
+      "z": -7,
+      "w": 3,
+      "h": 4,
+      "d": 3,
+      "color": "#573722",
+      "materialId": "mat_fur",
+      "groupId": "grp_upper_leg_br",
+      "layerId": "layer_main",
+      "jointComponentId": "upper_leg_br"
+    },
+    {
+      "id": "vox_urso_25",
+      "x": 2,
+      "y": 1,
+      "z": -7,
+      "w": 3,
+      "h": 3,
+      "d": 3,
+      "color": "#4c2f1c",
+      "materialId": "mat_fur",
+      "groupId": "grp_lower_leg_br",
+      "layerId": "layer_main",
+      "jointComponentId": "lower_leg_br"
+    },
+    {
+      "id": "vox_urso_26",
+      "x": 2,
+      "y": 0,
+      "z": -6,
+      "w": 3,
+      "h": 1,
+      "d": 2,
+      "color": "#1f1916",
+      "materialId": "mat_keratin",
+      "groupId": "grp_lower_leg_br",
+      "layerId": "layer_main",
+      "jointComponentId": "lower_leg_br"
+    }
+  ],
+  "metadata": {
+    "targetGame": "MYTHFORGE FRONTIER",
+    "symmetryX": true,
+    "materials": [
+      {
+        "id": "mat_fur",
+        "name": "Pelagem Urso",
+        "roughness": 0.88,
+        "metalness": 0.02,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0
+      },
+      {
+        "id": "mat_muzzle",
+        "name": "Focinho Claro",
+        "roughness": 0.78,
+        "metalness": 0.03,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0
+      },
+      {
+        "id": "mat_keratin",
+        "name": "Garras",
+        "roughness": 0.42,
+        "metalness": 0.1,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0
+      },
+      {
+        "id": "mat_eyes",
+        "name": "Olhos",
+        "roughness": 0.18,
+        "metalness": 0.1,
+        "opacity": 1,
+        "emissive": "#000000",
+        "emissiveIntensity": 0
+      }
+    ],
+    "layers": [
+      {
+        "id": "layer_main",
+        "name": "Principal",
+        "visible": true,
+        "locked": false
+      }
+    ],
+    "groups": [
+      {
+        "id": "grp_pelvis",
+        "name": "Pelve",
+        "parentId": null,
+        "visible": true,
+        "locked": false,
+        "role": "pelvis",
+        "jointComponentId": "pelvis"
+      },
+      {
+        "id": "grp_torso",
+        "name": "Tronco",
+        "parentId": "grp_pelvis",
+        "visible": true,
+        "locked": false,
+        "role": "torso",
+        "jointComponentId": "torso"
+      },
+      {
+        "id": "grp_neck",
+        "name": "Pescoço",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "neck",
+        "jointComponentId": "neck"
+      },
+      {
+        "id": "grp_head",
+        "name": "Cabeça",
+        "parentId": "grp_neck",
+        "visible": true,
+        "locked": false,
+        "role": "head",
+        "jointComponentId": "head"
+      },
+      {
+        "id": "grp_jaw",
+        "name": "Mandíbula",
+        "parentId": "grp_head",
+        "visible": true,
+        "locked": false,
+        "role": "jaw",
+        "jointComponentId": "jaw"
+      },
+      {
+        "id": "grp_ear_l",
+        "name": "Orelha Esq",
+        "parentId": "grp_head",
+        "visible": true,
+        "locked": false,
+        "role": "ear_l",
+        "jointComponentId": "ear_l"
+      },
+      {
+        "id": "grp_ear_r",
+        "name": "Orelha Dir",
+        "parentId": "grp_head",
+        "visible": true,
+        "locked": false,
+        "role": "ear_r",
+        "jointComponentId": "ear_r"
+      },
+      {
+        "id": "grp_tail",
+        "name": "Cauda",
+        "parentId": "grp_pelvis",
+        "visible": true,
+        "locked": false,
+        "role": "tail",
+        "jointComponentId": "tail"
+      },
+      {
+        "id": "grp_upper_leg_fl",
+        "name": "Braço Diant Esq",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "upper_leg_fl",
+        "jointComponentId": "upper_leg_fl"
+      },
+      {
+        "id": "grp_lower_leg_fl",
+        "name": "Pata Diant Esq",
+        "parentId": "grp_upper_leg_fl",
+        "visible": true,
+        "locked": false,
+        "role": "lower_leg_fl",
+        "jointComponentId": "lower_leg_fl"
+      },
+      {
+        "id": "grp_upper_leg_fr",
+        "name": "Braço Diant Dir",
+        "parentId": "grp_torso",
+        "visible": true,
+        "locked": false,
+        "role": "upper_leg_fr",
+        "jointComponentId": "upper_leg_fr"
+      },
+      {
+        "id": "grp_lower_leg_fr",
+        "name": "Pata Diant Dir",
+        "parentId": "grp_upper_leg_fr",
+        "visible": true,
+        "locked": false,
+        "role": "lower_leg_fr",
+        "jointComponentId": "lower_leg_fr"
+      },
+      {
+        "id": "grp_upper_leg_bl",
+        "name": "Coxa Tras Esq",
+        "parentId": "grp_pelvis",
+        "visible": true,
+        "locked": false,
+        "role": "upper_leg_bl",
+        "jointComponentId": "upper_leg_bl"
+      },
+      {
+        "id": "grp_lower_leg_bl",
+        "name": "Pata Tras Esq",
+        "parentId": "grp_upper_leg_bl",
+        "visible": true,
+        "locked": false,
+        "role": "lower_leg_bl",
+        "jointComponentId": "lower_leg_bl"
+      },
+      {
+        "id": "grp_upper_leg_br",
+        "name": "Coxa Tras Dir",
+        "parentId": "grp_pelvis",
+        "visible": true,
+        "locked": false,
+        "role": "upper_leg_br",
+        "jointComponentId": "upper_leg_br"
+      },
+      {
+        "id": "grp_lower_leg_br",
+        "name": "Pata Tras Dir",
+        "parentId": "grp_upper_leg_br",
+        "visible": true,
+        "locked": false,
+        "role": "lower_leg_br",
+        "jointComponentId": "lower_leg_br"
+      }
+    ],
+    "joints": [
+      {
+        "id": "pelvis",
+        "name": "Pelve",
+        "parentJointId": null,
+        "componentId": "pelvis",
+        "pivot": {
+          "x": 0,
+          "y": 9,
+          "z": -5
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "torso",
+        "name": "Tronco",
+        "parentJointId": "pelvis",
+        "componentId": "torso",
+        "pivot": {
+          "x": 0,
+          "y": 10,
+          "z": 0
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "neck",
+        "name": "Pescoço",
+        "parentJointId": "torso",
+        "componentId": "neck",
+        "pivot": {
+          "x": 0,
+          "y": 12,
+          "z": 6
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "head",
+        "name": "Cabeça",
+        "parentJointId": "neck",
+        "componentId": "head",
+        "pivot": {
+          "x": 0,
+          "y": 12,
+          "z": 8
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "jaw",
+        "name": "Mandíbula",
+        "parentJointId": "head",
+        "componentId": "jaw",
+        "pivot": {
+          "x": 0,
+          "y": 10,
+          "z": 11
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "ear_l",
+        "name": "Orelha Esq",
+        "parentJointId": "head",
+        "componentId": "ear_l",
+        "pivot": {
+          "x": -3,
+          "y": 16,
+          "z": 9
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "ear_r",
+        "name": "Orelha Dir",
+        "parentJointId": "head",
+        "componentId": "ear_r",
+        "pivot": {
+          "x": 3,
+          "y": 16,
+          "z": 9
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "tail",
+        "name": "Cauda",
+        "parentJointId": "pelvis",
+        "componentId": "tail",
+        "pivot": {
+          "x": 0,
+          "y": 11,
+          "z": -9
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "upper_leg_fl",
+        "name": "Braço Diant Esq",
+        "parentJointId": "torso",
+        "componentId": "upper_leg_fl",
+        "pivot": {
+          "x": -4,
+          "y": 8,
+          "z": 5
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "lower_leg_fl",
+        "name": "Pata Diant Esq",
+        "parentJointId": "upper_leg_fl",
+        "componentId": "lower_leg_fl",
+        "pivot": {
+          "x": -4,
+          "y": 4,
+          "z": 5
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "upper_leg_fr",
+        "name": "Braço Diant Dir",
+        "parentJointId": "torso",
+        "componentId": "upper_leg_fr",
+        "pivot": {
+          "x": 4,
+          "y": 8,
+          "z": 5
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "lower_leg_fr",
+        "name": "Pata Diant Dir",
+        "parentJointId": "upper_leg_fr",
+        "componentId": "lower_leg_fr",
+        "pivot": {
+          "x": 4,
+          "y": 4,
+          "z": 5
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "upper_leg_bl",
+        "name": "Coxa Tras Esq",
+        "parentJointId": "pelvis",
+        "componentId": "upper_leg_bl",
+        "pivot": {
+          "x": -4,
+          "y": 8,
+          "z": -6
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "lower_leg_bl",
+        "name": "Pata Tras Esq",
+        "parentJointId": "upper_leg_bl",
+        "componentId": "lower_leg_bl",
+        "pivot": {
+          "x": -4,
+          "y": 4,
+          "z": -6
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "upper_leg_br",
+        "name": "Coxa Tras Dir",
+        "parentJointId": "pelvis",
+        "componentId": "upper_leg_br",
+        "pivot": {
+          "x": 4,
+          "y": 8,
+          "z": -6
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      },
+      {
+        "id": "lower_leg_br",
+        "name": "Pata Tras Dir",
+        "parentJointId": "upper_leg_br",
+        "componentId": "lower_leg_br",
+        "pivot": {
+          "x": 4,
+          "y": 4,
+          "z": -6
+        },
+        "orientation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "enabledAxes": {
+          "x": true,
+          "y": true,
+          "z": true
+        },
+        "rotationLimits": {
+          "x": {
+            "min": -75,
+            "max": 75
+          },
+          "y": {
+            "min": -60,
+            "max": 60
+          },
+          "z": {
+            "min": -45,
+            "max": 45
+          }
+        }
+      }
+    ],
+    "skeleton": {
+      "rootJointId": "pelvis",
+      "joints": [
+        {
+          "id": "pelvis",
+          "name": "Pelve",
+          "parentJointId": null,
+          "componentId": "pelvis",
+          "pivot": {
+            "x": 0,
+            "y": 9,
+            "z": -5
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "torso",
+          "name": "Tronco",
+          "parentJointId": "pelvis",
+          "componentId": "torso",
+          "pivot": {
+            "x": 0,
+            "y": 10,
+            "z": 0
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "neck",
+          "name": "Pescoço",
+          "parentJointId": "torso",
+          "componentId": "neck",
+          "pivot": {
+            "x": 0,
+            "y": 12,
+            "z": 6
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "head",
+          "name": "Cabeça",
+          "parentJointId": "neck",
+          "componentId": "head",
+          "pivot": {
+            "x": 0,
+            "y": 12,
+            "z": 8
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "jaw",
+          "name": "Mandíbula",
+          "parentJointId": "head",
+          "componentId": "jaw",
+          "pivot": {
+            "x": 0,
+            "y": 10,
+            "z": 11
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "ear_l",
+          "name": "Orelha Esq",
+          "parentJointId": "head",
+          "componentId": "ear_l",
+          "pivot": {
+            "x": -3,
+            "y": 16,
+            "z": 9
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "ear_r",
+          "name": "Orelha Dir",
+          "parentJointId": "head",
+          "componentId": "ear_r",
+          "pivot": {
+            "x": 3,
+            "y": 16,
+            "z": 9
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "tail",
+          "name": "Cauda",
+          "parentJointId": "pelvis",
+          "componentId": "tail",
+          "pivot": {
+            "x": 0,
+            "y": 11,
+            "z": -9
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "upper_leg_fl",
+          "name": "Braço Diant Esq",
+          "parentJointId": "torso",
+          "componentId": "upper_leg_fl",
+          "pivot": {
+            "x": -4,
+            "y": 8,
+            "z": 5
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "lower_leg_fl",
+          "name": "Pata Diant Esq",
+          "parentJointId": "upper_leg_fl",
+          "componentId": "lower_leg_fl",
+          "pivot": {
+            "x": -4,
+            "y": 4,
+            "z": 5
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "upper_leg_fr",
+          "name": "Braço Diant Dir",
+          "parentJointId": "torso",
+          "componentId": "upper_leg_fr",
+          "pivot": {
+            "x": 4,
+            "y": 8,
+            "z": 5
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "lower_leg_fr",
+          "name": "Pata Diant Dir",
+          "parentJointId": "upper_leg_fr",
+          "componentId": "lower_leg_fr",
+          "pivot": {
+            "x": 4,
+            "y": 4,
+            "z": 5
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "upper_leg_bl",
+          "name": "Coxa Tras Esq",
+          "parentJointId": "pelvis",
+          "componentId": "upper_leg_bl",
+          "pivot": {
+            "x": -4,
+            "y": 8,
+            "z": -6
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "lower_leg_bl",
+          "name": "Pata Tras Esq",
+          "parentJointId": "upper_leg_bl",
+          "componentId": "lower_leg_bl",
+          "pivot": {
+            "x": -4,
+            "y": 4,
+            "z": -6
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "upper_leg_br",
+          "name": "Coxa Tras Dir",
+          "parentJointId": "pelvis",
+          "componentId": "upper_leg_br",
+          "pivot": {
+            "x": 4,
+            "y": 8,
+            "z": -6
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        },
+        {
+          "id": "lower_leg_br",
+          "name": "Pata Tras Dir",
+          "parentJointId": "upper_leg_br",
+          "componentId": "lower_leg_br",
+          "pivot": {
+            "x": 4,
+            "y": 4,
+            "z": -6
+          },
+          "orientation": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "enabledAxes": {
+            "x": true,
+            "y": true,
+            "z": true
+          },
+          "rotationLimits": {
+            "x": {
+              "min": -75,
+              "max": 75
+            },
+            "y": {
+              "min": -60,
+              "max": 60
+            },
+            "z": {
+              "min": -45,
+              "max": 45
+            }
+          }
+        }
+      ]
+    },
+    "anchors": [
+      {
+        "id": "anchor_eyes",
+        "kind": "sensor",
+        "label": "Olhos",
+        "position": {
+          "x": 0,
+          "y": 14,
+          "z": 12
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "direction": {
+          "x": 0,
+          "y": 0,
+          "z": 1
+        },
+        "parentComponentId": "head"
+      },
+      {
+        "id": "anchor_mouth",
+        "kind": "socket",
+        "label": "Boca",
+        "position": {
+          "x": 0,
+          "y": 11,
+          "z": 15
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "direction": {
+          "x": 0,
+          "y": 0,
+          "z": 1
+        },
+        "parentComponentId": "jaw"
+      }
+    ],
+    "colliders": [
+      {
+        "id": "col_body",
+        "shape": "capsule",
+        "center": {
+          "x": 0,
+          "y": 9,
+          "z": 0
+        },
+        "size": {
+          "x": 11,
+          "y": 19,
+          "z": 22
+        }
+      }
+    ],
+    "animations": [
+      {
+        "id": "idle",
+        "name": "Idle",
+        "loop": true
+      },
+      {
+        "id": "walk",
+        "name": "Walk",
+        "loop": true
+      },
+      {
+        "id": "run",
+        "name": "Run",
+        "loop": true
+      },
+      {
+        "id": "forage",
+        "name": "Forage",
+        "loop": true
+      },
+      {
+        "id": "rest",
+        "name": "Rest",
+        "loop": true
+      }
+    ],
+    "categoryData": {
+      "speciesId": "brown_bear",
+      "rigProfile": "quadruped_ursid_v1",
+      "domain": "terrestrial",
+      "prepareJoints": true
+    }
+  }
+}

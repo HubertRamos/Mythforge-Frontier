@@ -204,6 +204,29 @@ class ExternalAssetLoader {
     );
   }
 
+  public preloadCreatures(): Promise<void> {
+    const creatureIds = [
+      'creature_meadow_stag',
+      'creature_wild_boar',
+      'creature_meadow_hare',
+      'creature_timber_wolf',
+      'creature_brown_bear',
+      'creature_highland_eagle',
+      'creature_highland_aurochs',
+      'creature_dune_stalker',
+      'creature_marsh_toad',
+      'creature_ember_golem',
+      'creature_river_trout',
+      'creature_coral_reef_fish',
+      'creature_reef_shark',
+      'creature_abyssal_leviathan_ray',
+      'creature_forest_songbird',
+      'creature_coastal_gull',
+      'creature_aether_wyvern',
+    ];
+    return Promise.all(creatureIds.map((id) => this.loadParsedMfs(id))).then(() => undefined);
+  }
+
   public async loadTemplate(idOrVisualId: string): Promise<THREE.Group | null> {
     const record = this.resolveRecord(idOrVisualId);
     if (!record) return null;
@@ -254,6 +277,7 @@ class ExternalAssetLoader {
     return Promise.all([
       this.loadTemplate('healing_potion_test'),
       this.preloadPlayerCharacter(),
+      this.preloadCreatures(),
     ]).then(() => undefined);
   }
 

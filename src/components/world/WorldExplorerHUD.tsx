@@ -2,7 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { WorldCameraScalePreset } from '../../game/camera/freeWorldCamera';
 import { AtmosphereQualityPreset } from '../../game/world/worldAtmosphere';
 import { LANDFORM_LABELS } from '../../game/world/worldConfig';
-import { WorldExplorerHudSnapshot } from '../../game/world/worldEngine';
+import {
+  FaunaBehaviorState,
+  FaunaSpeciesId,
+} from '../../game/fauna/faunaCatalog';
+import {
+  FaunaInspectorEntry,
+  WorldExplorerHudSnapshot,
+} from '../../game/world/worldEngine';
+import { FaunaDevPanel } from './FaunaDevPanel';
 import { WorldDiagnosticsPanel } from './WorldDiagnosticsPanel';
 
 interface WorldExplorerHUDProps {
@@ -15,6 +23,17 @@ interface WorldExplorerHUDProps {
   onToggleMap: () => void;
   onToggleRecoveryMode: () => void;
   onToggleDiagnostics: () => void;
+  onToggleFaunaDev: () => void;
+  getFaunaInspectorList: () => FaunaInspectorEntry[];
+  onSpawnDevFauna: (speciesId: FaunaSpeciesId) => void;
+  onSpawnDevScenario: (
+    scenario: 'wolf_vs_deer' | 'eagle_vs_hare' | 'bear_river' | 'deer_herd' | 'boar_pack',
+  ) => void;
+  onClearDevFauna: () => void;
+  onToggleFaunaAiPaused: (paused: boolean) => void;
+  onToggleFaunaDebugOverlay: (enabled: boolean) => void;
+  onSetDevFaunaOverride: (actorId: string, state: FaunaBehaviorState | null) => void;
+  onSetWorldTimeOfDay: (timeOfDay: number) => void;
   onSelectQuality: (selection: AtmosphereQualityPreset | 'auto') => void;
   onEnterArena: () => void;
   onReturnTitle: () => void;
@@ -42,6 +61,15 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
   onToggleMap,
   onToggleRecoveryMode,
   onToggleDiagnostics,
+  onToggleFaunaDev,
+  getFaunaInspectorList,
+  onSpawnDevFauna,
+  onSpawnDevScenario,
+  onClearDevFauna,
+  onToggleFaunaAiPaused,
+  onToggleFaunaDebugOverlay,
+  onSetDevFaunaOverride,
+  onSetWorldTimeOfDay,
   onSelectQuality,
   onEnterArena,
   onReturnTitle,
@@ -192,6 +220,21 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
           }`}
         >
           Perf [F3]
+        </button>
+
+        <button
+          type="button"
+          data-testid="world-fauna-dev-toggle"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={onToggleFaunaDev}
+          title="Alternar painel dev do Ecossistema Vivo & Criaturas MFS [F4]"
+          className={`px-2 py-1 sm:px-2.5 sm:py-1.5 border text-[11px] sm:text-xs font-bold cursor-pointer ${
+            snapshot.faunaDevOpen
+              ? 'bg-[#1b3b28]/95 hover:bg-[#234d34] border-[#4ade80] text-[#dcfce7]'
+              : 'bg-[#111822]/92 hover:bg-[#1a2433] border-[#3a4a5e] text-[#cbd5e1]'
+          }`}
+        >
+          Eco [F4]
         </button>
 
         <button
@@ -407,6 +450,21 @@ export const WorldExplorerHUD: React.FC<WorldExplorerHUDProps> = ({
           snapshot={snapshot}
           onSelectQuality={onSelectQuality}
           onClose={onToggleDiagnostics}
+        />
+      )}
+
+      {snapshot.faunaDevOpen && (
+        <FaunaDevPanel
+          snapshot={snapshot}
+          getInspectorList={getFaunaInspectorList}
+          onSpawnSpecies={onSpawnDevFauna}
+          onSpawnScenario={onSpawnDevScenario}
+          onClearDevFauna={onClearDevFauna}
+          onToggleAiPaused={onToggleFaunaAiPaused}
+          onToggleDebugOverlay={onToggleFaunaDebugOverlay}
+          onSetStateOverride={onSetDevFaunaOverride}
+          onSetTimeOfDay={onSetWorldTimeOfDay}
+          onClose={onToggleFaunaDev}
         />
       )}
     </div>

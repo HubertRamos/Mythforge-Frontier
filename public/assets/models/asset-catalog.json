@@ -107,6 +107,991 @@
       "version": "1.1.0",
       "status": "integrated",
       "notes": "Novo modelo oficial jogável importado do MYTHFORGE VOXEL STUDIO em formato .mfs v1.4.0 com hierarquia articulada de 26 juntas, túnica/cinto e 3 âncoras."
+    },
+    {
+      "id": "creature_meadow_stag",
+      "name": "Cervo dos Prados",
+      "category": "creatures",
+      "subcategory": "herbivores",
+      "visualId": "cervo",
+      "originalPath": "/assets/models/creatures/herbivores/deer/cervo.mfs",
+      "convertedPath": "/assets/models/creatures/herbivores/deer/cervo.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 8,
+          "height": 27,
+          "depth": 21
+        },
+        "meters": {
+          "width": 0.52,
+          "height": 1.755,
+          "depth": 1.365
+        },
+        "voxelSizeMeters": 0.065,
+        "baseUnitCm": 6.5,
+        "unitVoxelCount": 756,
+        "sourceEntryCount": 38
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_fur",
+        "mat_belly",
+        "mat_eyes",
+        "mat_keratin"
+      ],
+      "palette": [
+        "#8f5d38",
+        "#e8dcc8",
+        "#9c6b43",
+        "#7c4f2e",
+        "#e2ceb2",
+        "#b5845a",
+        "#e6d5bc",
+        "#8a5834",
+        "#261b14",
+        "#111827",
+        "#d8c2a6",
+        "#855331",
+        "#d6c3a5",
+        "#e5d7be",
+        "#efe4cf",
+        "#f1e7d6",
+        "#96653f",
+        "#855532",
+        "#2d241e",
+        "#7d4f2e"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie meadow_stag (18 juntas, 756 voxels)."
+    },
+    {
+      "id": "creature_wild_boar",
+      "name": "Javali Bravio",
+      "category": "creatures",
+      "subcategory": "herbivores",
+      "visualId": "javali",
+      "originalPath": "/assets/models/creatures/herbivores/boar/javali.mfs",
+      "convertedPath": "/assets/models/creatures/herbivores/boar/javali.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 8,
+          "height": 13,
+          "depth": 21
+        },
+        "meters": {
+          "width": 0.496,
+          "height": 0.806,
+          "depth": 1.302
+        },
+        "voxelSizeMeters": 0.062000000000000006,
+        "baseUnitCm": 6.2,
+        "unitVoxelCount": 961,
+        "sourceEntryCount": 26
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_fur",
+        "mat_skin",
+        "mat_eyes",
+        "mat_keratin"
+      ],
+      "palette": [
+        "#4c382c",
+        "#584133",
+        "#30231b",
+        "#735847",
+        "#543d2f",
+        "#2b1e17",
+        "#9d6c63",
+        "#111827",
+        "#7d544c",
+        "#f3ebd8",
+        "#faf6ec",
+        "#3d2c22",
+        "#3a2920",
+        "#261b14",
+        "#453227",
+        "#1f1916"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie wild_boar (11 juntas, 961 voxels)."
+    },
+    {
+      "id": "creature_meadow_hare",
+      "name": "Lebre Silvestre",
+      "category": "creatures",
+      "subcategory": "herbivores",
+      "visualId": "lebre",
+      "originalPath": "/assets/models/creatures/herbivores/hare/lebre.mfs",
+      "convertedPath": "/assets/models/creatures/herbivores/hare/lebre.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 6,
+          "height": 12,
+          "depth": 13
+        },
+        "meters": {
+          "width": 0.27,
+          "height": 0.54,
+          "depth": 0.585
+        },
+        "voxelSizeMeters": 0.045,
+        "baseUnitCm": 4.5,
+        "unitVoxelCount": 217,
+        "sourceEntryCount": 19
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_fur",
+        "mat_belly",
+        "mat_eyes"
+      ],
+      "palette": [
+        "#a67f58",
+        "#b58d63",
+        "#eadcc9",
+        "#b89066",
+        "#e8d7c3",
+        "#d97777",
+        "#111827",
+        "#9e754d",
+        "#3b2b1e",
+        "#f8fafc",
+        "#9c734b",
+        "#8f6742",
+        "#decbb3"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie meadow_hare (10 juntas, 217 voxels)."
+    },
+    {
+      "id": "creature_timber_wolf",
+      "name": "Lobo da Mata",
+      "category": "creatures",
+      "subcategory": "predators",
+      "visualId": "lobo",
+      "originalPath": "/assets/models/creatures/predators/wolf/lobo.mfs",
+      "convertedPath": "/assets/models/creatures/predators/wolf/lobo.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 6,
+          "height": 15,
+          "depth": 25
+        },
+        "meters": {
+          "width": 0.372,
+          "height": 0.93,
+          "depth": 1.55
+        },
+        "voxelSizeMeters": 0.062000000000000006,
+        "baseUnitCm": 6.2,
+        "unitVoxelCount": 604,
+        "sourceEntryCount": 27
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_fur",
+        "mat_ruff",
+        "mat_keratin",
+        "mat_eyes"
+      ],
+      "palette": [
+        "#596068",
+        "#676e77",
+        "#3f454d",
+        "#bcc2c9",
+        "#9aa2ab",
+        "#8d959e",
+        "#1f2937",
+        "#fbbf24",
+        "#cbd2d9",
+        "#525861",
+        "#aeb5bd",
+        "#626972",
+        "#8b939c",
+        "#2d3138"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie timber_wolf (16 juntas, 604 voxels)."
+    },
+    {
+      "id": "creature_brown_bear",
+      "name": "Urso Pardo",
+      "category": "creatures",
+      "subcategory": "predators",
+      "visualId": "urso",
+      "originalPath": "/assets/models/creatures/predators/bear/urso.mfs",
+      "convertedPath": "/assets/models/creatures/predators/bear/urso.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 10,
+          "height": 17,
+          "depth": 26
+        },
+        "meters": {
+          "width": 0.74,
+          "height": 1.258,
+          "depth": 1.924
+        },
+        "voxelSizeMeters": 0.07400000000000001,
+        "baseUnitCm": 7.4,
+        "unitVoxelCount": 1864,
+        "sourceEntryCount": 26
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_fur",
+        "mat_muzzle",
+        "mat_eyes",
+        "mat_keratin"
+      ],
+      "palette": [
+        "#573722",
+        "#613e26",
+        "#4c2f1c",
+        "#754c30",
+        "#9c7453",
+        "#1c1512",
+        "#111827",
+        "#845d3f",
+        "#472c1a",
+        "#1f1916"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie brown_bear (16 juntas, 1864 voxels)."
+    },
+    {
+      "id": "creature_highland_eagle",
+      "name": "Águia das Cordilheiras",
+      "category": "creatures",
+      "subcategory": "predators",
+      "visualId": "aguia",
+      "originalPath": "/assets/models/creatures/predators/birds/eagle/aguia.mfs",
+      "convertedPath": "/assets/models/creatures/predators/birds/eagle/aguia.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 36,
+          "height": 10,
+          "depth": 21
+        },
+        "meters": {
+          "width": 1.98,
+          "height": 0.55,
+          "depth": 1.155
+        },
+        "voxelSizeMeters": 0.055,
+        "baseUnitCm": 5.5,
+        "unitVoxelCount": 462,
+        "sourceEntryCount": 24
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_plumage",
+        "mat_white",
+        "mat_eyes",
+        "mat_keratin"
+      ],
+      "palette": [
+        "#5c3c24",
+        "#4a2e1a",
+        "#785032",
+        "#e2e8f0",
+        "#f8fafc",
+        "#f59e0b",
+        "#fbbf24",
+        "#d97706",
+        "#f1f5f9",
+        "#cbd5e1",
+        "#7c5333",
+        "#3d2514",
+        "#29180d"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie highland_eagle (11 juntas, 462 voxels)."
+    },
+    {
+      "id": "creature_highland_aurochs",
+      "name": "Auroque das Terras Altas",
+      "category": "creatures",
+      "subcategory": "herbivores",
+      "visualId": "auroque",
+      "originalPath": "/assets/models/creatures/herbivores/aurochs/auroque.mfs",
+      "convertedPath": "/assets/models/creatures/herbivores/aurochs/auroque.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 10,
+          "height": 14,
+          "depth": 22
+        },
+        "meters": {
+          "width": 0.7,
+          "height": 0.98,
+          "depth": 1.54
+        },
+        "voxelSizeMeters": 0.07,
+        "baseUnitCm": 7,
+        "unitVoxelCount": 944,
+        "sourceEntryCount": 17
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_fur",
+        "mat_eyes",
+        "mat_accent"
+      ],
+      "palette": [
+        "#4b3629",
+        "#2c2019",
+        "#111827",
+        "#e6dcc8"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie highland_aurochs (8 juntas, 944 voxels)."
+    },
+    {
+      "id": "creature_dune_stalker",
+      "name": "Predador das Dunas",
+      "category": "creatures",
+      "subcategory": "predators",
+      "visualId": "predador_dunas",
+      "originalPath": "/assets/models/creatures/predators/stalker/predador_dunas.mfs",
+      "convertedPath": "/assets/models/creatures/predators/stalker/predador_dunas.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 8,
+          "height": 14,
+          "depth": 22
+        },
+        "meters": {
+          "width": 0.56,
+          "height": 0.98,
+          "depth": 1.54
+        },
+        "voxelSizeMeters": 0.07,
+        "baseUnitCm": 7,
+        "unitVoxelCount": 928,
+        "sourceEntryCount": 15
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_fur",
+        "mat_eyes",
+        "mat_accent"
+      ],
+      "palette": [
+        "#b8844c",
+        "#694225",
+        "#ef4444",
+        "#3b2414"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie dune_stalker (8 juntas, 928 voxels)."
+    },
+    {
+      "id": "creature_marsh_toad",
+      "name": "Sapo dos Pântanos",
+      "category": "creatures",
+      "subcategory": "amphibians",
+      "visualId": "sapo_pantano",
+      "originalPath": "/assets/models/creatures/amphibians/toad/sapo_pantano.mfs",
+      "convertedPath": "/assets/models/creatures/amphibians/toad/sapo_pantano.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 8,
+          "height": 7,
+          "depth": 8
+        },
+        "meters": {
+          "width": 0.44,
+          "height": 0.385,
+          "depth": 0.44
+        },
+        "voxelSizeMeters": 0.055,
+        "baseUnitCm": 5.5,
+        "unitVoxelCount": 196,
+        "sourceEntryCount": 8
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_skin",
+        "mat_eyes"
+      ],
+      "palette": [
+        "#4b6e3c",
+        "#99a966",
+        "#2e4526"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie marsh_toad (5 juntas, 196 voxels)."
+    },
+    {
+      "id": "creature_ember_golem",
+      "name": "Colosso Ígneo",
+      "category": "creatures",
+      "subcategory": "extraordinary",
+      "visualId": "colosso_igneo",
+      "originalPath": "/assets/models/creatures/extraordinary/golem/colosso_igneo.mfs",
+      "convertedPath": "/assets/models/creatures/extraordinary/golem/colosso_igneo.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 18,
+          "height": 27,
+          "depth": 9
+        },
+        "meters": {
+          "width": 1.53,
+          "height": 2.295,
+          "depth": 0.765
+        },
+        "voxelSizeMeters": 0.085,
+        "baseUnitCm": 8.5,
+        "unitVoxelCount": 1856,
+        "sourceEntryCount": 11
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_rock",
+        "mat_ember"
+      ],
+      "palette": [
+        "#2b272a",
+        "#363034",
+        "#ff6a1a",
+        "#453b3e"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie ember_golem (7 juntas, 1856 voxels)."
+    },
+    {
+      "id": "creature_river_trout",
+      "name": "Truta Fluvial",
+      "category": "creatures",
+      "subcategory": "aquatic",
+      "visualId": "truta",
+      "originalPath": "/assets/models/creatures/aquatic/trout/truta.mfs",
+      "convertedPath": "/assets/models/creatures/aquatic/trout/truta.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 2,
+          "height": 6,
+          "depth": 9
+        },
+        "meters": {
+          "width": 0.08,
+          "height": 0.24,
+          "depth": 0.36
+        },
+        "voxelSizeMeters": 0.04,
+        "baseUnitCm": 4,
+        "unitVoxelCount": 57,
+        "sourceEntryCount": 4
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_scale",
+        "mat_fin"
+      ],
+      "palette": [
+        "#5c7d7c",
+        "#c9d6d0",
+        "#d98a5b"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie river_trout (2 juntas, 57 voxels)."
+    },
+    {
+      "id": "creature_coral_reef_fish",
+      "name": "Peixe-Coral",
+      "category": "creatures",
+      "subcategory": "aquatic",
+      "visualId": "peixe_coral",
+      "originalPath": "/assets/models/creatures/aquatic/reef-fish/peixe_coral.mfs",
+      "convertedPath": "/assets/models/creatures/aquatic/reef-fish/peixe_coral.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 2,
+          "height": 6,
+          "depth": 9
+        },
+        "meters": {
+          "width": 0.08,
+          "height": 0.24,
+          "depth": 0.36
+        },
+        "voxelSizeMeters": 0.04,
+        "baseUnitCm": 4,
+        "unitVoxelCount": 57,
+        "sourceEntryCount": 4
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_scale",
+        "mat_fin"
+      ],
+      "palette": [
+        "#f59e0b",
+        "#fef3c7",
+        "#0ea5e9"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie coral_reef_fish (2 juntas, 57 voxels)."
+    },
+    {
+      "id": "creature_reef_shark",
+      "name": "Tubarão dos Recifes",
+      "category": "creatures",
+      "subcategory": "aquatic",
+      "visualId": "tubarao",
+      "originalPath": "/assets/models/creatures/aquatic/shark/tubarao.mfs",
+      "convertedPath": "/assets/models/creatures/aquatic/shark/tubarao.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 12,
+          "height": 9,
+          "depth": 21
+        },
+        "meters": {
+          "width": 0.84,
+          "height": 0.63,
+          "depth": 1.47
+        },
+        "voxelSizeMeters": 0.07,
+        "baseUnitCm": 7,
+        "unitVoxelCount": 442,
+        "sourceEntryCount": 7
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_scale",
+        "mat_fin"
+      ],
+      "palette": [
+        "#4c6273",
+        "#d9e4ec",
+        "#2e3f4d"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie reef_shark (2 juntas, 442 voxels)."
+    },
+    {
+      "id": "creature_abyssal_leviathan_ray",
+      "name": "Arraia Abissal",
+      "category": "creatures",
+      "subcategory": "aquatic",
+      "visualId": "arraia_abissal",
+      "originalPath": "/assets/models/creatures/aquatic/abyssal-ray/arraia_abissal.mfs",
+      "convertedPath": "/assets/models/creatures/aquatic/abyssal-ray/arraia_abissal.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 24,
+          "height": 4,
+          "depth": 19
+        },
+        "meters": {
+          "width": 1.92,
+          "height": 0.32,
+          "depth": 1.52
+        },
+        "voxelSizeMeters": 0.08,
+        "baseUnitCm": 8,
+        "unitVoxelCount": 338,
+        "sourceEntryCount": 8
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_body",
+        "mat_glow"
+      ],
+      "palette": [
+        "#162942",
+        "#22d3ee",
+        "#0f1a2b"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie abyssal_leviathan_ray (4 juntas, 338 voxels)."
+    },
+    {
+      "id": "creature_forest_songbird",
+      "name": "Pássaro Canoro",
+      "category": "creatures",
+      "subcategory": "birds",
+      "visualId": "passaro_canoro",
+      "originalPath": "/assets/models/creatures/birds/songbird/passaro_canoro.mfs",
+      "convertedPath": "/assets/models/creatures/birds/songbird/passaro_canoro.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 22,
+          "height": 5,
+          "depth": 17
+        },
+        "meters": {
+          "width": 0.924,
+          "height": 0.21,
+          "depth": 0.714
+        },
+        "voxelSizeMeters": 0.042,
+        "baseUnitCm": 4.2,
+        "unitVoxelCount": 203,
+        "sourceEntryCount": 8
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_plumage",
+        "mat_accent"
+      ],
+      "palette": [
+        "#3b82f6",
+        "#fef08a",
+        "#1e3a8a"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie forest_songbird (7 juntas, 203 voxels)."
+    },
+    {
+      "id": "creature_coastal_gull",
+      "name": "Gaivota Costeira",
+      "category": "creatures",
+      "subcategory": "birds",
+      "visualId": "gaivota",
+      "originalPath": "/assets/models/creatures/birds/gull/gaivota.mfs",
+      "convertedPath": "/assets/models/creatures/birds/gull/gaivota.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 22,
+          "height": 5,
+          "depth": 17
+        },
+        "meters": {
+          "width": 0.924,
+          "height": 0.21,
+          "depth": 0.714
+        },
+        "voxelSizeMeters": 0.042,
+        "baseUnitCm": 4.2,
+        "unitVoxelCount": 203,
+        "sourceEntryCount": 8
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_plumage",
+        "mat_accent"
+      ],
+      "palette": [
+        "#f1f5f9",
+        "#94a3b8",
+        "#f59e0b"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie coastal_gull (7 juntas, 203 voxels)."
+    },
+    {
+      "id": "creature_aether_wyvern",
+      "name": "Serpe Etérea",
+      "category": "creatures",
+      "subcategory": "extraordinary",
+      "visualId": "serpe_eterea",
+      "originalPath": "/assets/models/creatures/extraordinary/wyvern/serpe_eterea.mfs",
+      "convertedPath": "/assets/models/creatures/extraordinary/wyvern/serpe_eterea.mfs",
+      "sourceFormat": "MYTHFORGE_MFS",
+      "convertedFormat": "MFS_RIG",
+      "sourceSchemaVersion": "1.4.0",
+      "dimensions": {
+        "voxels": {
+          "width": 22,
+          "height": 7,
+          "depth": 17
+        },
+        "meters": {
+          "width": 1.65,
+          "height": 0.525,
+          "depth": 1.275
+        },
+        "voxelSizeMeters": 0.075,
+        "baseUnitCm": 7.5,
+        "unitVoxelCount": 207,
+        "sourceEntryCount": 10
+      },
+      "scale": {
+        "native": 1,
+        "hand": 1,
+        "worldDrop": 1,
+        "preview": 1
+      },
+      "orientationDeg": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "pivotMode": "bottom-center",
+      "materials": [
+        "mat_plumage",
+        "mat_accent"
+      ],
+      "palette": [
+        "#1e293b",
+        "#38bdf8",
+        "#a855f7"
+      ],
+      "importDate": "2026-12-16",
+      "version": "1.0.0",
+      "status": "integrated",
+      "notes": "Modelo voxel 3D articulado oficial (.mfs v1.4.0) da espécie aether_wyvern (7 juntas, 207 voxels)."
     }
   ]
 }
